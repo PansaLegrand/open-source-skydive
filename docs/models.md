@@ -1,0 +1,50 @@
+# Models, voice and latency
+
+## What runs now
+
+The practice editor recognizes a small local grammar. It can match “show me”, “do it”, “portrait”, “wide”, “square”, “stop”, “undo” and three ink colors. It uses the last recognized format when the user corrects a phrase. Esc and Stop interrupt the pending edit sequence. This grammar is confined to a reversible demo. It is unsuitable for inferring authorization from unconstrained speech.
+
+[Provider probes](benchmarks.md) are separately invoked Node.js scripts. They never control the desktop. Pi's fake provider supplies the interruption fixture. No model weights ship in the current app.
+
+## Proposed local package
+
+| Job | Candidate | Qualification test |
+|---|---|---|
+| Recognize speech onset | [Silero VAD](https://github.com/snakers4/silero-vad) | Time to pause dispatch, false pauses during music, speaker echo and background speech |
+| English transcription | [Moonshine Streaming](https://github.com/moonshine-ai/moonshine) | Short commands, corrections, app names and partial transcript stability |
+| Multilingual transcription | [Qwen3-ASR 0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | Mandarin and English code switching, names, dates, numbers and accents |
+| Planning and visual interpretation | Quantized [Qwen3.5 4B](https://huggingface.co/Qwen/Qwen3.5-4B) | Tool selection, screen reading, target ambiguity, inference memory under app load |
+| Canvas grounding | Optional [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) evaluation | Small bounded pointer tasks against a deterministic visual fixture |
+| Spoken feedback | OS speech or optional [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) | Time to first audible syllable, stop latency, voice license and intelligibility |
+
+Each candidate must pass on both target systems before inclusion. Local inference may use ONNX Runtime, a compatible llama.cpp build, MLX on Apple Silicon or another native backend. Capability-test the exact model format, image encoder and quantization. The runtime and weights are separate dependencies with independent licenses.
+
+For optional hosted planning evaluate a published text and image model such as [GPT-6.1 Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra). Its documented input boundary differs from the continuous audio/video experience described in [Meet Skydive](https://openai.com/index/meet-skydive/). A realtime conversation model may delegate planning. It cannot bypass the host's interruption, target or permission checks.
+
+## A turn from microphone to action
+
+1. User presses the talk shortcut. Start audio only after a local grant. Show a live microphone indicator. Keep text input available throughout.
+2. Run echo cancellation and onset detection locally. On new speech during execution, pause the dispatcher immediately. Stop synthetic speech. Mark the old instruction stale and block future side effects before waiting for words.
+3. Timestamp audio chunks and selection changes on the same monotonic clock. Maintain a short, volatile pre-roll buffer. Drop it when the session ends. Never log PCM by default.
+4. Partial text can warm a planner, resolve a candidate control or preview a mark. If the transcript changes, discard any speculative target attached to the obsolete phrase.
+5. On push-to-talk release or a stable endpoint, distinguish a question, a correction, a direct command and an explicit stop. A pause is not consent. Resolve competing targets visually.
+6. Choose a deterministic operation if the request and current app make it unambiguous. Otherwise supply filtered state to the chosen planner. Return only structured proposals.
+7. Revalidate scope, target and instruction at the moment of dispatch. Read back the result. Provide short visual feedback. Speak only if requested or needed for accessibility.
+
+A silence detector can confuse the user's hesitation with the end of an instruction. Retain a reversible preview during uncertainty. Support a keyboard stop and visible stop regardless of voice quality. Test ambient speech separately from actual commands.
+
+## Local versus remote execution
+
+- **Local** keeps tasks, audio, images and memory on device. Serve the practice task before model initialization. If a dependency is absent, show the features available and the size of the optional download.
+- **Hybrid** transcribes locally and shares a scoped, redacted app description, plus an image crop only where necessary. Show the recipient and data categories before activation.
+- **Voice service** separately discloses outbound audio, transcript and synthesis text. A user can connect speech without connecting a remote planner and vice versa.
+
+Provider settings belong under Advanced. Let the user select an API root and model per capability, then run a synthetic health test. The API root is confidential configuration. Show a friendly private alias in logs and diagnostics. Require explicit user action to reveal or change the root. Never send credentials to a different host on redirect. Credentials belong in Keychain or Windows Credential Manager. No key, root, transcript or user-specific provider alias in project files, support bundles, analytics or crash reports.
+
+The chat-completions probe uses a user-selected root and the provider's model ID. A production adapter needs capability discovery for image support, structured responses, interruption, streaming, context limits, cost reporting and tool-call semantics. Test unavailable providers, malformed payloads, 429s, timeouts and interrupted streams. Only retry read-only inference with a bounded budget. Verify the outcome of an interrupted mutation before replanning.
+
+## Download and recovery contract
+
+A versioned model manifest should list package name, immutable digest, bytes, model revision, license, compatible backend, supported languages, minimum tested hardware and fallback. Verify manifests and files before activating them. Download to a staging directory with resumable chunks. Preserve the previous working set until the new package passes a local known-answer check. Expose cache size and uninstall controls.
+
+Test the entire working set with a second app open. Record memory pressure, time to first useful command, p95 voice delay, steady-state power and network egress. A machine that misses a latency or memory threshold should receive a lighter profile with explicit limitations. Never silently upload private data as a fallback.
