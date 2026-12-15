@@ -4,7 +4,9 @@ The compact native launcher opens an installed application in response to a type
 
 On macOS the launcher passes a resolved installed bundle path to the OS. On Windows a fixed PowerShell script matches the application name as data in the local AppsFolder and invokes its default verb. The typed command is never inserted into script source. A managed device that prohibits this integration may report a launch failure. Do not weaken device policies.
 
-The separate practice editor is excluded from the launcher IPC by a native window and page check. It stores only the optional ink color locally. Uncheck Remember to remove it. The current app has no global input injector, screen capture service, microphone listener, cloud authentication or external plugin loading.
+The separate practice editor is excluded from the launcher IPC by a native window and page check. It stores only the optional ink color locally. Uncheck Remember to remove it. The app has no global input injector, background screen sharing, microphone listener or plugin loading. Optional screenshot capture uses a user-facing WebView picker where supported. Review the preview before sending it to a configured vision service.
+
+The [connected planner](docs/agent-preview.md) sends text and explicitly submitted screenshots to the selected endpoint. It can propose a local file or private Notion page. Save and create actions require user interaction. The Notion token is sent only to the official service. Never enter credentials into the task field. The host keeps session settings in memory. Do not treat this as a persistent OS keychain. Close all instances after using a shared device. A copied draft enters the system clipboard.
 
 The opt-in benchmark scripts send fixed synthetic text and generated audio to providers you select. Configure secrets as private process environment variables. Only use trusted providers. Do not share credentials or custom endpoints in issues, screenshots, logs, crash reports, build artifacts or recordings. There is no remote service needed to run the offline suite.
 

@@ -2,9 +2,21 @@
 
 [![macOS and Windows benchmarks](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) · [Apache 2.0](LICENSE) · [Roadmap](ROADMAP.md) · [Benchmark results](docs/benchmarks.md)
 
-**Type `open notion` in the small Local launcher window and press Enter.** If Notion is installed under that name, the native app asks your operating system to open it. No keys, account, model service or microphone required.
+**A compact macOS and Windows assistant for opening apps, reviewing AI drafts and getting screenshot guidance.** Start with `open notion` in the native launcher. It uses the operating system and needs no account or model.
 
-The long-term goal is a voice and visual assistant for macOS and Windows. **Version 0.1.1 supports one real device operation, launching an installed app by exact name.** It cannot read the screen, edit content inside the app, or carry out arbitrary instructions.
+## What's in 0.2.1
+
+| Try this | What happens |
+|---|---|
+| **Plan a project in Notion** | A configured planner drafts the title and body. Review the result before saving or transferring it. |
+| **Save in Documents** | The app writes a new text file and compares its contents after reading it back. |
+| **Open Notion** | Open the installed app and use the copy controls. Automatic private-page creation is a separate, confirmed action requiring a Notion personal access token. |
+| **+ Screenshot** | Attach an image and ask where to click. A vision model proposes a control and the app draws a yellow mark on the preview. |
+| **Practice** | Follow the pencil in a sample editor and test pause, correction and undo offline. |
+
+**[Setup, privacy and walkthrough](docs/agent-preview.md)** · [Synthetic screenshot to try](benchmarks/fixtures/export.jpg)
+
+The current build handles typed requests and one screenshot at a time. Live voice, marks on other applications and arbitrary desktop control remain future work. App launches run locally. With a configured planner, other submitted requests and selected images are sent to your chosen service. Use Settings to connect for the session. No provider credential or language-model endpoint is bundled.
 
 ## Try it
 
@@ -50,7 +62,7 @@ cargo test --locked
 npm run test:desktop
 ~~~
 
-The last command simulates a launch, rejects an invalid request, opens the practice window, exercises guidance, interruption, a correction, a format change and undo, then exits without launching third-party software. See the [developer guide](CONTRIBUTING.md) for individual checks and packaging.
+The last command simulates a launch, rejects an invalid request, checks a scripted draft preview, opens the practice window, exercises guidance, interruption, a correction, a format change and undo, then exits without launching third-party software. See the [developer guide](CONTRIBUTING.md) for individual checks and packaging.
 
 ## What did testing find?
 

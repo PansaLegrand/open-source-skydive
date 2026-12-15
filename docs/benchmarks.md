@@ -88,3 +88,31 @@ The test directly exercises the WebView's JavaScript and native IPC. It checks t
 Run `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml`. Tests cover exact command parsing, mixed case, multiword names, blocked paths and shell-shaped input. A macOS-only fixture checks absent, matching and duplicate bundle names. No actual app is launched by these tests. The WebView smoke test submits invalid input and a simulated “open notion” request before opening the separate practice editor. Failures in either step fail the smoke test.
 
 Manual macOS check with 0.1.1 on Apple Silicon — entered `open notion` in the packaged native launcher and pressed Return. Notion went from absent in the running-app list to running. That is independent evidence of this launch. The application itself reports only that it requested launch. This result does not validate opening apps on Windows, manipulating Notion content or general instruction following.
+
+## B06 · Connected planner, image guidance and private page contract
+
+Run the default suites and native adapter tests from the repository root.
+
+~~~sh
+npm test
+cargo test --locked
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+npm run test:desktop
+~~~
+
+The first suite includes three local visual alignment checks. The Rust desktop suite on macOS now has eleven offline tests plus two explicitly ignored provider probes. The Notion HTTP contract test uses a disposable loopback listener, a synthetic credential and a synthetic page. It checks one POST, a GET for page metadata and a GET for blocks, with exact payload, ordering, authorization and readback. Other tests reject mismatched IDs and incomplete evidence. This fixture cannot establish that a particular Notion account is authorized.
+
+For the following **billable** tests, supply the private planner environment described above. Use an image-capable model for the second command.
+
+~~~sh
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml live_proposal -- --ignored --nocapture
+node scripts/vision-test.mjs
+~~~
+
+On 2026-12-15, the first call to a GPT-4.1 mini route produced five paragraphs with the requested title. The second placed the estimated point at (895, 160) on a 0–1000 grid inside the [synthetic Export PDF button](../benchmarks/fixtures/export.jpg). These developer probes never create a real page.
+
+A separate live Mac UI trial showed why a center-only check is insufficient. One proposed oval partially covered the top of the rectangular button. Version 0.2.1 checks nearby solid regions and adjusts the visual hint when it identifies a single suitable candidate. Repeating the same screenshot and question in the packaged desktop WebView placed the mark around the label. This is one synthetic case. No autonomous click is generated.
+
+In an approved desktop exercise the assistant produced a plan and opened Notion. A human-directed UI handoff transferred a reviewed draft to a private page. After editorial corrections the title, six final blocks and private placement were verified after reload. No live personal token was supplied. The automatic API route was tested against the local server only.
+
+The native smoke test simulates the model proposal and launch, checks the draft UI, and exercises the existing practice sequence. It does not access real credentials. [Hosted results for 0.2.1](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49561082299) are separate from the physical Mac checks.

@@ -2,11 +2,15 @@
 
 ## Implemented boundary
 
-The Rust workspace contains one dependency-free controller. The Tauri 2 desktop host consumes it via a path dependency. The main WebView hosts a compact typed launcher. A second WebView hosts the optional sample editor. The local grammar recognizes format changes, explanation, ink selection, undo and stop. No remote assets, model process or Node runtime are needed for the app.
+The Rust workspace contains one dependency-free controller. The Tauri 2 desktop host consumes it via a path dependency. The main WebView hosts a compact typed launcher. A second WebView hosts the optional sample editor. The local grammar recognizes format changes, explanation, ink selection, undo and stop. No remote assets, model process or Node runtime are needed for local launches and practice. The [0.2.1 planner](agent-preview.md) uses a separately configured API for proposed actions and static visual guidance. The optional Notion integration has a separate credential and a fixed destination.
 
 ### Launcher
 
 [launcher.js](../apps/desktop/ui/launcher.js) submits one explicit name lookup through the main window. [launcher.rs](../apps/desktop/src-tauri/src/launcher.rs) checks the verb and name grammar, looks for a unique installed app and requests activation. It has no planner or agent tool binding. The OS owns focus and may refuse activation. The only success claim is that the request was issued. The practice window has no launch authority. Smoke mode parses and simulates launch requests without opening any external application.
+
+### Connected tasks
+
+The connected path stores a typed proposal in Rust. Editing the instruction, disconnecting, stopping or requesting a new plan retires the old proposal. A consumable action is bound to the proposal ID and kind. The host obtains the payload from its own pending proposal. It never accepts a model-provided command line, destination URL or pre-approved write. A confirmed file save or private page creation finishes with independent readback. The IPC boundary assumes the integrity of the bundled launcher. This is distinct from the practice controller and does not yet provide crash-safe reconciliation.
 
 ### Practice editor
 

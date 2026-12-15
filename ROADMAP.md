@@ -12,6 +12,10 @@
 | P0 · Desktop practice | [Native editor](https://github.com/PansaLegrand/open-source-skydive/commit/84564c4) · [Packaging](https://github.com/PansaLegrand/open-source-skydive/commit/fa25d7e) · [macOS and Windows CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49541807818) | Tauri WebView and Rust checks in the sample window only |
 | P0.1 · Local launcher | [Native launcher](https://github.com/PansaLegrand/open-source-skydive/commit/12aed2a) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49548803362) | Explicit launches of installed applications only. No in-app automation. |
 
+## Connected preview · 0.2.1
+
+[Current capabilities](docs/agent-preview.md) include opt-in typed proposals, static screenshot localization, single-use reviewed actions, verified local file output and an optional private Notion API adapter. The [benchmark log](docs/benchmarks.md) distinguishes live tests from simulated writes. These features exercise parts of P1, P3 and P4. All three gates still require independent real-surface testing.
+
 ## P1 · Guide a real window without posting input
 
 **User story.** Open an unfamiliar app, select a window and ask where to change a setting. See one short label and a pencil stroke. Open the menu yourself. Watch the instruction follow your progress.
