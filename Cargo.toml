@@ -1,4 +1,4 @@
 [workspace]
-members = ["crates/controller"]
+members = ["crates/controller", "crates/computer-use", "crates/realtime-session"]
 exclude = ["apps/desktop/src-tauri"]
 resolver = "2"

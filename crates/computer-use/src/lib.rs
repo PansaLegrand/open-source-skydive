@@ -1,0 +1,391 @@
+//! Cross-platform native desktop observation, capability reporting, global stop
+//! detection, and nonactivating click-through overlay management.
+//!
+//! P1 boundary: Guide-only. OS input posting APIs remain unavailable (`input_post_allowed == false`).
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+mod driver;
+pub use driver::*;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn is_valid(&self) -> bool {
+        self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 1.0
+            && self.height > 1.0
+    }
+
+    /// Convert a `[left, top, right, bottom]` rectangle normalized to `0..=1000`
+    /// into screen-space coordinates relative to `container`.
+    pub fn from_normalized_in(container: Rect, norm: [u16; 4]) -> Rect {
+        let [l, t, r, b] = norm;
+        let x = container.x + (f64::from(l) / 1000.0) * container.width;
+        let y = container.y + (f64::from(t) / 1000.0) * container.height;
+        let width = (f64::from(r.saturating_sub(l)) / 1000.0) * container.width;
+        let height = (f64::from(b.saturating_sub(t)) / 1000.0) * container.height;
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn intersects(&self, other: Rect) -> bool {
+        self.x < other.x + other.width
+            && self.x + self.width > other.x
+            && self.y < other.y + other.height
+            && self.y + self.height > other.y
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CapabilityReport {
+    pub platform: &'static str,
+    pub window_listing: bool,
+    pub accessibility: bool,
+    pub screen_capture: bool,
+    pub overlay: bool,
+    pub global_stop: bool,
+    pub input_post_allowed: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct WindowInfo {
+    pub id: u64,
+    pub pid: u32,
+    pub app_name: String,
+    pub title: String,
+    pub bounds: Rect,
+    pub is_focused: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct UiElement {
+    pub id: String,
+    pub role: String,
+    pub label: String,
+    pub value: Option<String>,
+    pub bounds: Rect,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct WindowObservation {
+    pub window: WindowInfo,
+    pub revision: u64,
+    pub captured_at_ms: u64,
+    pub elements: Vec<UiElement>,
+    pub cursor: Option<Point>,
+    pub semantic_available: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct OverlayMark {
+    pub revision: u64,
+    pub window_id: u64,
+    pub element_id: Option<String>,
+    pub label: String,
+    pub instruction: String,
+    pub bounds: Rect,
+    pub color: String,
+    pub badge: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    UserButton,
+    DoubleEscape,
+    WindowInvalidated,
+    PermissionRevoked,
+}
+
+/// Detects two distinct Escape presses within 1,000 ms (matching Skydive's
+/// global double-Esc kill switch). Rising-edge triggered so holding Escape does
+/// not false-fire.
+#[derive(Debug, Default)]
+pub struct DoubleEscapeDetector {
+    was_down: bool,
+    last_press: Option<Instant>,
+}
+
+impl DoubleEscapeDetector {
+    pub const WINDOW: Duration = Duration::from_millis(1000);
+
+    pub fn update(&mut self, is_down: bool, now: Instant) -> bool {
+        let pressed = is_down && !self.was_down;
+        self.was_down = is_down;
+        if !pressed {
+            return false;
+        }
+        if let Some(prev) = self.last_press {
+            if now.duration_since(prev) <= Self::WINDOW {
+                self.last_press = None;
+                return true;
+            }
+        }
+        self.last_press = Some(now);
+        false
+    }
+}
+
+pub fn now_ms() -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+pub fn capabilities() -> CapabilityReport {
+    #[cfg(target_os = "macos")]
+    {
+        macos::capabilities()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::capabilities()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        CapabilityReport {
+            platform: std::env::consts::OS,
+            window_listing: false,
+            accessibility: false,
+            screen_capture: false,
+            overlay: false,
+            global_stop: false,
+            input_post_allowed: false,
+        }
+    }
+}
+
+/// Enumerates visible normal desktop windows, always excluding this process's own PID.
+pub fn list_windows() -> Vec<WindowInfo> {
+    let self_pid = std::process::id();
+    #[cfg(target_os = "macos")]
+    {
+        macos::list_windows(self_pid)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::list_windows(self_pid)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = self_pid;
+        Vec::new()
+    }
+}
+
+pub fn find_window(window_id: u64) -> Option<WindowInfo> {
+    list_windows().into_iter().find(|w| w.id == window_id)
+}
+
+pub fn cursor_position() -> Option<Point> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::cursor_position()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::cursor_position()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+pub fn is_escape_down() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_escape_down()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::is_escape_down()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+/// Queries live semantic elements for a specific user-selected window.
+/// Returns `(elements, semantic_available)`.
+pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        macos::query_elements(window)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window;
+        // UI Automation COM binding is tracked in P1 next step; report honestly.
+        (Vec::new(), false)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = window;
+        (Vec::new(), false)
+    }
+}
+
+/// Captures a single scoped JPEG data URL of `window_id` only (never the full
+/// desktop), returning `Err` if Screen Recording permission is absent or capture fails.
+pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
+    if find_window(window_id).is_none() {
+        return Err("Selected window is no longer available.");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::capture_window_jpeg(window_id)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window_id;
+        Err("Scoped Windows Graphics Capture is not yet enabled; attach or paste a screenshot.")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = window_id;
+        Err("Scoped capture is unavailable on this platform.")
+    }
+}
+
+pub fn observe_window(window_id: u64, revision: u64) -> Result<WindowObservation, &'static str> {
+    let window = find_window(window_id).ok_or("Selected window is no longer visible.")?;
+    let (elements, semantic_available) = query_elements(&window);
+    Ok(WindowObservation {
+        window,
+        revision,
+        captured_at_ms: now_ms(),
+        elements,
+        cursor: cursor_position(),
+        semantic_available,
+    })
+}
+
+/// Encode bytes as standard base64 without adding an external crate.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 {
+            u32::from(chunk[1])
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            u32::from(chunk[2])
+        } else {
+            0
+        };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn double_escape_triggers_within_one_second_and_ignores_hold() {
+        let t0 = Instant::now();
+        let mut det = DoubleEscapeDetector::default();
+        assert!(!det.update(false, t0));
+        assert!(!det.update(true, t0 + Duration::from_millis(10)));
+        // Holding the key down must not trigger a second press.
+        assert!(!det.update(true, t0 + Duration::from_millis(50)));
+        assert!(!det.update(false, t0 + Duration::from_millis(80)));
+        // Second press within 1000ms triggers stop and resets state.
+        assert!(det.update(true, t0 + Duration::from_millis(300)));
+        assert!(!det.update(false, t0 + Duration::from_millis(350)));
+        // A third press starts a fresh sequence.
+        assert!(!det.update(true, t0 + Duration::from_millis(500)));
+        assert!(!det.update(false, t0 + Duration::from_millis(550)));
+        // Too slow (> 1000ms) does not trigger.
+        assert!(!det.update(true, t0 + Duration::from_millis(1700)));
+    }
+
+    #[test]
+    fn rect_normalization_scales_to_window_bounds() {
+        let win = Rect {
+            x: 100.0,
+            y: 50.0,
+            width: 1000.0,
+            height: 500.0,
+        };
+        let mapped = Rect::from_normalized_in(win, [100, 200, 300, 400]);
+        assert_eq!(
+            mapped,
+            Rect {
+                x: 200.0,
+                y: 150.0,
+                width: 200.0,
+                height: 100.0,
+            }
+        );
+        assert!(mapped.is_valid());
+        assert!(mapped.intersects(win));
+    }
+
+    #[test]
+    fn capabilities_never_allow_input_posting_in_guide_mode() {
+        let caps = capabilities();
+        assert!(!caps.input_post_allowed);
+    }
+
+    #[test]
+    fn list_windows_excludes_self_process() {
+        let self_pid = std::process::id();
+        for w in list_windows() {
+            assert_ne!(w.pid, self_pid);
+            assert!(w.bounds.is_valid());
+        }
+    }
+
+    #[test]
+    fn base64_encoder_matches_rfc4648() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+}

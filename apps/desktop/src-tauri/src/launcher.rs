@@ -33,52 +33,121 @@ pub(crate) fn parse(input: &str) -> Result<String, &'static str> {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{AMBIGUOUS, FAILED, MISSING};
-    use std::{fs, path::PathBuf, process::Command};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
-    pub(super) fn resolve(
-        name: &str,
-        roots: impl IntoIterator<Item = PathBuf>,
-    ) -> Result<PathBuf, &'static str> {
-        let mut found = None;
-        for root in roots {
-            let Ok(items) = fs::read_dir(root) else {
-                continue;
-            };
-            for item in items.flatten() {
-                let p = item.path();
-                if p.extension().and_then(|x| x.to_str()) != Some("app")
-                    || !p
-                        .file_stem()
-                        .and_then(|v| v.to_str())
-                        .is_some_and(|s| s.to_lowercase() == name.to_lowercase())
-                    || !p.join("Contents/Info.plist").is_file()
-                {
+    /// Extract a top-level string value for an XML Info.plist key without external deps.
+    fn plist_string(plist: &str, key: &str) -> Option<String> {
+        let needle = format!("<key>{key}</key>");
+        let after = plist.split_once(&needle)?.1.trim_start();
+        let rest = after.strip_prefix("<string>")?;
+        let val = rest.split_once("</string>")?.0.trim();
+        if val.is_empty() {
+            None
+        } else {
+            Some(val.to_owned())
+        }
+    }
+
+    fn bundle_matches(bundle: &Path, target_lower: &str) -> bool {
+        if bundle.extension().and_then(|x| x.to_str()) != Some("app") {
+            return false;
+        }
+        let plist_path = bundle.join("Contents/Info.plist");
+        if !plist_path.is_file() {
+            return false;
+        }
+        if bundle
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .is_some_and(|s| s.to_lowercase() == target_lower)
+        {
+            return true;
+        }
+        if let Ok(raw) = fs::read_to_string(&plist_path) {
+            for key in ["CFBundleDisplayName", "CFBundleName"] {
+                if plist_string(&raw, key).is_some_and(|v| v.to_lowercase() == target_lower) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn scan_dir(
+        dir: &Path,
+        depth: usize,
+        target_lower: &str,
+        found: &mut Option<PathBuf>,
+    ) -> Result<(), &'static str> {
+        let Ok(items) = fs::read_dir(dir) else {
+            return Ok(());
+        };
+        for item in items.flatten() {
+            let p = item.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("app") {
+                if !bundle_matches(&p, target_lower) {
                     continue;
                 }
-                let Ok(file) = p.canonicalize() else { continue };
+                let Ok(file) = p.canonicalize() else {
+                    continue;
+                };
                 if file.extension().and_then(|x| x.to_str()) != Some("app") {
                     continue;
                 }
                 if found.as_ref().is_some_and(|other| other != &file) {
                     return Err(AMBIGUOUS);
                 }
-                found = Some(file)
+                *found = Some(file);
+            } else if depth > 0 && p.is_dir() {
+                // Scan one level into vendor folders (e.g. /Applications/Adobe Illustrator ...).
+                let hidden = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'));
+                if !hidden {
+                    scan_dir(&p, depth - 1, target_lower, found)?;
+                }
             }
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve(
+        name: &str,
+        roots: impl IntoIterator<Item = PathBuf>,
+    ) -> Result<PathBuf, &'static str> {
+        let target_lower = name.to_lowercase();
+        let mut found = None;
+        for root in roots {
+            scan_dir(&root, 1, &target_lower, &mut found)?;
         }
         found.ok_or(MISSING)
     }
 
-    pub fn open(name: &str) -> Result<(), &'static str> {
+    fn default_roots() -> Vec<PathBuf> {
         let mut roots = vec![
             PathBuf::from("/Applications"),
-            PathBuf::from("/Applications/Utilities"),
             PathBuf::from("/System/Applications"),
-            PathBuf::from("/System/Applications/Utilities"),
         ];
         if let Some(home) = std::env::var_os("HOME") {
             roots.push(PathBuf::from(home).join("Applications"));
         }
-        let file = resolve(name, roots)?;
+        roots
+    }
+
+    pub fn exists(name: &str) -> bool {
+        resolve(name, default_roots()).is_ok()
+    }
+
+    pub fn open(name: &str, current: impl FnOnce() -> bool) -> Result<(), &'static str> {
+        let file = resolve(name, default_roots())?;
+        if !current() {
+            return Err("Launch cancelled.");
+        }
         // Pass only the installed application's resolved path to Launch Services.
         let status = Command::new("/usr/bin/open")
             .arg(file)
@@ -107,16 +176,17 @@ if ($null -eq $folder) { exit 4 }
 $found = @($folder.Items() | Where-Object { $_.Name -eq $env:SKYDIVE_LOOKUP_NAME })
 if ($found.Count -eq 0) { exit 2 }
 if ($found.Count -ne 1) { exit 3 }
-$found[0].InvokeVerb()
+if ($env:SKYDIVE_DRY_CHECK -ne '1') { $found[0].InvokeVerb() }
 exit 0
 "#;
-    pub fn open(name: &str) -> Result<(), &'static str> {
+    fn run_lookup(name: &str, dry_check: bool) -> Result<(), &'static str> {
         let exe = PathBuf::from(std::env::var_os("SystemRoot").ok_or(FAILED)?)
             .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
         let status = Command::new(exe)
             .creation_flags(0x08000000)
             .args(["-NoProfile", "-NonInteractive", "-Command", LOOKUP])
             .env("SKYDIVE_LOOKUP_NAME", name)
+            .env("SKYDIVE_DRY_CHECK", if dry_check { "1" } else { "0" })
             .output()
             .map_err(|_| FAILED)?
             .status;
@@ -127,24 +197,48 @@ exit 0
             _ => Err(FAILED),
         }
     }
+
+    pub fn exists(name: &str) -> bool {
+        run_lookup(name, true).is_ok()
+    }
+
+    pub fn open(name: &str, current: impl FnOnce() -> bool) -> Result<(), &'static str> {
+        if !current() {
+            return Err("Launch cancelled.");
+        }
+        run_lookup(name, false)
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
-    pub fn open(_: &str) -> Result<(), &'static str> {
+    pub fn exists(_: &str) -> bool {
+        false
+    }
+    pub fn open(_: &str, _: impl FnOnce() -> bool) -> Result<(), &'static str> {
         Err("App launching is available on macOS and Windows.")
     }
 }
 
-pub fn submit(input: &str, smoke: bool) -> Result<String, &'static str> {
-    let name = parse(input)?;
+/// Returns true only if `input` parses as a valid app launch command AND resolves
+/// to a unique installed application (used to avoid hijacking planner requests
+/// like "Start a project plan" when a planner is connected).
+pub fn matches_installed(input: &str, smoke: bool) -> bool {
+    let Ok(name) = parse(input) else {
+        return false;
+    };
     if smoke {
-        return Ok(format!("Simulated {name}"));
+        return true;
     }
-    platform::open(&name)?;
-    Ok(format!("Requested launch of {name}."))
+    platform::exists(&name)
 }
 
+pub fn execute(
+    permit: skydive_controller::ActionPermit<String>,
+    current: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    platform::open(&permit.into_operation(), current)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,7 +251,6 @@ mod tests {
             "Visual Studio Code"
         );
         assert_eq!(parse("start 计算器").unwrap(), "计算器");
-        assert_eq!(submit("Open Notion", true).unwrap(), "Simulated Notion");
     }
 
     #[test]
@@ -182,8 +275,15 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn exact_bundle_match_and_ambiguity() {
-        let base = std::env::temp_dir().join(format!("skydive-fixture-{}", std::process::id()));
+    fn exact_bundle_match_nested_display_name_and_ambiguity() {
+        let base = std::env::temp_dir().join(format!(
+            "skydive-fixture-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir(&base).unwrap();
         let a = base.join("a");
         let b = base.join("b");
@@ -192,9 +292,24 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("Info.plist"), b"fixture").unwrap();
         }
+        // Vendor subfolder + CFBundleDisplayName match
+        let vendor = a.join("Adobe Suite/Illustrator.app/Contents");
+        std::fs::create_dir_all(&vendor).unwrap();
+        std::fs::write(
+            vendor.join("Info.plist"),
+            b"<plist><dict><key>CFBundleDisplayName</key><string>Adobe Illustrator</string></dict></plist>",
+        )
+        .unwrap();
+
         assert_eq!(
             platform::resolve("notion", [a.clone()]).unwrap(),
             a.join("Notion.app").canonicalize().unwrap()
+        );
+        assert_eq!(
+            platform::resolve("Adobe Illustrator", [a.clone()]).unwrap(),
+            a.join("Adobe Suite/Illustrator.app")
+                .canonicalize()
+                .unwrap()
         );
         assert_eq!(platform::resolve("Not", [a.clone()]), Err(MISSING));
         assert_eq!(platform::resolve("Notion", [a, b]), Err(AMBIGUOUS));

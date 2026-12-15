@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>NSMicrophoneUsageDescription</key><string>Use your microphone for an explicitly started Live Guide session with your configured provider.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>
+</dict></plist>

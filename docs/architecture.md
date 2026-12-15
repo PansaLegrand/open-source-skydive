@@ -1,128 +1,123 @@
 # Desktop architecture and decision record
 
-## Implemented boundary
+See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
-The Rust workspace contains one dependency-free controller. The Tauri 2 desktop host consumes it via a path dependency. The main WebView hosts a compact typed launcher. A second WebView hosts the optional sample editor. The local grammar recognizes format changes, explanation, ink selection, undo and stop. No remote assets, model process or Node runtime are needed for local launches and practice. The [0.2.1 planner](agent-preview.md) uses a separately configured API for proposed actions and static visual guidance. The optional Notion integration has a separate credential and a fixed destination.
+## Implemented boundary · 0.3.0-dev.0
+
+The desktop is a host for three separate windows. The main window chooses a target and requests work. Practice can only use a simulation state. The overlay can listen and fetch the most recent read-only marks. [AppManifest](../apps/desktop/src-tauri/build.rs), [capability lists](../apps/desktop/src-tauri/capabilities/) and native checks work together. Listening does not imply permission to emit or launch. The custom command manifest matters because [Tauri permits registered commands by default](https://v2.tauri.app/security/capabilities/).
+
+### Two-tier desktop loop
+
+- A dedicated native poll checks Escape edges every 12 ms when supported. Two presses within one second invalidate the session, cancel the planner and end Live. The independent tracking task samples active semantic marks on a 60 ms schedule. Polling can miss brief input. Neither period is a latency guarantee.
+- The host refreshes the selected scope and validates typed proposals. It drops a cancelled Tokio task and rejects late results. A chat response can yield a validated read-only preview before completion. Only a final validated proposal can request a reviewed launch.
+- Optional macOS Live requires a separate, explicit grant. The microphone bridge emits 20 ms mono PCM blocks. The host polls one selected window for in-memory snapshots, coalesces frames and limits delivery to one image per second. The speech detector is an energy threshold. There is no playback, full AEC, automatic selection or input posting in Live.
+- Native target identity includes process ID and window ID. If refresh fails, stop the request. A static attachment clears selection. An attached image with a current window must match a locally captured frame. Do not infer coordinates of another application from an arbitrary upload.
+- On a semantic guide, the visible target is resolved again before display. The tracker hides an unfocused mark and retires invalidated elements. Visual estimates from typed requests stay on their preview. Live marks are approximate, short-lived, read-only and gated by recent frame and focus. No claim of continuous SCStream, UIA or exact pixel tracking.
+
+### Module ownership
+
+| Module | Current responsibility |
+|---|---|
+| [computer-use](../crates/computer-use/src/driver.rs) | DisplaySurface, SemanticSurface, UserPriorityMonitor, OverlaySurface and permit-only InputActuator. Deterministic fake with scope and stale-view checks. |
+| [macOS](../crates/computer-use/src/macos.rs) · [capture bridge](../crates/computer-use/src/macos_capture.swift) | CoreGraphics listing, scoped AX and bounded ScreenCaptureKit screenshots with no temporary JPEG. |
+| [Windows](../crates/computer-use/src/windows.rs) | Win32 enumeration, DWM physical bounds, cursor and Escape state. Semantic and scoped capture capabilities report false. Linux uses an unsupported fallback. |
+| [realtime-session](../crates/realtime-session/src/lib.rs) | Monotonic timestamps, bounded audio and cursor history, latest-frame policy, interruption generation and provider wire interface. |
+| [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
+| [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
+| [session](../apps/desktop/src-tauri/src/session.rs) · [overlay](../apps/desktop/src-tauri/src/overlay.rs) | Scope, recent turns, separate priority and tracking tasks, display lifecycle and decision authority. |
 
 ### Launcher
 
-[launcher.js](../apps/desktop/ui/launcher.js) submits one explicit name lookup through the main window. [launcher.rs](../apps/desktop/src-tauri/src/launcher.rs) checks the verb and name grammar, looks for a unique installed app and requests activation. It has no planner or agent tool binding. The OS owns focus and may refuse activation. The only success claim is that the request was issued. The practice window has no launch authority. Smoke mode parses and simulates launch requests without opening any external application.
+An exact match and an explicitly reviewed launch both arm an operation in the controller. The worker consumes a non-cloneable permit, calls the platform launcher and independently looks for a new or focused visible matching application window. A successful OS launch request without matching evidence leaves the controller in reconciliation. Aliases, background-only apps and identical process names can limit what a name match proves. This checks application visibility only. It never proves a document opened or an edit occurred.
 
-### Connected tasks
 
-The connected path stores a typed proposal in Rust. Editing the instruction, disconnecting, stopping or requesting a new plan retires the old proposal. A consumable action is bound to the proposal ID and kind. The host obtains the payload from its own pending proposal. It never accepts a model-provided command line, destination URL or pre-approved write. A confirmed file save or private page creation finishes with independent readback. The IPC boundary assumes the integrity of the bundled launcher. This is distinct from the practice controller and does not yet provide crash-safe reconciliation.
-
-### Practice editor
-
-~~~text
-User gesture or typed phrase
-  → practice.js changes the current instruction
-  → guide marks local DOM elements or schedules an edit
-  → Tauri IPC requests a single-use ID and arms the current view
-  → dispatch checks the view again
-  → the sample editor performs one change
-  → UI reads the rendered menu or ratio
-  → Rust matches the receipt with the pending action
-~~~
-
-Open [the controller](../crates/controller/src/lib.rs), [the native commands](../apps/desktop/src-tauri/src/main.rs) and [the editor](../apps/desktop/ui/practice.js) together. The example illustrates a protocol. The WebView currently supplies its own view IDs and evidence. This makes the editor suitable for practice only. Real computer control must derive identity and evidence from a trusted native adapter.
-
-### Invariants in the current crate
+### Invariants in `crates/controller`
 
 | Operation | Precondition | Outcome |
 |---|---|---|
-| arm | New increasing ID and no unresolved proposal | Capture view, requested mode and expected result |
-| cancel_through | Any local ID | Raise watermark, retire unissued proposals through that ID |
-| dispatch | Active ID, Act mode, identical view, no issued effect | Permit exactly one mutation |
-| observe | Issued ID, same window and target, newer revision, concrete value | Match or mismatch consumes the proposal |
-| observe without proof | Missing, wrong or old observation | Hold for reconciliation, no duplicate dispatch |
+| `arm` | New increasing ID and no unresolved proposal | Capture view, requested mode and expected result |
+| `cancel_through` | Any local ID | Raise watermark, retire unissued proposals through that ID |
+| `dispatch` | Active ID, Act mode, identical view, no issued effect | Permit exactly one mutation |
+| `observe` | Issued ID, same window and target, newer revision, concrete value | `Verified` or `Mismatch` consumes the proposal |
+| `observe` without proof | Missing, wrong or old observation | Returns `Unknown` and locks out new mutations until reconciled |
+| `acknowledge_reconciled` | Explicit human confirmation matching pending ID | Releases an `Unknown` reconciliation lock |
 
-Guide has no write permit. A late cancel from an older instruction cannot cancel a newer one. Interrupting after dispatch does not assert that the effect was rolled back. A host must still reconcile it. The current API uses numeric IDs and opaque values. Preserve the ordering guarantee when replacing these with richer types.
+`Guide` has no write permit. A late cancel from an older instruction cannot cancel a newer one. Interrupting after dispatch never claims rollback; the host reconciles it. Full `Decision::as_str()` variants propagate across IPC instead of collapsing to booleans.
 
 ## Target process model
 
 ~~~mermaid
 flowchart LR
     UI[Local shell] --> C[Native session controller]
-    V[Speech onset and physical input] --> C
+    V[Global Esc×2, speech onset & physical input] --> C
     A[Window adapter] --> O[Scoped observations]
     O --> C
     C --> R[Filtered context]
-    R --> P[Planner worker]
+    R --> P[Async streaming planner]
     P -->|Typed proposal| C
     C -->|Approved step| A
-    C --> I[Ink renderer]
+    C --> I[Click-through overlay]
     C --> M[Local memory]
     A -->|Independent result| C
 ~~~
 
-**Trusted host.** Own device grants, native observations, hotkeys, microphone lifecycle, physical input priority, pending commitments and final dispatch. A single serialized state owner per session orders effects. Slow inference, OCR, requests and disk I/O run elsewhere. Only one controller may post to a given device at once.
+**Trusted host.** Own device grants, native observations, hotkeys, microphone lifecycle, physical input priority, pending commitments, abort handles, and final dispatch. Slow inference, OCR, network I/O, and disk I/O never hold the session mutex.
 
-**Shell.** Keep the practice UI dependency-light. Move to TypeScript and component-based settings when the main experience needs a model manager, preferences or memory inspection. Tauri uses different system webviews across platforms. Test both [WKWebView and WebView2](https://v2.tauri.app/concept/process-model/). Never put provider credentials in JavaScript. Restrict [Tauri permissions](https://v2.tauri.app/security/capabilities/) and web origins per window. Approval controls belong to the host.
+**Shell.** Keep the control surface and overlay dependency-light. Never return stored provider keys to JavaScript. Clear the local settings form after entry. Enforce Tauri v2 per-window capabilities and Rust window-label checks. Approval controls belong to the host.
 
-**Planner.** Place the planner behind a small asynchronous interface. Its inputs are scoped observations, a user goal, granted tool descriptions, verified progress and context the user permits. Outputs include text, mark proposals, action proposals, questions and completion claims. Every event carries the originating instruction ID. A worker result cannot reauthorize a revoked step.
+**Planner.** Keep the planner behind an async, cancellable interface with bounded multi-turn history. Inputs are scoped observations, user goal, and verified progress. Outputs are strictly typed proposals validated against live observed element IDs and image-safety rules.
 
-**Model worker.** A local model worker should be independently restartable. Use bounded queues, per-task budgets, health reporting, cancellation and capability negotiation. A failed local load must not automatically switch to a cloud service. Do not open a network listener to support an in-process client. A named pipe or stdio transport is sufficient for a packaged worker.
+**Model worker.** A future local model worker (M4) should be independently restartable over stdio/named pipe with bounded queues, budgets, and cancellation. A failed local load must never silently switch to a cloud service.
 
 ## Decisions
 
 ### ADR 01 · Own the controller, reuse agent loops
 
-Use [Pi Agent Core](https://github.com/earendil-works/pi/tree/main/packages/agent) as the first reasoning integration candidate. Its MIT-licensed general loop can stream events, handle tool results and support custom providers. The repository pins it in the **benchmark only**. Its default parallel scheduling is inappropriate for dependent UI effects. Keep reads parallel only when their scope and lifetime match. Serialize mutations at the native boundary.
-
-The scripted benchmark demonstrates that steering alone arrives too late to stop an already scheduled batch. On new speech the host revokes outstanding authority synchronously, requests planner cancellation, and waits for clarification. On a new intent use a fresh version. Keep model planning and user authorization separate even with a single provider.
-
-Evaluate Pi in a bundled first-party web worker with a narrow host messaging API and no secrets. Differentiate browser-bundle compatibility from real provider compatibility. Compare against a minimal Rust-only planner on cold start, binary size, provider coverage, tool correctness, interruption and peak memory. Keep Pi if it wins on integration value without compromising latency or platform coverage.
+Use [Pi Agent Core](https://github.com/earendil-works/pi/tree/main/packages/agent) as the reasoning benchmark candidate. Its MIT-licensed loop is pinned in the **benchmark only**. Our interruption benchmark proved that `steer()` alone allows queued tool batches to execute 25/25 times. Deterministic cancellation belongs at the native host boundary (`skydive_controller::Controller` + Tokio task abort).
 
 ### ADR 02 · Codex is optional
 
-Use [Codex App Server](https://learn.chatgpt.com/docs/app-server) over stdio as a possible specialist for project-scoped programming tasks. Pin the protocol version, declare the client, negotiate capabilities, surface approvals and propagate both steer and interrupt. Treat experimental tool APIs as optional. Users explicitly connect their own installation and authentication. No borrowed sessions, implicit account discovery or assumed subscription access.
-
-Specialist tasks receive a bounded request, explicit files and a deadline. Convert progress into the same event stream. An external agent cannot approve or post desktop events. Closing the specialist does not erase the host's record of outstanding effects. The desktop app must start without Codex.
+Use [Codex App Server](https://learn.chatgpt.com/docs/app-server) over stdio as a possible post-M4 specialist for project-scoped programming tasks. Users explicitly connect their own installation and authentication. An external agent cannot approve or post desktop events.
 
 ### ADR 03 · Resolve a control before using pixels
 
 1. Prefer a trusted app command with a stable object ID and a readback operation.
 2. Use an explicitly invoked browser integration for semantic document elements.
-3. Use OS accessibility elements and supported actions where available.
-4. Locate missing elements with OCR or a visual model on a filtered crop.
-5. If confidence, identity or freshness is insufficient, switch to a numbered question or preview.
+3. Use OS accessibility elements (`AXUIElement` / UIA) and supported actions where available.
+4. Locate missing elements with OCR or a vision model on a scoped window crop.
+5. If confidence, identity, or freshness is insufficient, switch to a numbered `clarify` question.
 
-Use pointer history at speech time to interpret “this” and “that.” Re-resolve before posting. A screen coordinate is valid only for the corresponding scope, display transform, revision and short freshness budget. A moved button must be located again. A different object appearing at the same coordinates is a different target.
+Re-resolve before acting. A screen coordinate is valid only for its scope, display transform, revision, and freshness budget.
 
-## Native adapters planned for the first release
+### ADR 04 · Defer SaaS API connectors to post-M4 extensions
+
+The v0.2.1 preview prototyped a hardcoded Notion REST integration inside `agent.rs` and `workflow.rs`. In `0.3.0-dev` we retired hardcoded SaaS connectors from the core runtime. Building bespoke cloud REST adapters before M1–M3 pulls the architecture away from real-time desktop computer use toward a narrow form-filler. App-specific APIs and MCP servers belong in post-M4 behind declared permissions and versioned schemas.
+
+## Native adapters roadmap (M1–M3)
 
 | Contract | macOS | Windows |
 |---|---|---|
-| Window capture | [ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/) with scoped filters | [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture) with window picker |
-| Semantic target | [AXUIElement](https://developer.apple.com/documentation/applicationservices/axuielement) and notifications | [UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/entry-uiauto-win32) element patterns and events |
-| Drawing | Swift bridge to nonactivating AppKit panels | Nonactivating transparent Win32 surface with per-monitor DPI handling |
-| User priority | Global stop, input and capture revocation notifications | Registered stop shortcut, focus and session changes, integrity boundaries |
-| Release | Signed and notarized app | Signed installer and WebView2 prerequisite check |
+| Window listing & capture | `CoreGraphics` + in-memory ScreenCaptureKit snapshots (moving to direct `ScreenCaptureKit` stream) | `User32` `EnumWindows` (next: `Windows.Graphics.Capture`) |
+| Semantic target | `AXUIElement` tree walk (next: `AXObserver` push events) | Next in M2: `UI Automation` element patterns and events |
+| Drawing | Nonactivating click-through capture-excluded Tauri overlay | Same cross-platform Tauri overlay with per-monitor DPI validation |
+| User priority | Global `Esc×2` state polling (next: `CGEventTap` + mouse takeover) | Global `VK_ESCAPE` polling (next: low-level hooks + focus/session events) |
+| Release | Signed and notarized app with privacy plist descriptions | Signed installer and WebView2 prerequisite check |
 
-Use a capability report per surface. A missing readback makes verified execution unavailable. A protected surface must produce an explicit unavailable state. Never request elevation merely to continue automation. Run fixture tests with scaling, secondary monitors, moved windows, transient menus, focus changes, minimized windows and sleep/resume before enabling real inputs.
-
-## Proposed event and failure protocol
+## Event and failure protocol
 
 ~~~text
-Observation   session, surface, revision, local timestamp, transform, selection, elements
-Intent        instruction, requested outcome, mode, allowed scope, deadline
-Mark          object, revision, primitive, wording, style, expiry condition
-Proposal      instruction, view, object, operation, effect class, expected state
-Approval      proposal digest, scope, payload digest, expiry, one-use nonce
-Receipt       instruction, action, status, evidence revision, before and after, inverse
+Observation   window, revision, local timestamp, cursor, semantic elements
+Intent        instruction, mode, allowed scope, abort handle
+Mark          window, optional element_id, revision, label, bounds, badge
+Proposal      instruction, view, target, typed plan
+Receipt       instruction, action, Decision (Verified / Mismatch / Unknown / Refresh / Cancelled)
 ~~~
-
-Transport sequence numbers must be distinct from wall-clock time. Deduplicate action IDs. Reject stale observations before queueing. Drop superseded video frames before spending inference time. A dedicated cancellation path takes precedence over accumulated frame and model messages.
 
 | Failure | Host response |
 |---|---|
-| Speech while a model call streams | Pause dispatch, mute output, invalidate old proposals, cancel inference where possible |
-| Physical takeover during a drag | Release only synthetic held input, stop posting and ask before continuing |
-| Worker crash or network timeout | Keep Stop alive, reconcile pending action, reconnect without retrying it |
-| Unknown result | Reobserve or ask. Never infer failure from missing evidence. |
-| Changed destination during confirmation | Cancel approval and show the revised operation |
-| Capture permission withdrawn | End capture and discard queued frames, pending marks and affected actions |
-| Crash after issuing a mutation | Reconcile from the current state before offering resume or undo |
-
-A real adapter will need a durable, minimal action journal for recoverable operations. The demo keeps state in memory and cannot guarantee crash recovery. See [memory rules](memory-and-trust.md).
+| Stop or global `Esc×2` while planner runs | Abort Tokio task immediately, cancel unissued proposal, clear live overlay |
+| Target window closes or element disappears | Tracker invalidates stale semantic marks on the next successful check |
+| Async IPC future dropped during `apply_proposal` | RAII `IssuingGuard` clears `issuing` lock; `Controller` preserves state |
+| Unknown mutation outcome | Lock `Controller` in `PendingReconciliation` until human explicitly reconciles |
+| API host origin changes in Settings | Never carry stored API key across a different host origin |
+| Image attached to request | Forbid `OpenApp` (and any future write proposal) to block visual prompt injection |

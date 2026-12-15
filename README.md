@@ -1,51 +1,34 @@
 # Open Source Skydive
 
-[![macOS and Windows benchmarks](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) · [Apache 2.0](LICENSE) · [Roadmap](ROADMAP.md) · [Benchmark results](docs/benchmarks.md)
+[![macOS and Windows benchmarks](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) · [Apache 2.0](LICENSE) · [Agent Charter](AGENT.md) · [Roadmap](ROADMAP.md) · [Benchmark results](docs/benchmarks.md)
 
-**A compact macOS and Windows assistant for opening apps, reviewing AI drafts and getting screenshot guidance.** Start with `open notion` in the native launcher. It uses the operating system and needs no account or model.
+**An open-source computer-use copilot for macOS and Windows.** The goal is to talk while the assistant works in the app you already use, see which control it means and take over at any moment.
 
-## What's in 0.2.1
+## 0.3.0-dev.0 · Developer preview
 
-| Try this | What happens |
-|---|---|
-| **Plan a project in Notion** | A configured planner drafts the title and body. Review the result before saving or transferring it. |
-| **Save in Documents** | The app writes a new text file and compares its contents after reading it back. |
-| **Open Notion** | Open the installed app and use the copy controls. Automatic private-page creation is a separate, confirmed action requiring a Notion personal access token. |
-| **+ Screenshot** | Attach an image and ask where to click. A vision model proposes a control and the app draws a yellow mark on the preview. |
-| **Practice** | Follow the pencil in a sample editor and test pause, correction and undo offline. |
+**Live is experimental and guide-only.** It cannot click, type into applications or edit documents. The first complete voice-controlled task is still [M1](ROADMAP.md). The former Notion and document-specific workflows were removed from the core. Start with a disposable test window and no personal data.
 
-**[Setup, privacy and walkthrough](docs/agent-preview.md)** · [Synthetic screenshot to try](benchmarks/fixtures/export.jpg)
+| Feature | macOS | Windows |
+|---|---|---|
+| Local exact-name app launches, practice editor, window list, static image guidance | Available | Available |
+| Optional typed planner | SSE or JSON from a configured chat service | Same |
+| Verified launch | Look for a new or focused matching app window. Unknown outcomes require user reconciliation. | Same conservative check. Process names may differ from shortcut labels. |
+| Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | UI Automation and Windows Graphics Capture pending |
+| Live voice + selected window | Opt-in Gemini Live development path. Read-only guidance and text replies. | Native microphone and screen backend pending |
+| Local Stop | On-screen Stop and double Escape when OS input monitoring is available | Stop and double Escape on an accessible desktop |
 
-The current build handles typed requests and one screenshot at a time. Live voice, marks on other applications and arbitrary desktop control remain future work. App launches run locally. With a configured planner, other submitted requests and selected images are sent to your chosen service. Use Settings to connect for the session. No provider credential or language-model endpoint is bundled.
+### Try it
 
-## Try it
+1. Type `open Calculator` using the installed name on your machine. No model required. The local matcher checks visible app bundles on Mac or AppsFolder names on Windows. It rejects paths, URLs, arguments and ambiguous matches.
+2. For a typed guide, connect an OpenAI-compatible chat API root, model and optional key in Settings. Select one window and ask “Where is the format control?” Review the data disclosure. A semantic mark can follow an accessible control after you return to the target. A static image mark stays on the image.
+3. On a Mac, use the app bundle and [Live setup](docs/models.md#live-setup) for the opt-in microphone experiment. You must provide a separate supported Gemini Live connection. Selecting a window or launching the app alone starts no transmission.
+4. Use Stop to discard pending work. An issued launch cannot be recalled. Check unresolved outcomes before continuing. Practice is a separate offline rehearsal with its own controller.
 
-**Native launcher.** Download a `launcher-` artifact from a successful [GitHub Actions run](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) on main. Artifacts last seven days. Extract the archive. On macOS extract the inner ZIP as well. Open the app on Mac or run open-source-skydive.exe on Windows. These developer builds use ad-hoc signing on macOS without notarization, and lack Windows publisher signatures. You can also [build locally](#build-from-source).
+**Privacy.** Selected content and submitted images can contain sensitive text. Live sends microphone audio and images of the selected window to the chosen service after confirmation. The model has no input-posting permission. No endpoint, account, key or model weights are included. See [security](SECURITY.md), [architecture](docs/architecture.md) and [provider evidence](docs/model-selection.md).
 
-| Example | What it does |
-|---|---|
-| `open Notion` | Requests launch of a matching local app |
-| `launch Visual Studio Code` | Matches a multiword name if installed |
-| `start Calculator` | Works where the installed app has that display name |
+### Build from source
 
-Mac searches top-level .app bundles in /Applications, /System/Applications, their Utilities folders and the user's Applications directory. Windows matches the local AppsFolder display name. Use the name on your machine. Matching is case-insensitive. Partial matches, multiple matching entries, paths, URLs and command lines are unsupported. No app store search or web fallback. A launch request does not confirm the app has finished loading.
-
-### Optional practice editor
-
-The large editor is a guided simulation. The **Practice editor** button in the native launcher opens it separately. The older practice-only ZIP contains no launcher. If you only see Format and the colored pencil, switch back to the Local launcher or download 0.1.1.
-
-![Practice editor showing a yellow pencil mark around Portrait in an open menu](docs/assets/practice.png)
-
-For a browser preview open [apps/desktop/ui/index.html](apps/desktop/ui/index.html) from a local checkout beside its assets. Browser and practice commands never open installed apps.
-
-1. Click **Format** and follow the pencil. Move the toolbar to see the highlight follow the control.
-2. Type **Actually, square**. Choose **Do it** to hand over the remaining practice steps.
-3. Press **Esc** mid-action, check the current state, then choose **Do it** again.
-4. Use **Undo** after a completed change. The ink preference is stored only if you check the box. Uncheck it to forget.
-
-## Build from source
-
-Install [Tauri's platform prerequisites](https://v2.tauri.app/start/prerequisites/) including stable Rust and the platform toolchain. Run these commands in a terminal. The Windows commands also work in PowerShell.
+Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) including stable Rust and the platform toolchain. Run from the repository root:
 
 ~~~sh
 git clone https://github.com/PansaLegrand/open-source-skydive.git
@@ -53,37 +36,33 @@ cd open-source-skydive
 cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ~~~
 
-The UI is bundled from source. The app itself needs no Node.js installation. For benchmark development use Node.js 22.19 or newer. CI uses Node 24.
+The UI is bundled from source; running the app requires no Node.js installation. For tests and benchmarks use Node.js 22.19+ (CI uses Node 24):
 
 ~~~sh
 npm ci --ignore-scripts
 npm test
 cargo test --locked
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run test:desktop
 ~~~
 
-The last command simulates a launch, rejects an invalid request, checks a scripted draft preview, opens the practice window, exercises guidance, interruption, a correction, a format change and undo, then exits without launching third-party software. See the [developer guide](CONTRIBUTING.md) for individual checks and packaging.
+For macOS use a recent Xcode toolchain with the macOS 14.2+ SDK. Run `sh scripts/package-mac.sh` after building to generate a local app with permission descriptions. The unbundled binary does not request microphone access. [CI](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) stores developer builds for seven days. These builds lack release signing and notarization.
 
-## What did testing find?
-
-| Test | Observation |
-|---|---|
-| Two simulated actions, interrupt after the first | Pi steering let the second run 25/25 times. Abort and a separate instruction check each suppressed it 25/25 times. |
-| Rust policy | Seven tests including 10,000 deterministic iterations cover stale targets, cancellations, unknown results and mismatches. |
-| Opt-in live probes | The revised planner classified 10/10 short text cases. A voice correction still failed once despite an exact normalized transcript. |
-
-These results concern narrow fixtures. They do not establish desktop task accuracy or a speed advantage. [Methods, configurations and failure data](docs/benchmarks.md) include instructions for choosing your own LLM base URL. No endpoint or key is required for the default suite.
+[Benchmark evidence](docs/benchmarks.md) covers simulated interruptions, platform contracts and a loopback voice protocol test. A paid synthetic image check covers the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
 
 ## Design and development
 
 | Document | Read it for |
 |---|---|
-| [Product RFC](docs/product.md) | Target users, first minute, interaction rules, explicit exclusions |
-| [Architecture](docs/architecture.md) | Runtime boundaries, Pi, Codex, action checks, native adapters |
-| [Models and voice](docs/models.md) | Local packages, streaming, interruption, provider contracts |
-| [Memory and permissions](docs/memory-and-trust.md) | Retention, provenance, recovery, confirmation and deletion |
-| [Benchmarks](docs/benchmarks.md) | Reproduction, measured failures and next evaluation |
-| [Roadmap](ROADMAP.md) | Milestones, acceptance criteria and platform gates |
-| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | Test commands, changes, responsible reporting |
+| [Agent Charter](AGENT.md) | North star, hard anti-drift rules, layout, and required verification |
+| [Skydive Deep Research](docs/skydive-research.md) | Full analysis of OpenAI Skydive, OSS alternatives, and modular real-time architecture |
+| [OSWorld & Modularity](docs/osworld-and-modularity.md) | OSWorld / OSWorld 2.0–2.1 ecosystem, SOTA lessons, and per-component fine-tuning & upgrade blueprint |
+| [Product RFC](docs/product.md) | Target users, first minute, visual language, explicit exclusions |
+| [Architecture](docs/architecture.md) | Two-tier native/planner runtime, ADRs 01–04, per-window capabilities |
+| [Models and voice](docs/models.md) | Local VAD/ASR/VLM candidates, streaming, interruption, provider contracts |
+| [Memory and permissions](docs/memory-and-trust.md) | Retention, provenance, recovery, confirmation, and deletion |
+| [Benchmarks](docs/benchmarks.md) | Reproduction, measured failures, and next evaluation |
+| [Roadmap](ROADMAP.md) | Milestones, acceptance criteria, and platform gates |
+| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | Test commands, changes, and responsible disclosure |
 
-This is an independent project inspired by [OpenAI's public Skydive announcement](https://openai.com/index/meet-skydive/). It is unaffiliated with OpenAI and does not include its proprietary implementation. Original code is licensed under [Apache 2.0](LICENSE). Dependencies and optional models retain their own licenses.
+This is an independent project inspired by [OpenAI’s public Skydive announcement](https://openai.com/index/meet-skydive/). It is unaffiliated with OpenAI and contains none of its proprietary implementation. Original code is licensed under [Apache 2.0](LICENSE).

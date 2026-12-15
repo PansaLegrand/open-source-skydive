@@ -1,42 +1,70 @@
 # Contributing
 
-Start with a failing or incomplete fixture. Link each change to one [roadmap](ROADMAP.md) milestone and keep commits reviewable. Describe what changed from the user's perspective, which checks ran and what remains untested.
+Read [AGENT.md](AGENT.md) and the [roadmap](ROADMAP.md) first. Start with a reproducible failure. Keep each change tied to an outcome a user can see in a real desktop session.
 
-## Environment
+- **M1 · Integrated session.** Connect voice, scoped observation, a real reversible action, user takeover, independent verification and a live overlay in one flow. A guide-only demo or simulated actuator covers part of this milestone.
+- **M2 · Generalization.** Repeat on unrelated software, both target platforms and varied layouts. Identify application-specific dependencies.
+- **M3 · Performance.** Record timing, failures and cost for the complete session. Preserve independent readback and immediate local cancellation.
+- **M4 · Consumer delivery.** Qualify offline operation, onboarding, installation and signed updates on clean systems.
 
-- macOS development needs Apple's command line tools and Rust. Windows development needs the Microsoft C++ build tools, Rust MSVC toolchain and WebView2. Follow the [Tauri prerequisite guide](https://v2.tauri.app/start/prerequisites/). No global Tauri CLI is required.
-- Use stable Rust including rustfmt and Clippy. Install Node 24 with npm for benchmark work. The default practice UI uses browser APIs and bundled assets. Do not load third-party scripts from a CDN.
-- Two Cargo lockfiles are intentional. The root workspace keeps the policy crate dependency-free. The separate desktop manifest pins the native GUI dependency graph and references that crate by path. Commit both lockfiles when relevant.
-- Run commands at repository root. Do not set CARGO_TARGET_DIR for the native smoke script. It expects Cargo's default debug output location.
+## Setup
 
-## Prepare a change
+Use stable Rust with rustfmt and Clippy. Node.js 22.19 or newer and npm are needed for the benchmark and smoke scripts. CI uses Node 24. Follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). macOS needs Xcode developer tools with Swift and an SDK containing ScreenCaptureKit. Windows needs MSVC C++ build tools, the Rust MSVC toolchain and WebView2. No global Tauri CLI is needed.
+
+The [root workspace](Cargo.toml) builds three Rust crates. The [desktop application](apps/desktop/src-tauri/Cargo.toml) is a separate Cargo project. Update the corresponding lockfiles when dependencies change. Run these commands from the repository root with the default Cargo target directory.
 
 ~~~sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm test
 cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
 cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --locked
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run test:desktop
 ~~~
 
-On Windows use npm.cmd if PowerShell prevents invoking the npm script wrapper. The native smoke test simulates the external launch and uses real launcher and practice windows and requires a desktop session. The script checks for an explicit pass receipt and fails on timeout. A web preview cannot replace this check. Run `npm run desktop` for manual use.
+Use npm.cmd on Windows if PowerShell blocks the wrapper. The native smoke test needs a graphical session. It checks simulated launches, cross-window command rejection, the unconfigured Live setup, scripted guidance, Stop and the practice sequence. It checks for an explicit success receipt and fails on timeout. It does not require real provider credentials, a microphone grant or an actual desktop edit.
 
-On macOS run `sh scripts/package-mac.sh` after the debug build. It creates a local ad-hoc app, includes the icon and checks the extracted signature. The Windows binary is under apps/desktop/src-tauri/target/debug. None of these steps signs for public distribution.
+### Focused checks
 
-## What to change
+~~~sh
+cargo test --locked -p skydive-computer-use
+cargo test --locked -p skydive-realtime-session --test replay
+cargo test --locked -p skydive-controller --test scenarios
+~~~
+
+On macOS, exercise the Swift PCM converter with generated samples. This command does not start a microphone.
+
+~~~sh
+mkdir -p .local
+xcrun swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/Microphone.swift scripts/voice-conversion.swift -o .local/voice-check
+.local/voice-check
+~~~
+
+Use `npm run desktop` for typed interaction. To test microphone permissions use a packaged Mac app with the usage description. After `npm run test:desktop`, run `sh scripts/package-mac.sh`. The script creates an ad-hoc debug app and verifies its ZIP after extraction. This is not a notarized release.
+
+For a manual Live test use a trusted development shell with SKY_LIVE_URL, SKY_LIVE_KEY and SKY_LIVE_MODEL already set. Launch the packaged binary from that shell so it inherits those values.
+
+~~~sh
+"dist/Open Source Skydive.app/Contents/MacOS/open-source-skydive"
+~~~
+
+Choose one disposable window on macOS 14 or newer with Screen Recording access. Select **Live**, verify the named window and sharing disclosure, then choose **Start sharing**. The service can incur charges. Check the microphone and screen indicators, ask for a visible control, interrupt, move the window and end the session. Confirm that capture and the guide stop. Report the actual device and provider coverage without publishing private endpoint values. On Windows, test that unavailable capture and Live features are clearly identified.
+
+## Ownership
 
 | Path | Responsibility |
 |---|---|
-| benchmarks/interrupt.mjs | Scripted Pi ordering benchmark |
-| benchmarks/provider.mjs | Explicitly enabled text and speech experiments |
-| crates/controller | Transport-independent action validation |
-| apps/desktop/ui | Local app launcher, sample editor, command grammar, drawing and native smoke sequence |
-| apps/desktop/src-tauri | Window, native commands and in-process controller |
-| scripts | Cross-platform smoke runner and local Mac packaging |
+| [crates/controller](crates/controller/) | Single-use authorization and reconciliation |
+| [crates/computer-use](crates/computer-use/) | Window scope, coordinate handling, platform adapters, observation and fake execution |
+| [crates/realtime-session](crates/realtime-session/) | Media timing, interruption, sampling and provider protocol |
+| [session.rs](apps/desktop/src-tauri/src/session.rs) | Native session, history, cancellation and receipts |
+| [agent.rs](apps/desktop/src-tauri/src/agent.rs) · [chat.rs](apps/desktop/src-tauri/src/agent/chat.rs) | Typed model requests, streamed response parsing and validation |
+| [listening.rs](apps/desktop/src-tauri/src/listening.rs) · [live.rs](apps/desktop/src-tauri/src/live.rs) · [voice](apps/desktop/src-tauri/src/voice/) | Explicit Live session, transport and macOS microphone bridge |
+| [overlay.rs](apps/desktop/src-tauri/src/overlay.rs) · [UI](apps/desktop/ui/) | Native window behavior, visual marks and practice |
+| [capabilities](apps/desktop/src-tauri/capabilities/) · [build.rs](apps/desktop/src-tauri/build.rs) | Per-window permissions and command manifest |
+| [benchmarks](benchmarks/) · [scripts](scripts/) | Offline fixtures, optional provider probes, packaging and smoke runner |
 
-Add behavioral assertions to the closest suite. For an action add a positive control and cover a missing target, changed view, late cancellation and missing evidence. For rendering, provide an anonymized screenshot and test high DPI and reduced motion. For models, report both errors and successful cases. Avoid committing private inputs, provider credentials, endpoint values, user transcripts, model binaries, debug profiles or recordings.
-
-GitHub Actions runs both platforms for code changes. Documentation-only pushes skip the native build. Release readiness additionally needs real-device checks in the roadmap. Report hosted runner evidence and physical-device evidence separately.
+Keep secrets, private endpoints, media and user transcripts out of version control. Add regression tests for stale proposals, input takeover, ambiguous outcomes and permission failures. Update the user-facing capability matrix and affected docs in the same commit. Distinguish a local check, a hosted runner result and an actual hardware/provider trial. See [Security](SECURITY.md).

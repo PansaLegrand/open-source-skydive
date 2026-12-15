@@ -1,3 +1,34 @@
+#[path = "src/voice/build.rs"]
+mod voice_build;
 fn main() {
-    tauri_build::build()
+    voice_build::compile();
+    let commands = tauri_build::AppManifest::new().commands(&[
+        "apply_proposal",
+        "arm_step",
+        "can_launch_local",
+        "cancel_step",
+        "capture_selected_window",
+        "complete_smoke",
+        "configure",
+        "dispatch_step",
+        "emergency_stop",
+        "expand_launcher",
+        "is_smoke",
+        "launch_application",
+        "list_desktop_windows",
+        "live_status",
+        "next_step",
+        "observe_step",
+        "overlay_ready",
+        "propose",
+        "reconcile_ack",
+        "select_window",
+        "session_status",
+        "set_ink_color",
+        "show_practice",
+        "start_live",
+        "stop_live",
+    ]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
+        .expect("desktop ACL");
 }

@@ -1,91 +1,65 @@
 # Open Source Skydive roadmap
 
-**First platforms — macOS and Windows.** Release each capability against the same behavior contract. A platform with missing capabilities should state exactly what the user can do. This roadmap orders engineering work by evidence. It does not promise ship dates.
+**Current milestone · M1 · incomplete.** The release test is spoken interaction with a changing real application. Milestones describe working user outcomes. Tracking, voice, actions and verification must be integrated from the first one.
 
-## Delivered milestones
+Read [the engineering charter](AGENT.md), [the current capability matrix](README.md), [the model comparison](docs/model-selection.md) and [evidence log](docs/benchmarks.md). The targets below are proposed release thresholds, never implied by a green build.
+
+## M1 · One spoken task across a real desktop
+
+**Acceptance scenario.** In a disposable Finder folder, the user says “Find the second report.” Mark it over the actual window. Move or reorder a row. The user says “Wait, the blue one.” Invalidate the first target, refresh its identity, clarify ambiguity, and select the intended file. Continue into TextEdit, change one reversible display setting, verify the change and restore the original state on “Undo.” Repeat with an interruption, slow inference, a delayed AX query and physical takeover. No human transfer, practice window, app-specific script or external operator may complete any of these steps.
+
+| Action tier | May start during speech? | Test |
+|---|---|---|
+| Tier 0 · local read / mark | Yes, within scope | Correct first useful mark before the end of an intentionally long phrase in at least 8 of 10 eligible trials. Count wrong early hints. |
+| Tier 1 · authorized reversible change | Only with stable explicit intent and a valid target | Bind a single-use permit to the exact operation. Aim for 50–150 ms independent readback when supported. An unknown outcome blocks dependent changes. |
+| Tier 2 · consequential | Never | Disabled. Only explicit, current and payload-bound approval could enable future commitments. |
+
+### Implemented engineering pieces
+
+- [x] Extract controller authority, independent computer-use drivers and a realtime media contract. Check replay ordering, negative display coordinates and unknown-result handling.
+- [x] Add macOS selected-window accessibility queries, memory-only ScreenCaptureKit snapshots, native tracking, a separate overlay and independent double-Escape polling. Test permissions, behavior and latency on real hardware before promotion.
+- [x] Add the Gemini Live guide transport, explicit macOS microphone path, single-window sampling and local speech-onset detector. Test protocol and synthetic PCM without claiming a hosted trial.
+- [x] Add an abortable typed SSE/JSON baseline with bounded context and validated previews. Route direct and reviewed launches through one controller. Require independent evidence for a verified launch.
+- [x] Keep Windows window listing, local launching, capability reports and shared tests in the build matrix. Windows voice, semantic control and native capture are still outstanding.
+
+### Remaining exit gates
+
+- [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.
+- [ ] Replace repeated snapshots with a measured, bounded native frame stream where it improves latency or power. Coalesce frames, budget provider uploads, retain high-resolution target crops locally and bind pointer history to the time of the utterance. Never queue old video.
+- [ ] Deliver one native semantic selection and one verified reversible setting change. Wire physical takeover, voice-onset authority revocation and held-input cleanup before enabling posting. Keep synthetic input disabled until the corresponding dedicated tests pass.
+- [ ] Run an independent fixture and the unmodified apps above. Measure at least 100 timed interruptions and 100 movement cases. Require zero stale dispatches after acknowledgement, zero wrong-target mutations and zero unverified success claims. Target p95 under 150 ms onset-to-freeze and under 100 ms event-to-corrected-ink. A 12 ms polling interval is not evidence of either.
+- [ ] Verify at least 45 of 50 voice tasks without operator intervention, including all failure outcomes in the denominator. Demonstrate the corrected selection and successful Undo. Report actual runs, latency distributions and unsolved cases.
+
+**Stop here if the demo still depends on submitting a static screenshot or clicking through every step.** Do not expand the app catalog, persistence layer or connector system to compensate.
+
+## M2 · Windows and unrelated applications
+
+- Implement Windows UI Automation, Windows Graphics Capture, native microphone input, global interruption and verified actions. Repeat M1 on File Explorer and an editor without elevating privileges.
+- Test the same model contract in an unrelated browser, spreadsheet and canvas-heavy application. Include ambiguity, menus, scrolls, DPI changes, multiple screens, focus theft, revoked permissions and protected surfaces.
+- Separate AX/UIA, explicit application bridge and visual targeting. Never silently retry a failed semantic operation by clicking the same coordinates.
+- Pass M1's thresholds independently per OS. Publish a platform matrix showing fallbacks and actual operator interventions. Shared code and hosted smoke tests do not close a hardware gate.
+
+## M3 · Reliability, economics and provider choice
+
+- Compare Gemini Live, an OpenAI Realtime adapter and a streaming ASR plus VLM baseline using the [matched trial protocol](docs/model-selection.md). Require an authorized test route per provider. Keep text-only results separate.
+- Publish first correct mark, first correct OS effect, time to verified completion, interruptions, model usage, total cost per verified task and memory under load. Include cold starts, actual speech, echo, noise, multilingual corrections, timeouts, throttling and reconnection.
+- Pin [OSWorld versions, assets and evaluators](docs/osworld-and-modularity.md) before comparing. The voice-correction benchmark remains mandatory. A raw click count cannot replace either test.
+- Require a clean recovery from partial application, worker crash, permission loss and a dropped network connection without replaying uncertain effects. Prove cancellation under load.
+
+## M4 · Consumer experience and offline qualification
+
+Ship a signed and notarized Mac app and signed Windows installer with one clear default. No developer tools, account or credentials for first use. Qualify local weights, licenses, memory and accuracy, quarantine failed updates, support recovery and document uninstall. No silent switch to a remote service. Target nine of ten new testers completing practice within 60 seconds after launch and eight completing a real supported task unaided. Measure download and installation separately.
+
+## Deferred until the core works
+
+Review personal memory, user-approved recipes, MCP or specialist integrations after the M1–M4 evidence. Android starts with a consented desktop companion. Linux requires compositor-specific capability checks. Robotics stays simulator-only. Never delegate physical safety to a language model.
+
+## Earlier evidence
 
 | Milestone | Evidence | Boundary |
 |---|---|---|
 | B0 · Benchmarks first | [Initial fixture](https://github.com/PansaLegrand/open-source-skydive/commit/bce8005) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49539599533) | Two sequential simulated actions through Pi Agent Core |
-| B1 · Rust controller | [Action checks](https://github.com/PansaLegrand/open-source-skydive/commit/61c0409) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49540229018) | Seven tests and 10,000 deterministic replay iterations |
+| B1 · Rust controller | [Action checks](https://github.com/PansaLegrand/open-source-skydive/commit/61c0409) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49540229018) | Initial deterministic replay and controller tests |
 | B2 · Provider evaluation | [Opt-in probes](https://github.com/PansaLegrand/open-source-skydive/commit/84c1a98) · [Results](docs/benchmarks.md) | Synthetic text and voice, paid providers excluded from CI |
-| P0 · Desktop practice | [Native editor](https://github.com/PansaLegrand/open-source-skydive/commit/84564c4) · [Packaging](https://github.com/PansaLegrand/open-source-skydive/commit/fa25d7e) · [macOS and Windows CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49541807818) | Tauri WebView and Rust checks in the sample window only |
-| P0.1 · Local launcher | [Native launcher](https://github.com/PansaLegrand/open-source-skydive/commit/12aed2a) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49548803362) | Explicit launches of installed applications only. No in-app automation. |
-
-## Connected preview · 0.2.1
-
-[Current capabilities](docs/agent-preview.md) include opt-in typed proposals, static screenshot localization, single-use reviewed actions, verified local file output and an optional private Notion API adapter. The [benchmark log](docs/benchmarks.md) distinguishes live tests from simulated writes. These features exercise parts of P1, P3 and P4. All three gates still require independent real-surface testing.
-
-## P1 · Guide a real window without posting input
-
-**User story.** Open an unfamiliar app, select a window and ask where to change a setting. See one short label and a pencil stroke. Open the menu yourself. Watch the instruction follow your progress.
-
-- [ ] Build a separate native fixture with stable semantic IDs, deliberate duplicate labels, a movable control, scrolling, delayed updates and inspectable final state. The evaluator must be independent of the agent.
-- [ ] Implement scoped capture, window identity and semantic queries on macOS and Windows. Keep input APIs unavailable in Guide.
-- [ ] Render nonactivating ink above that fixture. Exclude our own panels from observations and keep a separate focusable control panel.
-- [ ] Correlate pointer and selection timestamps with the current instruction. Ask a numbered question when an object is ambiguous.
-- [ ] Validate movement, DPI changes, multiple monitors, minimize, window replacement, permission loss and session termination. Include keyboard-only and reduced-motion paths.
-
-**Exit gate.** In 100 scripted movements per supported display configuration, no obsolete actionable mark may remain after target invalidation. Aim for p95 under 100 ms from a native UI event to corrected ink. Record missing events and pixels-only fallback separately. Demonstrate the same flow in two unmodified everyday apps per OS.
-
-## P2 · Push-to-talk, interruption and local commands
-
-- [ ] Add a microphone grant at first use, persistent capture indicator, push-to-talk and keyboard-only parity.
-- [ ] Use local voice activity detection, echo suppression and a physical stop independent of the model process. Test activation while speech is playing.
-- [ ] Stream local ASR into a read-only preview. Maintain instruction versions across partial and final transcripts. Keep the last stable correction.
-- [ ] Test short commands, words that sound like “stop”, negations, multi-sentence corrections, ambient conversations, Mandarin and English with real consenting users.
-- [ ] Add optional spoken replies and adjustable ink, text size and audio level.
-
-**Exit gate.** Measure p50 and p95 from acoustic onset to freeze on both platforms, targeting p95 below 150 ms. Zero fresh dispatches after cancellation acknowledgement. Separately report false pauses, missed interruptions, transcription error and end-to-end intent accuracy. Require a reliable hardware stop even on model failure.
-
-## P3 · Do one reversible thing correctly
-
-- [ ] Move target checks, final posting and readback wholly into trusted native adapters. The current practice bridge must never authorize OS effects.
-- [ ] Add a single scoped reversible action. Re-read the target and expected current value before the effect. Reject an obsolete window and changed selection.
-- [ ] Implement explicit handoff from Guide to Assist, automatic pause on physical takeover and cleanup for synthetic held keys.
-- [ ] Verify state through an independent read. Add preconditioned Undo and a recovery path for unknown outcomes.
-- [ ] Demonstrate cancellation just before issue, immediately after issue, during a delayed response and after an inference crash.
-
-**Exit gate.** One unaided reversible task in a real app per OS, repeated with a moved window and a changed request. Zero duplicate mutations, wrong-target actions or false success claims in the release suite. A cancelled change that already happened must be reported accurately.
-
-## P4 · Connect the planner and prove offline operation
-
-- [ ] Define an asynchronous provider interface for observations, typed proposals, text, questions, cancellation and final claims. Keep a deterministic fake adapter.
-- [ ] Test Pi in an isolated worker against a compact native planner using identical fixtures. Bind actions to local grants at dispatch. No unrestricted shell, filesystem or desktop tool in the model runtime.
-- [ ] Qualify a local multimodal model and an English speech pack. Publish licenses, digests, tested hardware, peak memory, energy, cold start and latency. Evaluate multilingual options separately.
-- [ ] Add advanced provider configuration with editable private base URL, model ID and credential storage. Health checks use synthetic content. Local mode must pass with all network access blocked.
-- [ ] Integrate optional custom speech providers. Test transport interruption, unavailable models, unsupported image input, authentication failure and quota limits.
-
-**Exit gate.** Start from a clean system with no credentials or developer tools. Finish two supported everyday tasks offline. Show exactly which data leaves the device when switching to a connected profile. No model download or endpoint failure may silently enable external transmission.
-
-## P5 · First consumer preview
-
-- [ ] Provide one complete installer per supported architecture, plus a smaller optional installer that retrieves signed model packages. Offer a practice task immediately.
-- [ ] Sign and notarize for macOS. Sign the Windows package and handle WebView2 prerequisites. Verify updates and rollback on a broken manifest, failed download and insufficient disk space.
-- [ ] Ship preferences, visible session controls, accessible labels, a private mode, sanitized diagnostics and a documented uninstall path including model data.
-- [ ] Run paired real-app benchmarks and onboarding interviews. Publish the failures as well as the successes.
-- [ ] Review dependency licenses, redistribution rights, project naming, contributor guidance, privacy boundaries and security reporting before broad distribution.
-
-**Exit gate.** At least nine of ten new testers finish practice within 60 seconds of launch. At least eight of ten complete a supported real task unaided. Track acquisition and installation time separately. Verify upgrades, uninstall, permission revocation and offline boot on actual hardware.
-
-## P6 · Durable memory, recipes and extensions
-
-- [ ] Implement inspectable preferences, checkpointed task state and explicit forget/export. Verify deletion of derived indexes.
-- [ ] Let users demonstrate a workflow, review a parameterized recipe, test it against sample data and approve saving. Recheck authority on every run.
-- [ ] Add opt-in application adapters and scoped MCP tools with declared permissions, provenance and versioned schemas. Evaluate an optional coding specialist through Codex App Server.
-- [ ] Offer an isolated browser workspace for work that can proceed without taking the user's mouse. Fail closed if isolation or target identity is lost.
-
-**Exit gate.** Restore a task after a crash without duplicating the uncertain final operation. A saved recipe can be understood, edited and deleted by its owner. Untrusted content cannot create durable authorization.
-
-## Later platform experiments
-
-| Target | First experiment | Boundary |
-|---|---|---|
-| Linux | AT-SPI, X11 and Wayland with [ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) and [RemoteDesktop](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) portals | Publish compositor-specific capabilities. Use a private preview where global marks cannot be positioned. |
-| Android companion | Pair with a desktop, send a voice request, inspect a selected view and stop that session | Device pairing grants no general control. Validate transport, device revocation and scoped approvals first. |
-| Android guidance | User-approved [MediaProjection](https://developer.android.com/media/grow/media-projection), visual guidance and supported [intents](https://developer.android.com/guide/components/intents-common) | Respect the [Google Play accessibility policy](https://support.google.com/googleplay/android-developer/answer/10964491?hl=en) and [AppFunctions permissions](https://developer.android.com/ai/appfunctions). No assumption of universal cross-app execution. |
-| Robotics | A separate [ROS 2 actions](https://github.com/ros2/ros2_documentation/blob/rolling/source/ROS-Framework/interfaces/About-Actions.rst) simulator adapter | Simulator only. Physical control and independent safety systems are outside this desktop release. |
-
-## Milestone discipline
-
-Every milestone gets a focused commit, reproducible evidence, explicit exclusions and an updated status. For each platform distinguish compiled, hosted smoke-tested, manually tested on hardware, packaged, publisher-signed and released. A successful CI build is not a consumer release.
+| P0 · Desktop practice | [Native editor](https://github.com/PansaLegrand/open-source-skydive/commit/84564c4) · [Packaging](https://github.com/PansaLegrand/open-source-skydive/commit/fa25d7e) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49541807818) | Isolated Tauri WebView and Rust controller in the sample window |
+| P0.1 · Local launcher | [Native launcher](https://github.com/PansaLegrand/open-source-skydive/commit/12aed2a) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49548803362) | Explicit launches of installed applications only (updated in 0.3.0-dev for nested macOS vendor dirs & `CFBundleDisplayName`) |

@@ -1,19 +1,32 @@
 # Security and privacy
 
-The compact native launcher opens an installed application in response to a typed command. That application may use its own account, permissions, network and startup behavior. Use trusted installed apps. The launcher matches the full name, rejects ambiguous results and does not accept arbitrary paths, shell command lines, URLs or arguments. It has no access to the opened application's contents.
+Open Source Skydive is a developer preview. The native app can launch installed applications. Guide and Live can point or explain. They cannot click, type, edit another app, or approve a transaction. The [computer-use driver](crates/computer-use/src/driver.rs) tests a reversible selection on a fake backend. That test does not grant desktop input authority.
 
-On macOS the launcher passes a resolved installed bundle path to the OS. On Windows a fixed PowerShell script matches the application name as data in the local AppsFolder and invokes its default verb. The typed command is never inserted into script source. A managed device that prohibits this integration may report a launch failure. Do not weaken device policies.
+## What leaves the device
 
-The separate practice editor is excluded from the launcher IPC by a native window and page check. It stores only the optional ink color locally. Uncheck Remember to remove it. The app has no global input injector, background screen sharing, microphone listener or plugin loading. Optional screenshot capture uses a user-facing WebView picker where supported. Review the preview before sending it to a configured vision service.
+| Feature | Access and transfer |
+|---|---|
+| Local launcher | Resolves an installed app name on this machine. The opened app can use its own permissions, accounts and network. An unmatched local request requires a separate choice to ask the configured planner. |
+| Window selection | The host reads available window metadata and inspects the selected window locally. macOS can query accessibility controls when authorized. Selection alone does not transmit the view. |
+| Typed guidance | Submitting to the configured planner sends the request, recent turn history and any selected-window context. Context can include the title, app, geometry, cursor, element labels and roles. Even a label can contain private text. |
+| Image guidance | Preview the attached or captured image before sending. The planner receives the entire submitted image. Attaching a static image clears the selected window. Native capture checks the selected window and process. |
+| Live Guide | In the packaged macOS build, choose a window, review the disclosure and press **Start sharing**. The configured Gemini Live service receives microphone audio and selected-window images over WSS. Text and visual guidance can appear on screen. There is no synthetic speech playback or desktop actuation. |
+| Practice | Uses a separate controller and bundled sample editor. Its optional ink-color preference uses local WebView storage. Uncheck Remember to remove it. |
 
-The [connected planner](docs/agent-preview.md) sends text and explicitly submitted screenshots to the selected endpoint. It can propose a local file or private Notion page. Save and create actions require user interaction. The Notion token is sent only to the official service. Never enter credentials into the task field. The host keeps session settings in memory. Do not treat this as a persistent OS keychain. Close all instances after using a shared device. A copied draft enters the system clipboard.
+Use synthetic content for testing. Avoid sensitive documents, passwords and notification previews. A window can change after selection. There is no general-purpose redaction guarantee. Switch away from an app only after ending Live if you want transmission to stop. Losing focus can hide ink while a session continues. Use **End session** or the visible **Stop** control and check the indicator. Global double-Escape depends on native monitoring availability. Stop cannot recall data that has already been sent.
 
-The opt-in benchmark scripts send fixed synthetic text and generated audio to providers you select. Configure secrets as private process environment variables. Only use trusted providers. Do not share credentials or custom endpoints in issues, screenshots, logs, crash reports, build artifacts or recordings. There is no remote service needed to run the offline suite.
+Native macOS capture uses [ScreenCaptureKit snapshots](crates/computer-use/src/macos_capture.swift) on macOS 14 or newer, with permission. The app processes captured frames and microphone samples in memory and does not write a raw media archive. An image file you attach still exists at its original location. The OS, other software or a provider may have different storage and retention behavior. Windows supports window discovery, typed requests and static images. Native window capture, UI Automation discovery and Live microphone streaming are unavailable there in this preview.
 
-## Reporting
+## Connections and secrets
 
-Use GitHub's private vulnerability reporting option under Security when available. Otherwise contact the repository owner through a private channel before sharing technical details. Include the tested commit, OS, affected component and a minimal synthetic reproduction. Omit secrets and personal data. If a credential was exposed, revoke it with its issuer immediately.
+Choose only services you trust. The typed planner accepts HTTPS or loopback HTTP. Live uses a separately configured WSS endpoint. The provider configuration contains no bundled credentials. The app reads supported environment variables at startup and removes those named in [main.rs](apps/desktop/src-tauri/src/main.rs) before creating WebViews or launching child applications. This does not scrub the parent shell, unrelated variables or operating system records.
 
-## Scope
+A key entered in **Settings** passes through the local form and JavaScript on its way to the native host. The form resets after submission. The host retains session settings in memory and returns connection status, model name and key presence without returning the key or private root. Changing the planner origin drops the previous key. Use **Clear stored key** or **Disconnect** before handing over a session. Disconnecting the typed planner does not erase separately supplied Live configuration. Quit the app and remove launch-time configuration to clear it for future starts.
 
-Treat sample UI events as untrusted if porting to external control. WebView assertions are sufficient only for a contained demonstration. A production host must independently validate target scope, consent, revision, outcome and the local stop signal. See [memory and trust](docs/memory-and-trust.md). The current builds are development previews without publisher certification.
+Never put credentials in task text, screenshots, shell arguments, source, crash reports or CI logs. Model responses and screen content are untrusted. The host checks typed proposals, limits window scope and rejects image-authorized launches. Keep remote model output out of script execution and permission decisions.
+
+## Isolation and reporting
+
+The [Tauri command manifest](apps/desktop/src-tauri/build.rs), [window capabilities](apps/desktop/src-tauri/capabilities/) and native checks separate launcher, overlay and practice operations. The overlay requests nonactivating, click-through, content-protected display. Verify the actual target, focus and capture behavior on each OS. Window protection alone does not guarantee invisibility to every recorder.
+
+Use GitHub private vulnerability reporting if available. Otherwise contact the maintainer privately. Include the tested commit, OS, permission state and a minimal synthetic reproduction. Remove personal data, credentials, endpoints and session transcripts. Revoke any exposed key at its issuer immediately. See [memory and recovery](docs/memory-and-trust.md) for the remaining design work.

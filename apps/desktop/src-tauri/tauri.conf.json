@@ -1,6 +1,6 @@
 {
   "productName": "Open Source Skydive",
-  "version": "0.2.1",
+  "version": "0.3.0-dev.0",
   "identifier": "io.github.pansalegrand.opensourceskydive",
   "build": {
     "frontendDist": "../ui"
@@ -10,17 +10,18 @@
       {
         "label": "main",
         "title": "Open Source Skydive",
-        "width": 520,
-        "height": 238,
-        "minWidth": 395,
-        "minHeight": 220,
+        "width": 560,
+        "height": 295,
+        "minWidth": 420,
+        "minHeight": 260,
         "url": "launcher.html"
       }
     ],
     "withGlobalTauri": true,
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'"
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": false,

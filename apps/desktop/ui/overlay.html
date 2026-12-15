@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Guide Overlay</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+        user-select: none;
+        font:
+          600 13px/1.3 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      svg {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+      }
+      path {
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #labels {
+        position: fixed;
+        inset: 0;
+      }
+      .pill {
+        position: absolute;
+        max-width: min(240px, calc(100vw - 20px));
+        overflow-wrap: anywhere;
+        box-sizing: border-box;
+        padding: 6px 10px;
+        border-radius: 10px;
+        background: rgba(17, 37, 36, 0.94);
+        color: #f8f7f1;
+        border: 1.5px solid var(--ink, #ffe05c);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+      }
+      .pill small {
+        display: block;
+        font-size: 10px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--ink, #ffe05c);
+        margin-bottom: 2px;
+      }
+      .badge {
+        position: absolute;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        background: #143634;
+        color: #fff;
+        border: 2px solid var(--ink, #ffe05c);
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 700;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.32);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .plot {
+          stroke-dasharray: 1;
+          stroke-dashoffset: 1;
+          animation: draw 0.24s ease-out forwards;
+        }
+        @keyframes draw {
+          to {
+            stroke-dashoffset: 0;
+          }
+        }
+      }
+    </style>
+    <script type="module" src="overlay.js"></script>
+  </head>
+  <body>
+    <svg id="ink" aria-hidden="true"></svg>
+    <div id="labels" aria-hidden="true"></div>
+  </body>
+</html>

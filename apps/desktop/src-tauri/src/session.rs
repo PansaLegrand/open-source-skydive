@@ -1,0 +1,1010 @@
+//! Trusted desktop session owner.
+//!
+//! Unites `skydive_controller::Controller`, scoped window observation, live
+//! click-through overlay tracking, global double-Escape interruption, and
+//! genuinely abortable async planner requests.
+use crate::{
+    agent::{self, Answer, Plan, Settings, Turn},
+    launcher, listening, live,
+    native::{
+        self, CapabilityReport, Desktop, DisplaySurface, DoubleEscapeDetector, InputActuator,
+        OverlayMark, Rect, Scope, SemanticSurface, StopReason, UserPriorityMonitor, WindowInfo,
+        WindowObservation,
+    },
+    overlay, smoke_requested,
+};
+use serde::{Deserialize, Serialize};
+use skydive_controller::{ActionPermit, Armed, Controller, ControllerState, Decision, Mode, View};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tokio::task::AbortHandle;
+
+const MAX_HISTORY_TURNS: usize = 6;
+const DEFAULT_INK: &str = "#ffe05c";
+
+fn hash_str(s: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    s.hash(&mut h);
+    h.finish()
+}
+
+pub fn check_main(w: &WebviewWindow) -> Answer<()> {
+    if w.label() != "main" || w.url().ok().as_ref().map(|u| u.path()) != Some("/launcher.html") {
+        return Err("Use the desktop launcher window.");
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ConfigureInput {
+    pub base: String,
+    pub model: String,
+    pub key: String,
+    #[serde(default)]
+    pub clear_key: bool,
+    #[serde(default)]
+    pub disconnect: bool,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SessionStatus {
+    pub planner_connected: bool,
+    pub has_key: bool,
+    pub model: String,
+    pub selected_window: Option<WindowInfo>,
+    pub element_count: usize,
+    pub semantic_available: bool,
+    pub active_mark_count: usize,
+    pub controller_state: &'static str,
+    pub pending_reconciliation_id: Option<u64>,
+    pub capabilities: CapabilityReport,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ProposalReply {
+    pub id: u64,
+    pub plan: Plan,
+    pub marks: Vec<OverlayMark>,
+    pub overlay_shown: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct StoppedEvent {
+    reason: StopReason,
+}
+
+#[derive(Clone)]
+struct TrackedRegion;
+
+pub struct Session {
+    controller: Controller,
+    settings: Arc<Settings>,
+    next_id: u64,
+    active_id: u64,
+    revision: u64,
+    issuing: bool,
+    selected_window: Option<Scope>,
+    capture: Option<(Scope, String)>,
+    pub(crate) live_config: live::Config,
+    pub(crate) live: Option<listening::Running>,
+    last_observation: Option<WindowObservation>,
+    last_window_bounds: Option<Rect>,
+    active_marks: Vec<OverlayMark>,
+
+    pending_action: Option<(u64, Armed<String>, View)>,
+    in_flight: Option<(u64, AbortHandle)>,
+    history: Vec<Turn>,
+    ink_color: String,
+}
+
+pub type Runtime = Arc<Mutex<Session>>;
+
+pub(crate) fn lock_session(rt: &Runtime) -> std::sync::MutexGuard<'_, Session> {
+    rt.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// RAII guard guaranteeing `issuing` resets to `false` even if an async IPC
+/// future is cancelled or panics before completion.
+struct IssuingGuard {
+    rt: Runtime,
+}
+
+impl Drop for IssuingGuard {
+    fn drop(&mut self) {
+        lock_session(&self.rt).issuing = false;
+    }
+}
+
+impl Session {
+    pub fn new() -> Self {
+        let config = if smoke_requested() {
+            Settings::default()
+        } else {
+            Settings::from_env()
+        };
+        Self {
+            controller: Controller::default(),
+            settings: Arc::new(config),
+            next_id: 0,
+            active_id: 0,
+            revision: 1,
+            issuing: false,
+            live_config: if smoke_requested() {
+                live::Config::default()
+            } else {
+                live::Config::from_env()
+            },
+            live: None,
+            capture: None,
+            selected_window: None,
+            last_observation: None,
+            last_window_bounds: None,
+            active_marks: Vec::new(),
+
+            pending_action: None,
+            in_flight: None,
+            history: Vec::new(),
+            ink_color: DEFAULT_INK.to_owned(),
+        }
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        self.next_id = self.next_id.max(self.controller.last_id()) + 1;
+        self.next_id
+    }
+
+    fn abort_in_flight(&mut self) {
+        if let Some((_, handle)) = self.in_flight.take() {
+            handle.abort();
+        }
+    }
+
+    pub(crate) fn current(&self, id: u64) -> bool {
+        self.active_id == id
+    }
+    pub(crate) fn scope(&self) -> Option<Scope> {
+        self.selected_window
+    }
+    pub(crate) fn begin_turn(&mut self) -> Answer<u64> {
+        if self.live.is_some() {
+            return Err("End Live first.");
+        }
+        if self.issuing {
+            return Err("Wait for the current action to finish.");
+        }
+        if matches!(
+            self.controller.state(),
+            ControllerState::PendingReconciliation { .. }
+        ) {
+            return Err(
+                "Previous action outcome is unknown. Reconcile before starting a new step.",
+            );
+        }
+        self.abort_in_flight();
+        let id = self.alloc_id();
+        self.controller.cancel_through(id.saturating_sub(1));
+        self.active_id = id;
+        self.pending_action = None;
+        self.active_marks.clear();
+
+        Ok(id)
+    }
+
+    fn stop_all(&mut self) {
+        self.capture = None;
+        self.live.take();
+        self.abort_in_flight();
+        let id = self.alloc_id();
+        self.controller.cancel_through(id);
+        self.active_id = id;
+        self.pending_action = None;
+        self.active_marks.clear();
+    }
+
+    fn push_history(&mut self, user_task: &str, assistant_summary: String) {
+        self.history.push(Turn {
+            role: "user".into(),
+            content: user_task.chars().take(500).collect(),
+        });
+        self.history.push(Turn {
+            role: "assistant".into(),
+            content: assistant_summary.chars().take(500).collect(),
+        });
+        let max_msgs = MAX_HISTORY_TURNS * 2;
+        if self.history.len() > max_msgs {
+            let excess = self.history.len() - max_msgs;
+            self.history.drain(0..excess);
+        }
+    }
+
+    fn status(&self) -> SessionStatus {
+        let (controller_state, pending_reconciliation_id) = match self.controller.state() {
+            ControllerState::Idle => ("idle", None),
+            ControllerState::Armed { .. } => ("armed", None),
+            ControllerState::PendingReconciliation { id, .. } => {
+                ("pending_reconciliation", Some(id))
+            }
+        };
+        SessionStatus {
+            planner_connected: self.settings.ready(),
+            has_key: !self.settings.key.is_empty(),
+            model: if self.settings.ready() {
+                self.settings.model.clone()
+            } else {
+                String::new()
+            },
+            selected_window: self.last_observation.as_ref().map(|o| o.window.clone()),
+            element_count: self
+                .last_observation
+                .as_ref()
+                .map(|o| o.elements.len())
+                .unwrap_or(0),
+            semantic_available: self
+                .last_observation
+                .as_ref()
+                .is_some_and(|o| o.semantic_available),
+            active_mark_count: self.active_marks.len(),
+            controller_state,
+            pending_reconciliation_id,
+            capabilities: native::capabilities(),
+        }
+    }
+}
+
+pub fn build_runtime() -> Runtime {
+    Arc::new(Mutex::new(Session::new()))
+}
+
+fn summarize_plan(plan: &Plan) -> String {
+    match plan {
+        Plan::GuideElement {
+            element_id,
+            label,
+            instruction,
+        } => format!("Guided element {element_id} ({label}): {instruction}"),
+        Plan::GuideRegion {
+            label, instruction, ..
+        } => format!("Guided region ({label}): {instruction}"),
+        Plan::Clarify {
+            question,
+            candidates,
+        } => format!("Clarified ({}): {question}", candidates.join(", ")),
+        Plan::OpenApp { app } => format!("Proposed opening {app}"),
+        Plan::Answer { text } => text.clone(),
+    }
+}
+
+fn build_marks(
+    plan: &Plan,
+    obs: Option<&WindowObservation>,
+    revision: u64,
+    ink_color: &str,
+) -> (Vec<OverlayMark>, Option<TrackedRegion>) {
+    let Some(obs) = obs else {
+        return (Vec::new(), None);
+    };
+    let mut marks = Vec::new();
+    let mut tracked_region = None;
+    match plan {
+        Plan::GuideElement {
+            element_id,
+            label,
+            instruction,
+        } => {
+            if let Some(el) = obs.elements.iter().find(|e| e.id == *element_id) {
+                marks.push(OverlayMark {
+                    revision,
+                    window_id: obs.window.id,
+                    element_id: Some(el.id.clone()),
+                    label: label.clone(),
+                    instruction: instruction.clone(),
+                    bounds: el.bounds,
+                    color: ink_color.to_owned(),
+                    badge: None,
+                });
+            }
+        }
+        Plan::Clarify {
+            question,
+            candidates,
+        } => {
+            for (idx, cid) in candidates.iter().enumerate() {
+                if let Some(el) = obs.elements.iter().find(|e| e.id == *cid) {
+                    marks.push(OverlayMark {
+                        revision,
+                        window_id: obs.window.id,
+                        element_id: Some(el.id.clone()),
+                        label: el.label.clone(),
+                        instruction: if idx == 0 {
+                            question.clone()
+                        } else {
+                            String::new()
+                        },
+                        bounds: el.bounds,
+                        color: ink_color.to_owned(),
+                        badge: Some((idx + 1) as u8),
+                    });
+                }
+            }
+        }
+        Plan::GuideRegion {
+            label,
+            instruction,
+            rect,
+        } => {
+            let bounds = Rect::from_normalized_in(obs.window.bounds, *rect);
+            if bounds.is_valid() {
+                marks.push(OverlayMark {
+                    revision,
+                    window_id: obs.window.id,
+                    element_id: None,
+                    label: label.clone(),
+                    instruction: instruction.clone(),
+                    bounds,
+                    color: ink_color.to_owned(),
+                    badge: None,
+                });
+                tracked_region = Some(TrackedRegion);
+            }
+        }
+        Plan::OpenApp { .. } | Plan::Answer { .. } => {}
+    }
+    (marks, tracked_region)
+}
+
+#[tauri::command]
+pub fn session_status(window: WebviewWindow, state: State<'_, Runtime>) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    Ok(lock_session(&state).status())
+}
+
+#[tauri::command]
+pub async fn list_desktop_windows(window: WebviewWindow) -> Answer<Vec<WindowInfo>> {
+    check_main(&window)?;
+    if smoke_requested() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(native::list_windows)
+        .await
+        .map_err(|_| "Could not enumerate desktop windows.")
+}
+
+#[tauri::command]
+pub async fn select_window(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    window_id: Option<u64>,
+    window_pid: Option<u32>,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    overlay::hide(&app);
+    let (id, rev) = {
+        let mut s = lock_session(&state);
+        if s.issuing || s.live.is_some() {
+            return Err("Finish the active operation first.");
+        }
+        s.stop_all();
+        s.selected_window = None;
+        s.last_observation = None;
+        s.last_window_bounds = None;
+        s.history.clear();
+        s.revision += 1;
+        if window_id.is_none() {
+            return Ok(s.status());
+        }
+        (s.active_id, s.revision)
+    };
+    let target = Scope {
+        id: window_id.ok_or("Select a window.")?,
+        pid: window_pid.ok_or("Select a valid window.")?,
+    };
+    let obs = tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(target, rev))
+        .await
+        .map_err(|_| "Window inspection interrupted.")??;
+    let mut s = lock_session(&state);
+    if !s.current(id) {
+        return Err("Window selection superseded.");
+    }
+    s.selected_window = Some(target);
+    s.last_window_bounds = Some(obs.window.bounds);
+    s.last_observation = Some(obs);
+    Ok(s.status())
+}
+
+#[tauri::command]
+pub async fn capture_selected_window(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+) -> Answer<String> {
+    check_main(&window)?;
+    let (target, id) = {
+        let mut s = lock_session(&state);
+        let target = s.scope().ok_or("Choose a window first.")?;
+        let id = s.begin_turn()?;
+        s.capture = None;
+        (target, id)
+    };
+    let jpeg = tauri::async_runtime::spawn_blocking(move || Desktop.capture(target))
+        .await
+        .map_err(|_| "Scoped capture interrupted.")??;
+    let mut s = lock_session(&state);
+    if !s.current(id) || s.scope() != Some(target) {
+        return Err("Capture superseded.");
+    }
+    s.capture = Some((target, jpeg.clone()));
+    Ok(jpeg)
+}
+
+#[tauri::command]
+pub fn configure(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    config: ConfigureInput,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    overlay::hide(&app);
+    let mut s = lock_session(&state);
+    let next = if config.disconnect {
+        Settings::default()
+    } else {
+        let prev = &s.settings;
+        let base_input = config.base.trim();
+        let next_base = if base_input.is_empty() {
+            prev.base.clone()
+        } else {
+            base_input.to_owned()
+        };
+        let model_input = config.model.trim();
+        let next_model = if model_input.is_empty() {
+            prev.model.clone()
+        } else {
+            model_input.to_owned()
+        };
+        // Never carry a stored key across a changed API origin.
+        let origin_preserved = !next_base.is_empty()
+            && !prev.base.is_empty()
+            && agent::same_origin(&prev.base, &next_base);
+        let key_input = config.key.trim();
+        let next_key = if config.clear_key {
+            String::new()
+        } else if !key_input.is_empty() {
+            key_input.to_owned()
+        } else if origin_preserved {
+            prev.key.clone()
+        } else {
+            String::new()
+        };
+        let candidate = Settings {
+            base: next_base,
+            model: next_model,
+            key: next_key,
+        };
+        if !candidate.ready() {
+            return Err("Enter a trusted HTTPS (or loopback HTTP) API root and a model ID.");
+        }
+        candidate
+    };
+    s.begin_turn()?;
+    s.capture = None;
+    s.settings = Arc::new(next);
+    s.history.clear();
+    Ok(s.status())
+}
+
+#[tauri::command]
+pub fn set_ink_color(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    color: String,
+) -> Answer<()> {
+    check_main(&window)?;
+    if !matches!(color.as_str(), "#ffe05c" | "#80edc9" | "#ffaccc") {
+        return Err("Unsupported ink color.");
+    }
+    lock_session(&state).ink_color = color;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn emergency_stop(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    overlay::hide(&app);
+    let mut s = lock_session(&state);
+    s.stop_all();
+    Ok(s.status())
+}
+
+#[tauri::command]
+pub fn reconcile_ack(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: u64,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    let mut s = lock_session(&state);
+    if !s.controller.acknowledge_reconciled(id) {
+        return Err("No matching pending action to reconcile.");
+    }
+    s.pending_action = None;
+    Ok(s.status())
+}
+
+#[tauri::command]
+pub async fn can_launch_local(window: WebviewWindow, text: String) -> Answer<bool> {
+    check_main(&window)?;
+    let smoke = smoke_requested();
+    tauri::async_runtime::spawn_blocking(move || launcher::matches_installed(&text, smoke))
+        .await
+        .map_err(|_| "Launcher check interrupted.")
+}
+
+#[tauri::command]
+pub async fn propose(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    task: String,
+    image: Option<String>,
+    preview_id: Option<u64>,
+) -> Answer<ProposalReply> {
+    check_main(&window)?;
+    overlay::hide(&app);
+
+    let (id, cfg, history, selected_window, rev) = {
+        let mut s = lock_session(&state);
+        if let (Some(target), Some(data)) = (s.scope(), image.as_ref()) {
+            if !s
+                .capture
+                .as_ref()
+                .is_some_and(|(scope, stored)| *scope == target && stored == data)
+            {
+                return Err(
+                    "Image does not match this window. Capture again or clear the selection.",
+                );
+            }
+        }
+        let id = s.begin_turn()?;
+        s.revision += 1;
+        (
+            id,
+            s.settings.clone(),
+            s.history.clone(),
+            s.selected_window,
+            s.revision,
+        )
+    };
+
+    let result_rt = Arc::clone(&state);
+    let event_app = app.clone();
+    let input = task.clone();
+    let handle = {
+        // Install cancellation authority before spawning any slow accessibility
+        // work. The task checks the same generation before disclosing observations.
+        let mut s = lock_session(&state);
+        if !s.current(id) {
+            return Err("Request superseded.");
+        }
+        let h = tokio::spawn(async move {
+            let obs = if let Some(scope) = selected_window {
+                Some(
+                    tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
+                        .await
+                        .map_err(|_| "Window inspection interrupted.")??,
+                )
+            } else {
+                None
+            };
+            if !lock_session(&result_rt).current(id) {
+                return Err("Request superseded.");
+            }
+            let plan = if smoke_requested() && input.trim() == "smoke guide" {
+                Plan::Answer {
+                    text: "Smoke planner verified.".into(),
+                }
+            } else {
+                if !cfg.ready() {
+                    return Err(
+                        "Connect a planner in Settings to guide windows or interpret tasks.",
+                    );
+                }
+                agent::plan(&cfg,&input,&history,obs.as_ref(),image.as_deref(),|preview| {
+                    if let Some(correlation)=preview_id {
+                        if lock_session(&result_rt).current(id) && !matches!(preview,Plan::OpenApp{..}){
+                            let _=event_app.emit_to("main","session:preview",serde_json::json!({"id":correlation,"text":summarize_plan(preview)}));
+                        }
+                    }
+                }).await?
+            };
+            if selected_window.is_some() && matches!(plan, Plan::OpenApp { .. }) {
+                return Err(
+                    "Window observations cannot authorize a launch. Deselect the window first.",
+                );
+            }
+            Ok((plan, obs))
+        });
+        s.in_flight = Some((id, h.abort_handle()));
+        h
+    };
+    let plan_result = handle
+        .await
+        .unwrap_or(Err("Stopped. In-flight planner cancelled."));
+    let (plan, fresh_obs) = match plan_result {
+        Ok(p) => p,
+        Err(e) => {
+            let mut s = lock_session(&state);
+            if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
+                s.in_flight = None;
+            }
+            return Err(e);
+        }
+    };
+
+    let marks = {
+        let mut s = lock_session(&state);
+        if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
+            s.in_flight = None;
+        }
+        if s.active_id != id || s.issuing {
+            return Err("Stopped. Superseded proposal discarded.");
+        }
+        if let Some(obs) = fresh_obs {
+            s.last_window_bounds = Some(obs.window.bounds);
+            s.last_observation = Some(obs);
+        }
+        let (marks, tracked_region) =
+            build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
+
+        if let Plan::OpenApp { ref app } = plan {
+            s.arm_launch(id, app.clone())?;
+        }
+        // Pixel estimates are drawn only on the exact frozen thumbnail.
+        // Moving a window cannot prove that the content inside it has not changed.
+        if tracked_region.is_none() {
+            s.active_marks = marks.clone();
+        }
+        s.push_history(&task, summarize_plan(&plan));
+        marks
+    };
+    let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
+    Ok(ProposalReply {
+        id,
+        plan,
+        marks,
+        overlay_shown,
+    })
+}
+
+impl Session {
+    fn arm_launch(&mut self, id: u64, name: String) -> Answer<()> {
+        let view = View {
+            window: 0,
+            revision: self.revision,
+            target: hash_str(&name),
+        };
+        let ticket = self
+            .controller
+            .arm_action(id, Mode::Act, view, 1, name)
+            .ok_or("Controller busy. Reconcile before launching.")?;
+        self.pending_action = Some((id, ticket, view));
+        Ok(())
+    }
+}
+
+struct Launcher<'a> {
+    session: &'a Runtime,
+    id: u64,
+}
+impl InputActuator for Launcher<'_> {
+    type Op = String;
+    type Receipt = Answer<()>;
+    fn execute(&mut self, permit: ActionPermit<String>) -> Self::Receipt {
+        launcher::execute(permit, || lock_session(self.session).current(self.id))
+    }
+}
+
+#[tauri::command]
+pub async fn launch_application(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    text: String,
+) -> Answer<String> {
+    check_main(&window)?;
+    let name = launcher::parse(&text)?;
+    if smoke_requested() {
+        return Ok(format!("Simulated {name}"));
+    }
+    let id = {
+        let mut s = lock_session(&state);
+        let id = s.begin_turn()?;
+        s.arm_launch(id, name)?;
+        id
+    };
+    execute_launch(&app, &state, id).await
+}
+
+#[tauri::command]
+pub async fn apply_proposal(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: u64,
+) -> Answer<String> {
+    check_main(&window)?;
+    if smoke_requested() {
+        return Err("Effects are disabled during smoke tests.");
+    }
+    execute_launch(&app, &state, id).await
+}
+
+async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<String> {
+    overlay::hide(app);
+    let rt = Arc::clone(state);
+    // The worker owns the guard and the receipt. Losing the IPC caller must not
+    // lose reconciliation or release authority while the action is in progress.
+    tauri::async_runtime::spawn_blocking(move||{
+        let before=Desktop.windows();
+        let (permit,view)={
+            let mut s=lock_session(&rt);
+            if s.issuing || !s.current(id){return Err("Launch cancelled or superseded.")}
+            let Some((_,ticket,view))=s.pending_action.take() else{return Err("Proposal expired.")};
+            let current=View{revision:s.revision,..view};
+            let permit=s.controller.authorize(ticket,current).map_err(|d|d.as_str())?;
+            s.issuing=true;
+            (permit,view)
+        };
+        let _guard=IssuingGuard{rt:rt.clone()};
+        let name=permit.operation().clone();
+        let requested=Launcher{session:&rt,id}.execute(permit);
+        let mut evidence=None;
+        if requested.is_ok(){
+            for _ in 0..20{
+                if native::observed_launch(&name,&before,&Desktop.windows()){
+                    evidence=Some(1);break
+                }
+                if !lock_session(&rt).current(id){break}
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }else{
+            // A locally rejected request was never accepted by the launcher.
+            evidence=Some(0);
+        }
+        let mut s=lock_session(&rt);
+        s.revision+=1;
+        let after=View{revision:s.revision,..view};
+        let outcome=s.controller.observe(id,after,evidence);
+        requested?;
+        if outcome==Decision::Verified{Ok(format!("Observed a new or focused {name} window."))}
+        else{Err("Launch requested. No matching new or focused window observed. Inspect the app and reconcile.")}
+    }).await.map_err(|_|"Launch interrupted. Check its outcome before retrying.")?
+}
+
+pub fn shutdown(rt: &Runtime) {
+    lock_session(rt).stop_all();
+}
+
+fn emit_stop(app: &AppHandle, reason: StopReason) {
+    overlay::hide(app);
+    let _ = app.emit_to("main", "session:stopped", StoppedEvent { reason });
+}
+
+pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
+    if smoke_requested() {
+        return;
+    }
+    // Keep the priority path separate from accessibility calls and slow windows.
+    let (sapp, srt) = (app.clone(), rt.clone());
+    tauri::async_runtime::spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_millis(12));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut esc = DoubleEscapeDetector::default();
+        loop {
+            timer.tick().await;
+            if esc.update(Desktop.escape_down(), Instant::now()) {
+                let live = {
+                    let mut s = lock_session(&srt);
+                    let live = s.live.is_some();
+                    s.stop_all();
+                    live
+                };
+                emit_stop(&sapp, StopReason::DoubleEscape);
+                if live {
+                    listening::notify(&sapp, "closed", "Stopped locally.")
+                }
+            }
+        }
+    });
+
+    tauri::async_runtime::spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_millis(60));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut shown: Option<(u64, Rect, Vec<OverlayMark>)> = None;
+        loop {
+            timer.tick().await;
+            let data = {
+                let s = lock_session(&rt);
+                s.scope()
+                    .filter(|_| !s.active_marks.is_empty())
+                    .map(|scope| (scope, s.active_id, s.active_marks.clone()))
+            };
+            let Some((scope, id, mut marks)) = data else {
+                if shown.take().is_some() {
+                    overlay::hide(&app)
+                }
+                continue;
+            };
+            let probe = tauri::async_runtime::spawn_blocking(move || {
+                let win = Desktop.resolve_window(scope)?;
+                if !win.is_focused {
+                    return Ok(None);
+                }
+                let obs = Desktop.snapshot(scope, 0)?;
+                if !obs.window.is_focused {
+                    return Ok(None);
+                }
+                Ok::<_, &'static str>(Some(obs))
+            })
+            .await;
+            if !lock_session(&rt).current(id) {
+                continue;
+            }
+            let obs = match probe {
+                Ok(Ok(Some(obs))) => obs,
+                Ok(Ok(None)) => {
+                    if shown.take().is_some() {
+                        overlay::hide(&app)
+                    }
+                    continue;
+                }
+                _ => {
+                    let mut s = lock_session(&rt);
+                    if !s.current(id) {
+                        continue;
+                    }
+                    s.stop_all();
+                    s.selected_window = None;
+                    s.last_observation = None;
+                    s.history.clear();
+                    drop(s);
+                    shown = None;
+                    emit_stop(&app, StopReason::WindowInvalidated);
+                    continue;
+                }
+            };
+            let ok = marks.iter_mut().all(|m| {
+                let Some(target) = m.element_id.as_ref() else {
+                    return false;
+                };
+                let mut candidates = obs
+                    .elements
+                    .iter()
+                    .filter(|el| el.id == *target && el.bounds.intersects(obs.window.bounds));
+                let Some(el) = candidates.next() else {
+                    return false;
+                };
+                if candidates.next().is_some() {
+                    return false;
+                }
+                m.bounds = el.bounds;
+                true
+            });
+            {
+                let mut s = lock_session(&rt);
+                if !s.current(id) || s.scope() != Some(scope) {
+                    continue;
+                }
+                if !ok {
+                    s.active_marks.clear();
+                    drop(s);
+                    shown = None;
+                    overlay::hide(&app);
+                    continue;
+                }
+                s.active_marks = marks.clone();
+            }
+            let frame = (id, obs.window.bounds, marks);
+            if shown.as_ref() != Some(&frame) {
+                if overlay::show(&app, frame.1, frame.2.clone()).is_ok()
+                    && lock_session(&rt).current(id)
+                {
+                    shown = Some(frame);
+                } else {
+                    shown = None;
+                    overlay::hide(&app);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_uses_controller_and_enforces_single_use_and_reconciliation() {
+        let mut s = Session::new();
+        let id1 = s.begin_turn().unwrap();
+        let view = View {
+            window: 0,
+            revision: 1,
+            target: hash_str("Notion"),
+        };
+        assert!(s.controller.arm(id1, Mode::Act, view, 1));
+        assert_eq!(s.controller.dispatch(id1, view), Decision::Permit);
+        // Simulate unknown outcome -> blocks new turns until human explicitly reconciles.
+        assert_eq!(
+            s.controller.observe(
+                id1,
+                View {
+                    revision: 2,
+                    ..view
+                },
+                None
+            ),
+            Decision::Unknown
+        );
+        assert!(s.begin_turn().is_err());
+        assert!(s.controller.acknowledge_reconciled(id1));
+        assert!(s.begin_turn().is_ok());
+    }
+
+    #[test]
+    fn issuing_guard_clears_lock_on_drop() {
+        let rt = build_runtime();
+        lock_session(&rt).issuing = true;
+        {
+            let _guard = IssuingGuard {
+                rt: Arc::clone(&rt),
+            };
+            assert!(lock_session(&rt).issuing);
+        }
+        assert!(!lock_session(&rt).issuing);
+    }
+
+    #[test]
+    fn stop_all_aborts_in_flight_task_and_clears_marks() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut s = Session::new();
+            let id = s.begin_turn().unwrap();
+            let handle = tokio::spawn(async {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            });
+            s.in_flight = Some((id, handle.abort_handle()));
+            s.active_marks.push(OverlayMark {
+                revision: 1,
+                window_id: 9,
+                element_id: Some("ax:0.1".into()),
+                label: "Format".into(),
+                instruction: "Open Format".into(),
+                bounds: Rect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 80.0,
+                    height: 30.0,
+                },
+                color: DEFAULT_INK.into(),
+                badge: None,
+            });
+            s.stop_all();
+            assert!(s.in_flight.is_none());
+            assert!(s.active_marks.is_empty());
+            assert!(s.pending_action.is_none());
+            let err = handle.await.unwrap_err();
+            assert!(err.is_cancelled());
+        });
+    }
+}

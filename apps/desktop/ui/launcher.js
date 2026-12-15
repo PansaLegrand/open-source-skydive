@@ -1,57 +1,445 @@
 import { alignHint } from "./align.js";
-let pixels = null;
-// The model can only propose. Actions come from a fixed set of local buttons.
+
+// The model can only propose typed desktop guides or reviewed app launches.
+// Execution authority, live window tracking, overlay rendering, and global Esc×2 live in Rust.
 const $ = (id) => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
-let connected = { planner: false, notion: false },
-  image = null,
-  epoch = 0;
-let planning = false,
-  issuing = false,
-  proposalId = null;
+const listen = window.__TAURI__?.event?.listen;
+
+let session = {
+  planner_connected: false,
+  has_key: false,
+  model: "",
+  selected_window: null,
+  element_count: 0,
+  semantic_available: false,
+  active_mark_count: 0,
+  controller_state: "idle",
+  pending_reconciliation_id: null,
+  capabilities: {
+    platform: "unknown",
+    window_listing: false,
+    accessibility: false,
+    screen_capture: false,
+    overlay: false,
+    global_stop: false,
+    input_post_allowed: false,
+  },
+};
+let windowsList = [];
+let pixels = null;
+let image = null;
+let epoch = 0;
+let planning = false;
+let issuing = false;
+let proposalId = null;
+let busy = false;
+let previewId = null;
+let live = { supported: false, configured: false, active: false };
+let livePhase = "idle";
+let liveTicket = 0;
+let subscribed = false;
+
+function setLivePhase(phase) {
+  livePhase = phase;
+  $("live-panel").hidden = phase === "idle";
+  if (phase === "idle") delete document.body.dataset.live;
+  else document.body.dataset.live = phase;
+  $("live-confirm").hidden = true;
+  $("live-dismiss").disabled = phase === "stopping";
+  $("live-dismiss").textContent = phase === "review" ? "Back" : "End session";
+  $("live-dismiss").classList.toggle("danger", phase !== "review");
+  controls();
+  resize();
+}
+
+function clearLiveWords() {
+  $("live-words").hidden = true;
+  $("live-reply").hidden = true;
+  $("live-transcript").textContent = "";
+  $("live-guide").textContent = "";
+}
+
+function targetLabel() {
+  const win = session.selected_window;
+  return win ? win.app_name + (win.title ? " — " + win.title : "") : "";
+}
+
+function liveBlocker() {
+  if (!live.supported)
+    return "Live microphone guidance is currently available in the macOS app. Typed guidance is available on this device.";
+  if (!live.configured)
+    return "Live uses a separate Gemini Live connection. Set SKY_LIVE_URL, SKY_LIVE_KEY and SKY_LIVE_MODEL in the launch environment, then reopen the app. Never paste credentials into the request box.";
+  if (!session.selected_window)
+    return "Select one window above, then choose Live again.";
+  if (!session.capabilities.screen_capture)
+    return "Allow Screen Recording in System Settings, then reopen the app to share the selected window.";
+  return "";
+}
+
+function activeLivePanel() {
+  $("mode").textContent = "Live guidance";
+  $("live-stage").textContent = "Microphone + selected window";
+  $("live-title").textContent = "Connecting…";
+  $("live-target").textContent = targetLabel();
+  $("live-description").textContent =
+    "Only the selected window and microphone are shared with Gemini Live. You control the mouse and keyboard.";
+  $("result").textContent = "";
+}
+
+function finishLive(message, error = false) {
+  ++liveTicket;
+  ++epoch;
+  live.active = false;
+  clearLiveWords();
+  setLivePhase("idle");
+  renderStatus();
+  status(message, error);
+}
+
+async function prepareLive() {
+  if (!subscribed || livePhase !== "idle" || busy || issuing) return;
+  $("config").hidden = true;
+  $("credentials").reset();
+  const ticket = ++liveTicket;
+  clearLiveWords();
+  setLivePhase("review");
+  $("live-stage").textContent = "Preparing";
+  $("live-title").textContent = "Checking this session…";
+  $("live-description").textContent = "";
+  $("live-target").textContent = "";
+  const stopped = await stopAll("");
+  if (ticket !== liveTicket) return;
+  if (!stopped)
+    return finishLive("Could not prepare Live safely. Try again.", true);
+  try {
+    const info = await invoke("live_status");
+    if (ticket !== liveTicket) return;
+    live = info;
+    if (live.active) {
+      setLivePhase("active");
+      activeLivePanel();
+      $("live-title").textContent = "Live session in progress";
+      return;
+    }
+    const blocker = liveBlocker();
+    status("No microphone or window sharing has started.");
+    $("live-stage").textContent = blocker
+      ? "Before you start"
+      : "Confirm live guidance";
+    $("live-title").textContent = blocker
+      ? "Live setup"
+      : "Share with Gemini Live?";
+    $("live-target").textContent = targetLabel();
+    $("live-description").textContent =
+      blocker ||
+      "Gemini Live will receive your microphone audio and images of this window, including visible text, through your configured connection. The app keeps no recording. You control the computer and replies appear on screen without spoken playback.";
+    $("live-confirm").hidden = !!blocker;
+    $("live-dismiss").focus();
+  } catch {
+    if (ticket === liveTicket)
+      finishLive("Could not check the Live connection.", true);
+  }
+}
+
+async function beginLive() {
+  if (livePhase !== "review" || $("live-confirm").hidden || liveBlocker())
+    return;
+  const ticket = ++liveTicket;
+  setLivePhase("starting");
+  activeLivePanel();
+  try {
+    const info = await invoke("start_live");
+    if (ticket !== liveTicket) {
+      // Stop requested while native permission or transport was pending.
+      if (info.active && livePhase === "idle") await invoke("stop_live");
+      return;
+    }
+    live = info;
+    if (!live.active) {
+      finishLive(
+        "Could not start Live. Check your microphone and window permissions.",
+        true,
+      );
+      return;
+    }
+    setLivePhase("active");
+  } catch {
+    if (ticket === liveTicket)
+      finishLive(
+        "Live could not start. Use the packaged Mac app and check microphone, screen and connection permissions.",
+        true,
+      );
+  }
+}
+
+async function endLive() {
+  if (livePhase === "idle" || livePhase === "stopping") return;
+  if (livePhase === "review") {
+    finishLive("Live sharing was not started.");
+    return;
+  }
+  const ticket = ++liveTicket;
+  clearLiveWords();
+  setLivePhase("stopping");
+  $("live-title").textContent = "Ending session…";
+  try {
+    await invoke("stop_live");
+    if (ticket === liveTicket) finishLive("Live sharing ended.");
+  } catch {
+    if (ticket !== liveTicket) return;
+    try {
+      session = await invoke("emergency_stop");
+      if (ticket === liveTicket) finishLive("Live sharing stopped.");
+    } catch {
+      if (ticket !== liveTicket) return;
+      setLivePhase("active");
+      $("live-title").textContent =
+        "Stop unconfirmed. Try again or quit the app.";
+    }
+  }
+}
+
+function liveUpdate({ payload }) {
+  if (livePhase !== "active" && livePhase !== "starting") return;
+  const kind = payload?.kind;
+  const text =
+    typeof payload?.text === "string" ? payload.text.slice(-1200) : "";
+  switch (kind) {
+    case "connecting":
+      $("live-title").textContent = "Connecting…";
+      break;
+    case "ready":
+      $("live-title").textContent = "Listening";
+      break;
+    case "transcript":
+      $("live-transcript").textContent = text;
+      $("live-words").hidden = !text;
+      break;
+    case "guide":
+      $("live-guide").textContent = text;
+      $("live-reply").hidden = !text;
+      $("live-title").textContent = "Guiding";
+      break;
+    case "interrupted":
+      $("live-title").textContent = "Listening for your correction";
+      clearLiveWords();
+      break;
+    case "paused":
+      $("live-title").textContent = "Guidance paused";
+      clearLiveWords();
+      break;
+    case "closed":
+      finishLive("Live sharing ended.");
+      break;
+    case "error":
+      finishLive(
+        "Live interrupted. Check your connection and permissions.",
+        true,
+      );
+      break;
+  }
+}
+$("live").onclick = prepareLive;
+$("live-confirm").onclick = beginLive;
+$("live-dismiss").onclick = endLive;
+window.addEventListener("pagehide", () => {
+  if (livePhase === "starting" || livePhase === "active")
+    invoke("stop_live").catch(() => {});
+});
+
+function clearPreview() {
+  previewId = null;
+  $("preview").hidden = true;
+  $("preview").textContent = "";
+}
+function showPreview({ payload }) {
+  if (
+    !planning ||
+    previewId !== epoch ||
+    payload?.id !== previewId ||
+    typeof payload?.text !== "string"
+  )
+    return;
+  const el = $("preview");
+  el.textContent = payload.text.slice(0, 500);
+  el.hidden = false;
+}
 
 function status(text, error = false) {
   $("result").textContent =
     typeof text === "string" ? text : "Request failed. Check your settings.";
   $("result").dataset.error = String(error);
 }
+
 function resize() {
-  const expanded = !$("config").hidden || !$("review").hidden || !!image;
+  const expanded =
+    !$("config").hidden ||
+    !$("review").hidden ||
+    !$("reconcile").hidden ||
+    !!image ||
+    livePhase !== "idle";
   if (invoke) invoke("expand_launcher", { expanded }).catch(() => {});
 }
-function idle() {
-  $("mode").textContent = connected.planner
-    ? "Planner connected"
-    : "Local launcher";
-  $("connected").textContent =
-    (connected.planner ? "Planner connected. " : "No planner. ") +
-    (connected.notion ? "Notion token configured." : "No Notion token.");
-  status(
-    image
-      ? "Review the screenshot. Submit to share it and your question with the planner."
-      : connected.planner
-        ? "App launches run locally. Other requests go to your planner for review."
-        : "Open apps locally. Connect a planner in Settings for tasks and image guidance.",
-  );
-  $("request").placeholder = connected.planner
-    ? "Ask for a task or open an app…"
-    : "Open Notion";
+
+function renderCapabilities() {
+  const c = session.capabilities || {};
+  const pills = [
+    ["Controls", c.accessibility],
+    ["Capture", c.screen_capture],
+    ["Esc×2", c.global_stop],
+  ];
+  const el = $("caps");
+  el.replaceChildren();
+  for (const [label, ok] of pills) {
+    const span = document.createElement("span");
+    span.className = "cap " + (ok ? "ok" : "off");
+    span.textContent = label;
+    span.title = ok
+      ? `${label} available`
+      : `${label} unavailable or not granted`;
+    el.append(span);
+  }
 }
+
+function renderStatus() {
+  const win = session.selected_window;
+  if (win) {
+    $("mode").textContent = `Guide · ${win.app_name}`;
+  } else if (session.planner_connected) {
+    $("mode").textContent = "Planner configured";
+  } else {
+    $("mode").textContent = "Local launcher";
+  }
+
+  $("connected").textContent = session.planner_connected
+    ? `Configured (${session.model})${session.has_key ? " · key in memory." : " · no key."}`
+    : "No planner connected. App launches and Practice work offline.";
+
+  renderCapabilities();
+  const selected = $("window-select");
+  if (
+    win &&
+    !Array.from(selected.options).some(
+      (option) => option.value === String(win.id),
+    )
+  ) {
+    selected.add(
+      new Option(
+        win.app_name + " — " + (win.title || "untitled"),
+        String(win.id),
+      ),
+    );
+  }
+  selected.value = win ? String(win.id) : "";
+  $("stop").textContent = session.capabilities.global_stop
+    ? "■ Stop (Esc×2)"
+    : "■ Stop";
+  $("capture-window").title = !session.capabilities.screen_capture
+    ? "Window capture unavailable. Check OS permissions or attach a static image."
+    : "Preview the selected window before sending";
+  $("sharing").hidden = !session.planner_connected;
+  const included = win ? "window title, control text, cursor" : "";
+  $("sharing").textContent =
+    "Planner input · " +
+    ["request", "recent turns", included, image ? "image" : ""]
+      .filter(Boolean)
+      .join(", ");
+
+  const reconId = session.pending_reconciliation_id;
+  $("reconcile").hidden = reconId == null;
+  if (reconId != null) {
+    $("reconcile-confirm").onclick = async () => {
+      try {
+        session = await invoke("reconcile_ack", { id: reconId });
+        renderStatus();
+        controls();
+        resize();
+        status("Reconciliation recorded. Ready for the next instruction.");
+      } catch (e) {
+        status(e, true);
+      }
+    };
+  }
+
+  $("request").placeholder = win
+    ? `Ask where to click in ${win.app_name}…`
+    : session.planner_connected
+      ? "Open an app or select a window to guide…"
+      : "Open Notion";
+}
+
+function idleMessage() {
+  const win = session.selected_window;
+  if (image) {
+    status(
+      "Review the frame below. Submit to send it and your question to the planner.",
+    );
+  } else if (win) {
+    const axNote = session.semantic_available
+      ? `${session.element_count} live accessibility controls indexed.`
+      : session.capabilities.screen_capture
+        ? "No accessibility controls. Use Capture window."
+        : "No control access. Attach a static image for preview only.";
+    status(axNote);
+  } else if (session.planner_connected) {
+    status(
+      "App launches run locally. Pick a window above to guide a live desktop app.",
+    );
+  } else {
+    status(
+      "Open installed apps locally, try Practice, or connect a planner in Settings.",
+    );
+  }
+}
+
 function controls() {
-  $("submit").textContent = planning ? "Stop" : image ? "Send ↵" : "Run ↵";
-  $("submit").disabled = issuing;
+  const activeWork =
+    busy ||
+    planning ||
+    session.active_mark_count > 0 ||
+    !!proposalId ||
+    ["starting", "active", "stopping"].includes(livePhase);
+  $("stop").hidden = !activeWork;
+  $("stop").disabled = livePhase === "stopping";
+  const locked =
+    issuing ||
+    busy ||
+    session.pending_reconciliation_id != null ||
+    livePhase !== "idle";
+  $("live").disabled = locked || !subscribed;
+  $("live").title = !live.supported
+    ? "Live microphone guidance requires macOS."
+    : "Review what is shared before starting.";
+  for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
+  $("submit").disabled = locked;
+  $("disconnect").disabled = busy || issuing;
+  $("connect").disabled = busy || issuing;
+  $("submit").textContent = planning
+    ? "Stop"
+    : image || session.selected_window
+      ? "Send ↵"
+      : "Run ↵";
   for (const id of [
     "request",
     "settings",
     "practice",
-    "example",
-    "capture",
+    "window-select",
+    "refresh-windows",
     "attach",
     "remove",
-  ])
-    $(id).disabled = issuing;
+  ]) {
+    $(id).disabled = locked;
+  }
+  $("capture-window").disabled =
+    locked ||
+    !session.selected_window ||
+    !session.planner_connected ||
+    !session.capabilities.screen_capture;
 }
-function clean() {
+
+function cleanReview() {
+  clearPreview();
   $("review").hidden = true;
   $("ring").hidden = true;
   $("actions").replaceChildren();
@@ -60,88 +448,133 @@ function clean() {
   $("body").textContent = "";
   proposalId = null;
 }
-function cancel() {
-  if (issuing) return;
-  ++epoch;
+
+async function stopAll(
+  message = "Stopped. Live overlay and pending proposals cleared.",
+) {
+  const id = ++epoch;
   planning = false;
-  clean();
+  cleanReview();
+  clearImage();
+  resize();
+  if (invoke) {
+    try {
+      const next = await invoke("emergency_stop");
+      if (id !== epoch) return;
+      session = next;
+    } catch {
+      return status("Could not confirm that the native session stopped.", true);
+    }
+  }
+  renderStatus();
   controls();
   resize();
-  if (invoke) invoke("supersede").catch(() => {});
+  if (message)
+    status(
+      issuing
+        ? "Stopped pending work. Check the result of any action already sent."
+        : message,
+    );
+  return true;
 }
+
 function clearImage() {
   pixels = null;
   image = null;
-  controls();
   $("photo").removeAttribute("src");
   $("picture").hidden = true;
   $("file").value = "";
+  renderStatus();
+  controls();
 }
-function settings(show) {
+
+function toggleSettings(show) {
   if (issuing) return;
-  cancel();
-  clearImage();
+  if (show) {
+    stopAll("");
+    status(
+      "Review your planner connection. Values are used only for this session.",
+    );
+  }
   $("credentials").reset();
   $("config").hidden = !show;
-  idle();
+  renderStatus();
+  controls();
   resize();
   if (show) $("base").focus();
   else $("request").focus();
 }
+
 function choice(title, handler, primary = false) {
   const b = document.createElement("button");
+  b.type = "button";
   b.textContent = title;
   if (primary) b.className = "primary";
   b.onclick = handler;
   $("actions").append(b);
 }
-async function apply(effect) {
-  if (issuing || !proposalId) return;
-  const id = proposalId;
+
+async function refreshWindows() {
+  if (!invoke || issuing) return;
+  try {
+    windowsList = await invoke("list_desktop_windows");
+    if (busy || issuing) return;
+    const select = $("window-select");
+    const currentId = session.selected_window?.id
+      ? String(session.selected_window.id)
+      : "";
+    select.replaceChildren();
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "No target window (launcher only)";
+    select.append(none);
+    for (const w of windowsList) {
+      const opt = document.createElement("option");
+      opt.value = String(w.id);
+      const label = w.title ? `${w.app_name} — ${w.title}` : w.app_name;
+      opt.textContent = label.slice(0, 72);
+      select.append(opt);
+    }
+    if (
+      currentId &&
+      !windowsList.some(
+        (w) =>
+          String(w.id) === currentId && w.pid === session.selected_window.pid,
+      )
+    ) {
+      await changeScope(null);
+      return;
+    }
+    select.value = currentId;
+  } catch (e) {
+    status(e, true);
+  }
+}
+
+async function applyLaunch(id) {
+  if (issuing || busy || id !== proposalId) return;
   proposalId = null;
   issuing = true;
   controls();
   $("actions").replaceChildren();
-  status(
-    effect === "create"
-      ? "Creating one private page and checking its contents…"
-      : "Applying the reviewed action…",
-  );
+  status("Requesting the app launch…");
   try {
-    const result = await invoke("apply_proposal", { id, effect });
-    if (effect === "create") {
-      $("details").textContent = result;
-      status(
-        "Private page and all paragraphs verified. Select the page URL below to copy it.",
-      );
-    } else status(result);
+    const result = await invoke("apply_proposal", { id });
+    session = await invoke("session_status");
+    renderStatus();
+    status(result);
   } catch (e) {
+    session = await invoke("session_status").catch(() => session);
+    renderStatus();
     status(e, true);
   } finally {
     issuing = false;
     controls();
+    resize();
   }
 }
-async function copy(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    status("Copied. Paste into your new private page.");
-  } catch {
-    const box = document.createElement("textarea");
-    box.value = text;
-    document.body.append(box);
-    box.select();
-    const ok = document.execCommand("copy");
-    box.remove();
-    status(
-      ok
-        ? "Copied. Paste into your new private page."
-        : "Select and copy the draft text manually.",
-      !ok,
-    );
-  }
-}
-async function launch(text) {
+
+async function launchDirect(text) {
   if (issuing) return;
   issuing = true;
   controls();
@@ -151,55 +584,39 @@ async function launch(text) {
   } catch (e) {
     status(e, true);
   } finally {
+    session = await invoke("session_status").catch(() => session);
     issuing = false;
+    renderStatus();
     controls();
+    resize();
   }
 }
-function review(p, id) {
-  clean();
+
+function showProposal(reply) {
+  cleanReview();
+  const { id, plan, marks, overlay_shown } = reply;
   proposalId = id;
   $("review").hidden = false;
-  const title = $("heading"),
-    body = $("body"),
-    detail = $("details");
-  status("Review the proposal. Nothing has been changed.");
-  if (p.kind === "page") {
-    title.textContent = p.title;
-    body.textContent = p.paragraphs.join("\n\n");
-    choice("Open Notion", () => launch("open Notion"), !connected.notion);
-    choice("Copy title", () => copy(p.title));
-    choice("Copy body", () => copy(body.textContent));
-    choice("Save in Documents", () => apply("save"));
-    if (connected.notion) {
-      detail.textContent =
-        "Destination: Private in the workspace of your connected Notion token.";
-      choice(
-        "Create private page…",
-        () => {
-          $("actions").replaceChildren();
-          detail.textContent =
-            "Confirm one new private page with the exact title and text above. No sharing or overwriting.";
-          choice("Confirm creation", () => apply("create"), true);
-          choice("Back", () => review(p, id));
-        },
-        true,
-      );
-    } else
-      detail.textContent =
-        "No Notion token. Create a blank page under Private and paste the title and body, or connect a personal access token before planning for automatic creation.";
-  } else if (p.kind === "open") {
-    title.textContent = "Open " + p.app + "?";
-    choice("Launch app", () => apply("open"), true);
-  } else {
-    title.textContent =
-      p.kind === "point" ? "Look at the yellow mark" : "Planner reply";
-    body.textContent = p.text;
-    if (p.kind === "point") {
-      const [l, t, r, b] = pixels ? alignHint(pixels, p.rect) : p.rect;
-      const x = Math.max(0, l - (r - l) * 0.07),
-        y = Math.max(0, t - (b - t) * 0.2);
-      const right = Math.min(1000, r + (r - l) * 0.07),
-        bottom = Math.min(1000, b + (b - t) * 0.2);
+  const heading = $("heading");
+  const body = $("body");
+  const details = $("details");
+
+  if (plan.kind === "guide_element") {
+    heading.textContent = plan.label;
+    body.textContent = plan.instruction;
+    details.textContent = overlay_shown
+      ? "Return to the selected window to see the mark."
+      : "Overlay unavailable. Use the instruction above.";
+    status("Guide only. You control the mouse and keyboard.");
+  } else if (plan.kind === "guide_region") {
+    heading.textContent = plan.label;
+    body.textContent = plan.instruction;
+    if (image) {
+      const [l, t, r, b] = pixels ? alignHint(pixels, plan.rect) : plan.rect;
+      const x = Math.max(0, l - (r - l) * 0.07);
+      const y = Math.max(0, t - (b - t) * 0.2);
+      const right = Math.min(1000, r + (r - l) * 0.07);
+      const bottom = Math.min(1000, b + (b - t) * 0.2);
       Object.assign($("ring").style, {
         left: x / 10 + "%",
         top: y / 10 + "%",
@@ -208,239 +625,515 @@ function review(p, id) {
       });
       $("ring").hidden = false;
     }
-    status("Guidance only. Check the current screen before acting.");
+    details.textContent = "Static preview only. Verify the target in the app.";
+    status("Guide only. Check the current screen before clicking.");
+  } else if (plan.kind === "clarify") {
+    heading.textContent = "Which control did you mean?";
+    body.textContent = plan.question;
+    marks.forEach((m, idx) => {
+      const n = idx + 1;
+      choice(`${n}. ${m.label || m.element_id}`, () => {
+        // Window labels are untrusted data, never user instructions.
+        $("request").value = `I meant option ${n}.`;
+        submit();
+      });
+    });
+    details.textContent = overlay_shown
+      ? "Return to the selected window to see numbered choices."
+      : "Pick a numbered option or type a correction.";
+    status("Choose a numbered control to clarify the target.");
+  } else if (plan.kind === "open_app") {
+    heading.textContent = `Open ${plan.app}?`;
+    body.textContent = "Check the app name before launching.";
+    choice("Launch app", () => applyLaunch(id), true);
+    status("Review the proposal. Nothing has been opened yet.");
+  } else {
+    heading.textContent = "Planner reply";
+    body.textContent = plan.text;
+    status("Informational reply only.");
   }
-  choice("Dismiss", () => {
-    cancel();
-    clearImage();
-    idle();
-    resize();
-  });
+
+  choice("Clear", () => stopAll());
+  controls();
   resize();
 }
-async function submit() {
-  if (issuing || !invoke) return;
+
+async function submit(plannerOnly = false) {
+  if (
+    issuing ||
+    busy ||
+    livePhase !== "idle" ||
+    !invoke ||
+    session.pending_reconciliation_id != null
+  )
+    return;
   if (planning) {
-    cancel();
-    status("Stopped. Late replies will be discarded.");
+    await stopAll("Stopped the pending request.");
     return;
   }
   const task = $("request").value.trim();
   if (!task) return status("Enter an app command or describe a task.", true);
+  if (/^(stop|cancel|pause)[.!]?$/i.test(task)) return stopAll();
+
   $("config").hidden = true;
   $("credentials").reset();
-  clean();
+  cleanReview();
   const generation = ++epoch;
+
   if (
+    !plannerOnly &&
     !image &&
-    /^(open|start|launch)\s+/i.test(task) &&
-    !/(\s(and|then|to create)\s|[,;])/i.test(task)
+    !session.selected_window &&
+    /^(open|start|launch)\s+/i.test(task)
   ) {
-    await launch(task);
-    if ($("result").dataset.error !== "true") $("request").value = "";
+    planning = true;
+    controls();
+    status("Checking installed apps locally…");
+    let local;
+    try {
+      local = await invoke("can_launch_local", { text: task });
+    } catch {
+      if (generation === epoch)
+        status("Could not check installed apps. Nothing was sent.", true);
+      return;
+    } finally {
+      if (generation === epoch) {
+        planning = false;
+        controls();
+      }
+    }
+    if (generation !== epoch) return;
+    if (local || !session.planner_connected) {
+      await launchDirect(task);
+      if (generation === epoch && $("result").dataset.error !== "true")
+        $("request").value = "";
+      resize();
+      return;
+    }
+    // Do not send a failed local command to a remote model without consent.
+    $("review").hidden = false;
+    $("heading").textContent = "No exact app match";
+    status("This request stayed on your computer.");
+    choice("Ask planner instead", () => submit(true), true);
+    choice("Clear", () => stopAll());
     resize();
     return;
   }
-  if (!connected.planner && task !== "test draft") {
-    settings(true);
+
+  if (!session.planner_connected && task !== "smoke guide") {
+    toggleSettings(true);
     status(
-      "Add a trusted API root and model to use AI. App launches need no setup.",
+      "Connect a trusted API root and model in Settings to guide windows. Local app launches need no setup.",
       true,
     );
     return;
   }
+
   planning = true;
   controls();
   status(
-    image
-      ? "Locating the control in your screenshot…"
-      : "Planning… No actions will run until you choose one.",
+    session.selected_window
+      ? `Observing ${session.selected_window.app_name} and planning…`
+      : "Planning…",
   );
   try {
-    const id = await invoke("supersede");
+    previewId = generation;
+    const reply = await invoke("propose", {
+      task,
+      image,
+      previewId: generation,
+    });
     if (generation !== epoch) return;
-    const proposal = await invoke("propose", { id, task, image });
-    if (generation === epoch) review(proposal, id);
+    clearPreview();
+    const next = await invoke("session_status");
+    if (generation === epoch) {
+      session = next;
+      renderStatus();
+      showProposal(reply);
+    }
   } catch (e) {
-    if (generation === epoch) status(e, true);
+    const next = await invoke("session_status").catch(() => session);
+    if (generation === epoch) {
+      clearPreview();
+      session = next;
+      renderStatus();
+      status(e, true);
+    }
   } finally {
     if (generation === epoch) {
       planning = false;
       controls();
+      resize();
     }
   }
 }
+
 $("command").onsubmit = (e) => {
   e.preventDefault();
   submit();
 };
 $("request").oninput = () => {
-  if (planning || proposalId) {
-    cancel();
-    idle();
+  if (planning || proposalId || !$("review").hidden) {
+    stopAll("Previous request cleared.");
   }
 };
-$("settings").onclick = () => settings($("config").hidden);
-$("close").onclick = () => settings(false);
-$("example").onclick = () => {
-  cancel();
+$("stop").onclick = () => (livePhase === "idle" ? stopAll() : endLive());
+$("settings").onclick = () => toggleSettings($("config").hidden);
+$("close").onclick = () => toggleSettings(false);
+$("refresh-windows").onclick = () => refreshWindows();
+
+async function changeScope(windowId) {
+  if (!invoke || issuing || busy || livePhase !== "idle") return false;
+  busy = true;
+  const id = ++epoch;
+  planning = false;
+  cleanReview();
   clearImage();
-  $("config").hidden = true;
-  $("credentials").reset();
-  $("request").value =
-    "Open Notion and create a new project planning page titled “Open Source Skydive — Project Plan” for a macOS and Windows assistant. Today it launches apps, drafts pages, and marks controls on shared screenshots. Next, test guiding a live window with pencil marks, interruption and undo. Include a test for stale clicks and a 150 ms pause target. Do not invent other features. Screenshots are sent to the configured model only after explicit submission.";
-  $("request").focus();
-  idle();
-  resize();
+  status(
+    windowId == null
+      ? "Clearing window scope…"
+      : "Inspecting the selected window locally…",
+  );
+  try {
+    // Retire the old selection before inspecting a replacement. Never silently
+    // fall back to sending the previous window's metadata after lookup failure.
+    session = await invoke("select_window", {
+      windowId: null,
+      windowPid: null,
+    });
+    if (id !== epoch) return false;
+    if (windowId != null) {
+      const match = windowsList.find((w) => w.id === windowId);
+      if (!match || !Number.isSafeInteger(match.pid) || match.pid <= 0) {
+        throw "Window no longer available. Refresh the window list.";
+      }
+      session = await invoke("select_window", {
+        windowId,
+        windowPid: match.pid,
+      });
+      if (id !== epoch) {
+        session = await invoke("select_window", {
+          windowId: null,
+          windowPid: null,
+        });
+        return false;
+      }
+    }
+    idleMessage();
+    return true;
+  } catch (e) {
+    status(e, true);
+    return false;
+  } finally {
+    busy = false;
+    renderStatus();
+    controls();
+    resize();
+  }
+}
+$("window-select").onchange = () => {
+  const val = $("window-select").value;
+  changeScope(val ? Number(val) : null);
 };
+
 $("practice").onclick = async () => {
   if (!invoke) return location.assign("index.html");
-  cancel();
+  await stopAll("");
   clearImage();
-  idle();
-  resize();
+  toggleSettings(false);
+  idleMessage();
   try {
     await invoke("show_practice");
   } catch {
     status("Could not open the practice editor.", true);
   }
 };
+
 async function connect(disconnect) {
-  const config = {};
-  for (const key of ["base", "model", "key", "notion"])
-    config[key] = disconnect ? "" : $(key).value.trim();
+  if (busy || issuing) return;
+  const config = {
+    base: disconnect ? "" : $("base").value.trim(),
+    model: disconnect ? "" : $("model").value.trim(),
+    key: disconnect ? "" : $("key").value.trim(),
+    clear_key: !disconnect && $("clear-key").checked,
+    disconnect,
+  };
   $("credentials").reset();
+  if (session.selected_window && !(await changeScope(null))) return;
+  busy = true;
+  controls();
   try {
-    connected = await invoke("configure", { config, disconnect });
-    settings(false);
+    session = await invoke("configure", { config });
+    toggleSettings(false);
+    idleMessage();
   } catch (e) {
     status(e, true);
+  } finally {
+    busy = false;
+    controls();
   }
 }
+
 $("credentials").onsubmit = (e) => {
   e.preventDefault();
   connect(false);
 };
 $("disconnect").onclick = () => connect(true);
-$("remove").onclick = () => {
-  cancel();
-  clearImage();
-  idle();
-  resize();
-};
-function frame(source, w, h) {
-  if (!w || !h) throw Error();
-  const scale = Math.min(1, 1440 / Math.max(w, h));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(w * scale);
-  canvas.height = Math.round(h * scale);
-  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
-  cancel();
-  pixels = canvas
-    .getContext("2d")
-    .getImageData(0, 0, canvas.width, canvas.height);
-  image = canvas.toDataURL("image/jpeg", 0.87);
-  $("picture").hidden = false;
-  $("photo").src = image;
-  if (!$("request").value.trim())
-    $("request").value = "Where should I click next?";
-  idle();
-  controls();
-  resize();
+$("remove").onclick = () =>
+  stopAll("Image removed. Previous proposal cleared.");
+
+document.querySelectorAll(".swatch").forEach((btn) => {
+  btn.style.background = btn.dataset.color;
+  btn.onclick = async () => {
+    document.querySelectorAll(".swatch").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+      b.setAttribute("aria-pressed", String(b === btn));
+    });
+    if (invoke) {
+      await invoke("set_ink_color", { color: btn.dataset.color }).catch(
+        () => {},
+      );
+    }
+  };
+});
+
+function loadDataUrlFrame(dataUrl, id, native = false) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      if (id !== epoch) return resolve();
+      try {
+        const scale = Math.min(1, 1440 / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        // Preserve native capture bytes exactly for the host's scope check.
+        image = native ? dataUrl : canvas.toDataURL("image/jpeg", 0.87);
+        $("picture").hidden = false;
+        $("photo").src = image;
+        if (!$("request").value.trim()) {
+          $("request").value = "Where should I click next?";
+        }
+        renderStatus();
+        controls();
+        idleMessage();
+        resize();
+        resolve();
+      } catch (e) {
+        reject(e);
+      }
+    };
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
 }
-async function loadImage(file) {
-  if (!file || issuing) return;
-  cancel();
-  clearImage();
-  if (!connected.planner)
-    return status("Connect a planner before attaching a screenshot.", true);
+
+async function loadImageFile(file) {
+  if (!file || issuing || busy) return;
+  if (!session.planner_connected) {
+    return status("Connect a planner before attaching an image.", true);
+  }
   if (
     !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
     file.size > 16000000
-  )
+  ) {
     return status("Select a PNG, JPEG or WebP under 16 MB.", true);
-  const before = epoch;
+  }
+  if (!(await changeScope(null))) return;
+  const id = ++epoch;
   const url = URL.createObjectURL(file);
+  busy = true;
+  controls();
   try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    if (!issuing && epoch === before) frame(img, img.width, img.height);
+    await loadDataUrlFrame(url, id);
   } catch {
-    status("Could not load this screenshot.", true);
+    if (id === epoch) status("Could not load this image.", true);
   } finally {
+    busy = false;
+    controls();
     URL.revokeObjectURL(url);
   }
 }
-$("attach").onclick = () =>
-  connected.planner ? $("file").click() : settings(true);
-$("file").onchange = () => loadImage($("file").files[0]);
-document.addEventListener("paste", (e) => {
-  if (!$("config").hidden || !e.clipboardData?.files.length) return;
-  e.preventDefault();
-  loadImage(e.clipboardData.files[0]);
-});
-$("capture").onclick = async () => {
-  if (!connected.planner) return settings(true);
-  cancel();
+
+$("capture-window").onclick = async () => {
+  if (
+    !invoke ||
+    issuing ||
+    busy ||
+    !session.selected_window ||
+    !session.capabilities.screen_capture
+  )
+    return;
+  if (!session.planner_connected) return toggleSettings(true);
+  busy = true;
+  const id = ++epoch;
+  planning = false;
+  cleanReview();
   clearImage();
-  const before = epoch;
-  let stream;
+  status("Capturing the selected window locally…");
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: false,
-    });
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.srcObject = stream;
-    await video.play();
-    if (!issuing && epoch === before)
-      frame(video, video.videoWidth, video.videoHeight);
-  } catch {
-    status(
-      "Capture unavailable or cancelled. Paste or attach a screenshot instead.",
-      true,
-    );
+    session = await invoke("emergency_stop");
+    if (id !== epoch) return;
+    const jpeg = await invoke("capture_selected_window");
+    if (id === epoch) await loadDataUrlFrame(jpeg, id, true);
+  } catch (e) {
+    if (id === epoch) status(e, true);
   } finally {
-    stream?.getTracks().forEach((t) => t.stop());
+    busy = false;
+    renderStatus();
+    controls();
+    resize();
   }
 };
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !issuing) {
-    settings(false);
-    status("Stopped. No pending action.");
-  }
+
+$("attach").onclick = () => {
+  if (!session.planner_connected) return toggleSettings(true);
+  if (planning || proposalId) stopAll("");
+  $("file").click();
+};
+$("file").onchange = () => loadImageFile($("file").files[0]);
+
+document.addEventListener("paste", (e) => {
+  if (
+    livePhase !== "idle" ||
+    !$("config").hidden ||
+    !e.clipboardData?.files.length
+  )
+    return;
+  e.preventDefault();
+  loadImageFile(e.clipboardData.files[0]);
 });
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (livePhase !== "idle") return void endLive();
+  if (!$("config").hidden) {
+    toggleSettings(false);
+    return;
+  }
+  stopAll();
+});
+
 async function init() {
   if (!invoke) {
     $("submit").disabled = true;
     return status("Open the native app to run desktop tasks.", true);
   }
-  connected = await invoke("connections");
-  idle();
+  if (listen) {
+    await listen("live:update", liveUpdate);
+    await listen("session:preview", showPreview);
+    await listen("session:stopped", async (event) => {
+      const reason = event.payload?.reason;
+      if (livePhase !== "idle") finishLive("Live sharing stopped.");
+      const id = ++epoch;
+      planning = false;
+      cleanReview();
+      clearImage();
+      resize();
+      const next = await invoke("session_status").catch(() => session);
+      if (id !== epoch) return;
+      session = next;
+      renderStatus();
+      controls();
+      resize();
+      if (reason === "double_escape") {
+        status("Stopped via global double-Escape. Live overlay cleared.");
+      } else if (reason === "window_invalidated") {
+        status("Target window closed or minimized. Stale overlay cleared.");
+      } else if (reason === "permission_revoked") {
+        status("Permission was revoked. Guidance stopped.", true);
+      } else {
+        status("Stopped. Verify any previously requested action.");
+      }
+    });
+  }
+  session = await invoke("session_status");
+  live = await invoke("live_status");
+  subscribed = !!listen;
+  renderStatus();
+  controls();
+  idleMessage();
+  resize();
+  if (live.active) {
+    setLivePhase("active");
+    activeLivePanel();
+    $("live-title").textContent = "Live session in progress";
+    return;
+  }
+
   if (await invoke("is_smoke")) {
     try {
-      {
-        $("request").value = "open /tmp";
-        await submit();
-        if ($("result").dataset.error !== "true") throw Error();
-        $("request").value = "open notion";
-        await submit();
-        if ($("result").textContent !== "Simulated notion") throw Error();
-        $("request").value = "test draft";
-        await submit();
-        if ($("heading").textContent !== "Smoke draft" || $("review").hidden)
-          throw Error();
-        cancel();
+      if (live.active || live.configured)
+        throw Error("Smoke must never start with live settings.");
+      await prepareLive();
+      if (
+        livePhase !== "review" ||
+        !$("live-confirm").hidden ||
+        !$("submit").disabled
+      )
+        throw Error("Live setup was not isolated on a clean start.");
+      await endLive();
+      if (
+        livePhase !== "idle" ||
+        !$("live-panel").hidden ||
+        $("submit").disabled
+      )
+        throw Error("Live setup did not release the controls.");
+      // The real bridge must reject the wrong surface before the practice
+      // editor can start. This command allocates no inputs or OS resources.
+      if (
+        !(await invoke("next_step").then(
+          () => false,
+          () => true,
+        ))
+      ) {
+        throw Error("Launcher could access the isolated practice controller.");
       }
+      $("request").value = "open /tmp";
+      await submit();
+      if ($("result").dataset.error !== "true")
+        throw Error("open /tmp did not error: " + $("result").textContent);
+
+      $("request").value = "open notion";
+      await submit();
+      if ($("result").textContent !== "Simulated notion")
+        throw Error("open notion mismatch: " + $("result").textContent);
+
+      $("request").value = "smoke guide";
+      await submit();
+      if (
+        $("body").textContent !== "Smoke planner verified." ||
+        $("review").hidden
+      )
+        throw Error("smoke guide mismatch: " + $("result").textContent);
+
+      await stopAll("");
+      if (
+        !$("review").hidden ||
+        $("preview").textContent ||
+        proposalId !== null
+      )
+        throw Error("Stop did not clear the proposal.");
+      $("request").value = "Stop";
+      await submit();
+      if (!$("review").hidden || !$("result").textContent.startsWith("Stopped"))
+        throw Error("Typed Stop was not handled locally.");
       await invoke("show_practice");
-    } catch {
-      await invoke("complete_smoke", { passed: false });
+    } catch (err) {
+      await invoke("complete_smoke", {
+        passed: false,
+        detail: String(err?.message || err),
+      });
     }
+    return;
   }
+
+  await refreshWindows();
 }
+
 init().catch(() =>
   status("Could not initialize the desktop connection.", true),
 );

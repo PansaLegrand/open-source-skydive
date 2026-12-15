@@ -261,7 +261,10 @@ async function play(token) {
       if (valid()) continue;
       return;
     }
-    if (invoke && !(await invoke("dispatch_step", { id, revision, target })))
+    if (
+      invoke &&
+      (await invoke("dispatch_step", { id, revision, target })) !== "permit"
+    )
       throw Error("Stale operation");
     // Stop or a real user click may arrive while the native call is pending.
     if (!currentTarget()) {
@@ -278,7 +281,8 @@ async function play(token) {
     advance(el, true);
     const result = readTarget(target);
     const ok = invoke
-      ? await invoke("observe_step", { id, revision, target, result })
+      ? (await invoke("observe_step", { id, revision, target, result })) ===
+        "verified"
       : result === expected;
     if (!ok) throw Error("Unverified action");
     verifiedCount++;
@@ -373,7 +377,9 @@ function reset() {
 function command(text) {
   const t = text.toLowerCase().trim();
   if (/^(open|launch|start)\b/.test(t)) {
-    pause("This is the practice editor. Type that command in the desktop launcher to open a real app.");
+    pause(
+      "This is the practice editor. Type that command in the desktop launcher to open a real app.",
+    );
     return;
   }
   if (/\b(stop|pause|cancel|wait)\b/.test(t)) {
@@ -467,6 +473,12 @@ async function selfTest() {
   try {
     smoke = true;
     check(
+      await invoke("session_status").then(
+        () => false,
+        () => true,
+      ),
+    );
+    check(
       !note.hidden && current() === $("#format") && ink.querySelector("path"),
     );
     $("#format").click();
@@ -495,8 +507,11 @@ async function selfTest() {
     await sequence;
     check(done && value === "portrait" && verifiedCount === 5);
     await invoke("complete_smoke", { passed: true });
-  } catch {
-    await invoke("complete_smoke", { passed: false });
+  } catch (err) {
+    await invoke("complete_smoke", {
+      passed: false,
+      detail: String(err?.message || err),
+    });
   }
 }
 if (invoke)

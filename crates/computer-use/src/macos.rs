@@ -1,0 +1,668 @@
+//! macOS P1 native adapter: CoreGraphics window listing, AXUIElement semantic
+//! queries, non-prompting permission checks, scoped single-window capture, and
+//! global Escape state inspection. Zero external Rust crate overhead.
+use super::{encode_base64, CapabilityReport, Point, Rect, UiElement, WindowInfo};
+use std::ffi::{c_char, c_void, CStr};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+extern "C" {
+    fn skydive_capture_supported() -> bool;
+    fn skydive_capture_window(id: u32, pid: i32, buffer: *mut u8, capacity: isize) -> isize;
+}
+
+const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const CF_NUMBER_SINT32: isize = 3;
+const CF_NUMBER_SINT64: isize = 4;
+
+const CG_WINDOW_LIST_ON_SCREEN_ONLY: u32 = 1 << 0;
+const CG_WINDOW_LIST_EXCLUDE_DESKTOP: u32 = 1 << 4;
+const CG_NULL_WINDOW_ID: u32 = 0;
+
+const CG_EVENT_SOURCE_COMBINED_SESSION: i32 = 0;
+const MAC_KEYCODE_ESCAPE: u16 = 0x35;
+
+const AX_ERROR_SUCCESS: i32 = 0;
+const AX_VALUE_CGPOINT: u32 = 1;
+const AX_VALUE_CGSIZE: u32 = 2;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGRect {
+    origin: CGPoint,
+    size: CGSize,
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRelease(cf: *const c_void);
+    fn CFRetain(cf: *const c_void) -> *const c_void;
+    fn CFHash(cf: *const c_void) -> usize;
+    fn CFGetTypeID(cf: *const c_void) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFArrayGetTypeID() -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFArrayGetCount(array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const c_void, idx: isize) -> *const c_void;
+    fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFStringCreateWithBytes(
+        alloc: *const c_void,
+        bytes: *const u8,
+        num_bytes: isize,
+        encoding: u32,
+        is_external: u8,
+    ) -> *const c_void;
+    fn CFStringGetLength(s: *const c_void) -> isize;
+    fn CFStringGetMaximumSizeForEncoding(len: isize, encoding: u32) -> isize;
+    fn CFStringGetCString(s: *const c_void, buf: *mut c_char, buf_size: isize, encoding: u32)
+        -> u8;
+    fn CFNumberGetValue(num: *const c_void, the_type: isize, value_ptr: *mut c_void) -> u8;
+    fn CFBooleanGetValue(b: *const c_void) -> u8;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGPreflightListenEventAccess() -> bool;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
+    fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut CGRect) -> bool;
+    fn CGEventCreate(source: *const c_void) -> *const c_void;
+    fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+    fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+    fn AXUIElementCreateSystemWide() -> *const c_void;
+    fn AXUIElementGetTypeID() -> usize;
+    fn AXUIElementSetMessagingTimeout(el: *const c_void, seconds: f32) -> i32;
+    fn AXUIElementGetPid(el: *const c_void, pid: *mut i32) -> i32;
+    fn AXValueGetTypeID() -> usize;
+    fn AXUIElementCreateApplication(pid: i32) -> *const c_void;
+    fn AXUIElementCopyAttributeValue(
+        element: *const c_void,
+        attribute: *const c_void,
+        value: *mut *const c_void,
+    ) -> i32;
+    fn AXValueGetValue(value: *const c_void, value_type: u32, value_ptr: *mut c_void) -> u8;
+}
+
+/// Owning wrapper for CoreFoundation / AXUIElement references so every Create/Copy
+/// reference is released on all return paths.
+struct CfOwned(*const c_void);
+
+impl CfOwned {
+    unsafe fn from_create(ptr: *const c_void) -> Option<Self> {
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self(ptr))
+        }
+    }
+
+    unsafe fn from_retain(ptr: *const c_void) -> Option<Self> {
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self(CFRetain(ptr)))
+        }
+    }
+
+    fn as_ptr(&self) -> *const c_void {
+        self.0
+    }
+}
+
+impl Drop for CfOwned {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) };
+    }
+}
+
+fn cf_str(s: &str) -> Option<CfOwned> {
+    unsafe {
+        CfOwned::from_create(CFStringCreateWithBytes(
+            std::ptr::null(),
+            s.as_ptr(),
+            s.len() as isize,
+            CF_STRING_ENCODING_UTF8,
+            0,
+        ))
+    }
+}
+
+unsafe fn cf_to_string(ptr: *const c_void) -> Option<String> {
+    if ptr.is_null() || CFGetTypeID(ptr) != CFStringGetTypeID() {
+        return None;
+    }
+    let len = CFStringGetLength(ptr);
+    if len < 0 {
+        return None;
+    }
+    let cap = CFStringGetMaximumSizeForEncoding(len, CF_STRING_ENCODING_UTF8) + 1;
+    if cap <= 0 || cap > 65_536 {
+        return None;
+    }
+    let mut buf = vec![0u8; cap as usize];
+    if CFStringGetCString(
+        ptr,
+        buf.as_mut_ptr().cast::<c_char>(),
+        cap,
+        CF_STRING_ENCODING_UTF8,
+    ) == 0
+    {
+        return None;
+    }
+    CStr::from_ptr(buf.as_ptr().cast::<c_char>())
+        .to_str()
+        .ok()
+        .map(ToOwned::to_owned)
+}
+
+unsafe fn cf_to_i64(ptr: *const c_void) -> Option<i64> {
+    if ptr.is_null() || CFGetTypeID(ptr) != CFNumberGetTypeID() {
+        return None;
+    }
+    let mut out: i64 = 0;
+    if CFNumberGetValue(ptr, CF_NUMBER_SINT64, (&raw mut out).cast()) != 0 {
+        return Some(out);
+    }
+    let mut out32: i32 = 0;
+    if CFNumberGetValue(ptr, CF_NUMBER_SINT32, (&raw mut out32).cast()) != 0 {
+        return Some(i64::from(out32));
+    }
+    None
+}
+
+unsafe fn cf_to_bool(ptr: *const c_void) -> Option<bool> {
+    if ptr.is_null() || CFGetTypeID(ptr) != CFBooleanGetTypeID() {
+        return None;
+    }
+    Some(CFBooleanGetValue(ptr) != 0)
+}
+
+unsafe fn dict_val(dict: *const c_void, key: &str) -> *const c_void {
+    let Some(k) = cf_str(key) else {
+        return std::ptr::null();
+    };
+    CFDictionaryGetValue(dict, k.as_ptr())
+}
+
+pub fn capabilities() -> CapabilityReport {
+    let screen_capture = unsafe { skydive_capture_supported() && CGPreflightScreenCaptureAccess() };
+    let accessibility = unsafe { AXIsProcessTrusted() != 0 };
+    let listen_access = unsafe { CGPreflightListenEventAccess() };
+    CapabilityReport {
+        platform: "macos",
+        window_listing: true,
+        accessibility,
+        screen_capture,
+        overlay: true,
+        // Report the explicit event-listening preflight, never infer it from AX.
+        global_stop: listen_access,
+        input_post_allowed: false,
+    }
+}
+
+pub fn list_windows(self_pid: u32) -> Vec<WindowInfo> {
+    let mut result = Vec::new();
+    let Some(arr) = (unsafe {
+        CfOwned::from_create(CGWindowListCopyWindowInfo(
+            CG_WINDOW_LIST_ON_SCREEN_ONLY | CG_WINDOW_LIST_EXCLUDE_DESKTOP,
+            CG_NULL_WINDOW_ID,
+        ))
+    }) else {
+        return result;
+    };
+
+    let count = unsafe { CFArrayGetCount(arr.as_ptr()) };
+    for i in 0..count {
+        let dict = unsafe { CFArrayGetValueAtIndex(arr.as_ptr(), i) };
+        if dict.is_null() {
+            continue;
+        }
+        let layer = unsafe { cf_to_i64(dict_val(dict, "kCGWindowLayer")) }.unwrap_or(-1);
+        if layer != 0 {
+            continue;
+        }
+        let pid = unsafe { cf_to_i64(dict_val(dict, "kCGWindowOwnerPID")) }.unwrap_or(0);
+        if !(1..=i64::from(i32::MAX)).contains(&pid) || pid as u32 == self_pid {
+            continue;
+        }
+        let wid = unsafe { cf_to_i64(dict_val(dict, "kCGWindowNumber")) }.unwrap_or(0);
+        if !(1..=i64::from(u32::MAX)).contains(&wid) {
+            continue;
+        }
+        let bounds_dict = unsafe { dict_val(dict, "kCGWindowBounds") };
+        if bounds_dict.is_null() {
+            continue;
+        }
+        let mut rect = CGRect::default();
+        if !unsafe { CGRectMakeWithDictionaryRepresentation(bounds_dict, &raw mut rect) } {
+            continue;
+        }
+        let bounds = Rect {
+            x: rect.origin.x,
+            y: rect.origin.y,
+            width: rect.size.width,
+            height: rect.size.height,
+        };
+        // Skip tiny utility or invisible helper windows.
+        if !bounds.is_valid() || bounds.width < 120.0 || bounds.height < 80.0 {
+            continue;
+        }
+        let app_name =
+            unsafe { cf_to_string(dict_val(dict, "kCGWindowOwnerName")) }.unwrap_or_default();
+        if app_name.is_empty() || app_name == "Window Server" || app_name == "Dock" {
+            continue;
+        }
+        let title = unsafe { cf_to_string(dict_val(dict, "kCGWindowName")) }.unwrap_or_default();
+        result.push(WindowInfo {
+            id: wid as u64,
+            pid: pid as u32,
+            app_name,
+            title,
+            bounds,
+            is_focused: false,
+        });
+    }
+    // Front-to-back order is not focus, especially when the launcher is excluded.
+    if let Some((pid, bounds, title)) = focused_window() {
+        let mut hits = result
+            .iter_mut()
+            .filter(|w| w.pid == pid && matches_scope(w, bounds, &title));
+        if let Some(first) = hits.next() {
+            if hits.next().is_none() {
+                first.is_focused = true;
+            }
+        }
+    }
+    result
+}
+
+pub fn cursor_position() -> Option<Point> {
+    let ev = unsafe { CfOwned::from_create(CGEventCreate(std::ptr::null())) }?;
+    let pt = unsafe { CGEventGetLocation(ev.as_ptr()) };
+    if pt.x.is_finite() && pt.y.is_finite() {
+        Some(Point { x: pt.x, y: pt.y })
+    } else {
+        None
+    }
+}
+
+pub fn is_escape_down() -> bool {
+    unsafe {
+        CGPreflightListenEventAccess()
+            && CGEventSourceKeyState(CG_EVENT_SOURCE_COMBINED_SESSION, MAC_KEYCODE_ESCAPE)
+    }
+}
+
+unsafe fn ax_attr(el: *const c_void, attr: &str) -> Option<CfOwned> {
+    let key = cf_str(attr)?;
+    let mut out: *const c_void = std::ptr::null();
+    if AXUIElementCopyAttributeValue(el, key.as_ptr(), &raw mut out) != AX_ERROR_SUCCESS {
+        return None;
+    }
+    CfOwned::from_create(out)
+}
+
+unsafe fn ax_string(el: *const c_void, attr: &str) -> Option<String> {
+    let val = ax_attr(el, attr)?;
+    cf_to_string(val.as_ptr()).filter(|s| !s.trim().is_empty())
+}
+
+unsafe fn ax_bounds(el: *const c_void) -> Option<Rect> {
+    let pos_val = ax_attr(el, "AXPosition")?;
+    let size_val = ax_attr(el, "AXSize")?;
+    let mut pos = CGPoint::default();
+    let mut size = CGSize::default();
+    if CFGetTypeID(pos_val.as_ptr()) != AXValueGetTypeID()
+        || CFGetTypeID(size_val.as_ptr()) != AXValueGetTypeID()
+        || AXValueGetValue(pos_val.as_ptr(), AX_VALUE_CGPOINT, (&raw mut pos).cast()) == 0
+    {
+        return None;
+    }
+    if AXValueGetValue(size_val.as_ptr(), AX_VALUE_CGSIZE, (&raw mut size).cast()) == 0 {
+        return None;
+    }
+    let r = Rect {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    };
+    if r.is_valid() {
+        Some(r)
+    } else {
+        None
+    }
+}
+
+fn is_interactive_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXButton"
+            | "AXPopUpButton"
+            | "AXMenuButton"
+            | "AXMenuItem"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXTextField"
+            | "AXTextArea"
+            | "AXComboBox"
+            | "AXSearchField"
+            | "AXTab"
+            | "AXTabButton"
+            | "AXLink"
+            | "AXDisclosureTriangle"
+            | "AXSlider"
+            | "AXIncrementor"
+            | "AXToolbarButton"
+    )
+}
+
+// Limit individual messaging calls on each AX object rather than changing the
+// application's or other sessions' global timeout. Never cast a non-element.
+fn prepare_ax(el: *const c_void) -> bool {
+    unsafe {
+        !el.is_null()
+            && CFGetTypeID(el) == AXUIElementGetTypeID()
+            && AXUIElementSetMessagingTimeout(el, 0.04) == AX_ERROR_SUCCESS
+    }
+}
+
+fn focused_window() -> Option<(u32, Rect, String)> {
+    unsafe {
+        if AXIsProcessTrusted() == 0 {
+            return None;
+        }
+        let system = CfOwned::from_create(AXUIElementCreateSystemWide())?;
+        // Do not alter the process-wide timeout on the system AX object.
+        let app = ax_attr(system.as_ptr(), "AXFocusedApplication")?;
+        if !prepare_ax(app.as_ptr()) {
+            return None;
+        }
+        let mut pid = 0;
+        if AXUIElementGetPid(app.as_ptr(), &raw mut pid) != AX_ERROR_SUCCESS
+            || pid <= 0
+            || pid as u32 == std::process::id()
+        {
+            return None;
+        }
+        let win = ax_attr(app.as_ptr(), "AXFocusedWindow")?;
+        if !prepare_ax(win.as_ptr()) {
+            return None;
+        }
+        Some((
+            pid as u32,
+            ax_bounds(win.as_ptr())?,
+            ax_string(win.as_ptr(), "AXTitle").unwrap_or_default(),
+        ))
+    }
+}
+
+// AX does not publish a CGWindowID for every window. Accept only one candidate
+// with matching geometry, rejecting conflicting titles rather than guessing.
+fn matches_scope(window: &WindowInfo, other: Rect, title: &str) -> bool {
+    let b = window.bounds;
+    (b.x - other.x).abs() <= 3.0
+        && (b.y - other.y).abs() <= 3.0
+        && (b.width - other.width).abs() <= 3.0
+        && (b.height - other.height).abs() <= 3.0
+        && (window.title.is_empty() || title.is_empty() || window.title == title)
+}
+
+fn ax_root(window: &WindowInfo) -> Option<CfOwned> {
+    unsafe {
+        if AXIsProcessTrusted() == 0 || window.pid == std::process::id() || window.pid == 0 {
+            return None;
+        }
+        let app = CfOwned::from_create(AXUIElementCreateApplication(
+            i32::try_from(window.pid).ok()?,
+        ))?;
+        if !prepare_ax(app.as_ptr()) {
+            return None;
+        }
+        let windows = ax_attr(app.as_ptr(), "AXWindows")?;
+        if CFGetTypeID(windows.as_ptr()) != CFArrayGetTypeID() {
+            return None;
+        }
+        let count = CFArrayGetCount(windows.as_ptr());
+        if !(1..=128).contains(&count) {
+            return None;
+        }
+        let mut root = None;
+        for i in 0..count {
+            let candidate = CFArrayGetValueAtIndex(windows.as_ptr(), i);
+            if !prepare_ax(candidate) {
+                return None;
+            }
+            // A missing candidate frame may be the intended window. Do not
+            // silently substitute a different candidate at the same location.
+            let bounds = ax_bounds(candidate)?;
+            if !matches_scope(window, bounds, "") {
+                continue;
+            }
+            let title = ax_string(candidate, "AXTitle").unwrap_or_default();
+            if !matches_scope(window, bounds, &title) {
+                continue;
+            }
+            if root.is_some() {
+                return None;
+            }
+            root = CfOwned::from_retain(candidate);
+        }
+        root
+    }
+}
+
+fn element_id(
+    window: &WindowInfo,
+    path: &str,
+    role: &str,
+    label: &str,
+    identifier: Option<&str>,
+    native: usize,
+) -> String {
+    // A path alone can silently point to another row after the list changes.
+    // Keep bounds out of the fingerprint so the same object can still move.
+    let mut hash = DefaultHasher::new();
+    (window.pid, window.id, path, role, label, identifier, native).hash(&mut hash);
+    format!("ax:{:016x}", hash.finish())
+}
+
+pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+    let started = std::time::Instant::now();
+    let Some(root) = ax_root(window) else {
+        return (Vec::new(), false);
+    };
+    const MAX_DEPTH: usize = 7;
+    const MAX_NODES: usize = 240;
+    const MAX_ELEMENTS: usize = 60;
+
+    let mut elements = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((root, String::from("0"), 0usize));
+    let mut visited = 0usize;
+
+    while let Some((node, path, depth)) = queue.pop_front() {
+        if visited >= MAX_NODES
+            || elements.len() >= MAX_ELEMENTS
+            || started.elapsed() >= std::time::Duration::from_millis(400)
+        {
+            break;
+        }
+        visited += 1;
+        if !prepare_ax(node.as_ptr()) {
+            continue;
+        }
+        let role = unsafe { ax_string(node.as_ptr(), "AXRole") }.unwrap_or_default();
+        if role == "AXSecureTextField"
+            || (role == "AXTextField"
+                && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
+                    == Some("AXSecureTextField"))
+        {
+            continue;
+        }
+        if is_interactive_role(&role) {
+            if let Some(bounds) = unsafe { ax_bounds(node.as_ptr()) } {
+                if bounds.intersects(window.bounds) {
+                    let label = unsafe {
+                        ax_string(node.as_ptr(), "AXTitle")
+                            .or_else(|| ax_string(node.as_ptr(), "AXDescription"))
+                            .or_else(|| ax_string(node.as_ptr(), "AXHelp"))
+                            .or_else(|| ax_string(node.as_ptr(), "AXRoleDescription"))
+                    }
+                    .unwrap_or_else(|| role.trim_start_matches("AX").to_owned());
+                    // AXValue can be a user's email, document or password. Guidance
+                    // needs the role and label, never a snapshot of field contents.
+                    let identifier = unsafe { ax_string(node.as_ptr(), "AXIdentifier") };
+                    let native = unsafe { CFHash(node.as_ptr()) };
+                    let id =
+                        element_id(window, &path, &role, &label, identifier.as_deref(), native);
+                    let enabled = unsafe {
+                        ax_attr(node.as_ptr(), "AXEnabled")
+                            .and_then(|v| cf_to_bool(v.as_ptr()))
+                            .unwrap_or(false)
+                    };
+                    elements.push(UiElement {
+                        id,
+                        role,
+                        label: label.chars().take(120).collect(),
+                        value: None,
+                        bounds,
+                        enabled,
+                    });
+                }
+            }
+        }
+
+        if depth >= MAX_DEPTH {
+            continue;
+        }
+        let Some(children) = (unsafe { ax_attr(node.as_ptr(), "AXChildren") }) else {
+            continue;
+        };
+        if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+            continue;
+        }
+        let child_count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(48);
+        for c in 0..child_count {
+            if visited + queue.len() >= MAX_NODES {
+                break;
+            }
+            let child = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), c) };
+            if let Some(owned) = unsafe { CfOwned::from_retain(child) } {
+                queue.push_back((owned, format!("{path}.{c}"), depth + 1));
+            }
+        }
+    }
+
+    if !list_windows(std::process::id()).iter().any(|w| {
+        w.id == window.id
+            && w.pid == window.pid
+            && w.title == window.title
+            && w.bounds == window.bounds
+    }) || unsafe { AXIsProcessTrusted() == 0 }
+    {
+        return (Vec::new(), false);
+    }
+    (elements, true)
+}
+
+pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
+    if !unsafe { skydive_capture_supported() } {
+        return Err("Scoped capture requires macOS 14 or newer.");
+    }
+    if !unsafe { CGPreflightScreenCaptureAccess() } {
+        return Err("Allow Screen Recording in System Settings to capture this window.");
+    }
+    let changed = "The selected window changed during capture. Select it again.";
+    let current = || {
+        list_windows(std::process::id())
+            .into_iter()
+            .find(|w| w.id == window_id)
+    };
+    let before = current().ok_or(changed)?;
+    let mut bytes = vec![0_u8; 2_800_000];
+    // The Swift bridge copies synchronously only after ScreenCaptureKit has
+    // finished. It never retains the pointer, including on timeout.
+    let count = unsafe {
+        skydive_capture_window(
+            window_id as u32,
+            before.pid as i32,
+            bytes.as_mut_ptr(),
+            bytes.len() as isize,
+        )
+    };
+    if count < 0 {
+        return Err("Window capture timed out.");
+    }
+    if count == 0 || count as usize > bytes.len() {
+        return Err("Could not capture this exact window. Check permissions and visibility.");
+    }
+    let after = current().ok_or(changed)?;
+    if before.pid != after.pid
+        || before.title != after.title
+        || before.bounds != after.bounds
+        || !unsafe { CGPreflightScreenCaptureAccess() }
+    {
+        return Err(changed);
+    }
+    bytes.truncate(count as usize);
+    Ok(format!("data:image/jpeg;base64,{}", encode_base64(&bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> WindowInfo {
+        WindowInfo {
+            id: 7,
+            pid: 101,
+            app_name: "Test".into(),
+            title: "Report".into(),
+            bounds: Rect {
+                x: -800.,
+                y: 80.,
+                width: 640.,
+                height: 360.,
+            },
+            is_focused: false,
+        }
+    }
+    #[test]
+    fn scope_rejects_moved_or_differently_named_windows() {
+        let w = fixture();
+        assert!(matches_scope(&w, w.bounds, "Report"));
+        assert!(!matches_scope(&w, w.bounds, "Other"));
+        assert!(!matches_scope(&w, Rect { x: 15., ..w.bounds }, "Report"));
+    }
+    #[test]
+    fn semantic_identity_follows_motion_but_rejects_replaced_rows() {
+        let mut w = fixture();
+        let id =
+            |win: &WindowInfo, label: &str| element_id(win, "0.1", "AXButton", label, None, 42);
+        let expected = id(&w, "Open");
+        w.bounds.x = 140.;
+        assert_eq!(id(&w, "Open"), expected);
+        assert_ne!(id(&w, "Close"), expected);
+        w.pid += 1;
+        assert_ne!(id(&w, "Open"), expected);
+    }
+}

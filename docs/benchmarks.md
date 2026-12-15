@@ -89,30 +89,23 @@ Run `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml`. Tes
 
 Manual macOS check with 0.1.1 on Apple Silicon — entered `open notion` in the packaged native launcher and pressed Return. Notion went from absent in the running-app list to running. That is independent evidence of this launch. The application itself reports only that it requested launch. This result does not validate opening apps on Windows, manipulating Notion content or general instruction following.
 
-## B06 · Connected planner, image guidance and private page contract
+## B06 · Historical 0.2.1 preview (retired in 0.3.0-dev)
 
-Run the default suites and native adapter tests from the repository root.
+The 0.2.1 preview exercised a blocking REST planner, static-preview visual alignment (`benchmarks/align.test.mjs`), and a loopback-verified Notion private page adapter ([hosted run](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49561082299)). On 2026-12-15, an opt-in GPT-4.1 mini vision probe placed the estimated point at (895, 160) on a 0–1000 grid inside the [synthetic Export PDF button](../benchmarks/fixtures/export.jpg). In `0.3.0-dev`, the hardcoded Notion REST route was retired per [ADR 04](architecture.md) so the core runtime focuses on M1 native window guidance; `benchmarks/align.test.mjs` and `scripts/vision-test.mjs` remain active for pixel-fallback validation.
 
-~~~sh
-npm test
-cargo test --locked
-cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
-npm run test:desktop
-~~~
+## B07 · Native and realtime contract checks
 
-The first suite includes three local visual alignment checks. The Rust desktop suite on macOS now has eleven offline tests plus two explicitly ignored provider probes. The Notion HTTP contract test uses a disposable loopback listener, a synthetic credential and a synthetic page. It checks one POST, a GET for page metadata and a GET for blocks, with exact payload, ordering, authorization and readback. Other tests reject mismatched IDs and incomplete evidence. This fixture cannot establish that a particular Notion account is authorized.
-
-For the following **billable** tests, supply the private planner environment described above. Use an image-capable model for the second command.
+The root suite tests controller permits, rejection across controller instances, window PID reuse, negative screen coordinates, held Escape, independent launch readback, cursor history, speech onset and provider frame pacing. The desktop suite covers cancellation and delayed stream frames, schema restrictions, malformed data, session reconciliation and a local WebSocket peer. Run the [charter commands](../AGENT.md). A separate synthetic audio test on a Mac needs no microphone.
 
 ~~~sh
-cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml live_proposal -- --ignored --nocapture
-node scripts/vision-test.mjs
+swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/Microphone.swift scripts/voice-conversion.swift -o /tmp/skydive-voice-check
+/tmp/skydive-voice-check
 ~~~
 
-On 2026-12-15, the first call to a GPT-4.1 mini route produced five paragraphs with the requested title. The second placed the estimated point at (895, 160) on a 0–1000 grid inside the [synthetic Export PDF button](../benchmarks/fixtures/export.jpg). These developer probes never create a real page.
+In the development run, two seconds of synthetic 440 Hz audio at 16, 44.1, 48 and 96 kHz yielded 100 mono chunks of 320 samples each. This verifies conversion and framing only. The WebSocket test uses local synthetic data and checks setup, audio, JPEG, guide tool acknowledgement and termination. There is no real customer audio, cloud service, host input or external app in that test.
 
-A separate live Mac UI trial showed why a center-only check is insufficient. One proposed oval partially covered the top of the rectangular button. Version 0.2.1 checks nearby solid regions and adjusts the visual hint when it identifies a single suitable candidate. Repeating the same screenshot and question in the packaged desktop WebView placed the mark around the label. This is one synthetic case. No autonomous click is generated.
+The opt-in synthetic GPT-4.1 mini image probe on the 0.3 planner returned a center of (894, 105) in normalized coordinates on the Export PDF fixture. It exercises the compatible chat path. It is not an OpenAI Realtime or Gemini Live measurement. The M1 gate still requires real spoken corrections, external state checks and hardware timing.
 
-In an approved desktop exercise the assistant produced a plan and opened Notion. A human-directed UI handoff transferred a reviewed draft to a private page. After editorial corrections the title, six final blocks and private placement were verified after reload. No live personal token was supplied. The automatic API route was tested against the local server only.
+## Benchmark reporting contract
 
-The native smoke test simulates the model proposal and launch, checks the draft UI, and exercises the existing practice sequence. It does not access real credentials. [Hosted results for 0.2.1](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49561082299) are separate from the physical Mac checks.
+Report adapter, OS, hardware, model, cold/warm state, time of initial speech, first correct mark, first external effect, last interrupt, last stale dispatch, readback, task success, data sent and costs. State how clocks were aligned. Publish anonymous numeric event traces only for consented fixtures. Compare all attempts including dropped requests. Distinguish actual provider success from loopback, hosted builds from physical qualification, and a window focus change from verified document state.

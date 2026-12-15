@@ -1,32 +1,49 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! The local launcher and the isolated practice window have separate capabilities.
+//! Desktop host separating the trusted window guide / launcher (`main`),
+//! the nonactivating click-through overlay (`overlay`), and the isolated offline
+//! practice editor (`practice`).
 mod agent;
 mod launcher;
-mod notion;
-mod workflow;
-use skydive_controller::{Controller, Decision, Mode, View};
-use std::sync::Mutex;
+mod listening;
+mod live;
+mod voice;
+use skydive_computer_use as native;
+mod overlay;
+mod session;
+
+use skydive_controller::{Controller, Mode, View};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-#[tauri::command]
-async fn launch_application(window: WebviewWindow, text: String) -> Result<String, &'static str> {
-    workflow::check(&window)?;
-    tauri::async_runtime::spawn_blocking(move || launcher::submit(&text, smoke_requested()))
-        .await
-        .map_err(|_| "The launcher stopped.")?
+type PracticeSession = Mutex<Controller>;
+
+fn check_practice(w: &WebviewWindow) -> Result<(), &'static str> {
+    if w.label() != "practice"
+        || !matches!(
+            w.url().ok().as_ref().map(|u| u.path()),
+            Some("/" | "/index.html")
+        )
+    {
+        return Err("Command restricted to the isolated practice window.");
+    }
+    Ok(())
 }
 
 #[tauri::command]
 fn expand_launcher(window: WebviewWindow, expanded: bool) -> Result<(), &'static str> {
-    workflow::check(&window)?;
-    let height = if expanded { 650.0 } else { 238.0 };
+    session::check_main(&window)?;
+    let height = if expanded { 640.0 } else { 295.0 };
     window
-        .set_size(tauri::LogicalSize::new(520.0, height))
+        .set_size(tauri::LogicalSize::new(560.0, height))
         .map_err(|_| "Window resize unavailable")
 }
 
 #[tauri::command]
-async fn show_practice(app: tauri::AppHandle) -> Result<(), String> {
+async fn show_practice(window: WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    session::check_main(&window).map_err(str::to_owned)?;
     if let Some(view) = app.get_webview_window("practice") {
         view.unminimize().map_err(|e| e.to_string())?;
         return view.set_focus().map_err(|e| e.to_string());
@@ -40,8 +57,7 @@ async fn show_practice(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-type Session = Mutex<Controller>;
-fn view(revision: u64, target: u64) -> View {
+fn practice_view(revision: u64, target: u64) -> View {
     View {
         window: 1,
         revision,
@@ -49,68 +65,113 @@ fn view(revision: u64, target: u64) -> View {
     }
 }
 
+// Separate monotonic step IDs for the isolated practice editor.
+static PRACTICE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[tauri::command]
+fn next_step(window: WebviewWindow) -> Result<u64, &'static str> {
+    check_practice(&window)?;
+    Ok(PRACTICE_ID.fetch_add(1, Ordering::Relaxed))
+}
+
 #[tauri::command]
 fn arm_step(
-    session: State<'_, Session>,
+    window: WebviewWindow,
+    session: State<'_, PracticeSession>,
     id: u64,
     revision: u64,
     target: u64,
     expected: u64,
-) -> bool {
-    session
-        .lock()
-        .unwrap()
-        .arm(id, Mode::Act, view(revision, target), expected)
+) -> Result<bool, &'static str> {
+    check_practice(&window)?;
+    Ok(session.lock().unwrap_or_else(|e| e.into_inner()).arm(
+        id,
+        Mode::Act,
+        practice_view(revision, target),
+        expected,
+    ))
 }
+
 #[tauri::command]
-fn dispatch_step(session: State<'_, Session>, id: u64, revision: u64, target: u64) -> bool {
-    session.lock().unwrap().dispatch(id, view(revision, target)) == Decision::Permit
-}
-#[tauri::command]
-fn observe_step(
-    session: State<'_, Session>,
+fn dispatch_step(
+    window: WebviewWindow,
+    session: State<'_, PracticeSession>,
     id: u64,
     revision: u64,
     target: u64,
-    result: u64,
-) -> bool {
-    session
+) -> Result<&'static str, &'static str> {
+    check_practice(&window)?;
+    Ok(session
         .lock()
-        .unwrap()
-        .observe(id, view(revision, target), Some(result))
-        == Decision::Verified
-}
-#[tauri::command]
-fn cancel_step(session: State<'_, Session>, id: u64) {
-    session.lock().unwrap().cancel_through(id);
+        .unwrap_or_else(|e| e.into_inner())
+        .dispatch(id, practice_view(revision, target))
+        .as_str())
 }
 
-// IDs remain monotonic across WebView reloads. They are local to this process.
-static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 #[tauri::command]
-fn next_step() -> u64 {
-    ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+fn observe_step(
+    window: WebviewWindow,
+    session: State<'_, PracticeSession>,
+    id: u64,
+    revision: u64,
+    target: u64,
+    result: Option<u64>,
+) -> Result<&'static str, &'static str> {
+    check_practice(&window)?;
+    Ok(session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .observe(id, practice_view(revision, target), result)
+        .as_str())
 }
-fn smoke_requested() -> bool {
+
+#[tauri::command]
+fn cancel_step(
+    window: WebviewWindow,
+    session: State<'_, PracticeSession>,
+    id: u64,
+) -> Result<(), &'static str> {
+    check_practice(&window)?;
+    session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .cancel_through(id);
+    Ok(())
+}
+
+pub(crate) fn smoke_requested() -> bool {
     std::env::args().any(|arg| arg == "--smoke-test")
 }
+
 #[tauri::command]
 fn is_smoke() -> bool {
     smoke_requested()
 }
+
 #[tauri::command]
-fn complete_smoke(app: tauri::AppHandle, passed: bool) {
-    if smoke_requested() {
+fn complete_smoke(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    passed: bool,
+    detail: Option<String>,
+) {
+    if smoke_requested() && matches!(window.label(), "main" | "practice") {
+        if let Some(d) = detail {
+            eprintln!("smoke detail ({}): {d}", window.label());
+        }
         println!("practice smoke passed={passed}");
         app.exit(if passed { 0 } else { 1 });
     }
 }
 
 fn main() {
-    // Read once before creating the WebView, launching applications or starting threads.
-    let runtime = workflow::Workflow::new();
+    // Read env config once before creating WebViews, launching apps, or starting threads.
+    let runtime = session::build_runtime();
     for name in [
         "SKY_LLM_BASE",
+        "SKY_LIVE_URL",
+        "SKY_LIVE_MODEL",
+        "SKY_LIVE_KEY",
         "SKY_LLM_KEY",
         "SKY_LLM_MODEL",
         "SKY_NOTION_TOKEN",
@@ -119,17 +180,40 @@ fn main() {
     ] {
         std::env::remove_var(name);
     }
+    let loop_runtime = runtime.clone();
+
+    let cleanup = runtime.clone();
     tauri::Builder::default()
-        .manage(Session::default())
-        .manage(workflow::Runtime::new(runtime))
+        .on_window_event(move |win, event| {
+            if win.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                session::shutdown(&cleanup);
+                win.app_handle().exit(0);
+            }
+        })
+        .manage(PracticeSession::default())
+        .manage(runtime)
+        .setup(move |app| {
+            session::spawn_native_loop(app.handle().clone(), loop_runtime);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            workflow::connections,
-            workflow::configure,
-            workflow::supersede,
-            workflow::propose,
-            workflow::apply_proposal,
+            session::session_status,
+            session::list_desktop_windows,
+            session::select_window,
+            session::capture_selected_window,
+            session::configure,
+            session::set_ink_color,
+            session::emergency_stop,
+            session::reconcile_ack,
+            session::can_launch_local,
+            session::propose,
+            session::apply_proposal,
             expand_launcher,
-            launch_application,
+            session::launch_application,
+            overlay::overlay_ready,
+            listening::live_status,
+            listening::start_live,
+            listening::stop_live,
             show_practice,
             next_step,
             arm_step,

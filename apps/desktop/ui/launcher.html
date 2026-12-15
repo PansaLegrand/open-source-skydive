@@ -12,14 +12,31 @@
       <header>
         <strong><i></i><span id="mode">Local launcher</span></strong>
         <nav>
-          <button id="practice">Practice ↗</button
+          <button id="stop" class="danger" hidden>■ Stop</button
+          ><button id="practice">Practice ↗</button
           ><button id="settings">Settings</button>
         </nav>
       </header>
+
+      <div class="scope-bar" id="scope-bar">
+        <label class="sr-only" for="window-select">Target window</label>
+        <select id="window-select" aria-label="Target window">
+          <option value="">No target window</option>
+        </select>
+        <button
+          id="refresh-windows"
+          aria-label="Refresh open windows"
+          title="Refresh open desktop windows"
+        >
+          ↻
+        </button>
+        <span id="caps" class="caps" aria-live="polite"></span>
+      </div>
+
       <form id="command">
         <input
           id="request"
-          placeholder="Open Notion"
+          placeholder="Open Notion or select a window to guide…"
           maxlength="1024"
           aria-label="Desktop request"
           spellcheck="false"
@@ -28,67 +45,137 @@
         />
         <button id="submit">Run ↵</button>
       </form>
+
       <div class="row" id="tools">
-        <button id="example">Plan a project in Notion</button
-        ><button id="attach">+ Screenshot</button
-        ><button id="capture">Capture</button>
+        <button id="live" disabled aria-controls="live-panel">Live</button>
+        <button id="capture-window" disabled>Capture window</button
+        ><button
+          id="attach"
+          title="Attach an image for preview only. Clears the window selection."
+        >
+          + Static image
+        </button>
+        <span class="ink-dots" role="group" aria-label="Guide ink color">
+          <button
+            type="button"
+            class="swatch active"
+            data-color="#ffe05c"
+            aria-label="Yellow ink"
+            aria-pressed="true"
+          ></button
+          ><button
+            type="button"
+            class="swatch"
+            data-color="#80edc9"
+            aria-label="Mint ink"
+            aria-pressed="false"
+          ></button
+          ><button
+            type="button"
+            class="swatch"
+            data-color="#ffaccc"
+            aria-label="Pink ink"
+            aria-pressed="false"
+          ></button>
+        </span>
       </div>
+
       <input
         id="file"
         type="file"
         accept="image/png,image/jpeg,image/webp"
         hidden
       />
+      <p id="sharing" hidden></p>
       <p role="status" id="result"></p>
+      <p id="preview" hidden></p>
+
+      <section id="live-panel" hidden aria-label="Live guidance">
+        <div id="live-stage" role="status"></div>
+        <h2 id="live-title"></h2>
+        <p id="live-target"></p>
+        <p id="live-description"></p>
+        <div id="live-words" hidden>
+          <strong>You</strong>
+          <p id="live-transcript"></p>
+        </div>
+        <div id="live-reply" hidden>
+          <strong>Guide</strong>
+          <p id="live-guide" aria-live="polite"></p>
+        </div>
+        <div class="row">
+          <button id="live-confirm" class="primary" type="button" hidden>
+            Start sharing
+          </button>
+          <button id="live-dismiss" type="button">Back</button>
+        </div>
+      </section>
+
+      <section id="reconcile" class="warn" hidden>
+        <h2>Reconciliation required</h2>
+        <p id="reconcile-text">
+          The previous action ended with an unknown outcome. Check the target
+          application before resuming.
+        </p>
+        <div class="row">
+          <button id="reconcile-confirm" class="primary">
+            I checked it · Resume
+          </button>
+        </div>
+      </section>
+
       <section id="config" hidden>
-        <h2>Connect for this session</h2>
+        <h2>Planner connection (session only)</h2>
         <p id="connected"></p>
         <form id="credentials" autocomplete="off">
           <label
-            >Chat API root, including version path<input
+            >OpenAI-compatible API root (HTTPS or loopback HTTP)<input
               type="password"
               autocomplete="off"
               id="base"
-              placeholder="Your trusted endpoint"
+              placeholder="Leave blank to keep current root"
           /></label>
           <label
-            >Model ID<input autocomplete="off" id="model" spellcheck="false"
+            >Model ID<input
+              autocomplete="off"
+              id="model"
+              spellcheck="false"
+              placeholder="Leave blank to keep current model"
           /></label>
           <label
-            >Model key<input
+            >API key (optional for local servers)<input
               type="password"
               id="key"
               autocomplete="off"
-              placeholder="Optional for a local server"
+              placeholder="Kept only when API origin is unchanged"
           /></label>
-          <label
-            >Notion personal access token<input
-              type="password"
-              id="notion"
-              autocomplete="off"
-              placeholder="Optional · private pages only"
-          /></label>
+          <label class="inline-check"
+            ><input type="checkbox" id="clear-key" /> Clear stored key</label
+          >
           <p>
-            Blank sections keep the current connection. Use one trusted
-            workspace. Credentials remain in memory only. Each private page
-            needs your confirmation.
+            The host keeps this connection in memory for this session. Changing
+            the API origin drops the previous key. Sending a request includes
+            recent turns and any selected window’s control text. Connecting
+            clears the selected window.
           </p>
           <div class="row">
-            <button class="primary">Connect</button
+            <button type="submit" id="connect" class="primary">Connect</button
             ><button type="button" id="disconnect">Disconnect</button
             ><button type="button" id="close">Close</button>
           </div>
         </form>
       </section>
+
       <section id="picture" hidden>
         <div id="frame">
-          <img id="photo" alt="Screenshot selected for guidance" /><span
+          <img id="photo" alt="Selected frame for visual guidance" /><span
             id="ring"
             hidden
           ></span>
         </div>
-        <button id="remove">Remove screenshot</button>
+        <button id="remove">Remove image</button>
       </section>
+
       <section id="review" hidden>
         <h2 id="heading"></h2>
         <div id="body"></div>

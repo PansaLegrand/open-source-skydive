@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "practice-isolated",
+  "description": "Minimal capability surface for the isolated offline practice editor.",
+  "windows": [
+    "practice"
+  ],
+  "permissions": [
+    "allow-next-step",
+    "allow-arm-step",
+    "allow-dispatch-step",
+    "allow-observe-step",
+    "allow-cancel-step",
+    "allow-is-smoke",
+    "allow-complete-smoke"
+  ]
+}

@@ -1,4 +1,4 @@
-use skydive_controller::{Controller, Decision::*, Mode, View};
+use skydive_controller::{Controller, ControllerState, Decision::*, Mode, View};
 const BEFORE: View = View {
     window: 7,
     revision: 10,
@@ -98,6 +98,37 @@ fn cancelling_an_issued_effect_requires_reconciliation() {
 }
 
 #[test]
+fn state_and_explicit_reconciliation_unlock_unknown_effect() {
+    let mut c = Controller::default();
+    assert_eq!(c.state(), ControllerState::Idle);
+    assert!(c.arm(3, Mode::Act, BEFORE, 7));
+    assert_eq!(
+        c.state(),
+        ControllerState::Armed {
+            id: 3,
+            mode: Mode::Act,
+            view: BEFORE,
+        }
+    );
+    assert!(!c.acknowledge_reconciled(3));
+    assert_eq!(c.dispatch(3, BEFORE), Permit);
+    assert_eq!(
+        c.state(),
+        ControllerState::PendingReconciliation {
+            id: 3,
+            view: BEFORE,
+        }
+    );
+    assert_eq!(c.observe(3, AFTER, None), Unknown);
+    assert!(!c.acknowledge_reconciled(2));
+    assert!(c.acknowledge_reconciled(3));
+    assert_eq!(c.state(), ControllerState::Idle);
+    assert_eq!(c.last_id(), 3);
+    assert_eq!(Unknown.as_str(), "unknown");
+    assert_eq!(Verified.as_str(), "verified");
+}
+
+#[test]
 fn deterministic_mixed_replay() {
     let mut c = Controller::default();
     let mut verified = 0;
@@ -124,4 +155,23 @@ fn deterministic_mixed_replay() {
         }
     }
     assert_eq!(verified, 2500);
+}
+
+#[test]
+fn permit_binds_operation_and_controller_and_is_consumed_once() {
+    let mut a = Controller::default();
+    let mut b = Controller::default();
+    let wrong = a.arm_action(1, Mode::Act, BEFORE, 1, "left").unwrap();
+    let right = b.arm_action(1, Mode::Act, BEFORE, 1, "right").unwrap();
+    assert_eq!(b.authorize(wrong, BEFORE).unwrap_err(), Cancelled);
+    let permit = b.authorize(right, BEFORE).unwrap();
+    assert_eq!(permit.id(), 1);
+    assert_eq!(permit.into_operation(), "right");
+    assert_eq!(b.dispatch(1, BEFORE), Pending);
+    a.cancel_through(1);
+    let stale = a.arm_action(2, Mode::Act, BEFORE, 1, "old").unwrap();
+    assert_eq!(a.authorize(stale, AFTER).unwrap_err(), Refresh);
+    let stopped = a.arm_action(3, Mode::Act, BEFORE, 1, "old").unwrap();
+    a.cancel_through(3);
+    assert_eq!(a.authorize(stopped, BEFORE).unwrap_err(), Cancelled);
 }

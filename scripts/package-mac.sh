@@ -14,8 +14,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
-<key>CFBundleShortVersionString</key><string>0.2.1</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>NSMicrophoneUsageDescription</key><string>Use your microphone for an explicitly started Live Guide session with your configured provider.</string>
+<key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

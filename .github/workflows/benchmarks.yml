@@ -19,19 +19,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Enforce command isolation and runtime documentation
+        run: node scripts/check-contract.mjs --head
       - run: npm test
       - run: cargo fmt --all --check
+      - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked
       - name: Compile the desktop app
         run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
-      - name: Test launcher matching and rejected inputs
+      - name: Test desktop adapters, planner and launcher
         run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Check microphone frame conversion on synthetic PCM
+        if: runner.os == 'macOS'
+        run: |
+          swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/Microphone.swift scripts/voice-conversion.swift -o "$RUNNER_TEMP/voice-check"
+          "$RUNNER_TEMP/voice-check"
       - name: Exercise the native WebView and Rust controller
         run: node scripts/native-smoke.mjs
       - if: runner.os == 'macOS'
@@ -40,7 +50,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: launcher-${{ matrix.os }}
+          name: guide-${{ matrix.os }}
           path: |
             dist/skydive-macos.zip
             apps/desktop/src-tauri/target/debug/open-source-skydive.exe

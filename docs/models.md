@@ -1,10 +1,17 @@
 # Models, voice and latency
 
-## What runs now
+## Live setup
 
-The native launcher uses an exact installed-app name matcher and needs no model for local launches. It also offers an opt-in [typed AI planner and image guidance](agent-preview.md). The practice editor recognizes a small local grammar. It can match “show me”, “do it”, “portrait”, “wide”, “square”, “stop”, “undo” and three ink colors. It uses the last recognized format when the user corrects a phrase. Esc and Stop interrupt the pending edit sequence. This grammar is confined to a reversible demo. It is unsuitable for inferring authorization from unconstrained speech.
+The [source-linked comparison](model-selection.md) explains why Gemini Live is the first hosted candidate. Chat Completions streaming and OpenAI Realtime use different protocols. A chat root, credential or model ID cannot establish access to a Live route.
 
-[Provider probes](benchmarks.md) are separately invoked Node.js scripts. They never control the desktop. Pi's fake provider supplies the interruption fixture. No model weights ship in the current app.
+1. Use the **packaged macOS 14+** development app. Build it with `npm run test:desktop` and `sh scripts/package-mac.sh` under a current macOS SDK. Only a bundle with the microphone purpose string can start the microphone. The app has no microphone prompt at boot.
+2. Supply `SKY_LIVE_URL` (a trusted complete secure WebSocket route for Gemini BidiGenerateContent), `SKY_LIVE_KEY` and `SKY_LIVE_MODEL` (candidate `gemini-4-live`) through a private environment when launching the bundle executable. The adapter uses a separate API-key header. URLs containing secrets or query strings are rejected. Verify header compatibility with your route. Do not reuse a chat key at another host.
+3. Choose a disposable window. Review microphone and selected-window disclosure, then confirm Live. The app requests microphone permission at use. Allow screen capture only if appropriate. End with the visible control or global double Escape when available. The experiment limits each run to 110 seconds after microphone startup. It does not auto-resume.
+4. Check that the indicator closes, that the selected window was the only image source and that the provider did not receive further media. Account retention and billing are independent of local cleanup. Test permission revocation and a moved window before using any personal data.
+
+For typed guidance configure a trusted chat-completions root and model in Settings or use `SKY_LLM_BASE`, `SKY_LLM_MODEL` and optional `SKY_LLM_KEY`. The planner requests streaming, accepts ordinary JSON from compatible servers, and never silently retries a rejected request. Read-only hints can use accessibility controls or an attached static image. App launches and practice work without inference.
+
+The remainder describes qualification goals. Local ASR, speech synthesis, speech-driven edits, speaker echo cancellation and OpenAI Realtime are not shipped here.
 
 ## Proposed local package
 

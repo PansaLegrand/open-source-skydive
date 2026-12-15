@@ -2,6 +2,8 @@
 
 **Status** · Proposed product direction for macOS and Windows. The [README](../README.md) records what works today. The [roadmap](../ROADMAP.md) owns delivery gates.
 
+**North star.** Speak while the computer works. Watch the intended target, change direction mid-task and take over without waiting for the model. Guidance is part of the same interaction. The current [M1 scenario](../ROADMAP.md) requires spoken correction and a verified reversible operation in another application. A successful tutorial, static image, application launch or service API call alone cannot pass it.
+
 A person asks “Show me where to change the format.” A pencil circles a button. When they open the menu, the mark moves to the right item. “Actually, square. Can you finish?” hands over the remaining reversible operation. The assistant shows the result and offers Undo.
 
 The first audience is people learning unfamiliar desktop software while trying to finish a real task. A second audience is experienced operators who want to offload routine actions without surrendering control. Both should be able to move from guidance to execution in the same conversation.

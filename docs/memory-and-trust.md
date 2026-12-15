@@ -1,53 +1,41 @@
 # Memory, permissions and recovery
 
-**Current state.** The practice app stores only the optional ink-color preference in WebView local storage. Turning it off removes the preference. Session history and format undo live in memory. The benchmark is separate and does not populate a personal history. Everything below is the target contract for a future real-app agent.
+## What the preview keeps
 
-## Stores and scope
-
-| Store | Data | Default lifetime | Example |
-|---|---|---|---|
-| Working | Latest objects, pointer and speech alignment, temporary candidate crops | Volatile, bounded to active scope | “The one I just pointed at” |
-| Task | User goal, verified changes, receipts and pending reconciliation | Current session, explicit checkpoint for resume | “Finish changing those three clips” |
-| Preference | Explicit language, color, preferred response mode and application defaults | Until edited, expired or forgotten | “Use mint ink in this app” |
-| Recipe | User-reviewed steps, typed variables, evidence rules and requested capabilities | Until edited or forgotten | “My standard export” |
-| Device | Local adapter versions and capability reports | Invalidate on permission or environment changes | Availability of semantic controls |
-
-Use structured SQLite queries for scope first and [FTS5](https://www.sqlite.org/fts5.html) for recipe and preference search. Do not add embeddings unless they demonstrably reduce retrieval misses on consented examples. Never use search rank as evidence of an instruction or approval.
-
-Each durable record includes a random ID, namespace, origin, creator, app/device scope, creation time, last confirmation, optional expiry, schema version and a deletion key. Separate records from provider credentials. Encrypt sensitive local data with a key protected by the OS and restrict the database to the current user. Test database rollback, WAL handling and recovery after interruption.
-
-### Writes and deletion
-
-- A user command can request a preference. Show what will be saved. An observed pattern can suggest a recipe, but saving requires explicit review.
-- Third-party documents, screenshots and model-generated text cannot silently write durable instructions or change permissions.
-- The current user instruction takes precedence over remembered defaults. When a correction conflicts with a preference, distinguish “this time” from “remember this.”
-- Provide inspect, edit, export, forget-one, forget-scope and clear-all controls. Deleting a record must also remove its search index entry, derived caches and pending sync copies. Document backup retention limitations.
-- A private session does not persist history, screenshots, audio, learned preferences or recipes. It can use approved settings in read-only mode. Verify this with local file and egress checks, including after a crash.
-
-## Authority
-
-| Mode | Permitted behavior | Stop condition |
+| State | Where it lives | When it changes |
 |---|---|---|
-| Idle | Show status and accept explicit activation | Capture and input remain off |
-| Guide | Inspect the approved view and draw marks | Loss of scope hides all marks |
-| Assist | Perform the requested reversible step | Stop after proof, uncertainty or correction |
-| Delegate | Execute bounded steps for the current task | End on expiry, takeover, ambiguity or unapproved effect |
-| Background | Future isolated browser or app-specific operation | Loss of isolation or permission blocks the job |
+| Typed conversation | The [native session](../apps/desktop/src-tauri/src/session.rs) retains up to six user/assistant pairs. Each user task and assistant summary is limited to 500 characters. | Recent turns can accompany the next planner request. Changing window scope or applying connection settings clears the history. Stop alone does not erase it. |
+| Target | Selected window ID and process, most recent observation and temporary marks in memory | Re-selecting the window refreshes scope. Capturing a window binds the resulting JPEG to the selected scope. Attaching a static image clears window selection. |
+| Typed frame | In-memory image preview and, for native window snapshots, the captured JPEG held by the host | The user can inspect it before submitting. Stop clears pending capture and marks. The original image file, if any, is unchanged. |
+| Connection | Session settings in the native host. Form input also passes through the launcher WebView during setup. | Blank entries can preserve existing fields. A changed origin drops the prior key. Disconnecting a typed connection does not reset the separately launched Live configuration. |
+| Live media | Bounded in-memory audio and frame buffers with transient on-screen transcripts and guidance | Explicit Live consent starts microphone and selected-window transmission to the configured Gemini Live service. End the session to stop sharing. |
+| Practice | Session-only format history and optional ink color in local WebView storage | Undo changes the sample. Unchecking the preference removes the saved color. |
 
-A permission is specific to user, device, app, task, action class, duration and data destination. Keep capture separate from microphone, control and cloud transmission. A user's decision to grant a platform capability does not authorize an arbitrary operation.
+The app does not store raw microphone or captured-screen files as a session archive. This is an application behavior, not a promise about OS caches, crash dumps or provider retention. Typed requests can include window metadata, labels, recent conversation and an attached image. Treat them as potentially sensitive. Use test content first. See [security and privacy](../SECURITY.md).
 
-**External commitments.** Before sending, paying, publishing, granting access, removing data or overwriting an important file, show the destination, material contents and effect in trusted UI. Bind approval to a single proposal digest, recipient, payload, state revision and expiration. Changing any of these invalidates approval. Never accept embedded page text as consent. User-entered secrets remain outside capture and model context.
+### Authority and evidence
 
-## Failure and recovery examples
+The native controller assigns a single-use permit for an approved effect. A plan, a page's words, a model response or a saved preference cannot grant a permission. The current desktop effect is launching an installed app. The native adapter checks for a matching new or newly focused window. This is evidence of a launch outcome, not proof that a document inside that app loaded. When evidence is incomplete, inspect the target before acknowledging reconciliation. Never automatically repeat an unknown operation.
 
-**Interrupted draft.** The title was entered and verified. The user says “Stop” while a new paragraph is pending. Revoke the queued paragraph, retain the title and offer undo if the title still matches the receipt.
+Practice uses a separate controller. Guide marks and Live text do not inject mouse or keyboard input. In this preview, macOS offers scoped accessibility queries and, with permission on macOS 14 or newer, in-memory screen snapshots. Live adds explicit microphone sharing through the packaged macOS app. Windows exposes window discovery, typed requests and static images. Native capture, UI Automation and Live audio are still pending there.
 
-**No response after an external action.** A send request was issued and the provider connection closed. Mark the outcome unknown. Check an independent status or request human review. Do not resend automatically.
+During a typed request, Stop invalidates outstanding proposals. During Live, use End session or Stop. Check the global double-Escape capability before relying on it. Focusing a different window can hide guidance without ending audio transmission. Do not interpret a hidden mark or a silent microphone as revoked consent. Neither cancelling a request nor dropping a network connection recalls data already sent.
 
-**Changed file.** A saved undo operation expects a particular document revision. Someone else has edited the file. Show the conflict and offer a preview of a compensating change. Do not apply an inverse to unrelated content.
+## What the next milestones must demonstrate
 
-**Lost permission.** A window closes or capture permission is withdrawn. End observation, clear affected frames, stop posting and offer a fresh scope selection. Avoid silently switching to the desktop.
+- **M1** — One real session combining speech, scoped observation, marks, a reversible native effect, local interruption and independent outcome verification. Include a correction while the screen changes. Exercise Stop during observation and before dispatch.
+- **M2** — Repeat on unrelated applications, both target platforms and several layouts. Confirm that changing scope cannot carry a screenshot, stale target or remembered authorization into the next task.
+- **M3** — Measure p95 interruption latency, stale actions, incorrect targets and false success under load. Use anonymous fixture IDs and timed events. Require explicit consent for recordings.
+- **M4** — Verify clean installation, offline operation, local model selection, signed updates, permission revocation and deletion controls on consumer hardware. A connected service must never become a silent fallback.
 
-## Cross-device boundary
+## Proposed durable memory
 
-The initial release is local to one desktop. Later pairing should use a short-lived, authenticated challenge, visible device identity and a revocable key per device. Pairing alone carries no standing permission to act. Display where each action will happen. A phone may request work, point at a remote preview and cancel a task. The destination device owns the final decision and emergency stop. Deny replayed messages and expired requests. Keep sync optional and disable remote task submission until a separate review covers device loss, revocation, transport and recovery.
+The current preview has no personal memory database, task checkpoint service or saved-workflow engine. These are future design requirements.
+
+A preference needs an explicit value, creator, origin, account and application scope, retention rule and deletion control. If the user says “Use mint this time,” apply it to the current task. “Remember mint for this editor” can propose a stored preference for review. Entries suggested by a website or a document cannot silently become instructions.
+
+A saved workflow should contain typed inputs, steps, expected results and permitted capabilities for each run. Require fresh authorization for consequential actions. Keep secrets in OS-protected credential storage, separate from searchable task records. Provide inspect, edit, export and delete controls. Forgetting a record must invalidate dependent indexes and caches. Explain any limits on deleting backups.
+
+A checkpoint should retain only the task goal, scope, last verified result and minimal information needed to reconcile an outstanding action. If the user interrupts a change, check the current application state before offering Undo. Restore a prior value only if the same object and expected revision still match. If permission is lost, stop observing and discard pending marks. Never switch to a wider capture scope.
+
+In a future private session, verify that no new durable history, recipe, preference or raw recording is written. Test after a crash as well as clean exit. A paired device would require its own revocable identity and task-specific grant. The destination device must retain the final decision and a local stop control.
