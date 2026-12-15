@@ -27,6 +27,8 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 - [x] Deliver the first bounded [local Assist](docs/local-assist.md) path on Mac. Verify an exact row selection after a reorder, an 80-point width change and its inverse in an independent AppKit process. The [initial trial](docs/benchmarks.md#native-assist-trial) used typed instructions.
 - [x] Connect optional on-device English recognition to the same native path. Exercise onset, late recognition, overload, stale starts and stop in code. Hardware speech acceptance remains open.
 
+- [x] Verify the two operations separately in unmodified Finder and TextEdit on one Mac using typed commands and synthetic files. Cover Finder's group row, file identity and focus expiration. [Observed results](docs/benchmarks.md#finder-and-textedit).
+
 ### Remaining exit gates
 
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.

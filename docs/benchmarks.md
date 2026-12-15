@@ -16,6 +16,15 @@ In the final typed run, elapsed times from host permit to verified readback were
 
 The desktop tests include 100 synchronized caller and cancellation trials, stale IPC, late receipts, lost frames, delayed recognition and changed targets. The scorer allows intermediate AppKit animation sizes only along a monotone path with both exact endpoints. It rejects extra effects even if later reversed. No live microphone session, physical takeover distribution or end-to-end spoken task has been scored.
 
+### Finder and TextEdit
+
+**16 December 2026 / same Mac / typed Assist / synthetic local text files.** These were separate trials with deliberate window selection, not the M1 spoken handoff.
+
+- **Finder.** The initial name lookup refused a valid file. Finder exposed an extra single-cell row above four real file rows. The revised driver requires the Finder content list and a filename field bearing a URL attribute. It excludes the structural row and never uses the sidebar. With Green selected, "show me the second report" resolved Blue Report.txt without changing the selection. "Select Blue Report.txt" then produced an independently observed single selection of Blue in Finder. Permit to verification took 264 ms. A subsequent partial-name attempt retired without a permit. The guide result checks which name was resolved. No timing or position of actual ink was measured.
+- **TextEdit.** Three focus attempts expired without a permit before the native launcher brought the document to the foreground. A separate width request and Undo were verified at 656, 736 and 656 points. Independent window screenshot dimensions were 1312, 1472 and 1312 pixels wide at a constant 844 pixels high. The synthetic text was unchanged. Permit to verification took 290 and 292 ms. The timeout message now identifies the missing foreground handoff.
+
+No existing documents or billing credentials were used. General speech recognition, physical takeover rates, permission loss and cross-app continuation remain unqualified.
+
 ## Run the repeatable suite
 
 From the repository root with Node.js 22.19+ and stable Rust, use:

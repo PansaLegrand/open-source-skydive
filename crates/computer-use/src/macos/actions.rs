@@ -116,7 +116,51 @@ fn same_node(a: &CfOwned, b: &CfOwned) -> bool {
 
 // Only query the first column of a known reports table. Never inspect sibling
 // metadata columns, arbitrary editor fields, document contents or secure fields.
-fn row_name(row: &CfOwned) -> Result<String> {
+fn finder_item(cells: usize, labels: usize, file_field: bool) -> Result<bool> {
+    match (cells, labels, file_field) {
+        // Finder inserts a single spanning cell for group headings. It has no
+        // filename field and must not shift ordinals or become selectable.
+        (1, 0, false) => Ok(false),
+        (1.., 1, true) => Ok(true),
+        _ => Err(REFRESH),
+    }
+}
+
+fn finder_name(row: &CfOwned) -> Result<Option<String>> {
+    if text(row, "AXRole").as_deref() != Some("AXRow") {
+        return Err(REFRESH);
+    }
+    let cells = children(row, "AXChildren", 32).ok_or(REFRESH)?;
+    let cell = cells.first().ok_or(REFRESH)?;
+    if text(cell, "AXRole").as_deref() != Some("AXCell") {
+        return Err(REFRESH);
+    }
+    let fields = children(cell, "AXChildren", 16).ok_or(REFRESH)?;
+    let mut labels = Vec::new();
+    for child in &fields {
+        if text(child, "AXRole").ok_or(REFRESH)? == "AXTextField" {
+            labels.push(child);
+        }
+    }
+    // Check for file identity without reading the path or other columns.
+    let file_field = labels.first().is_some_and(|el| {
+        text(el, "AXSubrole").as_deref() != Some("AXSecureTextField")
+            && unsafe { ax_attr(el.as_ptr(), "AXURL") }.is_some()
+    });
+    if !finder_item(cells.len(), labels.len(), file_field)? {
+        return Ok(None);
+    }
+    Ok(Some(text(labels[0], "AXValue").ok_or(REFRESH)?))
+}
+
+fn row_name(row: &CfOwned, finder: bool) -> Result<Option<String>> {
+    if finder {
+        return finder_name(row);
+    }
+    fixture_name(row).map(Some)
+}
+
+fn fixture_name(row: &CfOwned) -> Result<String> {
     if text(row, "AXRole").as_deref() != Some("AXRow") {
         return Err(REFRESH);
     }
@@ -160,6 +204,7 @@ struct Row {
     bounds: Rect,
 }
 struct List {
+    finder: bool,
     table: CfOwned,
     rows: Vec<Row>,
 }
@@ -178,7 +223,10 @@ fn unique<'a>(names: impl Iterator<Item = &'a str>, wanted: &str) -> Result<usiz
     let mut matching = names
         .enumerate()
         .filter(|(_, name)| name.eq_ignore_ascii_case(wanted));
-    let i = matching.next().ok_or(REFRESH)?.0;
+    let i = matching
+        .next()
+        .ok_or("No visible row with that exact name. Check the extension.")?
+        .0;
     if matching.next().is_some() {
         Err(REFRESH)
     } else {
@@ -205,11 +253,7 @@ fn find_table(window: &WindowInfo, root: CfOwned) -> Result<CfOwned> {
                 let identifier = text(&el, "AXIdentifier").unwrap_or_default().to_lowercase();
                 // Do not touch Finder's sidebar, whose rows navigate to other folders.
                 let accepted = match owner {
-                    1 => {
-                        !identifier.contains("sidebar")
-                            && (identifier.contains("listview")
-                                || unsafe { ax_attr(el.as_ptr(), "AXHeader") }.is_some())
-                    }
+                    1 => identifier == "listview",
                     2 => {
                         identifier == "reports"
                             || text(&el, "AXDescription").as_deref() == Some("Reports")
@@ -235,6 +279,11 @@ fn find_table(window: &WindowInfo, root: CfOwned) -> Result<CfOwned> {
 
 fn rows(window: &WindowInfo, root: CfOwned) -> Result<List> {
     let table = find_table(window, root)?;
+    let finder = match unsafe { skydive_list_owner(window.pid as i32) } {
+        1 => true,
+        2 => false,
+        _ => return Err(LIST),
+    };
     let nodes = children(&table, "AXVisibleRows", MAX_ROWS)
         .or_else(|| children(&table, "AXRows", MAX_ROWS))
         .ok_or(REFRESH)?;
@@ -245,9 +294,14 @@ fn rows(window: &WindowInfo, root: CfOwned) -> Result<List> {
         if started.elapsed() > Duration::from_millis(750) {
             return Err(REFRESH);
         }
-        let bounds = unsafe { ax_bounds(node.as_ptr()) }.ok_or(REFRESH)?;
+        let bounds = unsafe { ax_bounds(node.as_ptr()) }
+            .ok_or("Could not verify the position of a list row.")?;
         if bounds.intersects(window.bounds) && bounds.intersects(view) {
-            let name = row_name(&node)?;
+            let Some(name) =
+                row_name(&node, finder).map_err(|_| "A visible row has no readable file name.")?
+            else {
+                continue;
+            };
             rows.push(Row { node, name, bounds });
         }
     }
@@ -258,7 +312,11 @@ fn rows(window: &WindowInfo, root: CfOwned) -> Result<List> {
     {
         return Err(REFRESH);
     }
-    Ok(List { table, rows })
+    Ok(List {
+        finder,
+        table,
+        rows,
+    })
 }
 
 pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<Rect> {
@@ -441,7 +499,10 @@ fn select(
         if selected.len() != 1 {
             return Some(false);
         }
-        Some(same_node(&selected[0], &row.node) && row_name(&selected[0]).ok()? == row.name)
+        Some(
+            same_node(&selected[0], &row.node)
+                && row_name(&selected[0], list.finder).ok()?? == row.name,
+        )
     })
 }
 
@@ -475,6 +536,15 @@ pub(crate) fn execute_semantic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn finder_sections_are_never_file_targets() {
+        assert_eq!(finder_item(1, 0, false), Ok(false));
+        assert_eq!(finder_item(4, 1, true), Ok(true));
+        assert_eq!(finder_item(1, 1, true), Ok(true));
+        for (cells, labels, file) in [(0, 0, false), (4, 0, false), (1, 1, false), (4, 2, true)] {
+            assert!(finder_item(cells, labels, file).is_err());
+        }
+    }
     #[test]
     fn cancellation_prevents_any_accessibility_query() {
         assert_eq!(guard(&|| false), Err(STOPPED));

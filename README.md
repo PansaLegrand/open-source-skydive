@@ -6,7 +6,7 @@
 
 ## 0.4.0-dev.0 · Developer preview
 
-**Mac users can now try a real action without a key.** Choose a disposable window, click **Assist**, choose **Wider +80**, switch back to that window and hold still. After the change, try **Undo resize** the same way. [Test row selection and optional local voice](docs/local-assist.md) in a separate reports app.
+**Mac users can now try a real action without a key.** Choose a disposable window, click **Assist**, choose **Wider +80**, switch back to that window and hold still. After the change, try **Undo resize** the same way. [Test row selection and optional local voice](docs/local-assist.md) in a separate reports app. We also verified typed selection in Finder List view and resize with Undo in TextEdit on one Mac.
 
 **Live is experimental and guide-only.** It cannot click, type into applications or edit documents. The first complete voice-controlled task is still [M1](ROADMAP.md). The former Notion and document-specific workflows were removed from the core. Start with a disposable test window and no personal data.
 

@@ -224,8 +224,11 @@ impl Host {
             }
             let w = self.window()?;
             let age = native::physical_input_age_ms().ok_or("Input monitoring unavailable.")?;
-            if !self.guard.valid(g) || Instant::now() >= deadline {
+            if !self.guard.valid(g) {
                 return Err(STOPPED);
+            }
+            if Instant::now() >= deadline {
+                return Err("Focus the selected window, then repeat the command.");
             }
             if let Some((when, bounds)) = first_focus {
                 if !still_focused(when, bounds, &w, age) {
