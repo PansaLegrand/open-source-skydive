@@ -28,7 +28,7 @@ In the sample app, start with Amber selected. Use the following commands one at 
 2. Press **Reorder** in Reports. **Wait, the blue one** looks for the whole word “blue” among the current visible names. This is read-only. Two matches require an exact name.
 3. **Select it** requests the last guided name once. It resolves the location again and displays the preview before making any change. You can use an exact command such as **Select Blue Report** instead.
 
-The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. “Wait, the blue one” is a narrowly recognized read-only correction.
+For Finder the matched row must refer to a local item with accessible metadata. The host compares its local URL and file identity without opening its contents. Remote locations, symbolic links and unavailable metadata are refused. The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. “Wait, the blue one” is a narrowly recognized read-only correction.
 
 ## Optional local speech
 

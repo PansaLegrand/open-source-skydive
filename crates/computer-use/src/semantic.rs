@@ -4,8 +4,14 @@ use skydive_controller::ActionPermit;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SemanticOp {
-    SelectRow { name: String, bounds: Rect },
-    Resize { width: u32 },
+    SelectRow {
+        name: String,
+        bounds: Rect,
+        binding: u64,
+    },
+    Resize {
+        width: u32,
+    },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticAction {
@@ -33,7 +39,7 @@ impl<F: Fn() -> bool> InputActuator for SemanticDriver<F> {
     }
 }
 
-pub fn row_target(window: &WindowInfo, name: &str) -> Result<Rect, &'static str> {
+pub fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'static str> {
     #[cfg(target_os = "macos")]
     {
         crate::macos::row_target(window, name)

@@ -14,6 +14,7 @@ pub(crate) struct Reference {
     name: String,
     // Detect changed membership without persisting the neighboring labels.
     list_hash: u64,
+    binding: u64,
     expires: Instant,
 }
 
@@ -28,13 +29,28 @@ fn list_hash(rows: &Rows) -> u64 {
 }
 
 impl Reference {
-    pub(super) fn new(window: &WindowInfo, name: &str, rows: &Rows, now: Instant) -> Self {
+    pub(super) fn new(
+        window: &WindowInfo,
+        name: &str,
+        rows: &Rows,
+        binding: u64,
+        now: Instant,
+    ) -> Self {
         Self {
             window: window.clone(),
             name: name.to_owned(),
             list_hash: list_hash(rows),
+            binding,
             expires: now + LIFETIME,
         }
+    }
+
+    pub(super) fn matches_item(&self, key: u64, now: Instant) -> bool {
+        self.binding == key && self.is_fresh(now)
+    }
+
+    pub(super) fn is_fresh(&self, now: Instant) -> bool {
+        now < self.expires
     }
 
     pub(super) fn validate(&self, w: &WindowInfo, rows: &Rows, now: Instant) -> Answer<()> {
@@ -146,7 +162,7 @@ mod tests {
                 Ok(after[0].clone())
             );
         }
-        let r = Reference::new(&w, &after[0].0, &after, now);
+        let r = Reference::new(&w, &after[0].0, &after, 8, now);
         let act = parse("Select it").unwrap();
         assert!(!act.guides_only());
         assert_eq!(
@@ -210,7 +226,10 @@ mod tests {
         let now = Instant::now();
         let w = target();
         let rows = list(&["Amber Report", "Blue Report"]);
-        let r = Reference::new(&w, "Blue Report", &rows, now);
+        let r = Reference::new(&w, "Blue Report", &rows, 9, now);
+        assert!(r.matches_item(9, now));
+        assert!(!r.matches_item(8, now));
+        assert!(!r.matches_item(9, now + LIFETIME));
         let act = parse("select it").unwrap();
         assert_eq!(resolve(&act, &w, &rows, None, now), Err(EXPIRED));
         assert_eq!(

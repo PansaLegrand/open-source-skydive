@@ -51,6 +51,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 - [x] Revoke dispatch on a completed voice Stop even if the host is busy. Drop the previous guided noun when a correction is superseded. Exercise both cases without microphone access.
 
+- [x] Invalidate a Finder target when the folder or underlying file changes despite an identical visible name. Reject an expired reference at the driver boundary. [Identity checks](docs/benchmarks.md#finder-file-identity).
+
 ### Remaining exit gates
 
 - [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.

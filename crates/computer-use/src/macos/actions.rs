@@ -17,6 +17,7 @@ const MAX_ROWS: usize = 80;
 unsafe extern "C" {
     pub(super) fn skydive_list_owner(pid: i32) -> i32;
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
+    fn skydive_finder_identity(raw: *const c_void, output: *mut u64) -> bool;
     fn CFEqual(a: *const c_void, b: *const c_void) -> u8;
     fn AXValueCreate(typ: u32, value: *const c_void) -> *const c_void;
     fn AXUIElementIsAttributeSettable(el: *const c_void, attr: *const c_void, ok: *mut u8) -> i32;
@@ -126,7 +127,7 @@ fn finder_item(cells: usize, labels: usize, file_field: bool) -> Result<bool> {
     }
 }
 
-fn finder_name(row: &CfOwned) -> Result<Option<String>> {
+fn finder_entry(row: &CfOwned) -> Result<Option<(String, CfOwned)>> {
     if text(row, "AXRole").as_deref() != Some("AXRow") {
         return Err(REFRESH);
     }
@@ -150,12 +151,13 @@ fn finder_name(row: &CfOwned) -> Result<Option<String>> {
     if !finder_item(cells.len(), labels.len(), file_field)? {
         return Ok(None);
     }
-    Ok(Some(text(labels[0], "AXValue").ok_or(REFRESH)?))
+    let url = unsafe { ax_attr(labels[0].as_ptr(), "AXURL") }.ok_or(REFRESH)?;
+    Ok(Some((text(labels[0], "AXValue").ok_or(REFRESH)?, url)))
 }
 
 fn row_name(row: &CfOwned, finder: bool) -> Result<Option<String>> {
     if finder {
-        return finder_name(row);
+        return Ok(finder_entry(row)?.map(|(name, _)| name));
     }
     fixture_name(row).map(Some)
 }
@@ -319,9 +321,31 @@ fn rows(window: &WindowInfo, root: CfOwned) -> Result<List> {
     })
 }
 
-pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<Rect> {
-    let list = rows(window, check_scope(window, false)?)?;
-    Ok(list.resolve(name)?.bounds)
+fn file_key(url: &CfOwned) -> Result<u64> {
+    let mut key = 0;
+    // SAFETY: the value is owned until the synchronous return. The bridge
+    // validates the type, accepts local file URLs only, and copies out a hash.
+    if unsafe { skydive_finder_identity(url.as_ptr(), &raw mut key) } {
+        Ok(key)
+    } else {
+        Err("Cannot verify the selected local Finder item. Choose a local file with accessible metadata.")
+    }
+}
+
+fn binding(node: &CfOwned, name: &str, finder: bool) -> Result<u64> {
+    if !finder {
+        return Ok(0);
+    } // Separate fixture has unique immutable rows.
+    let (actual, url) = finder_entry(node)?.ok_or(REFRESH)?;
+    if actual != name {
+        return Err(REFRESH);
+    }
+    file_key(&url)
+}
+pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
+    let list = rows(window, check_scope(window, true)?)?;
+    let row = list.resolve(name)?;
+    Ok((row.bounds, binding(&row.node, &row.name, list.finder)?))
 }
 
 pub(crate) fn visible_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
@@ -434,12 +458,14 @@ fn select(
     window: &WindowInfo,
     name: &str,
     expected_bounds: Rect,
+    expected_key: u64,
     current: &impl Fn() -> bool,
 ) -> Result<Option<u64>> {
     let root = check_scope(window, true)?;
     let list = rows(window, root)?;
     let row = list.resolve(name)?;
-    if row.bounds != expected_bounds {
+    if row.bounds != expected_bounds || binding(&row.node, &row.name, list.finder)? != expected_key
+    {
         return Err(REFRESH);
     }
     if !identity(&list.table, window.pid) || !identity(&row.node, window.pid) {
@@ -488,6 +514,11 @@ fn select(
     {
         return Err(CHANGED);
     }
+    if fresh.finder != list.finder
+        || binding(&latest.node, &latest.name, fresh.finder)? != expected_key
+    {
+        return Err(REFRESH);
+    }
     post(table, &key, &value, current, || {
         let after = find_table(window, check_scope(window, false).ok()?).ok()?;
         if !same_node(&after, &list.table) {
@@ -499,7 +530,8 @@ fn select(
         }
         Some(
             same_node(&selected[0], &row.node)
-                && row_name(&selected[0], list.finder).ok()?? == row.name,
+                && row_name(&selected[0], list.finder).ok()?? == row.name
+                && binding(&selected[0], &row.name, list.finder).ok()? == expected_key,
         )
     })
 }
@@ -524,9 +556,11 @@ pub(crate) fn execute_semantic(
                 .is_some_and(|age| u128::from(age) > started.elapsed().as_millis())
     };
     match action.op {
-        SemanticOp::SelectRow { name, bounds } => {
-            select(&action.window, &name, bounds, &still_current)
-        }
+        SemanticOp::SelectRow {
+            name,
+            bounds,
+            binding,
+        } => select(&action.window, &name, bounds, binding, &still_current),
         SemanticOp::Resize { width } => resize(&action.window, width, &still_current),
     }
 }
@@ -534,6 +568,58 @@ pub(crate) fn execute_semantic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn finder_binding_detects_same_names_in_other_folders_and_replacements() {
+        use std::fs;
+        let tmp = std::env::temp_dir().join(format!(
+            "skydive-row-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&tmp).unwrap();
+        let a = tmp.join("A/Reports");
+        let b = tmp.join("B/Reports");
+        for folder in [&a, &b] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("Blue.txt"), b"test").unwrap();
+        }
+        let key = |folder: &std::path::Path| {
+            file_key(&cf_str(&format!("file://{}/Blue.txt", folder.display())).unwrap())
+        };
+        let original = key(&a).unwrap();
+        // Finder can return a native CFURL as well as a string.
+        unsafe extern "C" {
+            fn CFURLCreateWithString(
+                allocator: *const c_void,
+                string: *const c_void,
+                base: *const c_void,
+            ) -> *const c_void;
+        }
+        let spec = cf_str(&format!("file://{}/Blue.txt", a.display())).unwrap();
+        let url = unsafe {
+            CfOwned::from_create(CFURLCreateWithString(
+                std::ptr::null(),
+                spec.as_ptr(),
+                std::ptr::null(),
+            ))
+        }
+        .unwrap();
+        assert_eq!(file_key(&url), Ok(original));
+        let link = a.join("Link.txt");
+        std::os::unix::fs::symlink(a.join("Blue.txt"), &link).unwrap();
+        assert!(file_key(&cf_str(&format!("file://{}", link.display())).unwrap()).is_err());
+        assert_eq!(key(&a), Ok(original));
+        assert_ne!(key(&b).unwrap(), original);
+        fs::rename(a.join("Blue.txt"), a.join("old.txt")).unwrap();
+        assert!(key(&a).is_err());
+        fs::write(a.join("Blue.txt"), b"test").unwrap();
+        assert_ne!(key(&a).unwrap(), original);
+        assert!(file_key(&cf_str("https://example.invalid/synthetic").unwrap()).is_err());
+        fs::remove_dir_all(tmp).unwrap();
+    }
     #[test]
     fn finder_sections_are_never_file_targets() {
         assert_eq!(finder_item(1, 0, false), Ok(false));

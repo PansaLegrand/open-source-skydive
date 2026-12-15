@@ -62,6 +62,10 @@ cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::
 
 The [test](../crates/computer-use/src/windows/resize/tests.rs) creates a separate process with a foreground window and a second window. It exercises cancellation between checks, one 80-pixel increase, stale geometry rejection, restoration, the unchanged second window and a stale handle after exit. A session that cannot foreground its own synthetic target must fail the test. No manual focus, elevation, key posting or existing user documents are needed.
 
+## Finder file identity
+
+The Mac test `cargo test --locked -p skydive-computer-use finder_binding` uses two temporary folders with the same last component and same visible filename. It checks both native URL and string representations, rejects links and remote URLs and detects replacement at the same path. A missing identifier blocks the action. The driver checks the selected item's identity during preparation, just before the single AX write and on readback. The host also checks the reference lifetime on the driver's final cancellation check. These are metadata and ordering tests. A file system change and an AX write cannot be made atomic.
+
 ## Native Assist trial
 
 **16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.

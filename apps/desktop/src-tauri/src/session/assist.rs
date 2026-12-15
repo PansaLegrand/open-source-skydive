@@ -349,7 +349,14 @@ impl Host {
         };
         let w = self.wait_focus(g)?;
         let start = onset.unwrap_or_else(Instant::now);
-        let safe = || self.guard.valid(g) && untouched(start, native::physical_input_age_ms());
+        let safe = || {
+            self.guard.valid(g)
+                && (intent != Intent::SelectGuided
+                    || previous
+                        .as_ref()
+                        .is_some_and(|r| r.is_fresh(Instant::now())))
+                && untouched(start, native::physical_input_age_ms())
+        };
         let mut undo_after = None;
         let mut hint = None;
         let (op, bounds, caption) = match &intent {
@@ -357,13 +364,25 @@ impl Host {
                 let rows = native::visible_rows(&w)?;
                 let (name, bounds) =
                     reference::resolve(&intent, &w, &rows, previous.as_ref(), Instant::now())?;
+                let (latest, binding) = native::row_target(&w, &name)?;
+                if latest != bounds {
+                    return Err(CHANGED);
+                }
+                if intent == Intent::SelectGuided
+                    && !previous
+                        .as_ref()
+                        .is_some_and(|r| r.matches_item(binding, Instant::now()))
+                {
+                    return Err(reference::EXPIRED);
+                }
                 if intent.guides_only() {
-                    hint = Some(Reference::new(&w, &name, &rows, Instant::now()));
+                    hint = Some(Reference::new(&w, &name, &rows, binding, Instant::now()));
                 }
                 (
                     SemanticOp::SelectRow {
                         name: name.clone(),
                         bounds,
+                        binding,
                     },
                     bounds,
                     name,
@@ -438,7 +457,13 @@ impl Host {
                     if !fresh.is_focused || fresh.bounds != w.bounds {
                         return Err(CHANGED);
                     }
-                    let updated = native::row_target(&fresh, &caption)?;
+                    let (updated, key) = native::row_target(&fresh, &caption)?;
+                    if !hint
+                        .as_ref()
+                        .is_some_and(|r| r.matches_item(key, Instant::now()))
+                    {
+                        return Err(CHANGED);
+                    }
                     if !safe() {
                         return Err(STOPPED);
                     }
@@ -465,7 +490,7 @@ impl Host {
             if !safe() || !fresh.is_focused || fresh.bounds != w.bounds {
                 return Err(CHANGED);
             }
-            if let SemanticOp::SelectRow { name, .. } = &op {
+            if let SemanticOp::SelectRow { name, binding, .. } = &op {
                 if intent == Intent::SelectGuided {
                     let rows = native::visible_rows(&fresh)?;
                     if reference::resolve(
@@ -479,7 +504,8 @@ impl Host {
                     {
                         return Err(CHANGED);
                     }
-                } else if native::row_target(&fresh, name)? != bounds {
+                }
+                if native::row_target(&fresh, name)? != (bounds, *binding) {
                     return Err("Row moved. Repeat the command.");
                 }
             }
