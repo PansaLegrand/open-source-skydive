@@ -35,6 +35,17 @@ for (const file of ["AGENT.md", "ROADMAP.md"])
   for (const id of ["M1", "M2", "M3", "M4", "Tier 0", "Tier 1", "Tier 2"])
     assert(read(file).includes(id), file + " must identify " + id);
 
+for (const file of ["AGENT.md", "ROADMAP.md", "README.md"]) {
+  assert(
+    read(file).includes("docs/company-billing.md"),
+    file + " must reference B09",
+  );
+}
+assert(
+  json("package.json").scripts.test.includes("billing-contract.test.mjs"),
+  "Keep B09 in offline tests",
+);
+
 const version = json(app + "/tauri.conf.json").version;
 assert.equal(json("package.json").version, version, "Version mismatch");
 assert.equal(json("package-lock.json").version, version);

@@ -34,8 +34,13 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 
 **Stop here if the demo still depends on submitting a static screenshot or clicking through every step.** Do not expand the app catalog, persistence layer or connector system to compensate.
 
+## Cross-application acceptance case · B09
+
+[Company billing changes and historical invoices](docs/company-billing.md) are the supervised-workflow acceptance case. A user names a certificate folder, specifies the accounts and invoice period, reviews changes and handles private fields personally. The assistant keeps evidence, a progress document and an independently verified reminder. **Not available today.** M1 remains the first gate. No app-specific billing tool belongs in the core.
+
 ## M2 · Windows and unrelated applications
 
+- **B09 sandbox:** grant read-only access to one folder. Extract PDF text and OCR with page-level evidence, preserve uncertainty, and block conflicting identity fields. Demonstrate a scoped Chrome bridge, a durable task record, a local progress document and a scheduled reminder with time-zone readback. Use mock billing, email and support surfaces only.
 - Implement Windows UI Automation, Windows Graphics Capture, native microphone input, global interruption and verified actions. Repeat M1 on File Explorer and an editor without elevating privileges.
 - Test the same model contract in an unrelated browser, spreadsheet and canvas-heavy application. Include ambiguity, menus, scrolls, DPI changes, multiple screens, focus theft, revoked permissions and protected surfaces.
 - Separate AX/UIA, explicit application bridge and visual targeting. Never silently retry a failed semantic operation by clicking the same coordinates.
@@ -43,12 +48,15 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 
 ## M3 · Reliability, economics and provider choice
 
+- **B09 safety:** require private human handoff before sensitive content appears. Prove zero egress across audio, images, accessibility, DOM, logs and clipboard. Bind approval before the first external effect, including autosave. Inject a crash before and after each submission and block duplicates until independently reconciled. Track each corrected invoice separately from the support request.
 - Compare Gemini Live, an OpenAI Realtime adapter and a streaming ASR plus VLM baseline using the [matched trial protocol](docs/model-selection.md). Require an authorized test route per provider. Keep text-only results separate.
 - Publish first correct mark, first correct OS effect, time to verified completion, interruptions, model usage, total cost per verified task and memory under load. Include cold starts, actual speech, echo, noise, multilingual corrections, timeouts, throttling and reconnection.
 - Pin [OSWorld versions, assets and evaluators](docs/osworld-and-modularity.md) before comparing. The voice-correction benchmark remains mandatory. A raw click count cannot replace either test.
 - Require a clean recovery from partial application, worker crash, permission loss and a dropped network connection without replaying uncertain effects. Prove cancellation under load.
 
 ## M4 · Consumer experience and offline qualification
+
+**B09 requires a separate approval to release.** Start with an explicitly authorized read-only pilot. Do not enable consequential submissions until the full [billing contract](docs/company-billing.md) has external evidence. Always hand off card entry and confirmation, bank verification and legally binding submissions. No release claim from a mock test.
 
 Ship a signed and notarized Mac app and signed Windows installer with one clear default. No developer tools, account or credentials for first use. Qualify local weights, licenses, memory and accuracy, quarantine failed updates, support recovery and document uninstall. No silent switch to a remote service. Target nine of ten new testers completing practice within 60 seconds after launch and eight completing a real supported task unaided. Measure download and installation separately.
 

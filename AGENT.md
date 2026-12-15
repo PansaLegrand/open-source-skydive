@@ -15,6 +15,10 @@ Identify the utterance, what changes in the selected app, how the user can inter
 
 Until M1 passes, defer new SaaS connectors, app-specific plan variants, memory infrastructure, recipe marketplaces, cosmetic practice features, unrelated provider integrations, extra platforms and robotics. Existing practice is a regression fixture. Keep application extensions outside the planner and controller even after the freeze. Do not use a connector or a human operator as proof of computer use.
 
+### Supervised billing work
+
+Use [B09](docs/company-billing.md) as a future integration gate. Today only synthetic data is permitted in the benchmark. Folder access, account selection, screen sharing, submitting external changes and sending documents are separate grants. Never wait for a final Save if earlier keystrokes can autosave. Hand over before opening private payment or authentication views. A submitted support case is not proof of corrected invoices. Run `npm run bench:billing` when changing the contract. The simulated tests alone cannot qualify real use.
+
 ## 2. Execution authority
 
 All device effects originate in the trusted Rust host. Keep a single session owner and a separate practice controller. Separate read-only overlays from operations that can change state.

@@ -50,6 +50,10 @@ For macOS use a recent Xcode toolchain with the macOS 14.2+ SDK. Run `sh scripts
 
 [Benchmark evidence](docs/benchmarks.md) covers simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
 
+## Future supervised workflows
+
+The [company billing acceptance case](docs/company-billing.md) exercises the proposed path from local documents to a reviewed change, private payment handoff, invoice corrections and a follow-up reminder. `npm run bench:billing` checks synthetic traces. **Do not use the current preview with real certificates, payment screens or billing credentials.** Secure handoff and long-running, resumable automation are not available.
+
 ## Design and development
 
 | Document | Read it for |
