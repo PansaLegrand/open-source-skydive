@@ -7,7 +7,7 @@ Open Source Skydive is a developer preview. The native app can launch installed 
 | Feature | Access and transfer |
 |---|---|
 | Local launcher | Resolves an installed app name on this machine. The opened app can use its own permissions, accounts and network. An unmatched local request requires a separate choice to ask the configured planner. |
-| Window selection | The host reads available window metadata and inspects the selected window locally. macOS can query accessibility controls when authorized. Selection alone does not transmit the view. |
+| Window selection | The host reads available window metadata and inspects the selected window locally. macOS can query accessibility controls when authorized. Windows Guide can read labels of selected control types through UI Automation and skips edit, document and password controls. A button label can still contain sensitive information. Selection alone does not transmit the view. |
 | Typed guidance | Submitting to the configured planner sends the request, recent turn history and any selected-window context. Context can include the title, app, geometry, cursor, element labels and roles. Even a label can contain private text. |
 | Image guidance | Preview the attached or captured image before sending. The planner receives the entire submitted image. Attaching a static image clears the selected window. Native capture checks the selected window and process. |
 | Local Assist | Uses local AX data and elapsed time since input. One explicit typed command, or up to 90 seconds of opt-in English commands. Requires on-device Apple recognition. No selected image, transcript or audio is sent to a configured planner by this mode. The target app can respond to selection or resize and may save its own state. |
@@ -16,7 +16,7 @@ Open Source Skydive is a developer preview. The native app can launch installed 
 
 Use synthetic content for testing. Avoid sensitive documents, passwords and notification previews. A window can change after selection. There is no general-purpose redaction guarantee. Switch away from an app only after ending Live if you want transmission to stop. Losing focus can hide ink while a session continues. Use **End session** or the visible **Stop** control and check the indicator. Global double-Escape depends on native monitoring availability. Stop cannot recall data that has already been sent.
 
-Native macOS capture uses [ScreenCaptureKit snapshots](crates/computer-use/src/macos_capture.swift) on macOS 14 or newer, with permission. The app processes captured frames and microphone samples in memory and does not write a raw media archive. An image file you attach still exists at its original location. The OS, other software or a provider may have different storage and retention behavior. Windows supports window discovery, typed requests and static images. Native window capture, UI Automation discovery and Live microphone streaming are unavailable there in this preview.
+Native macOS capture uses [ScreenCaptureKit snapshots](crates/computer-use/src/macos_capture.swift) on macOS 14 or newer, with permission. The app processes captured frames and microphone samples in memory and does not write a raw media archive. An image file you attach still exists at its original location. The OS, other software or a provider may have different storage and retention behavior. Windows supports window discovery, typed requests and static images. Native capture, Live microphone streaming and Assist actions are unavailable on Windows in this preview.
 
 ## Connections and secrets
 

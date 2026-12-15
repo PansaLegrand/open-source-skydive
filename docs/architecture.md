@@ -12,7 +12,7 @@ The desktop is a host for three separate windows. The main window chooses a targ
 - The host refreshes the selected scope and validates typed proposals. It drops a cancelled Tokio task and rejects late results. A chat response can yield a validated read-only preview before completion. Only a final validated proposal can request a reviewed launch.
 - Optional macOS Live requires a separate, explicit grant. The microphone bridge emits 20 ms mono PCM blocks. The host polls one selected window for in-memory snapshots, coalesces frames and limits delivery to one image per second. The speech detector is an energy threshold. There is no playback, full AEC, automatic selection or input posting in Live.
 - Native target identity includes process ID and window ID. If refresh fails, stop the request. A static attachment clears selection. An attached image with a current window must match a locally captured frame. Do not infer coordinates of another application from an arbitrary upload.
-- On a semantic guide, the visible target is resolved again before display. The tracker hides an unfocused mark and retires invalidated elements. Visual estimates from typed requests stay on their preview. Live marks are approximate, short-lived, read-only and gated by recent frame and focus. No claim of continuous SCStream, UIA or exact pixel tracking.
+- On a semantic guide, the visible target is resolved again before display. The tracker hides an unfocused mark and retires invalidated elements. Visual estimates from typed requests stay on their preview. Live marks are approximate, short-lived, read-only and gated by recent frame and focus. Continuous SCStream capture and precise pixel tracking remain open.
 
 ### Module ownership
 
@@ -25,6 +25,12 @@ The desktop is a host for three separate windows. The main window chooses a targ
 | [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat Completions and [Responses](../apps/desktop/src-tauri/src/agent/responses.rs) proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
 | [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
 | [session](../apps/desktop/src-tauri/src/session.rs) · [overlay](../apps/desktop/src-tauri/src/overlay.rs) | Scope, recent turns, separate priority and tracking tasks, display lifecycle and decision authority. |
+
+### Windows Guide
+
+The [UI Automation worker](../crates/computer-use/src/windows/uia.rs) uses a single COM multithreaded apartment and one waiting slot. It starts from the selected window handle. It checks identity, owner, frame and title before and after enumeration. A slow or expired query cannot keep a caller waiting beyond its 500 ms receive budget. An unresponsive COM call can still occupy the worker. New requests fail closed while the slot is full.
+
+Inspect at most 160 nodes through eight levels and expose up to 48 controls. Read a name only after checking process, role, geometry, visibility and password status. Skip edit, text, document and unknown subtrees. Never retrieve a control value. Identity includes parent path, label, owner and native control identifiers. A changed identity retires the mark. The Controls indicator can initially appear unavailable while COM starts. The selected window result is authoritative for that observation.
 
 ### Local Assist
 
@@ -106,7 +112,7 @@ The v0.2.1 preview prototyped a hardcoded Notion REST integration inside `agent.
 | Contract | macOS | Windows |
 |---|---|---|
 | Window listing & capture | `CoreGraphics` + in-memory ScreenCaptureKit snapshots (moving to direct `ScreenCaptureKit` stream) | `User32` `EnumWindows` (next: `Windows.Graphics.Capture`) |
-| Semantic target | `AXUIElement` tree walk (next: `AXObserver` push events) | Next in M2: `UI Automation` element patterns and events |
+| Semantic target | `AXUIElement` tree walk (next: `AXObserver` push events) | Read-only UI Automation worker. Patterns and events are pending. |
 | Drawing | Nonactivating click-through capture-excluded Tauri overlay | Same cross-platform Tauri overlay with per-monitor DPI validation |
 | User priority | Global `Esc×2` state polling (next: `CGEventTap` + mouse takeover) | Global `VK_ESCAPE` polling (next: low-level hooks + focus/session events) |
 | Release | Signed and notarized app with privacy plist descriptions | Signed installer and WebView2 prerequisite check |

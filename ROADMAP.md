@@ -66,7 +66,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 ## M2 · Windows and unrelated applications
 
 - **B09 sandbox:** grant read-only access to one folder. Extract PDF text and OCR with page-level evidence, preserve uncertainty, and block conflicting identity fields. Demonstrate a scoped Chrome bridge, a durable task record, a local progress document and a scheduled reminder with time-zone readback. Use mock billing, email and support surfaces only.
-- Implement Windows UI Automation, Windows Graphics Capture, native microphone input, global interruption and verified actions. Repeat M1 on File Explorer and an editor without elevating privileges.
+- [x] Add read-only UI Automation discovery in Guide and a [two-window test](docs/benchmarks.md#windows-control-discovery) with editable, password and decoy controls. Record the platform result separately from actual hardware qualification.
+- [ ] Extend Windows UI Automation to verified actions. Add Windows Graphics Capture, native microphone input and takeover. Repeat M1 on File Explorer and an editor without elevating privileges.
 - Test the same model contract in an unrelated browser, spreadsheet and canvas-heavy application. Include ambiguity, menus, scrolls, DPI changes, multiple screens, focus theft, revoked permissions and protected surfaces.
 - Separate AX/UIA, explicit application bridge and visual targeting. Never silently retry a failed semantic operation by clicking the same coordinates.
 - Pass M1's thresholds independently per OS. Publish a platform matrix showing fallbacks and actual operator interventions. Shared code and hosted smoke tests do not close a hardware gate.

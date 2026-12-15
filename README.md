@@ -17,7 +17,7 @@ Try a correction in **Assist**. Ask “Find the second report”, change the ord
 | Local exact-name app launches, practice editor, window list, static image guidance | Available | Available |
 | Optional typed planner | Chat Completions or OpenAI Responses (including Kie), SSE or JSON | Same |
 | Verified launch | Check for a frontmost matching bundle with a visible window. | Check for a new or focused window with the expected process name. Uncertain matches require reconciliation. |
-| Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | UI Automation and Windows Graphics Capture pending |
+| Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | Read-only UI Automation for selected controls. Native capture pending. |
 | Local Assist | Select a visible row in a supported list or resize one window. Typed commands and experimental on-device US English speech. Assist checks local speech support before enabling the microphone button. | Unavailable |
 | Live voice + selected window | Opt-in Gemini Live development path. Read-only guidance and text replies. | Native microphone and screen backend pending |
 | Local Stop | On-screen Stop and double Escape when OS input monitoring is available | Stop and double Escape on an accessible desktop |
@@ -28,6 +28,8 @@ Try a correction in **Assist**. Ask “Find the second report”, change the ord
 2. For a typed guide, choose Chat Completions or [OpenAI Responses](docs/models.md#responses-planner) in Settings and enter your trusted service root, model and key if required. Select one window and ask “Where is the format control?” Review the data disclosure. A semantic mark can follow an accessible control after you return to the target. A static image mark stays on the image.
 3. On a Mac, use the app bundle and [Live setup](docs/models.md#live-setup) for the opt-in microphone experiment. You must provide a separate supported Gemini Live connection. Selecting a window or launching the app alone starts no transmission.
 4. Use Stop to discard pending work. Stop cannot recall an OS operation already dispatched. Check unresolved outcomes before continuing. Practice is a separate offline rehearsal with its own controller.
+
+Windows Guide can index supported buttons, checkboxes, radio buttons, menu items and tabs in a selected window. It does not operate those controls. See the [Windows test](docs/benchmarks.md#windows-control-discovery) and hardware TODOs.
 
 **Privacy.** Selected content and submitted images can contain sensitive text. Live sends microphone audio and images of the selected window to the chosen service after confirmation. The model has no input-posting permission. No endpoint, account, key or model weights are included. See [security](SECURITY.md), [architecture](docs/architecture.md) and [provider evidence](docs/model-selection.md).
 

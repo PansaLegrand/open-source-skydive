@@ -20,6 +20,16 @@ The 0.5.0 development app on Apple Silicon ran a typed sequence against the inde
 
 Run the [correction steps](local-assist.md#correct-the-target) in the existing task fixture before widening and undoing. Its state trace is scored by `npm run bench:m1 -- .local/task.jsonl`. The local trace prints turn phases only. Automated tests also cover whole-word collisions, changed scope, expiry and duplicate labels. Real microphone correction and visible tracking latency remain unmeasured.
 
+## Windows control discovery
+
+On a Windows desktop run the following after the shared Rust tests. CI invokes the same isolated test on Windows.
+
+~~~sh
+cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::uia::tests::native_selected_window
+~~~
+
+The [native fixture](../crates/computer-use/src/windows/uia/tests.rs) starts another process with two nonactivating windows. Only the target's Continue button may be indexed. Exclude the decoy button, a static label, an edit box and a password field. Close both windows and require a stale query to return no data. A green check confirms this limited synthetic scenario. Test physical DPI, permission loss, overlay placement and real app differences separately on hardware.
+
 ## Native Assist trial
 
 **16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.

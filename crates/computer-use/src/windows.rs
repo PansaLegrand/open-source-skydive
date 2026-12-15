@@ -1,9 +1,11 @@
-//! Windows P1 native adapter: Win32 top-level window enumeration (excluding self),
+//! Windows native adapter: selected-window UIA observation, Win32 window enumeration,
 //! physical cursor position, and global Escape key state polling. Coordinates
 //! are physical virtual-screen pixels, including negative monitor origins.
+mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};
 use std::ffi::c_void;
 use std::path::Path;
+pub(crate) use uia::query_elements;
 
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const VK_ESCAPE: i32 = 0x1B;
@@ -170,8 +172,8 @@ pub fn capabilities() -> CapabilityReport {
     CapabilityReport {
         platform: "windows",
         window_listing: true,
-        // UI Automation COM & Windows Graphics Capture land in the next P1 slice; report honestly.
-        accessibility: false,
+        // Report COM readiness separately from each window’s semantic availability.
+        accessibility: uia::available(),
         screen_capture: false,
         overlay: true,
         // Do not claim keyboard access on an unavailable input desktop.

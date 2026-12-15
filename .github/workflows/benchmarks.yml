@@ -30,7 +30,9 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install benchmark dependencies
+        timeout-minutes: 5
+        run: npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=2 --fetch-timeout=35000
       - name: Enforce command isolation and runtime documentation
         run: node scripts/check-contract.mjs --head
       - run: npm test
@@ -39,6 +41,10 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Inspect one disposable Windows window and reject the decoy
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::uia::tests::native_selected_window
       - name: Compile the desktop app
         run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Test desktop adapters, planner and launcher

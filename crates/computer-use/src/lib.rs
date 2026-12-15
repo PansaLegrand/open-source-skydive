@@ -1,7 +1,7 @@
 //! Cross-platform native desktop observation, capability reporting, global stop
 //! detection, and nonactivating click-through overlay management.
 //!
-//! P1 boundary: Guide-only. OS input posting APIs remain unavailable (`input_post_allowed == false`).
+//! Guide is read-only. A dedicated macOS path admits a small set of semantic actions.
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 mod driver;
@@ -242,9 +242,7 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = window;
-        // UI Automation COM binding is tracked in P1 next step; report honestly.
-        (Vec::new(), false)
+        windows::query_elements(window)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
