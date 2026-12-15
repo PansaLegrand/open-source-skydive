@@ -65,7 +65,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 ## M2 · Windows and unrelated applications
 
-- **B09 sandbox:** grant read-only access to one folder. Extract PDF text and OCR with page-level evidence, preserve uncertainty, and block conflicting identity fields. Demonstrate a scoped Chrome bridge, a durable task record, a local progress document and a scheduled reminder with time-zone readback. Use mock billing, email and support surfaces only.
+- [x] **B09 PDF benchmark.** Generate two synthetic certificates on Mac. Read selectable text with page and line references, compare both file orders and reject conflicting or incomplete evidence. [Results](docs/benchmarks.md#synthetic-certificate-evidence).
+- [ ] **B09 sandbox.** Implement a trusted read-only grant for one selected folder. Extract PDF text and OCR with page-level evidence, preserve uncertainty, and block conflicting identity fields. Demonstrate a scoped Chrome bridge, a durable task record, a local progress document and a scheduled reminder with time-zone readback. Use mock billing, email and support surfaces only.
 - [x] Add read-only UI Automation discovery in Guide and a [two-window test](docs/benchmarks.md#windows-control-discovery) with editable, password and decoy controls. Record the platform result separately from actual hardware qualification.
 - [ ] Extend Windows UI Automation to verified actions. Add Windows Graphics Capture, native microphone input and takeover. Repeat M1 on File Explorer and an editor without elevating privileges.
 - Test the same model contract in an unrelated browser, spreadsheet and canvas-heavy application. Include ambiguity, menus, scrolls, DPI changes, multiple screens, focus theft, revoked permissions and protected surfaces.

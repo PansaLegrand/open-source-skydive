@@ -60,7 +60,7 @@ The [interruption replay](docs/benchmarks.md#assist-replay) checks 128 paired in
 
 ## Future supervised workflows
 
-The [company billing acceptance case](docs/company-billing.md) exercises the proposed path from local documents to a reviewed change, private payment handoff, invoice corrections and a follow-up reminder. `npm run bench:billing` checks synthetic traces. **Do not use the current preview with real certificates, payment screens or billing credentials.** Secure handoff and long-running, resumable automation are not available.
+The [company billing acceptance case](docs/company-billing.md) exercises the proposed path from local documents to a reviewed change, private payment handoff, invoice corrections and a follow-up reminder. `npm run bench:billing` checks synthetic traces. On a Mac, `npm run bench:certificates` generates and reads synthetic PDFs locally. The development app does not accept a folder of company documents. **Do not use the current preview with real certificates, payment screens or billing credentials.** Secure handoff and long-running, resumable automation are not available.
 
 ## Design and development
 

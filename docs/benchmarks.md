@@ -30,6 +30,12 @@ cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::
 
 The [native fixture](../crates/computer-use/src/windows/uia/tests.rs) starts another process with two nonactivating windows. Only the target's Continue button may be indexed. Exclude the decoy button, a static label, an edit box and a password field. Close both windows and require a stale query to return no data. A green check confirms this limited synthetic scenario. Test physical DPI, permission loss, overlay placement and real app differences separately on hardware.
 
+## Synthetic certificate evidence
+
+On 16 December 2026, `npm run bench:certificates` read two generated PDFs with macOS PDFKit. Both file orders returned the same six facts, including the registered address on page 2 of the registry document. Each fact carries the SHA-256 of its source bytes, page, extracted text line, issue and expiry dates and method. The reader compares at a fixed test date. These are one valid document pair in two orders, not two independent companies.
+
+All 15 negative batches returned no usable fields. Cases included conflicting address, entity and ID, duplicate ID, missing address or file, expired, future and invalid dates, locked PDF, scanned and mixed pages, extra instructions, excess pages and a symlink. The harness accepts no path arguments and checks both granted filenames through file descriptors in a private temporary folder. The narrow ASCII field template cannot authorize private document processing. [Reader and fixture](../scripts/billing-fixture).
+
 ## Native Assist trial
 
 **16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.

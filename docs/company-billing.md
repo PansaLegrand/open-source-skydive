@@ -49,6 +49,12 @@ The user can interrupt at any time. “Use the registered office, not the tradin
 | Invoice A2 | Awaiting provider | Verified case ID and response deadline |
 | Reminder | Scheduled | Event ID, device, due time and zone independently read |
 
+## Offline document experiment
+
+Run `npm run bench:certificates` on a Mac with Swift. The [fixture](../scripts/billing-fixture/Fixture.swift) generates a two-page registry record and a one-page tax record, then passes only those explicitly listed snapshots to the [reader](../scripts/billing-fixture/CertificateReader.swift). File order cannot resolve a conflict. Any failed check leaves fields unavailable to downstream work. Pages with no text require review. The test's invented ID preserves its leading zeros.
+
+A successful extraction proves only that a known template can be read. An actual folder picker, OCR review, document authenticity, account matching and private handoff still require their own tests. The real application has no billing upload or write path.
+
 ## Roadmap and benchmark interpretation
 
 - **M1** proves spoken correction, rapid interruption, trustworthy target state and a reversible edit. Keep billing effects disabled.
