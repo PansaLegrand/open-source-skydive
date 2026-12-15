@@ -4,7 +4,7 @@ const MISSING: &str = "No exact match. Check the installed app’s name.";
 const AMBIGUOUS: &str = "Several installed apps share this name. Nothing was opened.";
 const FAILED: &str = "The operating system could not open that app.";
 
-fn parse(input: &str) -> Result<String, &'static str> {
+pub(crate) fn parse(input: &str) -> Result<String, &'static str> {
     if input.len() > 256 || input.chars().any(char::is_control) {
         return Err(SYNTAX);
     }

@@ -1,17 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The local launcher and the isolated practice window have separate capabilities.
+mod agent;
 mod launcher;
+mod notion;
+mod workflow;
 use skydive_controller::{Controller, Decision, Mode, View};
 use std::sync::Mutex;
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 #[tauri::command]
 async fn launch_application(window: WebviewWindow, text: String) -> Result<String, &'static str> {
-    if window.label() != "main"
-        || window.url().ok().as_ref().map(|u| u.path()) != Some("/launcher.html")
-    {
-        return Err("Run this command from the launcher.");
-    }
+    workflow::check(&window)?;
     tauri::async_runtime::spawn_blocking(move || launcher::submit(&text, smoke_requested()))
         .await
         .map_err(|_| "The launcher stopped.")?
@@ -101,7 +100,13 @@ fn complete_smoke(app: tauri::AppHandle, passed: bool) {
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
+        .manage(workflow::Runtime::new(workflow::Workflow::new()))
         .invoke_handler(tauri::generate_handler![
+            workflow::connections,
+            workflow::configure,
+            workflow::supersede,
+            workflow::propose,
+            workflow::apply_proposal,
             launch_application,
             show_practice,
             next_step,
