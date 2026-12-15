@@ -53,6 +53,8 @@ The user can interrupt at any time. “Use the registered office, not the tradin
 
 Run `npm run bench:certificates` on a Mac with Swift. The [fixture](../scripts/billing-fixture/Fixture.swift) generates a two-page registry record and a one-page tax record, then passes only those explicitly listed snapshots to the [reader](../scripts/billing-fixture/CertificateReader.swift). File order cannot resolve a conflict. Any failed check leaves fields unavailable to downstream work. Pages with no text require review. The test's invented ID preserves its leading zeros.
 
+In the [scanned ID test](benchmarks.md#scanned-identifiers), an incorrect reading of a letter O as a zero produced a perfect match to a different record at full reported confidence. Preserve both images and source locations during an authorized local review. Require explicit comparison against the actual document. Never replace an ambiguous character automatically.
+
 A successful extraction proves only that a known template can be read. An actual folder picker, OCR review, document authenticity, account matching and private handoff still require their own tests. The real application has no billing upload or write path.
 
 ## Offline recovery experiment

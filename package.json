@@ -11,6 +11,7 @@
     "bench": "node benchmarks/interrupt.mjs",
     "check:contract": "node scripts/check-contract.mjs",
     "test": "npm run check:contract && npm run bench && node --test benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs",
+    "bench:ocr": "sh scripts/billing-fixture/run.sh --ocr",
     "bench:certificates": "sh scripts/billing-fixture/run.sh",
     "bench:billing": "node --test benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs",
     "bench:recovery": "node benchmarks/billing-sandbox/run.mjs",

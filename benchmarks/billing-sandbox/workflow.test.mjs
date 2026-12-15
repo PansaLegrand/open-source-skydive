@@ -19,6 +19,13 @@ test("B09 · changing a fact or its source invalidates the synthetic evidence", 
   }
 });
 
+test("B09 · a matching OCR value with maximum confidence is still unreviewed", () => {
+  const batch = structuredClone(fixture);
+  const tax = batch.evidence.find((fact) => fact.field === "id");
+  Object.assign(tax, { method: "visionOCR", confidence: 1 });
+  assert.throws(() => request(batch), /evidence rejected/);
+});
+
 test("B09 · review grants are exact, single-use, time limited and process local", () => {
   const r = review();
   for (const patch of [

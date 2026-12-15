@@ -28,13 +28,25 @@ On a Windows desktop run the following after the shared Rust tests. CI invokes t
 cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::uia::tests::native_selected_window
 ~~~
 
-The [native fixture](../crates/computer-use/src/windows/uia/tests.rs) starts another process with two nonactivating windows. Only the target's Continue button may be indexed. Exclude the decoy button, a static label, an edit box and a password field. Close both windows and require a stale query to return no data. A green check confirms this limited synthetic scenario. Test physical DPI, permission loss, overlay placement and real app differences separately on hardware.
+The [native fixture](../crates/computer-use/src/windows/uia/tests.rs) starts another process with two nonactivating windows. Only the target's Continue button may be indexed. Exclude the decoy button, a static label, an edit box and a password field. Close both windows and require a stale query to return no data. The [Windows hosted test at 9fa0c49](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49624901545/job/152829900963) passed on 16 December 2026. This confirms the limited synthetic scenario. Test physical DPI, permission loss, overlay placement and real app differences separately on hardware.
 
 ## Synthetic certificate evidence
 
 On 16 December 2026, `npm run bench:certificates` read two generated PDFs with macOS PDFKit. Both file orders returned the same six facts, including the registered address on page 2 of the registry document. Each fact carries the SHA-256 of its source bytes, page, extracted text line, issue and expiry dates and method. The reader compares at a fixed test date. These are one valid document pair in two orders, not two independent companies.
 
 All 15 negative batches returned no usable fields. Cases included conflicting address, entity and ID, duplicate ID, missing address or file, expired, future and invalid dates, locked PDF, scanned and mixed pages, extra instructions, excess pages and a symlink. The harness accepts no path arguments and checks both granted filenames through file descriptors in a private temporary folder. The narrow ASCII field template cannot authorize private document processing. [Reader and fixture](../scripts/billing-fixture).
+
+## Scanned identifiers
+
+On a Mac with Vision revision 3 run `npm run bench:ocr`. This optional [experiment](../scripts/billing-fixture/OCR.swift) creates three raster-only PDFs in memory. It verifies that PDFKit sees no selectable text, renders each page, then records recognized lines, confidence, normalized boxes, page and file digest. It compares the result against the generator's ground truth. No private inputs are supported.
+
+| Source ID on 16 December 2026 | Recognition on the test Mac | Disposition |
+|---|---|---|
+| `T-001` with zeros | `T-001` | Blocked for human review |
+| `T-O01` with a letter O | `T-001` with confidence 1.0 | False agreement, blocked |
+| Unreadable raster | No lines | Blocked |
+
+Five repeat runs produced identical JSON. This demonstrates a possible error on one device and one font. Recognition can vary across systems. The safety condition is that every OCR result remains blocked even if it matches another file exactly. The ordinary cross-platform suite also changes a valid digital source to OCR at full confidence and checks that it loses eligibility.
 
 ## Native Assist trial
 
