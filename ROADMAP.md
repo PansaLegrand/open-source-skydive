@@ -1,8 +1,23 @@
 # Open Source Skydive roadmap
 
-**Current milestone · M1 · incomplete.** The release test is spoken interaction with a changing real application. Milestones describe working user outcomes. Tracking, voice, actions and verification must be integrated from the first one.
+**Current release gate · M1 · open.** The release test is spoken interaction with a changing real application. Development continues across M1–M4 where the next result can be verified independently. Use the smallest repeatable experiment that settles a design question, record failures, commit the result and continue.
 
 Read [the engineering charter](AGENT.md), [the current capability matrix](README.md), [the model comparison](docs/model-selection.md) and [evidence log](docs/benchmarks.md). The targets below are proposed release thresholds, never implied by a green build.
+
+## TODOs for human and hardware review
+
+Keep a check open until it has an observation, date, device, build and failure count in the [evidence log](docs/benchmarks.md). A missing device, language pack or participant defers that check only. Use synthetic, disposable data throughout.
+
+| TODO | What needs a person or device | Evidence to collect |
+|---|---|---|
+| [ ] M1 · Voice | On a Mac with local US English available, grant microphone and speech access voluntarily. Try the correction below, interrupt during a change, undo, then repeat with permission denied. | First correct ink, mistaken selection, stop and teardown, 50 attempts including failures. |
+| [ ] M1 · Takeover | Move or reorder a real target and take control using the keyboard, mouse and speech while work is pending. | 100 timed interruptions and 100 target moves. Independently time visible ink and the last dispatch, including slow and missing readback. |
+| [ ] M1 · Experience | Judge whether the mark points to the intended object, stays legible and disappears promptly. Try quiet speech, noise and interruptions. | Record what was confusing and where help was needed. Keep subjective comments separate from timings. |
+| [ ] M1/M3 · Hosted trials | Use an explicitly authorized voice route and a synthetic window. Review the sharing indication and verify Stop, disconnect and permission loss. | Record model, device, errors, latency and cost. Keep raw media and credentials private. |
+| [ ] M2 · Windows | Repeat the file and editor workflow on Windows hardware with display scaling, multiple monitors and a protected field. | Compare visible focus, coordinates, control labels, takeover and restored state on that device. |
+| [ ] M3 · Benchmark | Confirm rights to the pinned OSWorld assets and approve a run budget once the agent can use the isolated VM. | Record unsupported tasks, interventions and full denominators. No official score from local lookalikes. |
+| [ ] M4 · Installation | Test signed installers on clean systems with first-time users. | Record time to first task, help needed, permission recovery and uninstall. |
+| [ ] B09 · Private handoff | Before any real pilot, explicitly authorize a read-only scope and review private-mode boundaries. Keep credentials, payment entry and legal decisions with the person. | Independent egress and recovery evidence from the synthetic workflow must precede a pilot. |
 
 ## M1 · One spoken task across a real desktop
 
@@ -38,7 +53,7 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 - [ ] Run the full timed suite in the independent fixture and the unmodified apps above. Measure at least 100 timed interruptions and 100 movement cases. Require zero stale dispatches after acknowledgement, zero wrong-target mutations and zero unverified success claims. Target p95 under 150 ms onset-to-freeze and under 100 ms event-to-corrected-ink. A 12 ms polling interval is not evidence of either.
 - [ ] Verify at least 45 of 50 voice tasks without operator intervention, including all failure outcomes in the denominator. Demonstrate the corrected selection and successful Undo. Report actual runs, latency distributions and unsolved cases.
 
-**Stop here if the demo still depends on submitting a static screenshot or clicking through every step.** Do not expand the app catalog, persistence layer or connector system to compensate.
+**Keep M1 open** while a demo depends on screenshots or an operator completing the work. Continue independent development and leave each human check visible above. No expansion of launch shortcuts or live service integrations can substitute for this evidence.
 
 ## Cross-application acceptance case · B09
 

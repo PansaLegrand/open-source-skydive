@@ -7,6 +7,8 @@ Read [AGENT.md](AGENT.md) and the [roadmap](ROADMAP.md) first. Start with a repr
 - **M3 · Performance.** Record timing, failures and cost for the complete session. Preserve independent readback and immediate local cancellation.
 - **M4 · Consumer delivery.** Qualify offline operation, onboarding, installation and signed updates on clean systems.
 
+Track missing human or device evidence in the [roadmap TODOs](ROADMAP.md#todos-for-human-and-hardware-review). Keep automated results and manual acceptance separate. Commit tested steps independently and move on to the next reproducible task.
+
 ## Setup
 
 Use stable Rust with rustfmt and Clippy. Node.js 22.19 or newer and npm are needed for the benchmark and smoke scripts. CI uses Node 24. Follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). macOS needs Xcode developer tools with Swift and an SDK containing ScreenCaptureKit. Windows needs MSVC C++ build tools, the Rust MSVC toolchain and WebView2. No global Tauri CLI is needed.

@@ -6,14 +6,14 @@ This is the working contract for maintainers and coding agents. Read [the roadma
 
 ## 1. Admission test for every change
 
-Identify the utterance, what changes in the selected app, how the user can interrupt, and what independent observation will prove success. A change must advance the current milestone, repair a regression, improve safety or make that evidence repeatable. Name the milestone and test in the change description.
+Identify the utterance, what changes in the selected app, how the user can interrupt, and what independent observation will prove success. A change must advance a roadmap milestone, repair a regression, improve safety or make that evidence repeatable. Name the milestone and test in the change description.
 
-- **M1 now** — one integrated spoken correction and reversible operation in an external macOS app. Keep Windows compiling and test the shared contract on both systems from day one. A mock proves ordering only.
+- **M1 release gate** — one integrated spoken correction and reversible operation in an external macOS app. Keep Windows compiling and test the shared contract on both systems from day one. A mock proves ordering only.
 - **M2** — generalize to unrelated apps and demonstrate the complete Windows path on hardware.
 - **M3** — compare correctness, latency, cost and reliability under matched workloads. Include real voices and independently scored tasks.
 - **M4** — qualify local inference and an approachable, signed, recoverable installer.
 
-Until M1 passes, defer new SaaS connectors, app-specific plan variants, memory infrastructure, recipe marketplaces, cosmetic practice features, unrelated provider integrations, extra platforms and robotics. Existing practice is a regression fixture. Keep application extensions outside the planner and controller even after the freeze. Do not use a connector or a human operator as proof of computer use.
+When a test requires a person, a subjective judgment, a permission grant or unavailable hardware, record its exact TODO in ROADMAP.md. Commit completed work and continue the next independently testable outcome. Use a disposable scenario from the benchmark design or B09 when a decision needs evidence. Preserve all release thresholds. Defer new live SaaS connectors, app-specific plan variants, personal memory, recipe marketplaces, cosmetic practice features, unrelated provider integrations, extra platforms and robotics. Existing practice is a regression fixture. Keep application extensions outside the planner and controller even after the freeze. Do not use a connector or a human operator as proof of computer use.
 
 ### Supervised billing work
 
