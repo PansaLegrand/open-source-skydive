@@ -14,6 +14,10 @@ Run `npm run bench:replay` to repeat the [Rust integration test](../crates/realt
 
 These are deterministic schedules. The benchmark reports hardware latency as null. The negative control demonstrates why checking only at authorization is insufficient. Never run the unguarded variant on a native driver.
 
+## Voice ordering
+
+The host tests inject recognition events directly into the speech queue. Hold the receiver, deliver a final Stop, then another onset. With both a full queue and free space, Stop must prevent all later dispatch. A second test lets a correction be superseded before the host can process it. The skipped utterance must consume the opportunity to say “select it”. This measures ordering only. Run `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::assist`.
+
 ## Correcting a moving list
 
 The 0.5.0 development app on Apple Silicon ran a typed sequence against the independent Reports process. “Find the second report” resolved Green. The tester pressed Reorder and the new first row was Blue. “Wait, the blue one” updated the guide. Neither guidance turn received a permit. “Select it” selected Blue once. A subsequent repeat refused to act. The external scorer also verified the 580 to 660 to 580 point width sequence with Blue still selected. The observed permit-to-readback samples were 169, 400 and 348 ms respectively.

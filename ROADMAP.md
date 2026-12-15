@@ -49,6 +49,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 - [x] Resolve a short correction against fresh visible names and require “Select it” for the actual change. Verify the [typed multi-turn test](docs/benchmarks.md#correcting-a-moving-list) in the packaged app. The speech, visible timing and handoff gates remain open.
 
+- [x] Revoke dispatch on a completed voice Stop even if the host is busy. Drop the previous guided noun when a correction is superseded. Exercise both cases without microphone access.
+
 ### Remaining exit gates
 
 - [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.

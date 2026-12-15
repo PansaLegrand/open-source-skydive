@@ -217,7 +217,58 @@ impl Guard {
     fn valid(&self, g: u64) -> bool {
         self.active() && self.gate.generation() == g
     }
+
+    // LocalSpeech serializes callbacks. A final Stop must revoke authority here,
+    // before a later onset can supersede its queued event on a busy host.
+    fn queue_speech(
+        &self,
+        tx: &mpsc::SyncSender<(u64, Instant, CommandEvent)>,
+        event: CommandEvent,
+    ) {
+        if !self.active() {
+            return;
+        }
+        let generation = match &event {
+            CommandEvent::Onset | CommandEvent::Error(_) => self.gate.interrupt(Interrupt::Speech),
+            CommandEvent::Final(text) if parse(text) == Ok(Intent::Stop) => {
+                self.cancel();
+                self.gate.generation()
+            }
+            _ => self.gate.generation(),
+        };
+        // Wake the receiver even for Stop. A full queue also fails closed.
+        if tx.try_send((generation, Instant::now(), event)).is_err() {
+            self.cancel();
+        }
+    }
 }
+
+#[derive(Default)]
+struct VoiceTurns {
+    onset: Option<(u64, Instant)>,
+    guide_for: Option<u64>,
+}
+impl VoiceTurns {
+    fn guided(&mut self, generation: u64) {
+        self.guide_for = generation.checked_add(1);
+    }
+
+    // Only the utterance immediately after a completed guide may reuse its noun.
+    // A missing or superseded correction consumes that opportunity too.
+    fn begin(&mut self, generation: u64, when: Instant) -> bool {
+        self.onset = Some((generation, when));
+        self.guide_for.take() == Some(generation)
+    }
+
+    fn finish(&mut self, generation: u64) -> Answer<Instant> {
+        self.onset
+            .take()
+            .filter(|(g, _)| *g == generation)
+            .map(|(_, when)| when)
+            .ok_or(STOPPED)
+    }
+}
+
 pub(super) struct Run {
     guard: Guard,
     token: u64,
@@ -485,31 +536,26 @@ impl Host {
         overlay::hide(&self.app);
         result
     }
+    fn clear_guide(&self) {
+        let mut s = lock_session(&self.rt);
+        if s.current(self.token) {
+            s.guided = None;
+        }
+    }
+
     fn speech(&self) -> Answer<()> {
         let (tx, rx) = mpsc::sync_channel(24);
         let signals = self.guard.clone();
         let _handle = LocalSpeech::start(
             signals.alive.clone(),
             signals.started + MAX_LISTEN,
-            move |event| {
-                if !signals.active() {
-                    return;
-                }
-                let g = if matches!(event, CommandEvent::Onset | CommandEvent::Error(_)) {
-                    signals.gate.interrupt(Interrupt::Speech)
-                } else {
-                    signals.gate.generation()
-                };
-                if tx.try_send((g, Instant::now(), event)).is_err() {
-                    signals.cancel()
-                }
-            },
+            move |event| signals.queue_speech(&tx, event),
         )?;
         self.tell(
             "listening",
             "On-device English active. Switch to the target window, then speak.",
         );
-        let mut onset = None;
+        let mut turns = VoiceTurns::default();
         while self.guard.active() {
             let (g, when, event) = match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(value) => value,
@@ -529,7 +575,9 @@ impl Host {
             }
             match event {
                 CommandEvent::Onset => {
-                    onset = Some((g, when));
+                    if !turns.begin(g, when) {
+                        self.clear_guide();
+                    }
                     self.tell("listening", "Listening…")
                 }
                 CommandEvent::Partial(text) => self.tell("listening", &text),
@@ -538,17 +586,10 @@ impl Host {
                     if when.elapsed() > Duration::from_secs(2) {
                         return Err("Stale speech ignored.");
                     }
-                    let Some((_, since)) = onset.take().filter(|(generation, _)| *generation == g)
-                    else {
-                        return Err(STOPPED);
-                    };
+                    let since = turns.finish(g)?;
                     let intent = parse(&text)?;
                     if intent == Intent::Wait {
-                        let mut s = lock_session(&self.rt);
-                        if s.current(self.token) {
-                            s.guided = None;
-                        }
-                        drop(s);
+                        self.clear_guide();
                         self.tell("listening", "Paused. Say a fresh command or Stop.");
                         continue;
                     }
@@ -556,8 +597,14 @@ impl Host {
                         return Ok(());
                     }
                     self.tell("preview", &text);
+                    let guide = intent.guides_only();
                     match self.command(intent, g, Some(since)) {
-                        Ok(message) => self.tell("verified", &message),
+                        Ok(message) => {
+                            if guide {
+                                turns.guided(g);
+                            }
+                            self.tell("verified", &message)
+                        }
                         Err(_) if !self.guard.valid(g) => continue,
                         Err(
                             msg @ (reference::CLARIFY | reference::EXPIRED | reference::MISSING),
@@ -812,6 +859,58 @@ mod tests {
         w.bounds.width = 4096.;
         assert!(resize_target(&w, &Intent::Wider, None).is_err())
     }
+    #[test]
+    fn final_stop_cannot_be_superseded_while_the_host_is_busy() {
+        for capacity in [1, 8] {
+            let g = guard();
+            let (tx, rx) = mpsc::sync_channel(capacity);
+            g.queue_speech(&tx, CommandEvent::Onset);
+            let pending = g.gate.generation();
+            assert!(g.gate.resume(pending));
+            // Delay the receiver until after the next utterance. With capacity
+            // one, even the Stop event itself cannot fit in the queue.
+            g.queue_speech(&tx, CommandEvent::Final("Stop.".into()));
+            assert!(!g.active());
+            assert!(!g.gate.can_dispatch(pending));
+            g.queue_speech(&tx, CommandEvent::Onset);
+            g.queue_speech(&tx, CommandEvent::Final("wider".into()));
+            assert!(rx.try_iter().all(|(generation, _, _)| !g.valid(generation)));
+        }
+    }
+
+    #[test]
+    fn a_skipped_correction_cannot_reuse_the_older_guide() {
+        let g = guard();
+        let (tx, rx) = mpsc::sync_channel(8);
+        let mut turns = VoiceTurns::default();
+        g.queue_speech(&tx, CommandEvent::Onset);
+        let (blue, when, _) = rx.try_recv().unwrap();
+        assert!(!turns.begin(blue, when));
+        assert_eq!(turns.finish(blue), Ok(when));
+        turns.guided(blue);
+
+        // A partial "Wait" can still become a read-only correction.
+        g.queue_speech(&tx, CommandEvent::Onset);
+        g.queue_speech(&tx, CommandEvent::Partial("Wait".into()));
+        g.queue_speech(&tx, CommandEvent::Final("Wait, the green one.".into()));
+        assert!(g.active());
+        g.queue_speech(&tx, CommandEvent::Onset);
+        g.queue_speech(&tx, CommandEvent::Final("Select it.".into()));
+        let mut current = rx
+            .try_iter()
+            .filter(|(generation, _, _)| g.valid(*generation));
+        let (select, when, event) = current.next().unwrap();
+        assert_eq!(event, CommandEvent::Onset);
+        assert!(!turns.begin(select, when));
+        assert_eq!(turns.finish(select), Ok(when));
+
+        // A fresh guide is available to exactly one consecutive utterance.
+        turns.guided(select);
+        assert!(turns.begin(select + 1, when));
+        assert!(!turns.begin(select + 2, when));
+        assert_eq!(turns.finish(select + 1), Err(STOPPED));
+    }
+
     #[test]
     fn new_speech_revokes_an_already_resumed_generation() {
         let g = guard();
