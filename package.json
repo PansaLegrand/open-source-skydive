@@ -1,6 +1,6 @@
 {
   "name": "open-source-skydive",
-  "version": "0.3.1-dev.0",
+  "version": "0.4.0-dev.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -10,13 +10,14 @@
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
     "check:contract": "node scripts/check-contract.mjs",
-    "test": "npm run check:contract && npm run bench && node --test benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs",
+    "test": "npm run check:contract && npm run bench && node --test benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/m1-fixture.test.mjs",
     "bench:billing": "node --test benchmarks/billing-contract.test.mjs",
     "bench:planner": "node scripts/vision-test.mjs && cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml live_correction -- --ignored --nocapture",
     "bench:text": "node benchmarks/provider.mjs --text",
     "bench:voice": "node benchmarks/provider.mjs --voice",
     "desktop": "cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
-    "test:desktop": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/native-smoke.mjs"
+    "test:desktop": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/native-smoke.mjs",
+    "bench:m1": "node scripts/m1-fixture/verify.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",

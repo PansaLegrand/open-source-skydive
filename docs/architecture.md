@@ -2,7 +2,7 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
-## Implemented boundary · 0.3.0-dev.0
+## Implemented boundary · 0.4.0-dev.0
 
 The desktop is a host for three separate windows. The main window chooses a target and requests work. Practice can only use a simulation state. The overlay can listen and fetch the most recent read-only marks. [AppManifest](../apps/desktop/src-tauri/build.rs), [capability lists](../apps/desktop/src-tauri/capabilities/) and native checks work together. Listening does not imply permission to emit or launch. The custom command manifest matters because [Tauri permits registered commands by default](https://v2.tauri.app/security/capabilities/).
 
@@ -25,6 +25,12 @@ The desktop is a host for three separate windows. The main window chooses a targ
 | [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat Completions and [Responses](../apps/desktop/src-tauri/src/agent/responses.rs) proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
 | [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
 | [session](../apps/desktop/src-tauri/src/session.rs) · [overlay](../apps/desktop/src-tauri/src/overlay.rs) | Scope, recent turns, separate priority and tracking tasks, display lifecycle and decision authority. |
+
+### Local Assist
+
+Only the launcher can invoke [start_assist](../apps/desktop/src-tauri/src/session/assist.rs). The observed turn must still be current. Consent covers the selected window and a bounded local command or microphone session. Neither model transport has access to this command. An exact grammar yields a candidate. The host checks focus and input, displays a mark, re-resolves the target, then authorizes a single typed operation. The [Mac driver](../crates/computer-use/src/macos/actions.rs) compares the expected window, row geometry and identity again just before writing one attribute. Only an independent readback can verify the result. No click fallback or retry.
+
+Stop, new speech and loss of audio integrity invalidate pending work. Stop retires the native session before hiding the overlay. During an OS call, reconciliation stays locked until the issuer returns. A stopped turn can settle its receipt without reviving the old command. Missing proof requires inspection. [Reproduction and limits](local-assist.md).
 
 ### Launcher
 

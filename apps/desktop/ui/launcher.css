@@ -355,3 +355,43 @@ body[data-live="starting"] #live-stage {
   font-size: 15px;
   color: #173432;
 }
+
+body[data-assist] :is(#tools, #command, #sharing, #settings, #practice),
+body[data-live] #assist-panel {
+  display: none;
+}
+#assist-panel {
+  border-color: #79bdb1;
+}
+#assist-panel hr {
+  border: 0;
+  border-top: 1px solid #d6e1dc;
+  margin: 16px 0;
+}
+#assist-panel p {
+  margin: 9px 0;
+  line-height: 1.4;
+}
+#assist-form {
+  display: flex;
+  gap: 6px;
+}
+#assist-entry {
+  border: 1px solid #b5c8bc;
+  border-radius: 9px;
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+}
+#assist-target {
+  overflow-wrap: anywhere;
+  max-height: 44px;
+  overflow: auto;
+}
+#tools #assist {
+  border-color: #307663;
+  color: #17584a;
+}
+#assist-back {
+  margin-left: auto;
+}

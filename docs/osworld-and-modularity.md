@@ -19,7 +19,11 @@ The [OSWorld 2.0 study](https://osworld-v2.xlang.ai/) describes 108 tasks, a hum
 
 The three linked GitHub code repositories display Apache-2.0. The [V2 task pack](https://huggingface.co/datasets/xlangai/osworld_v2_tasks) is gated. Review access terms separately for task definitions, assets, services and VM images. Never disclose test answers, evaluator code or privileged state to the agent. Keep benchmark materials out of the training corpus and public run logs.
 
-For 2.1, pin the [release manifest](https://github.com/xlang-ai/OSWorld-V2/blob/osworld-v2.1/benchmark_releases/osworld-v2.1.json). Match the code, Python tasks, gated and public assets, mock sites and VM images to the same release. Run a disposable local fixture first. Record reset failures, environment drift and timeouts. Execution-based grading still needs checks for evaluator errors and accidental shortcuts.
+**M3 baseline reserved on 16 December 2026.** We checked the public [OSWorld 2.1 manifest](https://github.com/xlang-ai/OSWorld-V2/blob/3d778a3c9a34a079316f70df023b166700445792/benchmark_releases/osworld-v2.1.json) at commit `3d778a3c9a34a079316f70df023b166700445792`. Its raw file SHA-256 is `978686683bdf9f946703c1d316cbbd29c0e3ea97396e48d940ee92c597806ecf`. No task pack was used and there is no score. Verify the hash before provisioning. If a later release is adopted, archive its own pin and start a separate results series.
+
+Use the same planner, authority checks, refusal behavior and verification loop as the desktop product. Keep the VM transport separate. Declare any extra observation or action channels. An unsupported platform or missing driver must be reported, never supplied by an operator. Exclude all personal profiles, tokens and live billing services. Score the official tasks using the official evaluator outside the agent process. Run B09 and live spoken interruptions as separate product tests.
+
+Match the code, Python tasks, gated and public assets, mock sites and VM images to the same release. Run a disposable local fixture first. Record reset failures, environment drift and timeouts. Execution-based grading still needs checks for evaluator errors and accidental shortcuts.
 
 ## Research worth testing
 

@@ -26,6 +26,7 @@
     "allow-complete-smoke",
     "allow-live-status",
     "allow-start-live",
-    "allow-stop-live"
+    "allow-stop-live",
+    "allow-start-assist"
   ]
 }

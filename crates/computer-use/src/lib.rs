@@ -5,7 +5,9 @@
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 mod driver;
+mod semantic;
 pub use driver::*;
+pub use semantic::*;
 
 #[cfg(target_os = "macos")]
 mod macos;

@@ -3,6 +3,7 @@
 //! Unites `skydive_controller::Controller`, scoped window observation, live
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
+pub(crate) mod assist;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -53,6 +54,7 @@ pub struct ConfigureInput {
 
 #[derive(Clone, Serialize)]
 pub struct SessionStatus {
+    pub turn_id: u64,
     pub protocol: agent::Protocol,
     pub planner_connected: bool,
     pub has_key: bool,
@@ -63,6 +65,7 @@ pub struct SessionStatus {
     pub active_mark_count: usize,
     pub controller_state: &'static str,
     pub pending_reconciliation_id: Option<u64>,
+    pub assisting: bool,
     pub capabilities: CapabilityReport,
 }
 
@@ -93,6 +96,8 @@ pub struct Session {
     capture: Option<(Scope, String)>,
     pub(crate) live_config: live::Config,
     pub(crate) live: Option<listening::Running>,
+    assist: Option<assist::Run>,
+    undo: Option<assist::Inverse>,
     last_observation: Option<WindowObservation>,
     last_window_bounds: Option<Rect>,
     active_marks: Vec<OverlayMark>,
@@ -141,6 +146,8 @@ impl Session {
                 live::Config::from_env()
             },
             live: None,
+            assist: None,
+            undo: None,
             capture: None,
             selected_window: None,
             last_observation: None,
@@ -171,7 +178,19 @@ impl Session {
     pub(crate) fn scope(&self) -> Option<Scope> {
         self.selected_window
     }
+    // Check the caller's snapshot and allocate the new turn under the same
+    // lock. Stop or a window change can beat an async IPC request to the host.
+    fn begin_assist_turn(&mut self, expected_turn: u64) -> Answer<u64> {
+        if !self.current(expected_turn) {
+            return Err("Assist request expired. Check the selected window and try again.");
+        }
+        self.begin_turn()
+    }
+
     pub(crate) fn begin_turn(&mut self) -> Answer<u64> {
+        if self.assist.is_some() {
+            return Err("End Local Assist first.");
+        }
         if self.live.is_some() {
             return Err("End Live first.");
         }
@@ -199,6 +218,7 @@ impl Session {
     fn stop_all(&mut self) {
         self.capture = None;
         self.live.take();
+        self.assist.take();
         self.abort_in_flight();
         let id = self.alloc_id();
         self.controller.cancel_through(id);
@@ -223,16 +243,38 @@ impl Session {
         }
     }
 
-    fn status(&self) -> SessionStatus {
-        let (controller_state, pending_reconciliation_id) = match self.controller.state() {
+    fn reconcile(&mut self, id: u64) -> Answer<()> {
+        if self.issuing {
+            return Err("Wait for the current action to finish before reconciling.");
+        }
+        if !self.controller.acknowledge_reconciled(id) {
+            return Err("No matching pending action to reconcile.");
+        }
+        self.pending_action = None;
+        Ok(())
+    }
+
+    fn controller_status(&self) -> (&'static str, Option<u64>) {
+        // Authorization reserves a receipt before native dispatch. Only an
+        // unresolved outcome after the worker exits may be acknowledged.
+        if self.issuing {
+            return ("issuing", None);
+        }
+        match self.controller.state() {
             ControllerState::Idle => ("idle", None),
             ControllerState::Armed { .. } => ("armed", None),
             ControllerState::PendingReconciliation { id, .. } => {
                 ("pending_reconciliation", Some(id))
             }
-        };
+        }
+    }
+
+    fn status(&self) -> SessionStatus {
+        let (controller_state, pending_reconciliation_id) = self.controller_status();
         SessionStatus {
+            turn_id: self.active_id,
             protocol: self.settings.protocol,
+            assisting: self.assist.is_some(),
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
             model: if self.settings.ready() {
@@ -388,10 +430,11 @@ pub async fn select_window(
     overlay::hide(&app);
     let (id, rev) = {
         let mut s = lock_session(&state);
-        if s.issuing || s.live.is_some() {
+        if s.issuing || s.live.is_some() || s.assist.is_some() {
             return Err("Finish the active operation first.");
         }
         s.stop_all();
+        s.undo = None;
         s.selected_window = None;
         s.last_observation = None;
         s.last_window_bounds = None;
@@ -522,10 +565,13 @@ pub fn emergency_stop(
     state: State<'_, Runtime>,
 ) -> Answer<SessionStatus> {
     check_main(&window)?;
+    let status = {
+        let mut s = lock_session(&state);
+        s.stop_all();
+        s.status()
+    };
     overlay::hide(&app);
-    let mut s = lock_session(&state);
-    s.stop_all();
-    Ok(s.status())
+    Ok(status)
 }
 
 #[tauri::command]
@@ -536,10 +582,7 @@ pub fn reconcile_ack(
 ) -> Answer<SessionStatus> {
     check_main(&window)?;
     let mut s = lock_session(&state);
-    if !s.controller.acknowledge_reconciled(id) {
-        return Err("No matching pending action to reconcile.");
-    }
-    s.pending_action = None;
+    s.reconcile(id)?;
     Ok(s.status())
 }
 
@@ -876,6 +919,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                         continue;
                     }
                     s.stop_all();
+                    s.undo = None;
                     s.selected_window = None;
                     s.last_observation = None;
                     s.history.clear();
@@ -934,6 +978,69 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assist_cannot_restart_from_an_ipc_request_superseded_by_stop_or_a_new_turn() {
+        let mut s = Session::new();
+        let previous = s.begin_turn().unwrap();
+        s.stop_all();
+        let stopped = s.active_id;
+        assert!(s.begin_assist_turn(previous).is_err());
+        assert!(s.current(stopped));
+        let fresh = s.begin_assist_turn(stopped).unwrap();
+        assert!(s.begin_assist_turn(stopped).is_err());
+        assert!(s.current(fresh));
+    }
+
+    #[test]
+    fn stop_cannot_discard_a_receipt_while_the_worker_is_observing() {
+        for (evidence, decision) in [
+            (Some(1), Decision::Verified),
+            (Some(0), Decision::Mismatch),
+            (None, Decision::Unknown),
+        ] {
+            let rt = build_runtime();
+            let view = View {
+                window: 8,
+                target: 4,
+                revision: 1,
+            };
+            let id = {
+                let mut s = lock_session(&rt);
+                let id = s.begin_turn().unwrap();
+                assert!(s.controller.arm(id, Mode::Act, view, 1));
+                assert_eq!(s.controller.dispatch(id, view), Decision::Permit);
+                s.issuing = true;
+                id
+            };
+            let guard = IssuingGuard {
+                rt: Arc::clone(&rt),
+            };
+            {
+                let mut s = lock_session(&rt);
+                s.stop_all();
+                assert_eq!(s.controller_status(), ("issuing", None));
+                assert!(s.reconcile(id).is_err());
+                assert!(s.begin_turn().is_err());
+                let after = View {
+                    revision: 2,
+                    ..view
+                };
+                assert_eq!(s.controller.observe(id, after, evidence), decision);
+                assert!(s.reconcile(id).is_err());
+            }
+            drop(guard);
+            let mut s = lock_session(&rt);
+            if decision == Decision::Unknown {
+                assert_eq!(s.controller_status(), ("pending_reconciliation", Some(id)));
+                assert!(s.begin_turn().is_err());
+                assert!(s.reconcile(id).is_ok());
+            }
+            assert_eq!(s.controller_status(), ("idle", None));
+            assert!(s.reconcile(id).is_err());
+            assert!(s.begin_turn().is_ok());
+        }
+    }
 
     #[test]
     fn session_uses_controller_and_enforces_single_use_and_reconciliation() {

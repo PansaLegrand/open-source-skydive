@@ -1,6 +1,9 @@
 //! macOS P1 native adapter: CoreGraphics window listing, AXUIElement semantic
 //! queries, non-prompting permission checks, scoped single-window capture, and
 //! global Escape state inspection. Zero external Rust crate overhead.
+mod actions;
+pub(crate) use actions::{execute_semantic, physical_input_age_ms, row_name_at, row_target};
+
 use super::{encode_base64, CapabilityReport, Point, Rect, UiElement, WindowInfo};
 use std::ffi::{c_char, c_void, CStr};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -519,7 +522,15 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
         {
             continue;
         }
-        if is_interactive_role(&role) {
+        // Only add row metadata for supported Finder and fixture tables.
+        // AXValue and protected content stay out of remote observations.
+        if is_interactive_role(&role)
+            || (role == "AXRow"
+                && matches!(
+                    unsafe { actions::skydive_list_owner(window.pid as i32) },
+                    1 | 2
+                ))
+        {
             if let Some(bounds) = unsafe { ax_bounds(node.as_ptr()) } {
                 if bounds.intersects(window.bounds) {
                     let label = unsafe {

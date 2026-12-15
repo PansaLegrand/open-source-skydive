@@ -1,5 +1,9 @@
 # Models, voice and latency
 
+## On-device Assist
+
+[Local Assist](local-assist.md) has no API setup. In the packaged Mac app, **Start local voice** requests microphone and speech permissions. The [speech bridge](../apps/desktop/src-tauri/src/voice/LocalSpeech.swift) checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Unsupported configurations stop. Final English commands pass through the same restricted native parser as typed Assist. Partial transcripts cannot act. This is a command recognizer with an energy detector. A physical microphone and end-to-end correction still need qualification.
+
 ## Live setup
 
 The [source-linked comparison](model-selection.md) explains why Gemini Live is the first hosted candidate. Chat Completions streaming and OpenAI Realtime use different protocols. A chat root, credential or model ID cannot establish access to a Live route.

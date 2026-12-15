@@ -1,0 +1,425 @@
+//! English on-device commands. All raw audio lives in bounded volatile buffers.
+//! No transcript authorizes a mutation. The session owner validates every action.
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommandEvent {
+    Onset,
+    Partial(String),
+    Final(String),
+    Error(&'static str),
+}
+
+pub struct LocalSpeech {
+    accepting: Arc<AtomicBool>,
+    #[cfg(target_os = "macos")]
+    _microphone: super::Microphone,
+}
+
+impl LocalSpeech {
+    pub fn start(
+        accepting: Arc<AtomicBool>,
+        deadline: std::time::Instant,
+        send: impl Fn(CommandEvent) + Send + Sync + 'static,
+    ) -> Result<Self, &'static str> {
+        #[cfg(target_os = "macos")]
+        {
+            mac::start(accepting, deadline, Arc::new(send))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (accepting, deadline, send);
+            Err("On-device voice commands currently require macOS and local English speech support.")
+        }
+    }
+}
+
+impl Drop for LocalSpeech {
+    fn drop(&mut self) {
+        self.accepting.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+mod events {
+    use super::*;
+    use std::sync::Mutex;
+    pub type Output = Arc<dyn Fn(CommandEvent) + Send + Sync>;
+    #[derive(Default)]
+    pub struct Segmenter {
+        active: bool,
+        quiet: usize,
+    }
+    #[derive(PartialEq, Eq, Clone, Copy, Debug)]
+    pub enum Kind {
+        Begin,
+        Feed,
+        End,
+        Idle,
+    }
+    pub fn voiced(pcm: &[i16; 320]) -> bool {
+        pcm.iter().map(|&v| i64::from(v).pow(2)).sum::<i64>() >= 600 * 600 * 320
+    }
+    impl Segmenter {
+        pub fn push(&mut self, pcm: &[i16; 320]) -> Kind {
+            if voiced(pcm) {
+                self.quiet = 0;
+                if !self.active {
+                    self.active = true;
+                    return Kind::Begin;
+                }
+            } else if !self.active {
+                return Kind::Idle;
+            } else {
+                self.quiet += 1;
+                if self.quiet >= 30 {
+                    self.active = false;
+                    return Kind::End;
+                }
+            }
+            Kind::Feed
+        }
+    }
+
+    // Serialize emission with the generation check: a prior final cannot land
+    // after the user has started correcting it. The host callback must not block.
+    #[derive(Default)]
+    struct State {
+        generation: u64,
+        closed: bool,
+        terminal: bool,
+    }
+    pub struct Gate {
+        state: Mutex<State>,
+        pub accepting: Arc<AtomicBool>,
+        send: Output,
+    }
+    impl Gate {
+        pub fn new(accepting: Arc<AtomicBool>, send: Output) -> Self {
+            Self {
+                state: Mutex::default(),
+                accepting,
+                send,
+            }
+        }
+        pub fn begin(&self) -> u64 {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !s.closed && self.accepting.load(Ordering::Acquire) {
+                s.generation += 1;
+                s.terminal = false;
+                (self.send)(CommandEvent::Onset);
+            }
+            s.generation
+        }
+        pub fn emit(&self, generation: u64, event: CommandEvent) {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if s.closed || !self.accepting.load(Ordering::Acquire) {
+                return;
+            }
+            if matches!(event, CommandEvent::Error(_)) {
+                s.closed = true;
+            } else {
+                if s.terminal || generation != s.generation || generation == 0 {
+                    return;
+                }
+                s.terminal = matches!(event, CommandEvent::Final(_));
+            }
+            (self.send)(event);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::{events::*, *};
+    use std::{
+        collections::VecDeque,
+        ffi::c_void,
+        ptr::NonNull,
+        sync::{mpsc, Mutex},
+        time::{Duration, Instant},
+    };
+    type Pcm = [i16; 320];
+    type Block = (u64, Kind, Pcm);
+    const FAILED: &str =
+        "On-device recognition failed. Check English (US) speech support and try again.";
+
+    unsafe extern "C" {
+        fn skydive_speech_prepare(raw: *mut *mut c_void) -> i32;
+        fn skydive_speech_authorize_mic() -> bool;
+        fn skydive_speech_begin(raw: *mut c_void) -> bool;
+        fn skydive_speech_append(raw: *mut c_void, samples: *const i16) -> bool;
+        fn skydive_speech_end(raw: *mut c_void);
+        fn skydive_speech_poll(
+            raw: *mut c_void,
+            buf: *mut u8,
+            capacity: usize,
+            is_final: *mut u8,
+        ) -> i32;
+        fn skydive_speech_release(raw: *mut c_void);
+    }
+
+    struct Recognizer(NonNull<c_void>);
+    // SAFETY: The handle is moved once from the startup worker to the single
+    // recognition worker. Swift task callbacks only write to a locked mailbox.
+    unsafe impl Send for Recognizer {}
+    impl Drop for Recognizer {
+        fn drop(&mut self) {
+            // SAFETY: No other Rust owner exists or retains this handle.
+            unsafe { skydive_speech_release(self.0.as_ptr()) }
+        }
+    }
+    impl Recognizer {
+        fn new() -> Result<Self, &'static str> {
+            let mut ptr = std::ptr::null_mut();
+            // SAFETY: The output slot is valid throughout synchronous preparation.
+            let status = unsafe { skydive_speech_prepare(&mut ptr) };
+            let failure = match status {
+                1 => "Open the packaged macOS app with microphone and speech descriptions.",
+                2 => "Local English (US) recognition unavailable. Check Dictation settings.",
+                3 => "Speech permission request timed out. Try again.",
+                4 => "Allow Speech Recognition in System Settings → Privacy & Security.",
+                _ => FAILED,
+            };
+            NonNull::new(ptr).map(Self).ok_or(failure)
+        }
+        fn append(&self, pcm: &Pcm) -> Result<(), &'static str> {
+            // SAFETY: Swift synchronously copies exactly 320 signed samples.
+            if unsafe { skydive_speech_append(self.0.as_ptr(), pcm.as_ptr()) } {
+                Ok(())
+            } else {
+                Err(FAILED)
+            }
+        }
+        fn poll(&self) -> Result<Option<CommandEvent>, &'static str> {
+            let mut buf = [0u8; 2048];
+            let mut last = 0;
+            // SAFETY: Swift writes no more than capacity and does not retain these buffers.
+            let n = unsafe {
+                skydive_speech_poll(self.0.as_ptr(), buf.as_mut_ptr(), buf.len(), &mut last)
+            };
+            if n == 0 {
+                return Ok(None);
+            }
+            let text = std::str::from_utf8(buf.get(..n as usize).ok_or(FAILED)?)
+                .map_err(|_| FAILED)?
+                .to_owned();
+            Ok(Some(if last == 0 {
+                CommandEvent::Partial(text)
+            } else {
+                CommandEvent::Final(text)
+            }))
+        }
+        fn listen(self, rx: mpsc::Receiver<Block>, gate: &Gate) -> Result<(), &'static str> {
+            let mut lead: VecDeque<Pcm> = VecDeque::with_capacity(10);
+            let mut active = None;
+            let mut final_text = None;
+            let mut draining = false;
+            while gate.accepting.load(Ordering::Acquire) {
+                let (generation, kind, pcm) = match rx.recv_timeout(Duration::from_secs(2)) {
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(_) => {
+                        return Err("Microphone input stopped. Check the selected input device.")
+                    }
+                    Ok(input) => input,
+                };
+                if kind == Kind::Begin {
+                    final_text = None;
+                    draining = false;
+                    active = Some(Instant::now());
+                    // SAFETY: Owned recognizer, separate mailbox for each Begin.
+                    if !unsafe { skydive_speech_begin(self.0.as_ptr()) } {
+                        return Err(FAILED);
+                    }
+                    for frame in lead.drain(..) {
+                        self.append(&frame)?
+                    }
+                }
+                if kind == Kind::Idle {
+                    if lead.len() == 10 {
+                        lead.pop_front();
+                    }
+                    lead.push_back(pcm);
+                }
+                let Some(start) = active else { continue };
+                if start.elapsed() > Duration::from_secs(16) {
+                    return Err("Command timed out. Try a shorter phrase.");
+                }
+                // Apple can close an utterance before the local quiet window.
+                // A later voiced block could negate it: never emit a stale prefix.
+                if final_text.is_some() && voiced(&pcm) {
+                    return Err("Speech continued after recognition ended. Repeat the command.");
+                }
+                if kind != Kind::Idle && final_text.is_none() {
+                    self.append(&pcm)?
+                }
+                if kind == Kind::End {
+                    draining = true;
+                    // SAFETY: Called once for a live task from the sole worker.
+                    unsafe { skydive_speech_end(self.0.as_ptr()) }
+                }
+                match self.poll()? {
+                    Some(CommandEvent::Final(words)) => final_text = Some(words),
+                    Some(partial) => gate.emit(generation, partial),
+                    None => {}
+                }
+                if draining {
+                    if let Some(words) = final_text.take() {
+                        active = None;
+                        gate.emit(generation, CommandEvent::Final(words));
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+
+    pub fn start(
+        accepting: Arc<AtomicBool>,
+        deadline: Instant,
+        send: Output,
+    ) -> Result<LocalSpeech, &'static str> {
+        if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return Err("Stopped.");
+        }
+        let recognizer = Recognizer::new()?;
+        if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return Err("Stopped.");
+        }
+        // SAFETY: Called on a blocking worker after checking the usage strings.
+        if !unsafe { skydive_speech_authorize_mic() } {
+            return Err("Allow microphone access in System Settings → Privacy & Security.");
+        }
+        if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return Err("Stopped.");
+        }
+        let gate = Arc::new(Gate::new(accepting.clone(), send));
+        // Keep the recognizer off the onset path even during cold model load.
+        let (tx, rx) = mpsc::sync_channel::<Block>(25);
+        let input_gate = gate.clone();
+        let state = Mutex::new((Segmenter::default(), 0));
+        let mic = super::super::Microphone::start_guarded(
+            Some((accepting.clone(), deadline)),
+            move |pcm| {
+                if !input_gate.accepting.load(Ordering::Acquire) {
+                    return;
+                }
+                let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                let kind = state.0.push(&pcm);
+                if kind == Kind::Begin {
+                    state.1 = input_gate.begin()
+                }
+                if tx.try_send((state.1, kind, pcm)).is_err() {
+                    input_gate.emit(
+                        0,
+                        CommandEvent::Error("Speech input overrun. Restart voice commands."),
+                    );
+                }
+            },
+        )?;
+        if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
+            return Err("Stopped.");
+        }
+        std::thread::Builder::new()
+            .name("on-device-speech".into())
+            .spawn(move || {
+                if let Err(reason) = recognizer.listen(rx, &gate) {
+                    gate.emit(0, CommandEvent::Error(reason));
+                }
+            })
+            .map_err(|_| "Could not start speech processing.")?;
+        Ok(LocalSpeech {
+            accepting,
+            _microphone: mic,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{events::*, *};
+    use std::sync::mpsc::{channel, Receiver};
+
+    fn fixture() -> (Gate, Receiver<CommandEvent>) {
+        let (tx, rx) = channel();
+        let gate = Gate::new(
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(move |e| tx.send(e).unwrap()),
+        );
+        (gate, rx)
+    }
+
+    #[test]
+    fn no_session_or_permissions_after_pre_cancel() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        assert!(LocalSpeech::start(
+            cancelled,
+            std::time::Instant::now() + std::time::Duration::from_secs(10),
+            |_| panic!("unexpected input")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn expired_session_does_not_ask_for_permissions() {
+        let accepting = Arc::new(AtomicBool::new(true));
+        assert!(
+            LocalSpeech::start(accepting, std::time::Instant::now(), |_| panic!("expired"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn onset_precedes_text_and_quiet_rearms_multiple_commands() {
+        let mut s = Segmenter::default();
+        for _ in 0..3 {
+            assert_eq!(s.push(&[0; 320]), Kind::Idle);
+            assert_eq!(s.push(&[i16::MIN; 320]), Kind::Begin);
+            assert_eq!(s.push(&[1100; 320]), Kind::Feed);
+            for _ in 0..29 {
+                assert_eq!(s.push(&[0; 320]), Kind::Feed);
+            }
+            assert_eq!(s.push(&[0; 320]), Kind::End);
+        }
+    }
+    #[test]
+    fn correction_suppresses_late_and_duplicate_finals() {
+        let (gate, rx) = fixture();
+        let first = gate.begin();
+        gate.emit(first, CommandEvent::Partial("Second".into()));
+        let next = gate.begin();
+        gate.emit(first, CommandEvent::Final("Second".into()));
+        gate.emit(next, CommandEvent::Final("Third".into()));
+        gate.emit(next, CommandEvent::Final("Third".into()));
+        gate.emit(next, CommandEvent::Partial("Third".into()));
+        gate.accepting.store(false, Ordering::Release);
+        gate.begin();
+        gate.emit(next, CommandEvent::Error("late"));
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [
+                CommandEvent::Onset,
+                CommandEvent::Partial("Second".into()),
+                CommandEvent::Onset,
+                CommandEvent::Final("Third".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn session_error_is_terminal() {
+        let (gate, rx) = fixture();
+        let active = gate.begin();
+        gate.emit(active, CommandEvent::Error("test"));
+        gate.emit(active, CommandEvent::Final("late".into()));
+        gate.begin();
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [CommandEvent::Onset, CommandEvent::Error("test")]
+        );
+    }
+}

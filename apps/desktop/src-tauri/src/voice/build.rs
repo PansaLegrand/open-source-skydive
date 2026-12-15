@@ -22,7 +22,9 @@ pub fn compile() {
         return;
     }
     const SOURCE: &str = "src/voice/Microphone.swift";
+    const LOCAL: &str = "src/voice/LocalSpeech.swift";
     println!("cargo:rerun-if-changed={SOURCE}");
+    println!("cargo:rerun-if-changed={LOCAL}");
     println!("cargo:rerun-if-changed=src/voice/build.rs");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
@@ -51,6 +53,7 @@ pub fn compile() {
             "-module-name",
             "SkydiveMicrophone",
             SOURCE,
+            LOCAL,
             "-o",
         ])
         .arg(out.join("libskydive_mic.a"))
@@ -67,7 +70,7 @@ pub fn compile() {
     println!("cargo:rustc-link-search=native={}", runtime.display());
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-lib=static=skydive_mic");
-    for framework in ["Foundation", "AVFoundation", "AVFAudio"] {
+    for framework in ["Foundation", "AVFoundation", "AVFAudio", "Speech"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

@@ -8,6 +8,7 @@
 | Target | Selected window ID and process, most recent observation and temporary marks in memory | Re-selecting the window refreshes scope. Capturing a window binds the resulting JPEG to the selected scope. Attaching a static image clears window selection. |
 | Typed frame | In-memory image preview and, for native window snapshots, the captured JPEG held by the host | The user can inspect it before submitting. Stop clears pending capture and marks. The original image file, if any, is unchanged. |
 | Connection | Session settings in the native host. Form input also passes through the launcher WebView during setup. | Blank entries can preserve existing fields. A changed origin drops the prior key. Disconnecting a typed connection does not reset the separately launched Live configuration. |
+| Local Assist | The command and partial speech can appear in the launcher. The native process holds bounded audio buffers and one last verified resize in memory. | A new selection of window scope clears the inverse. Undo requires the same window identity, title, position and exact expected size. Stop cannot undo an action that reached the OS. |
 | Live media | Bounded in-memory audio and frame buffers with transient on-screen transcripts and guidance | Explicit Live consent starts microphone and selected-window transmission to the configured Gemini Live service. End the session to stop sharing. |
 | Practice | Session-only format history and optional ink color in local WebView storage | Undo changes the sample. Unchecking the preference removes the saved color. |
 
@@ -15,7 +16,7 @@ The app does not store raw microphone or captured-screen files as a session arch
 
 ### Authority and evidence
 
-The native controller assigns a single-use permit for an approved effect. A plan, a page's words, a model response or a saved preference cannot grant a permission. The current desktop effect is launching an installed app. The native adapter checks for a matching new or newly focused window. This is evidence of a launch outcome, not proof that a document inside that app loaded. When evidence is incomplete, inspect the target before acknowledging reconciliation. Never automatically repeat an unknown operation.
+The native controller assigns a single-use permit for an approved effect. A plan, a page's words, a model response or a saved preference cannot grant a permission. Desktop effects include local launches and bounded Mac [Assist](local-assist.md) operations. For launches, the native adapter checks for a matching new or newly focused window. This is evidence of a launch outcome, not proof that a document inside that app loaded. When evidence is incomplete, inspect the target before acknowledging reconciliation. Never automatically repeat an unknown operation.
 
 Practice uses a separate controller. Guide marks and Live text do not inject mouse or keyboard input. In this preview, macOS offers scoped accessibility queries and, with permission on macOS 14 or newer, in-memory screen snapshots. Live adds explicit microphone sharing through the packaged macOS app. Windows exposes window discovery, typed requests and static images. Native capture, UI Automation and Live audio are still pending there.
 

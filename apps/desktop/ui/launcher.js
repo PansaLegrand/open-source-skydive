@@ -7,6 +7,7 @@ const invoke = window.__TAURI__?.core?.invoke;
 const listen = window.__TAURI__?.event?.listen;
 
 let session = {
+  turn_id: 0,
   planner_connected: false,
   has_key: false,
   model: "",
@@ -39,6 +40,110 @@ let live = { supported: false, configured: false, active: false };
 let livePhase = "idle";
 let liveTicket = 0;
 let subscribed = false;
+let assisting = false;
+let assistToken = null;
+let assistTicket = 0;
+let awaitingReceipt = false;
+
+function assistView(open) {
+  $("assist-panel").hidden = !open;
+  if (open) document.body.dataset.assist = "open";
+  else delete document.body.dataset.assist;
+  $("assist-target").textContent = targetLabel();
+  $("assist-back").textContent = assisting ? "End Assist" : "Back";
+  $("assist-entry").disabled = assisting;
+  for (const b of $("assist-panel").querySelectorAll(
+    "button:not(#assist-back)",
+  ))
+    b.disabled = assisting;
+  $("mode").textContent = open
+    ? "Local Assist"
+    : session.selected_window
+      ? "Guide · " + session.selected_window.app_name
+      : "Local launcher";
+  controls();
+  resize();
+}
+
+async function enterAssist() {
+  if (busy || issuing || planning || livePhase !== "idle" || assisting) return;
+  if (!session.selected_window)
+    return status("Pick a test window first, then choose Assist.");
+  const c = session.capabilities;
+  if (c.platform !== "macos")
+    return status("Local Assist needs macOS. Windows is guide-only.", true);
+  if (!c.accessibility || !c.global_stop)
+    return status(
+      "Local Assist needs Accessibility and Input Monitoring. Enable both in System Settings.",
+      true,
+    );
+  if (!(await stopAll(""))) return;
+  $("config").hidden = true;
+  $("credentials").reset();
+  $("assist-entry").value = "";
+  status("Local only. Select a visible row or resize one window.");
+  assistView(true);
+  $("assist-entry").focus();
+}
+
+async function beginAssist(command) {
+  if (assisting || $("assist-panel").hidden || !session.selected_window) return;
+  const ticket = ++assistTicket;
+  assisting = true;
+  assistToken = null;
+  status(
+    command
+      ? "Switch to the selected window within 20 seconds, then hold still."
+      : "Starting on-device recognition…",
+  );
+  assistView(true);
+  try {
+    const id = await invoke("start_assist", {
+      command,
+      expectedTurn: session.turn_id,
+    });
+    if (ticket === assistTicket) assistToken = id;
+  } catch (err) {
+    if (ticket !== assistTicket) return;
+    assisting = false;
+    assistToken = null;
+    assistView(true);
+    status(err, true);
+  }
+}
+
+async function assistUpdate({ payload }) {
+  if (
+    !assisting ||
+    !payload ||
+    payload.token <= session.turn_id ||
+    (assistToken !== null && payload.token !== assistToken)
+  )
+    return;
+  if (payload.phase === "done" || payload.phase === "error") {
+    const ticket = ++assistTicket;
+    assisting = false;
+    assistToken = null;
+    const current = await invoke("session_status").catch(() => session);
+    if (ticket !== assistTicket) return;
+    session = current;
+    renderStatus();
+    assistView(!session.pending_reconciliation_id && !!session.selected_window);
+  }
+  status(payload.message, payload.phase === "error");
+}
+
+$("assist").onclick = enterAssist;
+$("assist-back").onclick = () => stopAll("Local Assist ended.");
+$("assist-form").onsubmit = (e) => {
+  e.preventDefault();
+  const command = $("assist-entry").value.trim();
+  if (command) beginAssist(command);
+};
+for (const b of $("assist-panel").querySelectorAll("[data-do]")) {
+  b.onclick = () => beginAssist(b.dataset.do);
+}
+$("listen-local").onclick = () => beginAssist(null);
 
 function setLivePhase(phase) {
   livePhase = phase;
@@ -274,6 +379,7 @@ function status(text, error = false) {
 
 function resize() {
   const expanded =
+    !$("assist-panel").hidden ||
     !$("config").hidden ||
     !$("review").hidden ||
     !$("reconcile").hidden ||
@@ -302,7 +408,31 @@ function renderCapabilities() {
   }
 }
 
+// Stopping retires the worker's UI ticket immediately. If a write was already
+// authorized, keep controls locked until its independent readback settles.
+async function awaitReceipt() {
+  if (awaitingReceipt || session.controller_state !== "issuing") return;
+  awaitingReceipt = true;
+  try {
+    while (session.controller_state === "issuing") {
+      const snapshot = session;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (snapshot !== session) continue;
+      const next = await invoke("session_status").catch(() => null);
+      if (snapshot !== session || !next || next.controller_state === "issuing")
+        continue;
+      session = next;
+      renderStatus();
+      controls();
+      resize();
+    }
+  } finally {
+    awaitingReceipt = false;
+  }
+}
+
 function renderStatus() {
+  void awaitReceipt();
   const win = session.selected_window;
   if (win) {
     $("mode").textContent = `Guide · ${win.app_name}`;
@@ -395,6 +525,7 @@ function idleMessage() {
 
 function controls() {
   const activeWork =
+    assisting ||
     busy ||
     planning ||
     session.active_mark_count > 0 ||
@@ -403,10 +534,13 @@ function controls() {
   $("stop").hidden = !activeWork;
   $("stop").disabled = livePhase === "stopping";
   const locked =
+    !$("assist-panel").hidden ||
     issuing ||
     busy ||
+    session.controller_state === "issuing" ||
     session.pending_reconciliation_id != null ||
     livePhase !== "idle";
+  $("assist").disabled = locked || planning || !subscribed;
   $("live").disabled = locked || !subscribed;
   $("live").title = !live.supported
     ? "Live microphone guidance requires macOS."
@@ -452,6 +586,14 @@ function cleanReview() {
 async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
 ) {
+  if (!$("assist-panel").hidden) {
+    if (assisting)
+      message = "Stopped. Inspect the window for any change already issued.";
+    ++assistTicket;
+    assisting = false;
+    assistToken = null;
+    assistView(false);
+  }
   const id = ++epoch;
   planning = false;
   cleanReview();
@@ -660,11 +802,13 @@ function showProposal(reply) {
 }
 
 async function submit(plannerOnly = false) {
+  if (assisting || !$("assist-panel").hidden) return;
   if (
     issuing ||
     busy ||
     livePhase !== "idle" ||
     !invoke ||
+    session.controller_state === "issuing" ||
     session.pending_reconciliation_id != null
   )
     return;
@@ -1002,6 +1146,7 @@ document.addEventListener("paste", (e) => {
   if (
     livePhase !== "idle" ||
     !$("config").hidden ||
+    !$("assist-panel").hidden ||
     !e.clipboardData?.files.length
   )
     return;
@@ -1025,10 +1170,17 @@ async function init() {
     return status("Open the native app to run desktop tasks.", true);
   }
   if (listen) {
+    await listen("assist:update", assistUpdate);
     await listen("live:update", liveUpdate);
     await listen("session:preview", showPreview);
     await listen("session:stopped", async (event) => {
       const reason = event.payload?.reason;
+      if (!$("assist-panel").hidden) {
+        ++assistTicket;
+        assisting = false;
+        assistToken = null;
+        assistView(false);
+      }
       if (livePhase !== "idle") finishLive("Live sharing stopped.");
       const id = ++epoch;
       planning = false;
@@ -1053,6 +1205,9 @@ async function init() {
     });
   }
   session = await invoke("session_status");
+  if (session.assisting) {
+    session = await invoke("emergency_stop");
+  }
   live = await invoke("live_status");
   subscribed = !!listen;
   renderStatus();
@@ -1068,6 +1223,14 @@ async function init() {
 
   if (await invoke("is_smoke")) {
     try {
+      const rejected = await invoke("start_assist", {
+        command: "wider",
+        expectedTurn: session.turn_id,
+      }).then(
+        () => false,
+        () => true,
+      );
+      if (!rejected) throw Error("Assist must never start in smoke mode.");
       if (live.active || live.configured)
         throw Error("Smoke must never start with live settings.");
       await prepareLive();

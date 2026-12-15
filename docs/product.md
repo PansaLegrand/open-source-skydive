@@ -8,6 +8,8 @@ A person asks “Show me where to change the format.” A pencil circles a butto
 
 The first audience is people learning unfamiliar desktop software while trying to finish a real task. A second audience is experienced operators who want to offload routine actions without surrendering control. Both should be able to move from guidance to execution in the same conversation.
 
+The [Mac Assist preview](local-assist.md) is an intermediate step. It can act on a selected window with a small command vocabulary. Open-ended conversation, application handoff and a zero-setup installation remain goals.
+
 ## 1. The first minute
 
 | Moment | What the user sees | What the app does |

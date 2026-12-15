@@ -46,6 +46,7 @@ pub fn compile() {
             &sdk,
         ])
         .arg(&source)
+        .arg(source.with_file_name("macos_actions.swift"))
         .arg("-o")
         .arg(archive)
         .status()
@@ -60,6 +61,7 @@ pub fn compile() {
         .expect("Swift toolchain");
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed=src/build_mac.rs");
+    println!("cargo:rerun-if-changed=src/macos_actions.swift");
     println!("cargo:rustc-link-search=native={out}");
     println!(
         "cargo:rustc-link-search=native={}",

@@ -26,6 +26,7 @@ fn main() {
         "session_status",
         "set_ink_color",
         "show_practice",
+        "start_assist",
         "start_live",
         "stop_live",
     ]);

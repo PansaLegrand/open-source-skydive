@@ -40,6 +40,7 @@ jobs:
       - name: Check microphone frame conversion on synthetic PCM
         if: runner.os == 'macOS'
         run: |
+          sh scripts/m1-fixture/run.sh --build-only
           swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/Microphone.swift scripts/voice-conversion.swift -o "$RUNNER_TEMP/voice-check"
           "$RUNNER_TEMP/voice-check"
       - name: Exercise the native WebView and Rust controller

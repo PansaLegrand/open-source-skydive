@@ -47,6 +47,7 @@
       </form>
 
       <div class="row" id="tools">
+        <button id="assist" disabled>Assist</button>
         <button id="live" disabled aria-controls="live-panel">Live</button>
         <button id="capture-window" disabled>Capture window</button
         ><button
@@ -89,6 +90,48 @@
       <p id="sharing" hidden></p>
       <p role="status" id="result"></p>
       <p id="preview" hidden></p>
+
+      <section id="assist-panel" hidden aria-label="Local Assist">
+        <h2 id="assist-target"></h2>
+        <p>
+          Changes only the chosen Mac window. Selection requires Finder List
+          view or Skydive Reports. No clicks or text entry.
+        </p>
+        <form id="assist-form">
+          <input
+            id="assist-entry"
+            aria-label="Local command"
+            placeholder="Select Blue Report"
+            maxlength="160"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <button class="primary" type="submit">Run once</button>
+        </form>
+        <div class="row">
+          <button data-do="make the window wider">Wider +80</button>
+          <button data-do="make the window narrower">Narrower −80</button>
+          <button data-do="undo">Undo resize</button>
+        </div>
+        <p>
+          After Run once, switch to the target. A mark appears before the
+          change. Move the mouse during the mark to cancel.
+        </p>
+        <hr />
+        <h2>On-device voice · 90 seconds</h2>
+        <p>
+          Allow English commands to select visible rows and resize this window.
+          The microphone stays local. After starting, focus the target and say
+          “Select Blue Report”, “Wider” or “Undo”.
+        </p>
+        <p>
+          New speech interrupts a pending change. Press Escape twice to end.
+        </p>
+        <div class="row">
+          <button id="listen-local" class="primary">Start local voice</button>
+          <button id="assist-back">Back</button>
+        </div>
+      </section>
 
       <section id="live-panel" hidden aria-label="Live guidance">
         <div id="live-stage" role="status"></div>

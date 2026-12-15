@@ -1,6 +1,20 @@
 # Benchmark protocol and results
 
-Measured 2026-12-15. These establish a baseline for a practice task. They say nothing yet about controlling arbitrary apps or winning a product comparison.
+The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
+
+## Native Assist trial
+
+**16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.
+
+| Trial | External evidence | Interpretation |
+|---|---|---|
+| Reorder, select, widen, undo | Blue Report moved from third to first. Its selection replaced Amber Report. Width changed from 580 to 660 pt and back to 580 pt. Height stayed 448 pt. | Two clean typed runs, including the final package. One earlier exploratory run included an extra resize during a late Stop attempt. The strict scorer rejected that run. Its Stop timing was unavailable. |
+| Pending cancellation | Separate run. Submitted "wider", pressed Escape in the launcher and returned focus to Reports. The host recorded start and retirement 14 ms apart, with no permit. The target recorded zero changes. | One pre-dispatch cancellation. This interval starts at command creation. It cannot measure input-to-freeze latency. |
+| Target calibration | Separate run. The fixture recorded 100 alternating 40-point displacements without changing selection, order or size. | Validates movement generation only. No ink latency measured. |
+
+In the final typed run, elapsed times from host permit to verified readback were **210 ms** for selection, **310 ms** for widening and **420 ms** for Undo. The previous clean run took 229, 349 and 347 ms. These intervals include driver validation, the AX write and readback. They exceed the 150 ms goal for that path. The intentional 750 ms preview and any focus handoff come before the permit. These are individual samples, insufficient for a percentile.
+
+The desktop tests include 100 synchronized caller and cancellation trials, stale IPC, late receipts, lost frames, delayed recognition and changed targets. The scorer allows intermediate AppKit animation sizes only along a monotone path with both exact endpoints. It rejects extra effects even if later reversed. No live microphone session, physical takeover distribution or end-to-end spoken task has been scored.
 
 ## Run the repeatable suite
 

@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 
+public typealias CaptureActive = @convention(c) (UnsafeMutableRawPointer) -> Bool
 public typealias FrameSink = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<Int16>) -> Void
 
 // The tap can retain the sink longer than the Rust handle. invalidate() excludes
@@ -96,7 +97,7 @@ private final class MicrophoneSession {
 @_cdecl("skydive_mic_start")
 public func skydiveMicStart(
   _ context: UnsafeMutableRawPointer, _ send: @escaping FrameSink,
-  _ handle: UnsafeMutablePointer<UnsafeMutableRawPointer?>
+  _ active: CaptureActive, _ handle: UnsafeMutablePointer<UnsafeMutableRawPointer?>
 ) -> Int32 {
   handle.pointee = nil
   // Unbundled debug binaries must fail closed. Requesting protected media
@@ -106,6 +107,7 @@ public func skydiveMicStart(
       as? String,
     !reason.isEmpty
   else { return 1 }
+  guard active(context) else { return 7 }
   if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
     guard !Thread.isMainThread else { return 2 }
     let ready = DispatchSemaphore(value: 0)
@@ -113,6 +115,7 @@ public func skydiveMicStart(
     guard ready.wait(timeout: .now() + 90) == .success else { return 3 }
   }
   guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return 4 }
+  guard active(context) else { return 7 }
   let engine = AVAudioEngine()
   let input = engine.inputNode
   let hardware = input.inputFormat(forBus: 0)
@@ -126,7 +129,9 @@ public func skydiveMicStart(
   }
   do {
     engine.prepare()
+    guard active(context) else { session.stop(); return 7 }
     try engine.start()
+    guard active(context) else { session.stop(); return 7 }
     handle.pointee = Unmanaged.passRetained(session).toOpaque()
     return 0
   } catch {

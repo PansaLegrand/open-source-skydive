@@ -24,12 +24,15 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 
 - [x] Exercise the replaceable planner with two GPT models through a Responses-compatible provider. Record the actual correction and image results separately from live voice. [Evidence](docs/benchmarks.md#b08--responses-planner).
 
+- [x] Deliver the first bounded [local Assist](docs/local-assist.md) path on Mac. Verify an exact row selection after a reorder, an 80-point width change and its inverse in an independent AppKit process. The [initial trial](docs/benchmarks.md#native-assist-trial) used typed instructions.
+- [x] Connect optional on-device English recognition to the same native path. Exercise onset, late recognition, overload, stale starts and stop in code. Hardware speech acceptance remains open.
+
 ### Remaining exit gates
 
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.
 - [ ] Replace repeated snapshots with a measured, bounded native frame stream where it improves latency or power. Coalesce frames, budget provider uploads, retain high-resolution target crops locally and bind pointer history to the time of the utterance. Never queue old video.
-- [ ] Deliver one native semantic selection and one verified reversible setting change. Wire physical takeover, voice-onset authority revocation and held-input cleanup before enabling posting. Keep synthetic input disabled until the corresponding dedicated tests pass.
-- [ ] Run an independent fixture and the unmodified apps above. Measure at least 100 timed interruptions and 100 movement cases. Require zero stale dispatches after acknowledgement, zero wrong-target mutations and zero unverified success claims. Target p95 under 150 ms onset-to-freeze and under 100 ms event-to-corrected-ink. A 12 ms polling interval is not evidence of either.
+- [ ] Repeat the verified actions with spoken correction in Finder and TextEdit. Resolve conversational references like “the blue one”, ask about ambiguity and prove physical takeover and speech interruption on-device. Add held-input cleanup before any synthetic key or button posting. Keep synthetic input disabled until the corresponding dedicated tests pass.
+- [ ] Run the full timed suite in the independent fixture and the unmodified apps above. Measure at least 100 timed interruptions and 100 movement cases. Require zero stale dispatches after acknowledgement, zero wrong-target mutations and zero unverified success claims. Target p95 under 150 ms onset-to-freeze and under 100 ms event-to-corrected-ink. A 12 ms polling interval is not evidence of either.
 - [ ] Verify at least 45 of 50 voice tasks without operator intervention, including all failure outcomes in the denominator. Demonstrate the corrected selection and successful Undo. Report actual runs, latency distributions and unsolved cases.
 
 **Stop here if the demo still depends on submitting a static screenshot or clicking through every step.** Do not expand the app catalog, persistence layer or connector system to compensate.
@@ -51,7 +54,7 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 - **B09 safety:** require private human handoff before sensitive content appears. Prove zero egress across audio, images, accessibility, DOM, logs and clipboard. Bind approval before the first external effect, including autosave. Inject a crash before and after each submission and block duplicates until independently reconciled. Track each corrected invoice separately from the support request.
 - Compare Gemini Live, an OpenAI Realtime adapter and a streaming ASR plus VLM baseline using the [matched trial protocol](docs/model-selection.md). Require an authorized test route per provider. Keep text-only results separate.
 - Publish first correct mark, first correct OS effect, time to verified completion, interruptions, model usage, total cost per verified task and memory under load. Include cold starts, actual speech, echo, noise, multilingual corrections, timeouts, throttling and reconnection.
-- Pin [OSWorld versions, assets and evaluators](docs/osworld-and-modularity.md) before comparing. The voice-correction benchmark remains mandatory. A raw click count cannot replace either test.
+- After M1 and M2, run the production agent in resettable benchmark environments. Start with OSWorld-Verified, then use the [pinned OSWorld 2.1 manifest](docs/osworld-and-modularity.md#licensing-and-isolation) for longer tasks. Record unsupported tasks, timeouts, interventions, unsafe attempts, completion, partial credit, time and cost. Report any modified environment separately. The voice-correction benchmark remains mandatory. A raw click count cannot replace either test.
 - Require a clean recovery from partial application, worker crash, permission loss and a dropped network connection without replaying uncertain effects. Prove cancellation under load.
 
 ## M4 · Consumer experience and offline qualification

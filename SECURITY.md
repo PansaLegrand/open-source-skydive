@@ -1,6 +1,6 @@
 # Security and privacy
 
-Open Source Skydive is a developer preview. The native app can launch installed applications. Guide and Live can point or explain. They cannot click, type, edit another app, or approve a transaction. The [computer-use driver](crates/computer-use/src/driver.rs) tests a reversible selection on a fake backend. That test does not grant desktop input authority.
+Open Source Skydive is a developer preview. The native app can launch installed applications. Guide and Live can point or explain. They cannot click, type, edit another app, or approve a transaction. The separate [Local Assist](docs/local-assist.md) mode can change a real Mac window through Accessibility. Selecting a report can trigger previews in its app. Use synthetic files and close sensitive views before testing.
 
 ## What leaves the device
 
@@ -10,6 +10,7 @@ Open Source Skydive is a developer preview. The native app can launch installed 
 | Window selection | The host reads available window metadata and inspects the selected window locally. macOS can query accessibility controls when authorized. Selection alone does not transmit the view. |
 | Typed guidance | Submitting to the configured planner sends the request, recent turn history and any selected-window context. Context can include the title, app, geometry, cursor, element labels and roles. Even a label can contain private text. |
 | Image guidance | Preview the attached or captured image before sending. The planner receives the entire submitted image. Attaching a static image clears the selected window. Native capture checks the selected window and process. |
+| Local Assist | Uses local AX data and elapsed time since input. One explicit typed command, or up to 90 seconds of opt-in English commands. Requires on-device Apple recognition. No selected image, transcript or audio is sent to a configured planner by this mode. The target app can respond to selection or resize and may save its own state. |
 | Live Guide | In the packaged macOS build, choose a window, review the disclosure and press **Start sharing**. The configured Gemini Live service receives microphone audio and selected-window images over WSS. Text and visual guidance can appear on screen. There is no synthetic speech playback or desktop actuation. |
 | Practice | Uses a separate controller and bundled sample editor. Its optional ink-color preference uses local WebView storage. Uncheck Remember to remove it. |
 
