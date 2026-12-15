@@ -1,0 +1,77 @@
+{
+  "evidence": [
+    {
+      "expires": "2027-03-01",
+      "field": "name",
+      "issued": "2026-03-01",
+      "line": 1,
+      "method": "pdfText",
+      "page": 1,
+      "sha256": "84708c1978ed7306a2e08b9c1c9a1ff144f1e06d8b6d9fa782b743c15339b53d",
+      "source": "registry.pdf",
+      "value": "Synthetic Company A"
+    },
+    {
+      "expires": "2027-03-01",
+      "field": "address",
+      "issued": "2026-03-01",
+      "line": 1,
+      "method": "pdfText",
+      "page": 2,
+      "sha256": "84708c1978ed7306a2e08b9c1c9a1ff144f1e06d8b6d9fa782b743c15339b53d",
+      "source": "registry.pdf",
+      "value": "Synthetic address A"
+    },
+    {
+      "expires": "2027-03-01",
+      "field": "id",
+      "issued": "2026-03-01",
+      "line": 2,
+      "method": "pdfText",
+      "page": 1,
+      "sha256": "84708c1978ed7306a2e08b9c1c9a1ff144f1e06d8b6d9fa782b743c15339b53d",
+      "source": "registry.pdf",
+      "value": "T-001"
+    },
+    {
+      "expires": "2027-03-01",
+      "field": "name",
+      "issued": "2026-03-01",
+      "line": 1,
+      "method": "pdfText",
+      "page": 1,
+      "sha256": "ae26ec1e8fb857b4f0c1795824f48fc48789397d20f7dd30441717b76a3e6ee9",
+      "source": "tax.pdf",
+      "value": "Synthetic Company A"
+    },
+    {
+      "expires": "2027-03-01",
+      "field": "address",
+      "issued": "2026-03-01",
+      "line": 2,
+      "method": "pdfText",
+      "page": 1,
+      "sha256": "ae26ec1e8fb857b4f0c1795824f48fc48789397d20f7dd30441717b76a3e6ee9",
+      "source": "tax.pdf",
+      "value": "Synthetic address A"
+    },
+    {
+      "expires": "2027-03-01",
+      "field": "id",
+      "issued": "2026-03-01",
+      "line": 3,
+      "method": "pdfText",
+      "page": 1,
+      "sha256": "ae26ec1e8fb857b4f0c1795824f48fc48789397d20f7dd30441717b76a3e6ee9",
+      "source": "tax.pdf",
+      "value": "T-001"
+    }
+  ],
+  "fields": {
+    "address": "Synthetic address A",
+    "id": "T-001",
+    "name": "Synthetic Company A"
+  },
+  "issues": [],
+  "status": "ready"
+}

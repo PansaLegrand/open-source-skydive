@@ -55,6 +55,14 @@ Run `npm run bench:certificates` on a Mac with Swift. The [fixture](../scripts/b
 
 A successful extraction proves only that a known template can be read. An actual folder picker, OCR review, document authenticity, account matching and private handoff still require their own tests. The real application has no billing upload or write path.
 
+## Offline recovery experiment
+
+The [worker](../benchmarks/billing-sandbox/worker.mjs) accepts only a pinned synthetic evidence batch. It records a pending operation, then a separate mock service record. Tests end the process before and after the second write. Each restart loses the prior approval. A missing or stale service response keeps recovery uncertain, and a matching result closes only the support step. The simulated support service has no built-in duplicate filter, so duplicate submissions would be visible.
+
+The generated progress document is a masked view of state and has no authority. Each invoice needs its own matching reissue. The test scheduler reads back an alert identifier, local due time, time zone and device. The alert remains until all reissues match. If the service becomes unavailable, the note flags old results for a fresh check. Test files live in a disposable temporary directory and are removed after the run.
+
+Use `npm run bench:recovery` for a compact report or `npm run bench:billing:mac` to include PDFKit. These scripts do not connect to a real mailbox or billing account. The production implementation still needs encrypted storage, private handoff, concurrent-worker protection and independent provider receipts.
+
 ## Roadmap and benchmark interpretation
 
 - **M1** proves spoken correction, rapid interruption, trustworthy target state and a reversible edit. Keep billing effects disabled.

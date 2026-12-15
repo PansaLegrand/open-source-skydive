@@ -46,6 +46,13 @@ assert(
   "Keep B09 in offline tests",
 );
 
+for (const command of ["test", "bench:billing"]) {
+  assert(
+    json("package.json").scripts[command].includes("billing-sandbox/workflow.test.mjs"),
+    "Keep the independent restart test in " + command,
+  );
+}
+
 const version = json(app + "/tauri.conf.json").version;
 assert.equal(json("package.json").version, version, "Version mismatch");
 assert.equal(json("package-lock.json").version, version);

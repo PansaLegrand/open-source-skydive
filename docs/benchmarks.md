@@ -194,4 +194,11 @@ Report adapter, OS, hardware, model, cold/warm state, time of initial speech, fi
 
 ## B09 · Supervised billing scenario
 
-Run `npm run bench:billing`. The [workflow contract](company-billing.md) is a set of required outcomes for M2 through M4. Its synthetic trace evaluator covers evidence conflict, pre-autosave approval, private handoff, exact-message binding, restart reconciliation, an incorrect account, wrong reminder time and partial invoice correction. The live end-to-end test remains explicitly unimplemented. This is specification coverage only. Keep the billing release gate closed until real product tests exist.
+Run `npm run bench:billing`. The [workflow contract](company-billing.md) is a set of required outcomes for M2 through M4. Its synthetic trace evaluator covers evidence conflict, pre-autosave approval, private handoff, exact-message binding, restart reconciliation, an incorrect account, wrong reminder time and partial invoice correction. The [sandbox](../benchmarks/billing-sandbox/run.mjs) additionally launches separate Node processes, writes an operation digest before a simulated submission and tests real process exits. Run `npm run bench:recovery` on either platform using fixed evidence. On Mac run `npm run bench:billing:mac` to start from generated PDFs, require the exact expected source spans and verify every invalid batch is blocked before submission.
+
+| Forced exit on 16 December 2026 | Observed service state | Result after restart |
+|---|---|---|
+| Before mock submission | No receipt | Missing or unavailable evidence kept the request locked. Definitive absence plus a new simulated approval permitted one submission. |
+| After mock submission, before recording success | One matching receipt | Recovery recognized the existing request. Zero duplicate submissions. |
+
+Both trials left A1 and A2 pending and read back a simulated reminder for 09:00 in Asia/Shanghai on 18 December 2026. Tests independently checked corrected invoices, wrong account, tampered payload, changed time, mismatched device and a temporary outage after completion. No real alert, email, service call, credential, OS billing permission or account was involved. This single-worker, file-backed simulation does not test encrypted persistence, competing writers, machine power loss or live account handoff. The billing release gate remains open for testing only.
