@@ -93,7 +93,7 @@
 
       <section id="assist-panel" hidden aria-label="Local Assist">
         <h2 id="assist-target"></h2>
-        <p>
+        <p id="assist-scope">
           Changes only the chosen Mac window. Selection requires Finder List
           view or Skydive Reports. No clicks or text entry.
         </p>
@@ -116,10 +116,10 @@
         <p>
           After Run once, switch to the target. A mark appears before the
           change. Move the mouse during the mark to cancel.
-          Try “Find the second report”, “Wait, the blue one”, then “Select it”.
+          <span id="assist-example">Try “Find the second report”, “Wait, the blue one”, then “Select it”.</span>
         </p>
-        <hr />
-        <h2>On-device voice · 90 seconds</h2>
+        <hr id="assist-divider" />
+        <h2 id="assist-voice-title">On-device voice · 90 seconds</h2>
         <p id="voice-reason" role="status">Checking on-device speech support…</p>
         <p id="voice-ready" hidden>
           Allow English commands to select visible rows and resize this window.

@@ -20,7 +20,7 @@ The desktop is a host for three separate windows. The main window chooses a targ
 |---|---|
 | [computer-use](../crates/computer-use/src/driver.rs) | DisplaySurface, SemanticSurface, UserPriorityMonitor, OverlaySurface and permit-only InputActuator. Deterministic fake with scope and stale-view checks. |
 | [macOS](../crates/computer-use/src/macos.rs) · [capture bridge](../crates/computer-use/src/macos_capture.swift) | CoreGraphics listing, scoped AX and bounded ScreenCaptureKit screenshots with no temporary JPEG. |
-| [Windows](../crates/computer-use/src/windows.rs) | Win32 enumeration, DWM physical bounds, cursor and Escape state. Semantic and scoped capture capabilities report false. Linux uses an unsupported fallback. |
+| [Windows](../crates/computer-use/src/windows.rs) | Win32 enumeration, DWM physical bounds, UI Automation label discovery, cursor, Escape state and a bounded resize driver. Scoped capture remains unavailable. Linux uses an unsupported fallback. |
 | [realtime-session](../crates/realtime-session/src/lib.rs) | Monotonic timestamps, bounded audio and cursor history, latest-frame policy, interruption generation and provider wire interface. |
 | [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat Completions and [Responses](../apps/desktop/src-tauri/src/agent/responses.rs) proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
 | [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
@@ -31,6 +31,10 @@ The desktop is a host for three separate windows. The main window chooses a targ
 The [UI Automation worker](../crates/computer-use/src/windows/uia.rs) uses a single COM multithreaded apartment and one waiting slot. It starts from the selected window handle. It checks identity, owner, frame and title before and after enumeration. A slow or expired query cannot keep a caller waiting beyond its 500 ms receive budget. An unresponsive COM call can still occupy the worker. New requests fail closed while the slot is full.
 
 Inspect at most 160 nodes through eight levels and expose up to 48 controls. Read a name only after checking process, role, geometry, visibility and password status. Skip edit, text, document and unknown subtrees. Never retrieve a control value. Identity includes parent path, label, owner and native control identifiers. A changed identity retires the mark. The Controls indicator can initially appear unavailable while COM starts. The selected window result is authoritative for that observation.
+
+### Windows resize
+
+The [native Windows driver](../crates/computer-use/src/windows/resize.rs) accepts only a width change of 80 physical pixels on an eligible foreground window. It verifies visible bounds, outer bounds, DPI, monitor and the foreground process before dispatch. It checks the input tick and cancellation generation immediately before one asynchronous size request. It never moves, raises or activates the window. Two consistent observations of the requested geometry are needed to verify the change. An uncertain result stays locked pending reconciliation.
 
 ### Local Assist
 

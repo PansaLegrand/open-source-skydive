@@ -45,6 +45,10 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 3
         run: cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::uia::tests::native_selected_window
+      - name: Verify Windows resize and restoration in an isolated app
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::resize::tests::native_resize_and_restore
       - name: Compile the desktop app
         run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Test desktop adapters, planner and launcher

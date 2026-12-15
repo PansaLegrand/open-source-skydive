@@ -1,8 +1,14 @@
-# Try Local Assist on macOS
+# Try Local Assist
 
 Use a disposable window. **Assist changes the selected window.** It works without an endpoint or API key. It does not need screen recording. The ordinary **Run** field is for the launcher or a configured planner. **Live** is a separate hosted guide with its own sharing prompt.
 
-## First real action
+## Windows resize
+
+Select a disposable resizable window. Use **Assist** and type `wider`, `narrower` or `undo resize`, or choose the corresponding button. Return to the selected window within 20 seconds, then hold still. Confirm that the visible width changes by 80 physical pixels. The driver checks both window frames and the selected foreground app. It will refuse a changed window or a new input during the preview.
+
+Use an ordinary per-monitor DPI-aware window with its title bar visible and room on one monitor. Avoid maximized, fullscreen, always-on-top, popup, layered, owned or elevated windows and active drags or menus. After an uncertain result, inspect the actual window before acknowledging it. Never assume an uncertain change failed. Windows Guide is read-only and separate. Windows Assist has no speech or row selection yet.
+
+## Mac first action
 
 1. Open a resizable window. For the test below, launch **Skydive Reports**, the small AppKit app from this repository. It contains four invented reports and runs as a separate process.
 2. Open the packaged **Open Source Skydive** Mac app. Assist needs Accessibility and Input Monitoring in System Settings → Privacy & Security. The latter is used for global Stop and detecting recent input. If either is unavailable, the app refuses to act. Relaunch after changing permissions. Development builds are ad hoc signed and permissions may need review after replacing the binary.

@@ -21,10 +21,14 @@ impl<F: Fn() -> bool> InputActuator for SemanticDriver<F> {
         {
             crate::macos::execute_semantic(permit, &self.0)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            crate::windows::execute_semantic(permit, &self.0)
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = permit;
-            Err("Native Assist is only available on macOS.")
+            Err("Native Assist is unavailable on this platform.")
         }
     }
 }
@@ -56,7 +60,11 @@ pub fn physical_input_age_ms() -> Option<u64> {
     {
         crate::macos::physical_input_age_ms()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::physical_input_age_ms()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
     }

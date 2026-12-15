@@ -335,7 +335,15 @@ impl Host {
                 (
                     SemanticOp::Resize { width },
                     bounds,
-                    format!("{} → {width} pt", w.bounds.width),
+                    format!(
+                        "{} → {width} {}",
+                        w.bounds.width,
+                        if cfg!(target_os = "windows") {
+                            "px"
+                        } else {
+                            "pt"
+                        }
+                    ),
                 )
             }
             Intent::Stop | Intent::Wait => return Err(STOPPED),
@@ -590,6 +598,23 @@ pub async fn local_voice_status(window: WebviewWindow) -> Answer<Option<&'static
     Ok(LocalSpeech::unavailable())
 }
 
+fn check_platform(caps: &native::CapabilityReport, typed: Option<&Intent>) -> Answer<()> {
+    match caps.platform {
+        "macos" if !caps.accessibility || !caps.global_stop => {
+            Err("Grant Accessibility and Input Monitoring to use local Assist.")
+        }
+        "macos" => Ok(()),
+        "windows" if !caps.global_stop => {
+            Err("Return to an accessible desktop with global Stop available.")
+        }
+        "windows" if matches!(typed, Some(Intent::Wider | Intent::Narrower | Intent::Undo)) => {
+            Ok(())
+        }
+        "windows" => Err("Windows Assist currently supports only Wider, Narrower and Undo resize."),
+        _ => Err("Local Assist is unavailable on this platform."),
+    }
+}
+
 #[tauri::command]
 pub async fn start_assist(
     app: AppHandle,
@@ -599,13 +624,10 @@ pub async fn start_assist(
     expected_turn: u64,
 ) -> Answer<u64> {
     check_main(&window)?;
-    if smoke_requested() || !cfg!(target_os = "macos") {
-        return Err("Requires a packaged Mac build.");
+    if smoke_requested() {
+        return Err("Assist is disabled during smoke checks.");
     }
     let caps = native::capabilities();
-    if !caps.accessibility || !caps.global_stop {
-        return Err("Grant Accessibility and Input Monitoring to use local Assist.");
-    }
     let typed = command.as_deref().map(parse).transpose();
     let mut s = lock_session(&state);
     if !s.current(expected_turn) {
@@ -618,6 +640,7 @@ pub async fn start_assist(
     if matches!(typed, Some(Intent::Stop | Intent::Wait)) {
         return Err("Use Stop to cancel.");
     }
+    check_platform(&caps, typed.as_ref())?;
     if s.live.is_some() || s.assist.is_some() || s.capture.is_some() {
         return Err("End the other session and clear any captured image first.");
     }
@@ -685,6 +708,38 @@ mod tests {
             started: Instant::now(),
             voice: true,
         }
+    }
+    #[test]
+    fn windows_assist_accepts_only_explicit_resize_with_stop() {
+        let mut caps = native::CapabilityReport {
+            platform: "windows",
+            window_listing: true,
+            accessibility: false,
+            screen_capture: false,
+            overlay: true,
+            global_stop: true,
+            input_post_allowed: false,
+        };
+        for command in ["Wider", "narrower", "undo resize"] {
+            let intent = parse(command).unwrap();
+            assert_eq!(check_platform(&caps, Some(&intent)), Ok(()));
+        }
+        for command in [
+            "select it",
+            "select Blue Report",
+            "show me the second report",
+            "the green one",
+        ] {
+            assert!(check_platform(&caps, Some(&parse(command).unwrap())).is_err());
+        }
+        assert!(check_platform(&caps, None).is_err());
+        caps.global_stop = false;
+        assert!(check_platform(&caps, Some(&Intent::Wider)).is_err());
+        caps.platform = "macos";
+        caps.global_stop = true;
+        assert!(check_platform(&caps, Some(&Intent::Wider)).is_err());
+        caps.accessibility = true;
+        assert_eq!(check_platform(&caps, None), Ok(()));
     }
     #[test]
     fn distinct_guide_and_act_and_bounded_grammar() {

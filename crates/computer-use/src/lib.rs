@@ -1,7 +1,7 @@
 //! Cross-platform native desktop observation, capability reporting, global stop
 //! detection, and nonactivating click-through overlay management.
 //!
-//! Guide is read-only. A dedicated macOS path admits a small set of semantic actions.
+//! Guide is read-only. Assist admits only bounded platform-specific operations.
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 mod driver;

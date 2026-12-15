@@ -1,8 +1,10 @@
 //! Windows native adapter: selected-window UIA observation, Win32 window enumeration,
 //! physical cursor position, and global Escape key state polling. Coordinates
 //! are physical virtual-screen pixels, including negative monitor origins.
+mod resize;
 mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};
+pub(crate) use resize::{execute_semantic, physical_input_age_ms};
 use std::ffi::c_void;
 use std::path::Path;
 pub(crate) use uia::query_elements;

@@ -48,6 +48,16 @@ On a Mac with Vision revision 3 run `npm run bench:ocr`. This optional [experime
 
 Five repeat runs produced identical JSON. This demonstrates a possible error on one device and one font. Recognition can vary across systems. The safety condition is that every OCR result remains blocked even if it matches another file exactly. The ordinary cross-platform suite also changes a valid digital source to OCR at full confidence and checks that it loses eligibility.
 
+## Windows resize
+
+On an isolated Windows desktop, run the following native test.
+
+~~~sh
+cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::resize::tests::native_resize_and_restore
+~~~
+
+The [test](../crates/computer-use/src/windows/resize/tests.rs) creates a separate process with a foreground window and a second window. It exercises cancellation between checks, one 80-pixel increase, stale geometry rejection, restoration, the unchanged second window and a stale handle after exit. A session that cannot foreground its own synthetic target must fail the test. No manual focus, elevation, key posting or existing user documents are needed.
+
 ## Native Assist trial
 
 **16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.

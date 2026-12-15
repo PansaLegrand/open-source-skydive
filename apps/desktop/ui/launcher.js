@@ -81,9 +81,12 @@ async function enterAssist() {
   if (!session.selected_window)
     return status("Pick a test window first, then choose Assist.");
   const c = session.capabilities;
-  if (c.platform !== "macos")
-    return status("Local Assist needs macOS. Windows is guide-only.", true);
-  if (!c.accessibility || !c.global_stop)
+  const resizeOnly = c.platform === "windows";
+  if (resizeOnly && !c.global_stop)
+    return status("Return to an accessible desktop with global Stop available.", true);
+  if (!resizeOnly && c.platform !== "macos")
+    return status("Assist is unavailable on this platform.", true);
+  if (!resizeOnly && (!c.accessibility || !c.global_stop))
     return status(
       "Local Assist needs Accessibility and Input Monitoring. Enable both in System Settings.",
       true,
@@ -92,6 +95,17 @@ async function enterAssist() {
   $("config").hidden = true;
   $("credentials").reset();
   $("assist-entry").value = "";
+  if (resizeOnly) {
+    $("assist-scope").textContent =
+      "Change the width of one standard window by 80 pixels. Keep the window on one display and exit full screen or maximize mode first.";
+    $("assist-entry").placeholder = "Wider, Narrower or Undo resize";
+    for (const id of ["assist-example", "assist-divider", "assist-voice-title", "voice-reason", "listen-local"])
+      $(id).hidden = true;
+    status("Local resize only. No clicks, typing or microphone access.");
+    assistView(true);
+    $("assist-entry").focus();
+    return;
+  }
   status("Local only. Select a visible row or resize one window.");
   const check = ++voiceCheck;
   voiceAvailability("Checking on-device speech support…");
