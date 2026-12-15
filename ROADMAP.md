@@ -46,12 +46,14 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 - [x] Exercise delayed commands and stale receipts with [128 paired synthetic interruptions](docs/benchmarks.md#assist-replay), including a control that omits the last cancellation check. Hardware measurements remain in the TODOs above.
 
+- [x] Resolve a short correction against fresh visible names and require “Select it” for the actual change. Verify the [typed multi-turn test](docs/benchmarks.md#correcting-a-moving-list) in the packaged app. The speech, visible timing and handoff gates remain open.
+
 ### Remaining exit gates
 
 - [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.
 - [ ] Replace repeated snapshots with a measured, bounded native frame stream where it improves latency or power. Coalesce frames, budget provider uploads, retain high-resolution target crops locally and bind pointer history to the time of the utterance. Never queue old video.
-- [ ] Repeat the verified actions with spoken correction in Finder and TextEdit. Resolve conversational references like “the blue one”, ask about ambiguity and prove physical takeover and speech interruption on-device. Add held-input cleanup before any synthetic key or button posting. Keep synthetic input disabled until the corresponding dedicated tests pass.
+- [ ] Repeat the verified actions with spoken correction in Finder and TextEdit. Verify spoken correction and clarification with a real microphone and prove physical takeover and speech interruption on-device. Add held-input cleanup before any synthetic key or button posting. Keep synthetic input disabled until the corresponding dedicated tests pass.
 - [ ] Run the full timed suite in the independent fixture and the unmodified apps above. Measure at least 100 timed interruptions and 100 movement cases. Require zero stale dispatches after acknowledgement, zero wrong-target mutations and zero unverified success claims. Target p95 under 150 ms onset-to-freeze and under 100 ms event-to-corrected-ink. A 12 ms polling interval is not evidence of either.
 - [ ] Verify at least 45 of 50 voice tasks without operator intervention, including all failure outcomes in the denominator. Demonstrate the corrected selection and successful Undo. Report actual runs, latency distributions and unsolved cases.
 

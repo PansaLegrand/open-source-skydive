@@ -2,7 +2,7 @@
 //! queries, non-prompting permission checks, scoped single-window capture, and
 //! global Escape state inspection. Zero external Rust crate overhead.
 mod actions;
-pub(crate) use actions::{execute_semantic, physical_input_age_ms, row_name_at, row_target};
+pub(crate) use actions::{execute_semantic, physical_input_age_ms, row_target, visible_rows};
 
 use super::{encode_base64, CapabilityReport, Point, Rect, UiElement, WindowInfo};
 use std::ffi::{c_char, c_void, CStr};

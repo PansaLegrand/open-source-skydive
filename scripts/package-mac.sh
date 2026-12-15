@@ -14,8 +14,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize English commands locally during your selected-window Assist session. No cloud fallback.</string>
 <key>NSMicrophoneUsageDescription</key><string>Use the microphone after you start on-device Assist or approve a hosted Live Guide session.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>

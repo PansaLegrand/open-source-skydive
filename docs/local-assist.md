@@ -14,6 +14,16 @@ In Finder use List view (Command-2) and make the folder the front window. A sect
 
 **Stop** in the launcher, Escape with the panel focused, or double Escape globally when monitoring is available interrupt the session. Moving the pointer or typing during the action preview cancels the pending effect. Stop cannot recall a write already sent to another app. Check its state before reconciling any uncertain outcome. The host does not retry the write.
 
+## Correct the target
+
+In the sample app, start with Amber selected. Use the following commands one at a time in Assist, returning to Reports after each request. Let each guide finish.
+
+1. **Find the second report** resolves Green in the initial order.
+2. Press **Reorder** in Reports. **Wait, the blue one** looks for the whole word “blue” among the current visible names. This is read-only. Two matches require an exact name.
+3. **Select it** requests the last guided name once. It resolves the location again and displays the preview before making any change. You can use an exact command such as **Select Blue Report** instead.
+
+The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. “Wait, the blue one” is a narrowly recognized read-only correction.
+
 ## Optional local speech
 
 When Assist opens, the launcher checks the bundle, Speech Recognition and Microphone access status, and support for on-device US English. The check does not start recording or request permissions. If US English is unavailable, look under **System Settings → Keyboard → Dictation → Languages**. See [Apple's language settings](https://support.apple.com/guide/mac-help/use-dictation-mh40584/26/mac/26). Reopen Assist to check again. A language listed in settings alone does not guarantee local recognition. You can continue typing.
@@ -28,7 +38,7 @@ Choose **Start local voice** only in a quiet space, with a harmless target in vi
 | “Undo resize” | Restore the verified original width if it is still safe. |
 | “Stop” | End local voice. Use the physical stop controls if speech fails. |
 
-Recognition can mishear commands or background speech. There is no speaker authentication. Partials are display-only. An energy detector interrupts on new speech. The app uses final phrases from a restricted grammar. It cannot infer “the blue one” from history, operate across windows, click arbitrary controls, type into documents or complete a billing task. End voice before switching to private work. No live microphone result is claimed in this preview.
+Recognition can mishear commands or background speech. There is no speaker authentication. Partials are display-only. An energy detector interrupts on new speech. The app uses final phrases from a restricted grammar. It understands one recent guided name. It cannot operate across windows, click arbitrary controls, type into documents or complete a billing task. End voice before switching to private work. No live microphone result is claimed in this preview.
 
 ## Reproduce the independent test
 

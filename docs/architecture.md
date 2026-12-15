@@ -2,7 +2,7 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
-## Implemented boundary · 0.4.0-dev.0
+## Implemented boundary · 0.5.0-dev.0
 
 The desktop is a host for three separate windows. The main window chooses a target and requests work. Practice can only use a simulation state. The overlay can listen and fetch the most recent read-only marks. [AppManifest](../apps/desktop/src-tauri/build.rs), [capability lists](../apps/desktop/src-tauri/capabilities/) and native checks work together. Listening does not imply permission to emit or launch. The custom command manifest matters because [Tauri permits registered commands by default](https://v2.tauri.app/security/capabilities/).
 
@@ -29,6 +29,8 @@ The desktop is a host for three separate windows. The main window chooses a targ
 ### Local Assist
 
 Only the launcher can invoke [start_assist](../apps/desktop/src-tauri/src/session/assist.rs). The observed turn must still be current. Consent covers the selected window and a bounded local command or microphone session. Neither model transport has access to this command. An exact grammar yields a candidate. The host checks focus and input, displays a mark, re-resolves the target, then authorizes a single typed operation. The [Mac driver](../crates/computer-use/src/macos/actions.rs) compares the expected window, row geometry and identity again just before writing one attribute. Only an independent readback can verify the result. No click fallback or retry.
+
+A completed guide may leave one [short-lived reference](../apps/desktop/src-tauri/src/session/assist/reference.rs) in native memory. Resolve a descriptor against whole words from the selected list only. Untrusted names stay data. Reject collisions and revalidate the visible name set on “select it”. Keep the name stable while tracking its changing bounds. The guide never calls the actuator.
 
 Stop, new speech and loss of audio integrity invalidate pending work. Stop retires the native session before hiding the overlay. During an OS call, reconciliation stays locked until the issuer returns. A stopped turn can settle its receipt without reviving the old command. Missing proof requires inspection. [Reproduction and limits](local-assist.md).
 

@@ -40,14 +40,14 @@ pub fn row_target(window: &WindowInfo, name: &str) -> Result<Rect, &'static str>
         Err("Row selection unavailable.")
     }
 }
-pub fn row_name_at(window: &WindowInfo, index: usize) -> Result<String, &'static str> {
+pub fn visible_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>, &'static str> {
     #[cfg(target_os = "macos")]
     {
-        crate::macos::row_name_at(window, index)
+        crate::macos::visible_rows(window)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, index);
+        let _ = window;
         Err("Row lookup unavailable.")
     }
 }

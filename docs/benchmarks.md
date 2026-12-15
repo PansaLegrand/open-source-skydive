@@ -14,6 +14,12 @@ Run `npm run bench:replay` to repeat the [Rust integration test](../crates/realt
 
 These are deterministic schedules. The benchmark reports hardware latency as null. The negative control demonstrates why checking only at authorization is insufficient. Never run the unguarded variant on a native driver.
 
+## Correcting a moving list
+
+The 0.5.0 development app on Apple Silicon ran a typed sequence against the independent Reports process. “Find the second report” resolved Green. The tester pressed Reorder and the new first row was Blue. “Wait, the blue one” updated the guide. Neither guidance turn received a permit. “Select it” selected Blue once. A subsequent repeat refused to act. The external scorer also verified the 580 to 660 to 580 point width sequence with Blue still selected. The observed permit-to-readback samples were 169, 400 and 348 ms respectively.
+
+Run the [correction steps](local-assist.md#correct-the-target) in the existing task fixture before widening and undoing. Its state trace is scored by `npm run bench:m1 -- .local/task.jsonl`. The local trace prints turn phases only. Automated tests also cover whole-word collisions, changed scope, expiry and duplicate labels. Real microphone correction and visible tracking latency remain unmeasured.
+
 ## Native Assist trial
 
 **16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.

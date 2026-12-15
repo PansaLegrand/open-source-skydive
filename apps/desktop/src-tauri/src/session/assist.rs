@@ -1,8 +1,10 @@
 //! Opt-in, local-only, bounded semantic operations. The host owns the exact
 //! surface, generation, permitted verb and action. No text goes to a model.
 use super::*;
+mod reference;
 use crate::voice::{CommandEvent, LocalSpeech};
 use native::{SemanticAction, SemanticDriver, SemanticOp};
+pub(super) use reference::Reference;
 use skydive_realtime_session::{Interrupt, InterruptGate};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -45,11 +47,19 @@ pub(super) struct Inverse {
 enum Intent {
     Show(String),
     Select(String),
+    Correct(String),
+    SelectGuided,
     Wider,
     Narrower,
     Undo,
     Wait,
     Stop,
+}
+
+impl Intent {
+    fn guides_only(&self) -> bool {
+        matches!(self, Self::Show(_) | Self::Correct(_))
+    }
 }
 
 fn parse(text: &str) -> Answer<Intent> {
@@ -63,6 +73,37 @@ fn parse(text: &str) -> Answer<Intent> {
     let raw = phrase.strip_prefix("please ").unwrap_or(&phrase);
     if matches!(raw, "wait" | "hold on") {
         return Ok(Intent::Wait);
+    }
+    // A correction can only guide. Any other occurrence of "wait" cancels.
+    let correction = raw
+        .strip_prefix("wait, ")
+        .or_else(|| raw.strip_prefix("wait "))
+        .or_else(|| raw.strip_prefix("actually, "))
+        .or_else(|| raw.strip_prefix("actually "))
+        .unwrap_or(raw);
+    if let Some(word) = correction
+        .strip_prefix("the ")
+        .and_then(|s| s.strip_suffix(" one"))
+    {
+        if (2..=32).contains(&word.len())
+            && word.chars().all(|c| c.is_ascii_alphabetic())
+            && !matches!(
+                word,
+                "stop"
+                    | "cancel"
+                    | "pause"
+                    | "wait"
+                    | "never"
+                    | "not"
+                    | "no"
+                    | "don"
+                    | "hold"
+                    | "select"
+                    | "other"
+            )
+        {
+            return Ok(Intent::Correct(word.to_string()));
+        }
     }
     if raw.split(|c: char| !c.is_alphanumeric()).any(|word| {
         matches!(
@@ -84,6 +125,7 @@ fn parse(text: &str) -> Answer<Intent> {
             Ok(Intent::Narrower)
         }
         "undo" | "undo that" | "undo resize" => Ok(Intent::Undo),
+        "select it" | "select that one" => Ok(Intent::SelectGuided),
         _ => {
             let (select, name) = if let Some(name) = raw.strip_prefix("select ") {
                 (true, name)
@@ -247,17 +289,26 @@ impl Host {
         }
     }
     fn command(&self, intent: Intent, g: u64, onset: Option<Instant>) -> Answer<String> {
+        let previous = {
+            let mut s = lock_session(&self.rt);
+            if !s.current(self.token) || !self.guard.valid(g) {
+                return Err(STOPPED);
+            }
+            s.guided.take()
+        };
         let w = self.wait_focus(g)?;
         let start = onset.unwrap_or_else(Instant::now);
         let safe = || self.guard.valid(g) && untouched(start, native::physical_input_age_ms());
         let mut undo_after = None;
+        let mut hint = None;
         let (op, bounds, caption) = match &intent {
-            Intent::Select(query) | Intent::Show(query) => {
-                let name = match ordinal(query) {
-                    Some(index) => native::row_name_at(&w, index)?,
-                    None => query.clone(),
-                };
-                let bounds = native::row_target(&w, &name)?;
+            Intent::Select(_) | Intent::Show(_) | Intent::Correct(_) | Intent::SelectGuided => {
+                let rows = native::visible_rows(&w)?;
+                let (name, bounds) =
+                    reference::resolve(&intent, &w, &rows, previous.as_ref(), Instant::now())?;
+                if intent.guides_only() {
+                    hint = Some(Reference::new(&w, &name, &rows, Instant::now()));
+                }
                 (
                     SemanticOp::SelectRow {
                         name: name.clone(),
@@ -289,11 +340,11 @@ impl Host {
             }
             Intent::Stop | Intent::Wait => return Err(STOPPED),
         };
-        let preview = matches!(intent, Intent::Show(_));
+        let preview = intent.guides_only();
         if !safe() {
             return Err(STOPPED);
         }
-        let mark = OverlayMark {
+        let mut mark = OverlayMark {
             revision: self.token,
             window_id: w.id,
             element_id: None,
@@ -308,7 +359,7 @@ impl Host {
             color: self.color.clone(),
             badge: None,
         };
-        overlay::show(&self.app, w.bounds, vec![mark])
+        overlay::show(&self.app, w.bounds, vec![mark.clone()])
             .map_err(|_| "Cannot show the target. Action cancelled.")?;
         trace("preview", self.token);
         let result = (|| {
@@ -318,21 +369,58 @@ impl Host {
                 PREVIEW
             };
             let deadline = Instant::now() + delay;
+            let mut refresh = Instant::now() + Duration::from_millis(60);
             while Instant::now() < deadline {
                 if !safe() {
                     return Err(STOPPED);
                 }
+                if preview && Instant::now() >= refresh {
+                    let fresh = self.window()?;
+                    if !fresh.is_focused || fresh.bounds != w.bounds {
+                        return Err(CHANGED);
+                    }
+                    let updated = native::row_target(&fresh, &caption)?;
+                    if !safe() {
+                        return Err(STOPPED);
+                    }
+                    if updated != mark.bounds {
+                        mark.bounds = updated;
+                        overlay::show(&self.app, w.bounds, vec![mark.clone()])
+                            .map_err(|_| CHANGED)?;
+                    }
+                    refresh = Instant::now() + Duration::from_millis(60);
+                }
                 std::thread::sleep(Duration::from_millis(12));
             }
             if preview {
-                return Ok(format!("Guided {caption}. No input posted."));
+                let mut s = lock_session(&self.rt);
+                if !safe() || !s.current(self.token) {
+                    return Err(STOPPED);
+                }
+                s.guided = hint;
+                return Ok(format!(
+                    "Showing {caption}. Say or type “select it” within 30 seconds."
+                ));
             }
             let fresh = self.window()?;
             if !safe() || !fresh.is_focused || fresh.bounds != w.bounds {
                 return Err(CHANGED);
             }
             if let SemanticOp::SelectRow { name, .. } = &op {
-                if native::row_target(&fresh, name)? != bounds {
+                if intent == Intent::SelectGuided {
+                    let rows = native::visible_rows(&fresh)?;
+                    if reference::resolve(
+                        &intent,
+                        &fresh,
+                        &rows,
+                        previous.as_ref(),
+                        Instant::now(),
+                    )?
+                    .1 != bounds
+                    {
+                        return Err(CHANGED);
+                    }
+                } else if native::row_target(&fresh, name)? != bounds {
                     return Err("Row moved. Repeat the command.");
                 }
             }
@@ -377,7 +465,7 @@ impl Host {
             readback?;
             match decision {
                 Decision::Verified => {
-                    if !matches!(intent, Intent::Select(_)) {
+                    if matches!(intent, Intent::Wider | Intent::Narrower | Intent::Undo) {
                         s.undo = undo_after;
                     }
                     Ok(format!("Verified {caption}."))
@@ -448,6 +536,11 @@ impl Host {
                     };
                     let intent = parse(&text)?;
                     if intent == Intent::Wait {
+                        let mut s = lock_session(&self.rt);
+                        if s.current(self.token) {
+                            s.guided = None;
+                        }
+                        drop(s);
                         self.tell("listening", "Paused. Say a fresh command or Stop.");
                         continue;
                     }
@@ -458,6 +551,9 @@ impl Host {
                     match self.command(intent, g, Some(since)) {
                         Ok(message) => self.tell("verified", &message),
                         Err(_) if !self.guard.valid(g) => continue,
+                        Err(
+                            msg @ (reference::CLARIFY | reference::EXPIRED | reference::MISSING),
+                        ) => self.tell("clarify", msg),
                         Err(msg) => return Err(msg),
                     }
                 }
@@ -476,6 +572,9 @@ impl Host {
             return;
         }
         s.assist.take();
+        if result.is_err() || self.guard.voice {
+            s.guided = None;
+        }
         drop(s);
         overlay::hide(&self.app);
         match result {
@@ -507,11 +606,18 @@ pub async fn start_assist(
     if !caps.accessibility || !caps.global_stop {
         return Err("Grant Accessibility and Input Monitoring to use local Assist.");
     }
-    let typed = command.as_deref().map(parse).transpose()?;
+    let typed = command.as_deref().map(parse).transpose();
+    let mut s = lock_session(&state);
+    if !s.current(expected_turn) {
+        return Err(STOPPED);
+    }
+    if !matches!(&typed, Ok(Some(Intent::SelectGuided))) {
+        s.guided = None;
+    }
+    let typed = typed?;
     if matches!(typed, Some(Intent::Stop | Intent::Wait)) {
         return Err("Use Stop to cancel.");
     }
-    let mut s = lock_session(&state);
     if s.live.is_some() || s.assist.is_some() || s.capture.is_some() {
         return Err("End the other session and clear any captured image first.");
     }
@@ -557,7 +663,7 @@ pub async fn start_assist(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn target() -> WindowInfo {
+    pub(super) fn target() -> WindowInfo {
         WindowInfo {
             id: 5,
             pid: 9,

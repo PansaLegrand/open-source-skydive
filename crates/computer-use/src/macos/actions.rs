@@ -324,11 +324,9 @@ pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<Rect> {
     Ok(list.resolve(name)?.bounds)
 }
 
-pub(crate) fn row_name_at(window: &WindowInfo, index: usize) -> Result<String> {
-    let list = rows(window, check_scope(window, false)?)?;
-    let name = &list.rows.get(index).ok_or(REFRESH)?.name;
-    list.resolve(name)?;
-    Ok(name.clone())
+pub(crate) fn visible_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
+    let list = rows(window, check_scope(window, true)?)?;
+    Ok(list.rows.into_iter().map(|r| (r.name, r.bounds)).collect())
 }
 
 fn allowed_size(before: Rect, width: u32) -> bool {

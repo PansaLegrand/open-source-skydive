@@ -98,6 +98,7 @@ pub struct Session {
     pub(crate) live: Option<listening::Running>,
     assist: Option<assist::Run>,
     undo: Option<assist::Inverse>,
+    guided: Option<assist::Reference>,
     last_observation: Option<WindowObservation>,
     last_window_bounds: Option<Rect>,
     active_marks: Vec<OverlayMark>,
@@ -148,6 +149,7 @@ impl Session {
             live: None,
             assist: None,
             undo: None,
+            guided: None,
             capture: None,
             selected_window: None,
             last_observation: None,
@@ -184,7 +186,10 @@ impl Session {
         if !self.current(expected_turn) {
             return Err("Assist request expired. Check the selected window and try again.");
         }
-        self.begin_turn()
+        let previous = self.guided.take();
+        let id = self.begin_turn()?;
+        self.guided = previous;
+        Ok(id)
     }
 
     pub(crate) fn begin_turn(&mut self) -> Answer<u64> {
@@ -205,6 +210,7 @@ impl Session {
                 "Previous action outcome is unknown. Reconcile before starting a new step.",
             );
         }
+        self.guided = None;
         self.abort_in_flight();
         let id = self.alloc_id();
         self.controller.cancel_through(id.saturating_sub(1));
@@ -216,6 +222,7 @@ impl Session {
     }
 
     fn stop_all(&mut self) {
+        self.guided = None;
         self.capture = None;
         self.live.take();
         self.assist.take();
