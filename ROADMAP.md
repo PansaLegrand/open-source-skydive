@@ -44,6 +44,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 - [x] Verify the two operations separately in unmodified Finder and TextEdit on one Mac using typed commands and synthetic files. Cover Finder's group row, file identity and focus expiration. [Observed results](docs/benchmarks.md#finder-and-textedit).
 
+- [x] Exercise delayed commands and stale receipts with [128 paired synthetic interruptions](docs/benchmarks.md#assist-replay), including a control that omits the last cancellation check. Hardware measurements remain in the TODOs above.
+
 ### Remaining exit gates
 
 - [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.

@@ -44,6 +44,7 @@ The UI is bundled from source; running the app requires no Node.js installation.
 ~~~sh
 npm ci --ignore-scripts
 npm test
+npm run bench:replay
 cargo test --locked
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run test:desktop
@@ -51,7 +52,7 @@ npm run test:desktop
 
 For macOS use a recent Xcode toolchain with the macOS 14.2+ SDK. Run `sh scripts/package-mac.sh` after building to generate a local app with permission descriptions. The unbundled binary does not request microphone access. [CI](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) stores developer builds for seven days. These builds lack release signing and notarization.
 
-[Benchmark evidence](docs/benchmarks.md) covers a Mac selection and resize trial with an external synthetic app, simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
+The [interruption replay](docs/benchmarks.md#assist-replay) checks 128 paired interruptions, changed targets and uncertain receipts without a microphone. [Benchmark evidence](docs/benchmarks.md) also covers a Mac selection and resize trial with an external synthetic app, simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
 
 ## Future supervised workflows
 

@@ -17,6 +17,7 @@
     "bench:voice": "node benchmarks/provider.mjs --voice",
     "desktop": "cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "test:desktop": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/native-smoke.mjs",
+    "bench:replay": "cargo test --locked -p skydive-realtime-session --test assist_replay -- --nocapture",
     "bench:m1": "node scripts/m1-fixture/verify.mjs"
   },
   "devDependencies": {

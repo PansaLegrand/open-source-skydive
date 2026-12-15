@@ -2,6 +2,18 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Assist replay
+
+Run `npm run bench:replay` to repeat the [Rust integration test](../crates/realtime-session/tests/assist_replay.rs). It feeds synthetic PCM through the media timeline, schedules late completions around the real controller and exercises an in-memory window. It has no device or model dependencies.
+
+| Experiment on 16 December 2026 | Observed outcome |
+|---|---|
+| A voice onset supersedes a worker already holding a permit | With the last dispatch check, 0 of 128 obsolete effects ran. Removing only that check in the fake driver allowed 128 of 128. |
+| A row moves before authorization in 64 cases and after authorization in 64 | Using the old location would pick the wrong row in 128 cases. Re-resolving the target led to 128 correct selections. |
+| Readback is absent or stale after that selection | The controller blocked all 128 dependent actions. Fresh evidence confirmed 96 and identified all 32 intervening user changes as mismatches. |
+
+These are deterministic schedules. The benchmark reports hardware latency as null. The negative control demonstrates why checking only at authorization is insufficient. Never run the unguarded variant on a native driver.
+
 ## Native Assist trial
 
 **16 December 2026 / macOS 26.6.2 / Apple Silicon / packaged debug app / no model.** [Reproduction](local-assist.md#reproduce-the-independent-test) uses a separate AppKit process with synthetic data. The operator requested actions through the launcher and returned focus. The target recorded its own changes. No operator selected the row or resized the window. The final run followed the input, stale-turn and receipt fixes.
