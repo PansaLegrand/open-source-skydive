@@ -11,7 +11,9 @@
     "bench": "node benchmarks/interrupt.mjs",
     "test": "npm run bench && node --test benchmarks/provider.test.mjs",
     "bench:text": "node benchmarks/provider.mjs --text",
-    "bench:voice": "node benchmarks/provider.mjs --voice"
+    "bench:voice": "node benchmarks/provider.mjs --voice",
+    "desktop": "cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "test:desktop": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/native-smoke.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",

@@ -1,0 +1,17 @@
+[package]
+name = "open-source-skydive"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+skydive-controller = { path = "../../../crates/controller" }
+
+[profile.dev]
+debug = 0
+incremental = false

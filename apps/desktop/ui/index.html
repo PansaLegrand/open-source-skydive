@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Open Source Skydive · Practice</title>
+  <link rel="stylesheet" href="style.css" />
+  <main>
+    <header>
+      <svg width="33" height="32" viewBox="0 0 40 40" aria-hidden="true">
+        <path
+          d="M32 12C14 2-2 27 12 32C25 39 43 10 26 6C12 2 0 25 10 32"
+          stroke="#1b5558"
+          stroke-width="4"
+          fill="none"
+          stroke-linecap="round"
+        />
+        <path
+          d="M29 26l7 6"
+          stroke="#ef845a"
+          stroke-width="6"
+          stroke-linecap="round"
+        />
+      </svg>
+      <h1>Open Source Skydive</h1>
+      <p>Practice editor</p>
+      <button id="reset">↺ &nbsp; Reset demo</button>
+    </header>
+    <div class="editor" id="board">
+      <div class="bar">
+        <div class="file">
+          <span class="dot"></span>Lake Haze &nbsp; / &nbsp; 01
+        </div>
+        <button class="format" id="format" aria-expanded="false">
+          Format <span id="ratio">16:9</span>⌄
+        </button>
+      </div>
+      <div hidden class="panel" id="panel">
+        <div class="topline">
+          Canvas format <button id="close" aria-label="Close menu">×</button>
+        </div>
+        <button class="choice" data-id="wide">
+          <i></i>Wide<small>16:9</small>
+        </button>
+        <button class="choice" data-id="portrait">
+          <i></i>Portrait<small>9:16</small>
+        </button>
+        <button class="choice" data-id="square">
+          <i></i>Square<small>1:1</small>
+        </button>
+        <button id="apply">Apply format</button>
+      </div>
+      <div class="stage">
+        <div class="film">
+          <div class="art" id="art">
+            <svg
+              viewBox="0 0 800 450"
+              preserveAspectRatio="xMidYMid slice"
+              role="img"
+              aria-label="Sunrise over a teal lake with layered hills and a small sailboat"
+            >
+              <defs>
+                <linearGradient id="sky" x2="0" y2="1">
+                  <stop stop-color="#749fb1" />
+                  <stop offset=".56" stop-color="#ffce9f" />
+                  <stop offset="1" stop-color="#ef8e68" />
+                </linearGradient>
+                <linearGradient id="lake" x2=".1" y2="1">
+                  <stop stop-color="#9ec3b8" />
+                  <stop offset="1" stop-color="#126777" />
+                </linearGradient>
+                <linearGradient id="glow" x2="0" y2="1">
+                  <stop stop-color="#ffdb9c" />
+                  <stop offset="1" stop-color="#fff7cf" stop-opacity="0" />
+                </linearGradient>
+                <filter id="paper">
+                  <feTurbulence
+                    type="fractalNoise"
+                    baseFrequency=".69"
+                    numOctaves="3"
+                    stitchTiles="stitch"
+                  />
+                </filter>
+              </defs>
+              <path fill="url(#sky)" d="M0 0H800V450H0z" />
+              <circle cx="428" cy="140" r="58" fill="#fff0bd" />
+              <path
+                d="M0 132L125 112L240 130L355 189L482 157L554 117L620 132L800 93V280H0Z"
+                fill="#b08386"
+              />
+              <path
+                d="M0 190L116 184L193 137L221 149L293 131L329 165L396 188L458 209L593 155L678 168L800 118V264H0Z"
+                fill="#856d80"
+              />
+              <path
+                d="M0 135L94 173L122 189L187 185L226 202L286 192L383 222L498 249H0Z"
+                fill="#4b6478"
+              />
+              <path
+                d="M800 82L775 92L735 162L686 149L613 194L553 196L530 218L454 227L427 246L800 254Z"
+                fill="#3d5968"
+              />
+              <path d="M0 196L141 217L227 238L320 246L0 269Z" fill="#153e50" />
+              <path
+                d="M800 142L720 205L603 222L522 252L800 253Z"
+                fill="#164957"
+              />
+              <path fill="url(#lake)" d="M0 247H800V450H0Z" />
+              <path
+                fill="url(#glow)"
+                d="M374 248H481L562 450H319Z"
+                opacity=".68"
+              />
+              <g id="ripples"></g>
+              <path
+                fill="#183345"
+                d="M0 289L74 298L187 337L212 340L277 363L330 365L441 404L0 450Z"
+              />
+              <path
+                fill="#102f40"
+                d="M800 280L721 316L672 361L577 389L458 431L270 450H800Z"
+              />
+              <path
+                fill="#082b39"
+                d="M0 309L76 332L167 363L223 388L343 414L510 450H0Z"
+              />
+              <g transform="translate(420 312)">
+                <path d="M-19 0L23 0 14 7H-11Z" fill="#123f52" />
+                <path d="M4-43V-3H-15Z" fill="#fff8da" />
+                <path d="M7-31V-3H20Z" fill="#ec8056" />
+                <path d="M5-45V1" stroke="#2a4e57" stroke-width="1.5" />
+              </g>
+              <g
+                fill="none"
+                stroke="#284a57"
+                stroke-linecap="round"
+                stroke-width="2"
+              >
+                <path
+                  d="M316 95q9-2 15 4q2-8 10-9M338 70q7-2 11 2q1-6 8-7M274 80q9-1 13 4q3-8 11-8"
+                />
+              </g>
+              <rect
+                width="800"
+                height="450"
+                filter="url(#paper)"
+                opacity=".12"
+                style="mix-blend-mode: soft-light"
+              />
+            </svg>
+          </div>
+        </div>
+      </div>
+      <div class="scrub">
+        <span>00:08</span>
+        <div class="track"><span></span></div>
+        <span>00:30</span>
+      </div>
+      <svg id="ink" aria-hidden="true"></svg>
+      <div id="note" aria-live="polite"></div>
+    </div>
+    <div class="controls">
+      <div class="row">
+        <div class="switch">
+          <button id="guide" class="active">Show me</button
+          ><button id="drive">Do it</button>
+        </div>
+        <div class="palette">
+          Ink <button aria-label="Yellow" data-color="#ffe05c"></button
+          ><button aria-label="Mint" data-color="#80edc9"></button
+          ><button aria-label="Pink" data-color="#ffaccc"></button>
+        </div>
+      </div>
+      <div class="row">
+        <button id="move">Swap toolbar side</button
+        ><button id="undo">Undo</button><button id="stop">■ &nbsp; Stop</button>
+      </div>
+    </div>
+    <form>
+      <svg viewBox="0 0 24 24" width="23" aria-hidden="true">
+        <path
+          d="M3 11v3m4-8v12m5-16v20m5-14v9m4-8v5"
+          fill="none"
+          stroke="#24726f"
+          stroke-width="2.5"
+          stroke-linecap="round"
+        />
+      </svg>
+      <input
+        id="words"
+        placeholder="Type a short command…"
+        aria-label="Command"
+        autocomplete="off"
+      /><button>Try ↵</button>
+    </form>
+    <div class="row" id="presets">
+      <button>Show me portrait</button><button>Actually, square</button
+      ><button>Use pink ink</button><button>Do it for me</button>
+    </div>
+    <div role="status" id="status"></div>
+    <label
+      style="
+        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin: 6px 0;
+        color: #315656;
+      "
+      ><input id="keep" type="checkbox" style="accent-color: #1b5558" />
+      Remember my ink color on this device</label
+    >
+    <footer>
+      Practice mode · Tap a phrase or type it. Everything stays inside this
+      sample editor. No microphone, model or desktop access. Esc stops the demo.
+    </footer>
+  </main>
+  <script src="practice.js"></script>
+</html>
