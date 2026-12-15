@@ -8,4 +8,4 @@ if (child.status !== 0 || !child.stdout?.includes('practice smoke passed=true'))
   console.error('Desktop smoke failed',child.status,child.error?.code || '',child.stdout || '',child.stderr?.slice(-1200) || '');
   process.exit(1);
 }
-console.log('Practice WebView verified guide, cancel, correction, format and undo.');
+console.log('Verified dry-run launch routing, guide, cancel, correction, format and undo.');

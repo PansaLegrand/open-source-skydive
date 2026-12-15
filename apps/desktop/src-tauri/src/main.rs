@@ -1,8 +1,36 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Only the bundled practice editor can send these commands. No native input APIs.
+//! The local launcher and the isolated practice window have separate capabilities.
+mod launcher;
 use skydive_controller::{Controller, Decision, Mode, View};
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+#[tauri::command]
+async fn launch_application(window: WebviewWindow, text: String) -> Result<String, &'static str> {
+    if window.label() != "main"
+        || window.url().ok().as_ref().map(|u| u.path()) != Some("/launcher.html")
+    {
+        return Err("Run this command from the launcher.");
+    }
+    tauri::async_runtime::spawn_blocking(move || launcher::submit(&text, smoke_requested()))
+        .await
+        .map_err(|_| "The launcher stopped.")?
+}
+
+#[tauri::command]
+async fn show_practice(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(view) = app.get_webview_window("practice") {
+        view.unminimize().map_err(|e| e.to_string())?;
+        return view.set_focus().map_err(|e| e.to_string());
+    }
+    WebviewWindowBuilder::new(&app, "practice", WebviewUrl::App("index.html".into()))
+        .title("Practice · Open Source Skydive")
+        .inner_size(1080., 910.)
+        .min_inner_size(660., 590.)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
 type Session = Mutex<Controller>;
 fn view(revision: u64, target: u64) -> View {
@@ -74,6 +102,8 @@ fn main() {
     tauri::Builder::default()
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
+            launch_application,
+            show_practice,
             next_step,
             arm_step,
             dispatch_step,

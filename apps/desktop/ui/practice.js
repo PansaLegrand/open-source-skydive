@@ -372,6 +372,10 @@ function reset() {
 }
 function command(text) {
   const t = text.toLowerCase().trim();
+  if (/^(open|launch|start)\b/.test(t)) {
+    pause("This is the practice editor. Type that command in the desktop launcher to open a real app.");
+    return;
+  }
   if (/\b(stop|pause|cancel|wait)\b/.test(t)) {
     pause();
     return;
