@@ -45,10 +45,17 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 3
         run: cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::uia::tests::native_selected_window
-      - name: Verify Windows resize and restoration in an isolated app
+      - name: Verify Windows focus refusal or foreground resize in an isolated app
         if: runner.os == 'Windows'
         timeout-minutes: 3
-        run: cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::resize::tests::native_resize_and_restore
+        shell: pwsh
+        run: |
+          $result = cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::resize::tests::native_resize_probe --nocapture
+          if ($LASTEXITCODE -ne 0) { $result | Write-Output; exit $LASTEXITCODE }
+          $result | Write-Output
+          $receipt = @($result | Where-Object { $_ -match '^resize_probe=(foreground_resize_and_restore|background_refusal_only)$' })
+          if ($receipt.Count -ne 1) { throw "Missing unique native test result" }
+          "Windows $($receipt[0])" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Compile the desktop app
         run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Test desktop adapters, planner and launcher

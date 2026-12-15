@@ -60,7 +60,7 @@ On an isolated Windows desktop, run the following native test.
 cargo test --locked -p skydive-computer-use --lib -- --ignored --exact windows::resize::tests::native_resize_and_restore
 ~~~
 
-The [test](../crates/computer-use/src/windows/resize/tests.rs) creates a separate process with a foreground window and a second window. It exercises cancellation between checks, one 80-pixel increase, stale geometry rejection, restoration, the unchanged second window and a stale handle after exit. A session that cannot foreground its own synthetic target must fail the test. No manual focus, elevation, key posting or existing user documents are needed.
+The [test](../crates/computer-use/src/windows/resize/tests.rs) creates a separate process with a foreground window and a second window. It exercises cancellation between checks, one 80-pixel increase, stale geometry rejection, restoration, the unchanged second window and a stale handle after exit. The strict test above fails if its own new window cannot obtain focus. The first hosted trial at d70a184 hit this condition before any resize. The fixture now requests focus once for its own target. The production driver never activates a window. The hosted probe reports one of two distinct receipts. `foreground_resize_and_restore` exercises the full test. `background_refusal_only` requires two independently observed background windows, two rejected requests and unchanged geometry for both. Only the first receipt can support a resize claim. CI fails if neither receipt is returned or any other assertion fails.
 
 ## Finder file identity
 

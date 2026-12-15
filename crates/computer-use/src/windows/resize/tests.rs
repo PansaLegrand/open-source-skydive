@@ -2,8 +2,8 @@ use super::*;
 use ::windows::{
     core::w,
     Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, TranslateMessage, MSG,
-        PM_REMOVE, WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, SetForegroundWindow,
+        TranslateMessage, MSG, PM_REMOVE, WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW,
     },
 };
 use skydive_controller::{Controller, Decision, Mode, View};
@@ -135,6 +135,9 @@ fn fixture() {
         };
         let decoy = create(w!("Skydive resize decoy"), 120, WS_EX_NOACTIVATE);
         let target = create(w!("Skydive resize target"), 60, Default::default());
+        // The test process may request focus once for its own new window.
+        // Production never does so. Respect refusal by the desktop manager.
+        let _ = SetForegroundWindow(target);
         let (tx, rx) = sync_channel(1);
         thread::spawn(move || {
             let _ = std::io::stdin().read_exact(&mut [0]);
@@ -199,6 +202,16 @@ fn native_resize_and_restore() {
         fixture();
         return;
     }
+    check_fixture(true);
+}
+
+#[test]
+#[ignore = "isolated Windows runner, reports foreground availability explicitly"]
+fn native_resize_probe() {
+    check_fixture(false);
+}
+
+fn check_fixture(require_foreground: bool) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--ignored",
@@ -220,9 +233,32 @@ fn native_resize_and_restore() {
             break;
         }
         assert!(
-            Instant::now() < deadline && child.try_wait().unwrap().is_none(),
-            "No foreground fixture available. No activation or resize attempted."
+            child.try_wait().unwrap().is_none(),
+            "Fixture exited before inspection."
         );
+        if Instant::now() >= deadline {
+            let first = target().expect("Missing target window");
+            let other = decoy().expect("Missing decoy window");
+            for w in [&first, &other] {
+                assert!(!w.is_focused);
+                assert_eq!(
+                    request(w, w.bounds.width as u32 + 80, || true),
+                    Err(CHANGED)
+                );
+            }
+            thread::sleep(Duration::from_millis(150));
+            assert_eq!(target(), Some(first));
+            assert_eq!(decoy(), Some(other));
+            drop(child.stdin.take());
+            assert!(child.wait().unwrap().success());
+            assert!(
+                !require_foreground,
+                "No foreground fixture. Width change and restoration remain untested."
+            );
+            println!("::warning::Foreground unavailable. Verified refusal on both windows. Resize and Undo still need a desktop trial.");
+            println!("resize_probe=background_refusal_only");
+            return;
+        }
         thread::sleep(Duration::from_millis(60));
     }
     thread::sleep(Duration::from_millis(350));
@@ -261,4 +297,5 @@ fn native_resize_and_restore() {
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     assert_eq!(request(&before, original + 80, || true), Err(CHANGED));
+    println!("resize_probe=foreground_resize_and_restore");
 }
