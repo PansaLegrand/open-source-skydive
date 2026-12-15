@@ -262,4 +262,21 @@ mod tests {
             paragraphs.len()
         );
     }
+    #[test]
+    #[ignore = "Paid provider, synthetic screen only. See docs/benchmarks.md."]
+    fn live_vision() {
+        let s = Settings::from_env();
+        let img = std::env::var("SKY_TEST_JPEG").expect("Provide the synthetic JPEG fixture only");
+        let result = plan(&s, "Mark the exact Export PDF button.", Some(&img)).unwrap();
+        let Plan::Point {
+            rect: [l, t, r, b], ..
+        } = result
+        else {
+            panic!("no visual target")
+        };
+        let x = (l + r) / 2;
+        let y = (t + b) / 2;
+        println!("Validated image response with center {x},{y}");
+        assert!((785..=980).contains(&x) && (75..=205).contains(&y));
+    }
 }

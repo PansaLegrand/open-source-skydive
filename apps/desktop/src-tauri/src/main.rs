@@ -17,6 +17,15 @@ async fn launch_application(window: WebviewWindow, text: String) -> Result<Strin
 }
 
 #[tauri::command]
+fn expand_launcher(window: WebviewWindow, expanded: bool) -> Result<(), &'static str> {
+    workflow::check(&window)?;
+    let height = if expanded { 650.0 } else { 238.0 };
+    window
+        .set_size(tauri::LogicalSize::new(520.0, height))
+        .map_err(|_| "Window resize unavailable")
+}
+
+#[tauri::command]
 async fn show_practice(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(view) = app.get_webview_window("practice") {
         view.unminimize().map_err(|e| e.to_string())?;
@@ -98,15 +107,28 @@ fn complete_smoke(app: tauri::AppHandle, passed: bool) {
 }
 
 fn main() {
+    // Read once before creating the WebView, launching applications or starting threads.
+    let runtime = workflow::Workflow::new();
+    for name in [
+        "SKY_LLM_BASE",
+        "SKY_LLM_KEY",
+        "SKY_LLM_MODEL",
+        "SKY_NOTION_TOKEN",
+        "SKY_SPEECH_KEY",
+        "SKY_SPEECH_BASE",
+    ] {
+        std::env::remove_var(name);
+    }
     tauri::Builder::default()
         .manage(Session::default())
-        .manage(workflow::Runtime::new(workflow::Workflow::new()))
+        .manage(workflow::Runtime::new(runtime))
         .invoke_handler(tauri::generate_handler![
             workflow::connections,
             workflow::configure,
             workflow::supersede,
             workflow::propose,
             workflow::apply_proposal,
+            expand_launcher,
             launch_application,
             show_practice,
             next_step,

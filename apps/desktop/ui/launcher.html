@@ -1,20 +1,100 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Open Source Skydive</title>
-  <link rel="stylesheet" href="launcher.css">
-  <script defer src="launcher.js"></script>
-</head>
-<body>
-  <main>
-    <header><strong><i></i> Local launcher</strong><button id="practice">Practice editor ↗</button></header>
-    <form>
-      <input id="request" aria-label="Open an installed app by name" placeholder="Open Notion" maxlength="128" spellcheck="false" autocomplete="off" autofocus>
-      <button id="submit">Run ↵</button>
-    </form>
-    <p id="result" role="status">Type “open” and an installed app name. No AI or microphone.</p>
-  </main>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Open Source Skydive</title>
+    <link rel="stylesheet" href="launcher.css" />
+    <script defer src="launcher.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong><i></i><span id="mode">Local launcher</span></strong>
+        <nav>
+          <button id="practice">Practice ↗</button
+          ><button id="settings">Settings</button>
+        </nav>
+      </header>
+      <form id="command">
+        <input
+          id="request"
+          placeholder="Open Notion"
+          maxlength="1024"
+          aria-label="Desktop request"
+          spellcheck="false"
+          autocomplete="off"
+          autofocus
+        />
+        <button id="submit">Run ↵</button>
+      </form>
+      <div class="row" id="tools">
+        <button id="example">Plan a project in Notion</button
+        ><button id="attach">+ Screenshot</button
+        ><button id="capture">Capture</button>
+      </div>
+      <input
+        id="file"
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        hidden
+      />
+      <p role="status" id="result"></p>
+      <section id="config" hidden>
+        <h2>Connect for this session</h2>
+        <p id="connected"></p>
+        <form id="credentials" autocomplete="off">
+          <label
+            >Chat API root, including version path<input
+              type="password"
+              autocomplete="off"
+              id="base"
+              placeholder="Your trusted endpoint"
+          /></label>
+          <label
+            >Model ID<input autocomplete="off" id="model" spellcheck="false"
+          /></label>
+          <label
+            >Model key<input
+              type="password"
+              id="key"
+              autocomplete="off"
+              placeholder="Optional for a local server"
+          /></label>
+          <label
+            >Notion personal access token<input
+              type="password"
+              id="notion"
+              autocomplete="off"
+              placeholder="Optional · private pages only"
+          /></label>
+          <p>
+            Blank sections keep the current connection. Use one trusted
+            workspace. Credentials remain in memory only. Each private page
+            needs your confirmation.
+          </p>
+          <div class="row">
+            <button class="primary">Connect</button
+            ><button type="button" id="disconnect">Disconnect</button
+            ><button type="button" id="close">Close</button>
+          </div>
+        </form>
+      </section>
+      <section id="picture" hidden>
+        <div id="frame">
+          <img id="photo" alt="Screenshot selected for guidance" /><span
+            id="ring"
+            hidden
+          ></span>
+        </div>
+        <button id="remove">Remove screenshot</button>
+      </section>
+      <section id="review" hidden>
+        <h2 id="heading"></h2>
+        <div id="body"></div>
+        <div id="actions" class="row"></div>
+        <p id="details"></p>
+      </section>
+    </main>
+  </body>
 </html>
