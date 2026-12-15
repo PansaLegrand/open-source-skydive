@@ -10,6 +10,7 @@
 | B1 · Rust controller | [Action checks](https://github.com/PansaLegrand/open-source-skydive/commit/61c0409) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49540229018) | Seven tests and 10,000 deterministic replay iterations |
 | B2 · Provider evaluation | [Opt-in probes](https://github.com/PansaLegrand/open-source-skydive/commit/84c1a98) · [Results](docs/benchmarks.md) | Synthetic text and voice, paid providers excluded from CI |
 | P0 · Desktop practice | [Native editor](https://github.com/PansaLegrand/open-source-skydive/commit/84564c4) · [Packaging](https://github.com/PansaLegrand/open-source-skydive/commit/fa25d7e) · [macOS and Windows CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49541807818) | Tauri WebView and Rust checks in the sample window only |
+| P0.1 · Local launcher | [Native launcher](https://github.com/PansaLegrand/open-source-skydive/commit/12aed2a) · [CI](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49548803362) | Explicit launches of installed applications only. No in-app automation. |
 
 ## P1 · Guide a real window without posting input
 

@@ -18,10 +18,11 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run test:desktop
 ~~~
 
-On Windows use npm.cmd if PowerShell prevents invoking the npm script wrapper. The native smoke test uses a real window and requires a desktop session. The script checks for an explicit pass receipt and fails on timeout. A web preview cannot replace this check. Run `npm run desktop` for manual use.
+On Windows use npm.cmd if PowerShell prevents invoking the npm script wrapper. The native smoke test simulates the external launch and uses real launcher and practice windows and requires a desktop session. The script checks for an explicit pass receipt and fails on timeout. A web preview cannot replace this check. Run `npm run desktop` for manual use.
 
 On macOS run `sh scripts/package-mac.sh` after the debug build. It creates a local ad-hoc app, includes the icon and checks the extracted signature. The Windows binary is under apps/desktop/src-tauri/target/debug. None of these steps signs for public distribution.
 
@@ -32,7 +33,7 @@ On macOS run `sh scripts/package-mac.sh` after the debug build. It creates a loc
 | benchmarks/interrupt.mjs | Scripted Pi ordering benchmark |
 | benchmarks/provider.mjs | Explicitly enabled text and speech experiments |
 | crates/controller | Transport-independent action validation |
-| apps/desktop/ui | Sample editor, command grammar, drawing and native smoke sequence |
+| apps/desktop/ui | Local app launcher, sample editor, command grammar, drawing and native smoke sequence |
 | apps/desktop/src-tauri | Window, native commands and in-process controller |
 | scripts | Cross-platform smoke runner and local Mac packaging |
 

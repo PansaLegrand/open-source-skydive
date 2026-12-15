@@ -2,17 +2,29 @@
 
 [![macOS and Windows benchmarks](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) · [Apache 2.0](LICENSE) · [Roadmap](ROADMAP.md) · [Benchmark results](docs/benchmarks.md)
 
-A desktop assistant for learning software and working by voice. Point to a control, follow a hand-drawn hint, then say “actually, square” or “finish this step” without starting over. The first targets are **macOS and Windows**.
+**Type `open notion` in the small Local launcher window and press Enter.** If Notion is installed under that name, the native app asks your operating system to open it. No keys, account, model service or microphone required.
 
-**Today you can try the interaction in a private practice editor.** It accepts typed phrases and example commands, draws on its own window, changes the sample canvas and supports Stop and Undo. It works offline without an account. The practice app has no microphone, screen recording, external app control or connected AI. A separate developer benchmark tests real speech and language providers.
-
-![Practice editor showing a yellow pencil mark around Portrait in an open menu](docs/assets/practice.png)
+The long-term goal is a voice and visual assistant for macOS and Windows. **Version 0.1.1 supports one real device operation, launching an installed app by exact name.** It cannot read the screen, edit content inside the app, or carry out arbitrary instructions.
 
 ## Try it
 
-**Quick preview.** Download the source and open [apps/desktop/ui/index.html](apps/desktop/ui/index.html) in a browser alongside its CSS and JavaScript. This file preview demonstrates the interaction without the native controller.
+**Native launcher.** Download a `launcher-` artifact from a successful [GitHub Actions run](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) on main. Artifacts last seven days. Extract the archive. On macOS extract the inner ZIP as well. Open the app on Mac or run open-source-skydive.exe on Windows. These developer builds use ad-hoc signing on macOS without notarization, and lack Windows publisher signatures. You can also [build locally](#build-from-source).
 
-**Native practice build.** On [GitHub Actions](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml), open a successful code run on main. Platform artifacts last seven days. The Mac artifact contains a second ZIP with the app. The Windows artifact includes open-source-skydive.exe. These are developer builds. macOS uses an ad-hoc signature without notarization and Windows builds lack a publisher signature. Use a local source build if your OS blocks a download.
+| Example | What it does |
+|---|---|
+| `open Notion` | Requests launch of a matching local app |
+| `launch Visual Studio Code` | Matches a multiword name if installed |
+| `start Calculator` | Works where the installed app has that display name |
+
+Mac searches top-level .app bundles in /Applications, /System/Applications, their Utilities folders and the user's Applications directory. Windows matches the local AppsFolder display name. Use the name on your machine. Matching is case-insensitive. Partial matches, multiple matching entries, paths, URLs and command lines are unsupported. No app store search or web fallback. A launch request does not confirm the app has finished loading.
+
+### Optional practice editor
+
+The large editor is a guided simulation. The **Practice editor** button in the native launcher opens it separately. The older practice-only ZIP contains no launcher. If you only see Format and the colored pencil, switch back to the Local launcher or download 0.1.1.
+
+![Practice editor showing a yellow pencil mark around Portrait in an open menu](docs/assets/practice.png)
+
+For a browser preview open [apps/desktop/ui/index.html](apps/desktop/ui/index.html) from a local checkout beside its assets. Browser and practice commands never open installed apps.
 
 1. Click **Format** and follow the pencil. Move the toolbar to see the highlight follow the control.
 2. Type **Actually, square**. Choose **Do it** to hand over the remaining practice steps.
@@ -38,7 +50,7 @@ cargo test --locked
 npm run test:desktop
 ~~~
 
-The last command opens a test window, exercises guidance, interruption, a correction, a format change and undo, then exits. See the [developer guide](CONTRIBUTING.md) for individual checks and packaging.
+The last command simulates a launch, rejects an invalid request, opens the practice window, exercises guidance, interruption, a correction, a format change and undo, then exits without launching third-party software. See the [developer guide](CONTRIBUTING.md) for individual checks and packaging.
 
 ## What did testing find?
 

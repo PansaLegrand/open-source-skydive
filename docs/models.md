@@ -2,7 +2,7 @@
 
 ## What runs now
 
-The practice editor recognizes a small local grammar. It can match “show me”, “do it”, “portrait”, “wide”, “square”, “stop”, “undo” and three ink colors. It uses the last recognized format when the user corrects a phrase. Esc and Stop interrupt the pending edit sequence. This grammar is confined to a reversible demo. It is unsuitable for inferring authorization from unconstrained speech.
+The native launcher uses an exact installed-app name matcher and needs no model. The practice editor recognizes a small local grammar. It can match “show me”, “do it”, “portrait”, “wide”, “square”, “stop”, “undo” and three ink colors. It uses the last recognized format when the user corrects a phrase. Esc and Stop interrupt the pending edit sequence. This grammar is confined to a reversible demo. It is unsuitable for inferring authorization from unconstrained speech.
 
 [Provider probes](benchmarks.md) are separately invoked Node.js scripts. They never control the desktop. Pi's fake provider supplies the interruption fixture. No model weights ship in the current app.
 

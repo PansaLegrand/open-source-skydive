@@ -2,7 +2,13 @@
 
 ## Implemented boundary
 
-The Rust workspace contains one dependency-free controller. The Tauri 2 desktop host consumes it via a path dependency. A single locally bundled WebView shows a small editor. The local grammar recognizes format changes, explanation, ink selection, undo and stop. No remote assets, model process or Node runtime are needed for the app.
+The Rust workspace contains one dependency-free controller. The Tauri 2 desktop host consumes it via a path dependency. The main WebView hosts a compact typed launcher. A second WebView hosts the optional sample editor. The local grammar recognizes format changes, explanation, ink selection, undo and stop. No remote assets, model process or Node runtime are needed for the app.
+
+### Launcher
+
+[launcher.js](../apps/desktop/ui/launcher.js) submits one explicit name lookup through the main window. [launcher.rs](../apps/desktop/src-tauri/src/launcher.rs) checks the verb and name grammar, looks for a unique installed app and requests activation. It has no planner or agent tool binding. The OS owns focus and may refuse activation. The only success claim is that the request was issued. The practice window has no launch authority. Smoke mode parses and simulates launch requests without opening any external application.
+
+### Practice editor
 
 ~~~text
 User gesture or typed phrase
