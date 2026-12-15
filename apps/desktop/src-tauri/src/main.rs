@@ -169,6 +169,7 @@ fn main() {
     let runtime = session::build_runtime();
     for name in [
         "SKY_LLM_BASE",
+        "SKY_LLM_PROTOCOL",
         "SKY_LIVE_URL",
         "SKY_LIVE_MODEL",
         "SKY_LIVE_KEY",

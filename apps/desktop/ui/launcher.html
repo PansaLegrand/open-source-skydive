@@ -129,6 +129,13 @@
         <p id="connected"></p>
         <form id="credentials" autocomplete="off">
           <label
+            >Planner protocol
+            <select id="protocol">
+              <option value="chat">Chat Completions</option>
+              <option value="responses">OpenAI Responses · Kie GPT-6</option>
+            </select>
+          </label>
+          <label
             >OpenAI-compatible API root (HTTPS or loopback HTTP)<input
               type="password"
               autocomplete="off"

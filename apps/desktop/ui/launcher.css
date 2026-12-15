@@ -216,6 +216,7 @@ label.inline-check {
   align-items: center;
   gap: 6px;
 }
+label select,
 label input:not([type="checkbox"]) {
   width: 100%;
   padding: 7px 9px;

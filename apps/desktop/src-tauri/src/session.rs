@@ -40,6 +40,8 @@ pub fn check_main(w: &WebviewWindow) -> Answer<()> {
 
 #[derive(Deserialize)]
 pub struct ConfigureInput {
+    #[serde(default)]
+    pub protocol: Option<agent::Protocol>,
     pub base: String,
     pub model: String,
     pub key: String,
@@ -51,6 +53,7 @@ pub struct ConfigureInput {
 
 #[derive(Clone, Serialize)]
 pub struct SessionStatus {
+    pub protocol: agent::Protocol,
     pub planner_connected: bool,
     pub has_key: bool,
     pub model: String,
@@ -229,6 +232,7 @@ impl Session {
             }
         };
         SessionStatus {
+            protocol: self.settings.protocol,
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
             model: if self.settings.ready() {
@@ -258,7 +262,7 @@ pub fn build_runtime() -> Runtime {
     Arc::new(Mutex::new(Session::new()))
 }
 
-fn summarize_plan(plan: &Plan) -> String {
+pub(crate) fn summarize_plan(plan: &Plan) -> String {
     match plan {
         Plan::GuideElement {
             element_id,
@@ -480,6 +484,7 @@ pub fn configure(
             String::new()
         };
         let candidate = Settings {
+            protocol: config.protocol.unwrap_or(prev.protocol),
             base: next_base,
             model: next_model,
             key: next_key,

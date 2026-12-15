@@ -106,6 +106,21 @@ In the development run, two seconds of synthetic 440 Hz audio at 16, 44.1, 48 an
 
 The opt-in synthetic GPT-4.1 mini image probe on the 0.3 planner returned a center of (894, 105) in normalized coordinates on the Export PDF fixture. It exercises the compatible chat path. It is not an OpenAI Realtime or Gemini Live measurement. The M1 gate still requires real spoken corrections, external state checks and hardware timing.
 
+## B08 · Responses planner
+
+**Measured 2026-12-16.** Two GPT model routes provided by Kie were tested with the same synthetic inputs through the native Rust planner. No account pages, files from a company, real screen images or real audio were supplied.
+
+| Requested model | Find Format | Correct to the other control | Export button center, normalized | Image trial elapsed |
+|---|---:|---:|---|---:|
+| gpt-6-1-terra | 8,421 ms | 6,545 ms | (882, 141) | 18,538 ms |
+| gpt-6-sol | 6,982 ms | 8,559 ms | (882, 141) | 14,207 ms |
+
+Each route passed both synthetic semantic steps and located the button inside its true bounds. The two-turn test uses an in-memory control list, reverses element order, increments the revision and sends the prior turn as history. It scores the selected ID. It cannot demonstrate the ability to click, understand speech or interact without supervision. Timings for these two requests measure time through final validation. The image timings include test process startup. The two model tests overlapped and the sample is one successful pass per route. Do not rank providers by these numbers.
+
+Both initial image attempts were rejected. The diagnostic replay exposed an extra metadata event in the stream. A regression test now covers that event. It is ignored as metadata only. Required final validation, rejection of truncated and failed responses, and the ban on image-authorized actions remain in force. The successful image replays above followed that change.
+
+To reproduce after setting the [private planner environment](models.md#responses-planner), run `npm run bench:planner`. This explicitly opt-in check can bill three requests per model. First the bundled synthetic image is submitted. Then the text test checks both turns without launching any application. Existing `bench:text` and `bench:voice` use the separate Chat Completions fixture. Do not use those scripts for a Responses-only provider.
+
 ## Benchmark reporting contract
 
 Report adapter, OS, hardware, model, cold/warm state, time of initial speech, first correct mark, first external effect, last interrupt, last stale dispatch, readback, task success, data sent and costs. State how clocks were aligned. Publish anonymous numeric event traces only for consented fixtures. Compare all attempts including dropped requests. Distinguish actual provider success from loopback, hosted builds from physical qualification, and a window focus change from verified document state.

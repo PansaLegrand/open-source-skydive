@@ -1,7 +1,7 @@
 //! One typed JSON proposal carried by Chat Completions SSE or plain JSON.
 //! Only a *complete*, validated, read-only proposal may be previewed. Partial
 //! arguments, raw provider text and error bodies never leave this decoder.
-use super::{extract_json, validate, Answer, Plan, WindowObservation};
+use super::{extract_json, validate, Answer, Plan, Protocol, WindowObservation};
 use reqwest::Response;
 use serde_json::Value;
 
@@ -49,13 +49,115 @@ fn text_only(value: &Value) -> Answer<()> {
 /// comments, reasoning tokens and unterminated events.
 #[derive(Default)]
 struct Stream {
+    protocol: Protocol,
     line: Vec<u8>,
     data: String,
     content: String,
     previewed: bool,
 }
 
+fn output_text(response: &Value) -> Answer<&str> {
+    if response["status"] != "completed"
+        || !response["error"].is_null()
+        || !response["incomplete_details"].is_null()
+    {
+        return Err(INTERRUPTED);
+    }
+    let mut result = None;
+    for item in response["output"].as_array().ok_or(INVALID)? {
+        match item["type"].as_str() {
+            Some("reasoning") => continue,
+            Some("message")
+                if result.is_none()
+                    && item["role"] == "assistant"
+                    && (item["status"].is_null() || item["status"] == "completed") =>
+            {
+                let parts = item["content"].as_array().ok_or(INVALID)?;
+                if parts.len() != 1 || parts[0]["type"] != "output_text" {
+                    return Err(INVALID);
+                }
+                result = Some(parts[0]["text"].as_str().ok_or(INVALID)?);
+            }
+            _ => return Err(INVALID),
+        }
+    }
+    result.ok_or(INVALID)
+}
 impl Stream {
+    fn append(
+        &mut self,
+        part: &str,
+        obs: Option<&WindowObservation>,
+        image: bool,
+        preview: &mut impl FnMut(&Plan),
+    ) -> Answer<()> {
+        if self.content.len() + part.len() > MAX_CONTENT {
+            return Err(INVALID);
+        }
+        self.content.push_str(part);
+        if !self.previewed
+            && !part.is_empty()
+            && matches!(self.content.trim_end().as_bytes().last(), Some(b'}' | b'`'))
+        {
+            if let Ok(
+                p @ (Plan::GuideElement { .. }
+                | Plan::GuideRegion { .. }
+                | Plan::Answer { .. }
+                | Plan::Clarify { .. }),
+            ) = proposal(&self.content, obs, image)
+            {
+                preview(&p);
+                self.previewed = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn responses_event(
+        &mut self,
+        msg: &Value,
+        obs: Option<&WindowObservation>,
+        image: bool,
+        preview: &mut impl FnMut(&Plan),
+    ) -> Answer<Option<Plan>> {
+        if !msg["error"].is_null() {
+            return Err(INTERRUPTED);
+        }
+        match msg["type"].as_str().ok_or(INVALID)? {
+            "response.output_text.delta" => {
+                self.append(msg["delta"].as_str().ok_or(INVALID)?, obs, image, preview)?
+            }
+            "response.completed" => {
+                let text = output_text(&msg["response"])?;
+                if !self.content.is_empty() && text != self.content {
+                    return Err(INTERRUPTED);
+                }
+                return proposal(text, obs, image).map(Some);
+            }
+            "response.output_item.added" | "response.output_item.done" => {
+                if !matches!(msg["item"]["type"].as_str(), Some("message" | "reasoning")) {
+                    return Err(INVALID);
+                }
+            }
+            "response.relay_ready"
+            | "response.metadata"
+            | "response.created"
+            | "response.in_progress"
+            | "response.queued"
+            | "response.content_part.added"
+            | "response.content_part.done"
+            | "response.output_text.done"
+            | "response.reasoning_summary_part.added"
+            | "response.reasoning_summary_part.done"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_summary_text.done"
+            | "response.reasoning_text.delta"
+            | "response.reasoning_text.done" => {}
+            _ => return Err(INTERRUPTED),
+        }
+        Ok(None)
+    }
+
     fn dispatch(
         &mut self,
         obs: Option<&WindowObservation>,
@@ -72,6 +174,9 @@ impl Stream {
         }
         let msg: Value = serde_json::from_str(event).map_err(|_| INVALID)?;
         self.data.clear();
+        if self.protocol == Protocol::Responses {
+            return self.responses_event(&msg, obs, image, preview);
+        }
         // A provider may send usage or prompt moderation in a separate record.
         if msg["error"].is_null() && msg["choices"].as_array().is_some_and(Vec::is_empty) {
             return Ok(None);
@@ -81,29 +186,7 @@ impl Stream {
         text_only(delta)?;
         if !delta["content"].is_null() {
             let part = delta["content"].as_str().ok_or(INVALID)?;
-            if self.content.len() + part.len() > MAX_CONTENT {
-                return Err(INVALID);
-            }
-            self.content.push_str(part);
-            // Preview only complete records. A changed instruction, stale
-            // observation or failure must be handled by the session owner.
-            if !self.previewed
-                && !part.is_empty()
-                && matches!(self.content.trim_end().as_bytes().last(), Some(b'}' | b'`'))
-            {
-                if let Ok(p) = proposal(&self.content, obs, image) {
-                    if matches!(
-                        p,
-                        Plan::GuideElement { .. }
-                            | Plan::GuideRegion { .. }
-                            | Plan::Answer { .. }
-                            | Plan::Clarify { .. }
-                    ) {
-                        preview(&p);
-                        self.previewed = true;
-                    }
-                }
-            }
+            self.append(part, obs, image, preview)?;
         }
         if item["finish_reason"] == "stop" {
             return proposal(&self.content, obs, image).map(Some);
@@ -142,6 +225,7 @@ impl Stream {
 
 pub(super) async fn read(
     mut response: Response,
+    protocol: Protocol,
     obs: Option<&WindowObservation>,
     image: bool,
     mut preview: impl FnMut(&Plan),
@@ -159,7 +243,10 @@ pub(super) async fn read(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(';').next())
         .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/event-stream"));
-    let mut stream = Stream::default();
+    let mut stream = Stream {
+        protocol,
+        ..Stream::default()
+    };
     let mut plain = Vec::new();
     let mut total = 0;
     while let Some(bytes) = response.chunk().await.map_err(|_| INTERRUPTED)? {
@@ -181,6 +268,9 @@ pub(super) async fn read(
     // Some servers ignore stream=true. Accept a single ordinary response
     // without issuing a duplicate request or exposing any provider payload.
     let reply: Value = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
+    if protocol == Protocol::Responses {
+        return proposal(output_text(&reply)?, obs, image);
+    }
     let message = &choice(&reply)?["message"];
     text_only(message)?;
     proposal(message["content"].as_str().ok_or(INVALID)?, obs, image)
@@ -205,6 +295,82 @@ mod tests {
         let record =
             json!({"choices":[{"index":0,"delta":{"content":content},"finish_reason":null}]});
         format!("data: {record}\r\n\r\n")
+    }
+
+    fn responses() -> Stream {
+        Stream {
+            protocol: Protocol::Responses,
+            ..Stream::default()
+        }
+    }
+    fn completed(text: &str) -> Value {
+        json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}})
+    }
+    #[test]
+    fn responses_fragments_require_matching_completed_message() {
+        let mut stream = responses();
+        let mut hints = 0;
+        let mut preview = |_: &Plan| hints += 1;
+        for e in [
+            json!({"type":"response.relay_ready"}),
+            json!({"type":"response.metadata","value":"non-text telemetry"}),
+            json!({"type":"response.output_text.delta","delta":GUIDE}),
+        ] {
+            for byte in format!("data: {e}\r\n\r\n").bytes() {
+                assert!(stream
+                    .feed(&[byte], None, true, &mut preview)
+                    .unwrap()
+                    .is_none());
+            }
+        }
+        let final_event = format!("event: response.completed\ndata: {}\n\n", completed(GUIDE));
+        assert!(matches!(
+            stream.feed(final_event.as_bytes(), None, true, &mut preview),
+            Ok(Some(Plan::GuideRegion { .. }))
+        ));
+        assert_eq!(hints, 1);
+        let changed = format!("data: {}\n\n", completed(OPEN));
+        assert!(stream
+            .feed(changed.as_bytes(), None, false, &mut |_| {})
+            .is_err());
+    }
+    #[test]
+    fn responses_validate_nonstreamed_output_and_incomplete_status() {
+        let mut result = completed(GUIDE);
+        assert_eq!(output_text(&result["response"]).unwrap(), GUIDE);
+        result["response"]["status"] = json!("incomplete");
+        assert!(output_text(&result["response"]).is_err());
+    }
+
+    #[test]
+    fn responses_rejects_incomplete_and_tool_outputs_and_image_effects() {
+        for msg in [
+            json!({"type":"response.failed"}),
+            json!({"type":"response.incomplete"}),
+            json!({"type":"response.function_call_arguments.delta"}),
+            json!({"code":402}),
+            completed(OPEN),
+        ] {
+            assert!(responses()
+                .feed(
+                    format!("data: {msg}\n\n").as_bytes(),
+                    None,
+                    true,
+                    &mut |_| panic!()
+                )
+                .is_err());
+        }
+        let mut msg = completed(OPEN);
+        msg["response"]["output"][0]["type"] = json!("function_call");
+        assert!(output_text(&msg["response"]).is_err());
+        let complete = completed(OPEN);
+        let no_image = responses().feed(
+            format!("data: {complete}\n\n").as_bytes(),
+            None,
+            false,
+            &mut |_| panic!(),
+        );
+        assert!(matches!(no_image, Ok(Some(Plan::OpenApp { .. }))));
     }
 
     #[test]
@@ -333,22 +499,26 @@ mod tests {
         runtime().block_on(async {
             let (response, release) =
                 serve("text/event-stream; charset=utf-8", event(GUIDE), STOP).await;
-            let result = read(response, None, true, |_| release.send(()).unwrap())
-                .await
-                .unwrap();
+            let result = read(response, Protocol::Chat, None, true, |_| {
+                release.send(()).unwrap()
+            })
+            .await
+            .unwrap();
             assert!(matches!(result, Plan::GuideRegion { .. }));
             let ordinary =
                 json!({"choices":[{"message":{"content":GUIDE},"finish_reason":"stop"}]});
             let (response, _) = serve("application/json", ordinary.to_string(), "").await;
             assert_eq!(
-                read(response, None, true, |_| panic!("not a stream"))
-                    .await
-                    .unwrap(),
+                read(response, Protocol::Chat, None, true, |_| panic!(
+                    "not a stream"
+                ))
+                .await
+                .unwrap(),
                 result
             );
             let (response, _) = serve("text/event-stream", event(OPEN), "").await;
             assert_eq!(
-                read(response, None, false, |_| panic!()).await,
+                read(response, Protocol::Chat, None, false, |_| panic!()).await,
                 Err(INTERRUPTED)
             );
         });
@@ -359,7 +529,7 @@ mod tests {
         runtime().block_on(async {
             let (response, release) = serve("text/event-stream", event(GUIDE), STOP).await;
             let (previewed, seen) = mpsc::channel();
-            let job = tokio::spawn(read(response, None, true, move |_| {
+            let job = tokio::spawn(read(response, Protocol::Chat, None, true, move |_| {
                 previewed.send(()).unwrap()
             }));
             tokio::time::timeout(Duration::from_secs(3), async {

@@ -313,7 +313,7 @@ function renderStatus() {
   }
 
   $("connected").textContent = session.planner_connected
-    ? `Configured (${session.model})${session.has_key ? " · key in memory." : " · no key."}`
+    ? `Configured (${session.model} · ${session.protocol === "responses" ? "Responses" : "Chat"})${session.has_key ? " · key in memory." : " · no key."}`
     : "No planner connected. App launches and Practice work offline.";
 
   renderCapabilities();
@@ -497,6 +497,7 @@ function toggleSettings(show) {
     );
   }
   $("credentials").reset();
+  $("protocol").value = session.protocol || "chat";
   $("config").hidden = !show;
   renderStatus();
   controls();
@@ -852,6 +853,7 @@ $("practice").onclick = async () => {
 async function connect(disconnect) {
   if (busy || issuing) return;
   const config = {
+    protocol: $("protocol").value,
     base: disconnect ? "" : $("base").value.trim(),
     model: disconnect ? "" : $("model").value.trim(),
     key: disconnect ? "" : $("key").value.trim(),

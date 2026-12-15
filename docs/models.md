@@ -13,6 +13,16 @@ For typed guidance configure a trusted chat-completions root and model in Settin
 
 The remainder describes qualification goals. Local ASR, speech synthesis, speech-driven edits, speaker echo cancellation and OpenAI Realtime are not shipped here.
 
+## Responses planner
+
+In the packaged app select **Settings → Planner protocol → OpenAI Responses**. Enter the provider's trusted versioned API root, exact model ID and service key. You can also supply the complete Responses endpoint. The app checks HTTPS or local loopback, rejects embedded credentials, refuses redirects, and never forwards a stored key to a new origin. When configuring an unrelated service, disconnect first. No remote endpoint or keys ship with the application.
+
+For a private development process set `SKY_LLM_PROTOCOL=responses` plus `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. Existing Chat Completions setups keep the default `chat` mode. A Responses credential stays with the selected service. It does not authenticate to a different vendor's Realtime or Live API.
+
+The [Kie Terra](https://docs.kie.ai/market/chat/gpt-6-1-terra.md) and [Kie Sol](https://docs.kie.ai/market/chat/gpt-6-sol.md) routes tested with `gpt-6-1-terra` and `gpt-6-sol` consumed role-tagged input, including prior assistant text and an optional JPEG. The client requests low reasoning effort for GPT-6 models. A completed, validated, read-only proposal can be previewed during streaming. The host requires a successful matching final response, rejects incomplete replies and hosted tool calls, and applies the same local action policy as the Chat Completions adapter. The model's role is to describe or propose a step. Keys and API roots stay out of the prompt.
+
+This is a turn-based connection with streaming output. It sends neither a live microphone feed nor continuously changing video. Use [the benchmark protocol](benchmarks.md#b08--responses-planner) for comparable results.
+
 ## Proposed local package
 
 | Job | Candidate | Qualification test |

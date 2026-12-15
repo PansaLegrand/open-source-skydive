@@ -22,6 +22,8 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 - [x] Add an abortable typed SSE/JSON baseline with bounded context and validated previews. Route direct and reviewed launches through one controller, including Mac applications whose localized labels differ from their bundle names. Require independent evidence for a verified launch.
 - [x] Keep Windows window listing, local launching, capability reports and shared tests in the build matrix. Windows voice, semantic control and native capture are still outstanding.
 
+- [x] Exercise the replaceable planner with two GPT models through a Responses-compatible provider. Record the actual correction and image results separately from live voice. [Evidence](docs/benchmarks.md#b08--responses-planner).
+
 ### Remaining exit gates
 
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.

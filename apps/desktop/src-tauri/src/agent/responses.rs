@@ -1,0 +1,58 @@
+//! Build Responses requests from the same trusted observations as Chat Completions.
+//! No hosted tools. A completed text item is still only a local planner proposal.
+use super::{Turn, INSTRUCTIONS};
+use serde_json::{json, Value};
+
+pub(super) fn request(model: &str, history: &[Turn], text: &str, image: Option<&str>) -> Value {
+    let mut input =
+        vec![json!({"role":"system","content":[{"type":"input_text","text":INSTRUCTIONS}]})];
+    for turn in history {
+        let ty = if turn.role == "assistant" {
+            "output_text"
+        } else {
+            "input_text"
+        };
+        input.push(json!({"role":turn.role,"content":[{"type":ty,"text":turn.content}]}));
+    }
+    let mut content = vec![json!({"type":"input_text","text":text})];
+    if let Some(data) = image {
+        content.push(json!({"type":"input_image","image_url":data}));
+    }
+    input.push(json!({"role":"user","content":content}));
+    let mut body = json!({"model":model,"input":input,"stream":true});
+    if model.starts_with("gpt-6") {
+        body["reasoning"] = json!({"effort":"low"});
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn image_and_correction_use_responses_content_types() {
+        let history = [
+            Turn {
+                role: "user".into(),
+                content: "Find".into(),
+            },
+            Turn {
+                role: "assistant".into(),
+                content: "One".into(),
+            },
+        ];
+        let payload = request("gpt-6-sol", &history, "The other one", Some("image"));
+        assert_eq!(payload["input"][0]["role"], "system");
+        assert_eq!(payload["input"][1]["content"][0]["type"], "input_text");
+        assert_eq!(payload["input"][2]["content"][0]["type"], "output_text");
+        assert_eq!(
+            payload["input"][3]["content"][1],
+            json!({"type":"input_image","image_url":"image"})
+        );
+        assert!(payload.get("tools").is_none());
+        assert_eq!(payload["stream"], true);
+        assert!(request("custom", &[], "test", None)
+            .get("reasoning")
+            .is_none());
+    }
+}

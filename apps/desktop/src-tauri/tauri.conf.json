@@ -1,6 +1,6 @@
 {
   "productName": "Open Source Skydive",
-  "version": "0.3.0-dev.0",
+  "version": "0.3.1-dev.0",
   "identifier": "io.github.pansalegrand.opensourceskydive",
   "build": {
     "frontendDist": "../ui"

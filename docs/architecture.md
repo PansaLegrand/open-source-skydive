@@ -22,7 +22,7 @@ The desktop is a host for three separate windows. The main window chooses a targ
 | [macOS](../crates/computer-use/src/macos.rs) · [capture bridge](../crates/computer-use/src/macos_capture.swift) | CoreGraphics listing, scoped AX and bounded ScreenCaptureKit screenshots with no temporary JPEG. |
 | [Windows](../crates/computer-use/src/windows.rs) | Win32 enumeration, DWM physical bounds, cursor and Escape state. Semantic and scoped capture capabilities report false. Linux uses an unsupported fallback. |
 | [realtime-session](../crates/realtime-session/src/lib.rs) | Monotonic timestamps, bounded audio and cursor history, latest-frame policy, interruption generation and provider wire interface. |
-| [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
+| [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat Completions and [Responses](../apps/desktop/src-tauri/src/agent/responses.rs) proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
 | [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
 | [session](../apps/desktop/src-tauri/src/session.rs) · [overlay](../apps/desktop/src-tauri/src/overlay.rs) | Scope, recent turns, separate priority and tracking tasks, display lifecycle and decision authority. |
 

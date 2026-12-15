@@ -4,14 +4,14 @@
 
 **An open-source computer-use copilot for macOS and Windows.** The goal is to talk while the assistant works in the app you already use, see which control it means and take over at any moment.
 
-## 0.3.0-dev.0 · Developer preview
+## 0.3.1-dev.0 · Developer preview
 
 **Live is experimental and guide-only.** It cannot click, type into applications or edit documents. The first complete voice-controlled task is still [M1](ROADMAP.md). The former Notion and document-specific workflows were removed from the core. Start with a disposable test window and no personal data.
 
 | Feature | macOS | Windows |
 |---|---|---|
 | Local exact-name app launches, practice editor, window list, static image guidance | Available | Available |
-| Optional typed planner | SSE or JSON from a configured chat service | Same |
+| Optional typed planner | Chat Completions or OpenAI Responses (including Kie), SSE or JSON | Same |
 | Verified launch | Check for a frontmost matching bundle with a visible window. | Check for a new or focused window with the expected process name. Uncertain matches require reconciliation. |
 | Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | UI Automation and Windows Graphics Capture pending |
 | Live voice + selected window | Opt-in Gemini Live development path. Read-only guidance and text replies. | Native microphone and screen backend pending |
@@ -20,7 +20,7 @@
 ### Try it
 
 1. Type `open Calculator` using the installed name on your machine. No model required. The local matcher checks visible app bundles on Mac or AppsFolder names on Windows. It rejects paths, URLs, arguments and ambiguous matches.
-2. For a typed guide, connect an OpenAI-compatible chat API root, model and optional key in Settings. Select one window and ask “Where is the format control?” Review the data disclosure. A semantic mark can follow an accessible control after you return to the target. A static image mark stays on the image.
+2. For a typed guide, choose Chat Completions or [OpenAI Responses](docs/models.md#responses-planner) in Settings and enter your trusted service root, model and key if required. Select one window and ask “Where is the format control?” Review the data disclosure. A semantic mark can follow an accessible control after you return to the target. A static image mark stays on the image.
 3. On a Mac, use the app bundle and [Live setup](docs/models.md#live-setup) for the opt-in microphone experiment. You must provide a separate supported Gemini Live connection. Selecting a window or launching the app alone starts no transmission.
 4. Use Stop to discard pending work. An issued launch cannot be recalled. Check unresolved outcomes before continuing. Practice is a separate offline rehearsal with its own controller.
 
@@ -48,7 +48,7 @@ npm run test:desktop
 
 For macOS use a recent Xcode toolchain with the macOS 14.2+ SDK. Run `sh scripts/package-mac.sh` after building to generate a local app with permission descriptions. The unbundled binary does not request microphone access. [CI](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) stores developer builds for seven days. These builds lack release signing and notarization.
 
-[Benchmark evidence](docs/benchmarks.md) covers simulated interruptions, platform contracts and a loopback voice protocol test. A paid synthetic image check covers the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
+[Benchmark evidence](docs/benchmarks.md) covers simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
 
 ## Design and development
 
