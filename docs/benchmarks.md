@@ -25,6 +25,14 @@ The desktop tests include 100 synchronized caller and cancellation trials, stale
 
 No existing documents or billing credentials were used. General speech recognition, physical takeover rates, permission loss and cross-app continuation remain unqualified.
 
+### Voice readiness and negative controls
+
+On the same Mac, the Apple recognizer reported no on-device US English support. Opening Assist in the packaged app showed the missing-language explanation, requested no microphone permission and disabled voice. A third independent typed run still selected Blue after reorder, widened and restored the window. The three permit-to-verification samples were 264, 316 and 357 ms. This is a successful fallback test and an unavailable speech trial. No microphone was enabled or language asset installed.
+
+An additional Finder cancellation before dispatch left Blue selected. Reversing the list sort changed the resolved second file from Blue to Green on the next guide request while Blue stayed selected. The folder view was restored after testing.
+
+The Mac CI job runs [speech readiness checks](../scripts/voice-readiness.swift) for bundle requirements and transcript completion without media permissions. When hosted Apple Silicon jobs cannot acquire a runner, maintainers can run `gh workflow run benchmarks.yml -f intel_only=true` for the same checks on a standard Intel Mac. This separate run has no release artifact and does not certify ARM hardware.
+
 ## Run the repeatable suite
 
 From the repository root with Node.js 22.19+ and stable Rust, use:

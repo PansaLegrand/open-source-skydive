@@ -16,6 +16,7 @@ fn main() {
         "is_smoke",
         "launch_application",
         "list_desktop_windows",
+        "local_voice_status",
         "live_status",
         "next_step",
         "observe_step",

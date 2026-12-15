@@ -44,6 +44,17 @@ let assisting = false;
 let assistToken = null;
 let assistTicket = 0;
 let awaitingReceipt = false;
+let localVoiceReady = false;
+let voiceCheck = 0;
+
+function voiceAvailability(reason) {
+  localVoiceReady = reason === null;
+  $("voice-ready").hidden = !localVoiceReady;
+  $("voice-stop-hint").hidden = !localVoiceReady;
+  $("voice-reason").hidden = localVoiceReady;
+  $("voice-reason").textContent = reason || "";
+  $("listen-local").disabled = !localVoiceReady || assisting;
+}
 
 function assistView(open) {
   $("assist-panel").hidden = !open;
@@ -55,7 +66,7 @@ function assistView(open) {
   for (const b of $("assist-panel").querySelectorAll(
     "button:not(#assist-back)",
   ))
-    b.disabled = assisting;
+    b.disabled = assisting || (b.id === "listen-local" && !localVoiceReady);
   $("mode").textContent = open
     ? "Local Assist"
     : session.selected_window
@@ -82,12 +93,21 @@ async function enterAssist() {
   $("credentials").reset();
   $("assist-entry").value = "";
   status("Local only. Select a visible row or resize one window.");
+  const check = ++voiceCheck;
+  voiceAvailability("Checking on-device speech support…");
   assistView(true);
   $("assist-entry").focus();
+  const reason = await invoke("local_voice_status").catch(
+    () => "Unable to check local speech. Typed commands still work.",
+  );
+  if (check === voiceCheck && !$("assist-panel").hidden) {
+    voiceAvailability(reason);
+  }
 }
 
 async function beginAssist(command) {
   if (assisting || $("assist-panel").hidden || !session.selected_window) return;
+  if (command === null && !localVoiceReady) return;
   const ticket = ++assistTicket;
   assisting = true;
   assistToken = null;
@@ -1231,6 +1251,13 @@ async function init() {
         () => true,
       );
       if (!rejected) throw Error("Assist must never start in smoke mode.");
+      const voiceReason = await invoke("local_voice_status");
+      voiceAvailability(voiceReason);
+      if ($("listen-local").disabled !== (voiceReason !== null))
+        throw Error("Local voice eligibility mismatch.");
+      assistView(false);
+      if ($("listen-local").disabled !== (voiceReason !== null))
+        throw Error("Panel reset bypassed the voice check.");
       if (live.active || live.configured)
         throw Error("Smoke must never start with live settings.");
       await prepareLive();

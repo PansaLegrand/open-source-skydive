@@ -2,7 +2,7 @@
 
 ## On-device Assist
 
-[Local Assist](local-assist.md) has no API setup. In the packaged Mac app, **Start local voice** requests microphone and speech permissions. The [speech bridge](../apps/desktop/src-tauri/src/voice/LocalSpeech.swift) checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Unsupported configurations stop. Final English commands pass through the same restricted native parser as typed Assist. Partial transcripts cannot act. This is a command recognizer with an energy detector. A physical microphone and end-to-end correction still need qualification.
+[Local Assist](local-assist.md) has no API setup. The launcher-only `local_voice_status` command checks readiness without requesting access and keeps the button disabled on unavailable devices. Startup checks the requirements again. In the packaged Mac app, **Start local voice** requests microphone and speech permissions. The [speech bridge](../apps/desktop/src-tauri/src/voice/LocalSpeech.swift) checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Unsupported configurations stop. Final English commands pass through the same restricted native parser as typed Assist. Partial transcripts cannot act. This is a command recognizer with an energy detector. A physical microphone and end-to-end correction still need qualification.
 
 ## Live setup
 

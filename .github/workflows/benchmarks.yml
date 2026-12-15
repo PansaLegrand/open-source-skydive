@@ -5,6 +5,12 @@ on:
   pull_request:
     paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
+    inputs:
+      intel_only:
+        description: Test only on an Intel Mac when hosted Apple Silicon is unavailable
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -12,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.intel_only && '["macos-26-intel"]' || '["macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -43,6 +49,8 @@ jobs:
           sh scripts/m1-fixture/run.sh --build-only
           swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/Microphone.swift scripts/voice-conversion.swift -o "$RUNNER_TEMP/voice-check"
           "$RUNNER_TEMP/voice-check"
+          swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/LocalSpeech.swift scripts/voice-readiness.swift -o "$RUNNER_TEMP/voice-readiness"
+          "$RUNNER_TEMP/voice-readiness"
       - name: Exercise the native WebView and Rust controller
         run: node scripts/native-smoke.mjs
       - if: runner.os == 'macOS'

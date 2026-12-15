@@ -31,6 +31,7 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 
 ### Remaining exit gates
 
+- [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.
 - [ ] Replace repeated snapshots with a measured, bounded native frame stream where it improves latency or power. Coalesce frames, budget provider uploads, retain high-resolution target crops locally and bind pointer history to the time of the utterance. Never queue old video.
 - [ ] Repeat the verified actions with spoken correction in Finder and TextEdit. Resolve conversational references like “the blue one”, ask about ambiguity and prove physical takeover and speech interruption on-device. Add held-input cleanup before any synthetic key or button posting. Keep synthetic input disabled until the corresponding dedicated tests pass.

@@ -88,14 +88,31 @@ private final class LocalRecognizer {
   }
 }
 
+private func hasSpeechDescriptions() -> Bool {
+  ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"].allSatisfy({
+    !(Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "").isEmpty
+  })
+}
+
+// Opening Assist should not request permissions, start an engine or read audio.
+// A pending permission can be requested only by the explicit Start action.
+@_cdecl("skydive_speech_check")
+public func speechCheck() -> Int32 {
+  guard hasSpeechDescriptions() else { return 1 }
+  let auth = SFSpeechRecognizer.authorizationStatus()
+  guard auth == .authorized || auth == .notDetermined else { return 3 }
+  let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+  guard mic == .authorized || mic == .notDetermined else { return 4 }
+  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+        recognizer.supportsOnDeviceRecognition else { return 2 }
+  return 0
+}
+
 // The caller must keep its permission request off the main thread.
 @_cdecl("skydive_speech_prepare")
 public func speechPrepare(_ handle: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32 {
   handle.pointee = nil
-  guard !Thread.isMainThread,
-    ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"].allSatisfy({
-      !(Bundle.main.object(forInfoDictionaryKey: $0) as? String ?? "").isEmpty
-    }) else { return 1 }
+  guard !Thread.isMainThread, hasSpeechDescriptions() else { return 1 }
   guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
     recognizer.supportsOnDeviceRecognition else { return 2 }
   if SFSpeechRecognizer.authorizationStatus() == .notDetermined {

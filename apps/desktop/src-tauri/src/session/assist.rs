@@ -486,6 +486,12 @@ impl Host {
 }
 
 #[tauri::command]
+pub async fn local_voice_status(window: WebviewWindow) -> Answer<Option<&'static str>> {
+    check_main(&window)?;
+    Ok(LocalSpeech::unavailable())
+}
+
+#[tauri::command]
 pub async fn start_assist(
     app: AppHandle,
     window: WebviewWindow,

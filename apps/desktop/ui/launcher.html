@@ -119,16 +119,17 @@
         </p>
         <hr />
         <h2>On-device voice · 90 seconds</h2>
-        <p>
+        <p id="voice-reason" role="status">Checking on-device speech support…</p>
+        <p id="voice-ready" hidden>
           Allow English commands to select visible rows and resize this window.
           The microphone stays local. After starting, focus the target and say
           “Select Blue Report”, “Wider” or “Undo”.
         </p>
-        <p>
+        <p id="voice-stop-hint" hidden>
           New speech interrupts a pending change. Press Escape twice to end.
         </p>
         <div class="row">
-          <button id="listen-local" class="primary">Start local voice</button>
+          <button id="listen-local" class="primary" disabled>Start local voice</button>
           <button id="assist-back">Back</button>
         </div>
       </section>

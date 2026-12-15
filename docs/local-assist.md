@@ -16,6 +16,8 @@ In Finder use List view (Command-2) and make the folder the front window. A sect
 
 ## Optional local speech
 
+When Assist opens, the launcher checks the bundle, Speech Recognition and Microphone access status, and support for on-device US English. The check does not start recording or request permissions. If US English is unavailable, look under **System Settings → Keyboard → Dictation → Languages**. See [Apple's language settings](https://support.apple.com/guide/mac-help/use-dictation-mh40584/26/mac/26). Reopen Assist to check again. A language listed in settings alone does not guarantee local recognition. You can continue typing.
+
 Choose **Start local voice** only in a quiet space, with a harmless target in view. This allows English commands for up to 90 seconds. The packaged app requests Microphone and Speech Recognition permission. An unavailable local English recognizer ends the attempt. No fallback to a network recognizer or planner is allowed. Switch to the target before speaking. Leave a brief silence between commands.
 
 | Say | Expected behavior |

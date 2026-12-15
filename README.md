@@ -16,7 +16,7 @@
 | Optional typed planner | Chat Completions or OpenAI Responses (including Kie), SSE or JSON | Same |
 | Verified launch | Check for a frontmost matching bundle with a visible window. | Check for a new or focused window with the expected process name. Uncertain matches require reconciliation. |
 | Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | UI Automation and Windows Graphics Capture pending |
-| Local Assist | Select a visible row in a supported list or resize one window. Typed commands and experimental on-device English speech. | Unavailable |
+| Local Assist | Select a visible row in a supported list or resize one window. Typed commands and experimental on-device US English speech. Assist checks local speech support before enabling the microphone button. | Unavailable |
 | Live voice + selected window | Opt-in Gemini Live development path. Read-only guidance and text replies. | Native microphone and screen backend pending |
 | Local Stop | On-screen Stop and double Escape when OS input monitoring is available | Stop and double Escape on an accessible desktop |
 

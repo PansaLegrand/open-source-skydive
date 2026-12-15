@@ -20,7 +20,32 @@ pub struct LocalSpeech {
     _microphone: super::Microphone,
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn unavailable_reason(status: i32) -> Option<&'static str> {
+    match status {
+        0 => None,
+        1 => Some("Local voice needs the packaged Mac app. Typed commands are available."),
+        2 => Some("On-device US English is unavailable. Check System Settings > Keyboard > Dictation > Languages, then reopen Assist. Typed commands still work."),
+        3 => Some("Speech Recognition is blocked. Check System Settings > Privacy & Security > Speech Recognition."),
+        4 => Some("Microphone access is blocked. Check System Settings > Privacy & Security > Microphone."),
+        _ => Some("Local voice is unavailable. Use a typed command."),
+    }
+}
+
 impl LocalSpeech {
+    pub fn unavailable() -> Option<&'static str> {
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                fn skydive_speech_check() -> i32;
+            }
+            // SAFETY: no arguments or stored references. The check only reads OS capability.
+            unavailable_reason(unsafe { skydive_speech_check() })
+        }
+        #[cfg(not(target_os = "macos"))]
+        Some("Local voice currently requires macOS.")
+    }
+
     pub fn start(
         accepting: Arc<AtomicBool>,
         deadline: std::time::Instant,
@@ -351,6 +376,14 @@ mod tests {
             Arc::new(move |e| tx.send(e).unwrap()),
         );
         (gate, rx)
+    }
+
+    #[test]
+    fn only_explicit_readiness_allows_the_voice_button() {
+        assert_eq!(super::unavailable_reason(0), None);
+        for status in [-1, 1, 2, 3, 4, 99] {
+            assert!(super::unavailable_reason(status).is_some());
+        }
     }
 
     #[test]

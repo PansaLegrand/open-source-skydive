@@ -10,6 +10,7 @@
     "core:event:allow-unlisten",
     "allow-session-status",
     "allow-list-desktop-windows",
+    "allow-local-voice-status",
     "allow-select-window",
     "allow-capture-selected-window",
     "allow-configure",
