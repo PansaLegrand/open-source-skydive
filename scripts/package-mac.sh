@@ -3,13 +3,15 @@
 set -eu
 cd "$(dirname "$0")/.."
 app="dist/Open Source Skydive.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp apps/desktop/src-tauri/icons/icon.icns "$app/Contents/Resources/"
 cp apps/desktop/src-tauri/target/debug/open-source-skydive "$app/Contents/MacOS/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>Open Source Skydive</string>
 <key>CFBundleIdentifier</key><string>io.github.pansalegrand.opensourceskydive</string>
+<key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -20,4 +22,8 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-ditto -c -k --keepParent "$app" dist/skydive-macos.zip
+ditto -c -k --norsrc --noextattr --keepParent "$app" dist/skydive-macos.zip
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+ditto -x -k dist/skydive-macos.zip "$scratch"
+codesign --verify --strict "$scratch/Open Source Skydive.app"
