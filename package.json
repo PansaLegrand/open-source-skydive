@@ -1,6 +1,6 @@
 {
   "name": "open-source-skydive",
-  "version": "0.2.0-dev.0",
+  "version": "0.2.1-dev.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
-    "test": "npm run bench && node --test benchmarks/provider.test.mjs",
+    "test": "npm run bench && node --test benchmarks/provider.test.mjs benchmarks/align.test.mjs",
     "bench:text": "node benchmarks/provider.mjs --text",
     "bench:voice": "node benchmarks/provider.mjs --voice",
     "desktop": "cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",

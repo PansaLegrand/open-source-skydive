@@ -19,8 +19,8 @@ fn request(plan: &Plan) -> Answer<Value> {
         json!({"parent":{"type":"workspace","workspace":true},"properties":{"title":{"type":"title","title":[{"type":"text","text":{"content":title}}]}},"children":blocks}),
     )
 }
-fn read(client: &Client, key: &str, path: &str) -> Answer<Value> {
-    let r = headers(client.get(format!("{API}/{path}")), key)
+fn read(client: &Client, api: &str, key: &str, path: &str) -> Answer<Value> {
+    let r = headers(client.get(format!("{api}/{path}")), key)
         .send()
         .map_err(|_| UNKNOWN)?;
     decode(r).map_err(|_| UNKNOWN)
@@ -58,9 +58,12 @@ pub fn create(key: &str, plan: &Plan) -> Answer<String> {
     if key.is_empty() {
         return Err("Connect a Notion personal access token first.");
     }
+    send(&client()?, API, key, plan)
+}
+
+fn send(http: &Client, api: &str, key: &str, plan: &Plan) -> Answer<String> {
     let body = request(plan)?;
-    let http = client()?;
-    let r = headers(http.post(format!("{API}/pages")), key)
+    let r = headers(http.post(format!("{api}/pages")), key)
         .json(&body)
         .send()
         .map_err(|_| UNKNOWN)?;
@@ -72,8 +75,8 @@ pub fn create(key: &str, plan: &Plan) -> Answer<String> {
         .as_str()
         .filter(|s| s.len() == 36 && s.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit()))
         .ok_or(UNKNOWN)?;
-    let page = read(&http, key, &format!("pages/{id}"))?;
-    let blocks = read(&http, key, &format!("blocks/{id}/children"))?;
+    let page = read(http, api, key, &format!("pages/{id}"))?;
+    let blocks = read(http, api, key, &format!("blocks/{id}/children"))?;
     if !matches(plan, id, &page, &blocks) {
         return Err(MISMATCH);
     }
@@ -116,5 +119,76 @@ mod tests {
         let mut other = blocks.clone();
         other["results"][0]["paragraph"]["rich_text"][1]["plain_text"] = json!("text");
         assert!(!matches(&sample(), "one", &page, &other));
+    }
+    #[test]
+    fn single_post_followed_by_independent_page_and_block_reads() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/v1", listener.local_addr().unwrap());
+        let id = "00000000-0000-0000-0000-000000000042";
+        let server = std::thread::spawn(move || {
+            let sequence = [
+                ("POST /v1/pages ".to_owned(), json!({"id":id})),
+                (
+                    format!("GET /v1/pages/{id} "),
+                    json!({"id":id,"parent":{"type":"workspace","workspace":true},"in_trash":false,"properties":{"title":{"title":[{"plain_text":"Test"}]}}}),
+                ),
+                (
+                    format!("GET /v1/blocks/{id}/children "),
+                    json!({"has_more":false,"results":[{"type":"paragraph","paragraph":{"rich_text":[{"plain_text":"Content"}]}}]}),
+                ),
+            ];
+            for (path, payload) in sequence {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(4)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with(&path));
+                let mut length = 0;
+                let mut authorized = false;
+                loop {
+                    line.clear();
+                    assert!(reader.read_line(&mut line).unwrap() > 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    let (field, value) = line.split_once(':').unwrap();
+                    match field.to_ascii_lowercase().as_str() {
+                        "content-length" => length = value.trim().parse().unwrap(),
+                        "authorization" => authorized = value.trim() == "Bearer test-only",
+                        _ => {}
+                    }
+                }
+                assert!(authorized);
+                if path.starts_with("POST") {
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&body).unwrap(),
+                        request(&sample()).unwrap()
+                    );
+                }
+                let raw = payload.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                    raw.len(),
+                    raw
+                )
+                .unwrap();
+            }
+        });
+        let http = Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let result = send(&http, &api, "test-only", &sample()).unwrap();
+        assert!(result.ends_with("00000000000000000000000000000042"));
+        server.join().unwrap();
     }
 }

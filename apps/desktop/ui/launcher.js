@@ -1,3 +1,5 @@
+import { alignHint } from "./align.js";
+let pixels = null;
 // The model can only propose. Actions come from a fixed set of local buttons.
 const $ = (id) => document.getElementById(id);
 const invoke = window.__TAURI__?.core?.invoke;
@@ -68,7 +70,9 @@ function cancel() {
   if (invoke) invoke("supersede").catch(() => {});
 }
 function clearImage() {
+  pixels = null;
   image = null;
+  controls();
   $("photo").removeAttribute("src");
   $("picture").hidden = true;
   $("file").value = "";
@@ -191,12 +195,16 @@ function review(p, id) {
       p.kind === "point" ? "Look at the yellow mark" : "Planner reply";
     body.textContent = p.text;
     if (p.kind === "point") {
-      const [l, t, r, b] = p.rect;
+      const [l, t, r, b] = pixels ? alignHint(pixels, p.rect) : p.rect;
+      const x = Math.max(0, l - (r - l) * 0.07),
+        y = Math.max(0, t - (b - t) * 0.2);
+      const right = Math.min(1000, r + (r - l) * 0.07),
+        bottom = Math.min(1000, b + (b - t) * 0.2);
       Object.assign($("ring").style, {
-        left: l / 10 + "%",
-        top: t / 10 + "%",
-        width: (r - l) / 10 + "%",
-        height: (b - t) / 10 + "%",
+        left: x / 10 + "%",
+        top: y / 10 + "%",
+        width: (right - x) / 10 + "%",
+        height: (bottom - y) / 10 + "%",
       });
       $("ring").hidden = false;
     }
@@ -280,7 +288,7 @@ $("example").onclick = () => {
   $("config").hidden = true;
   $("credentials").reset();
   $("request").value =
-    "Open Notion and create a new project planning page titled “Open Source Skydive — Project Plan” for a desktop assistant on macOS and Windows.";
+    "Open Notion and create a new project planning page titled “Open Source Skydive — Project Plan” for a macOS and Windows assistant. Today it launches apps, drafts pages, and marks controls on shared screenshots. Next, test guiding a live window with pencil marks, interruption and undo. Include a test for stale clicks and a 150 ms pause target. Do not invent other features. Screenshots are sent to the configured model only after explicit submission.";
   $("request").focus();
   idle();
   resize();
@@ -328,6 +336,9 @@ function frame(source, w, h) {
   canvas.height = Math.round(h * scale);
   canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
   cancel();
+  pixels = canvas
+    .getContext("2d")
+    .getImageData(0, 0, canvas.width, canvas.height);
   image = canvas.toDataURL("image/jpeg", 0.87);
   $("picture").hidden = false;
   $("photo").src = image;
@@ -348,12 +359,13 @@ async function loadImage(file) {
     file.size > 16000000
   )
     return status("Select a PNG, JPEG or WebP under 16 MB.", true);
+  const before = epoch;
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    if (!issuing) frame(img, img.width, img.height);
+    if (!issuing && epoch === before) frame(img, img.width, img.height);
   } catch {
     status("Could not load this screenshot.", true);
   } finally {
@@ -372,6 +384,7 @@ $("capture").onclick = async () => {
   if (!connected.planner) return settings(true);
   cancel();
   clearImage();
+  const before = epoch;
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
@@ -383,7 +396,8 @@ $("capture").onclick = async () => {
     video.playsInline = true;
     video.srcObject = stream;
     await video.play();
-    if (!issuing) frame(video, video.videoWidth, video.videoHeight);
+    if (!issuing && epoch === before)
+      frame(video, video.videoWidth, video.videoHeight);
   } catch {
     status(
       "Capture unavailable or cancelled. Paste or attach a screenshot instead.",
