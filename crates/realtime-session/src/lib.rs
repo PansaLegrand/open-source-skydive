@@ -35,13 +35,19 @@ impl InterruptGate {
     /// Call synchronously on the native input / VAD path BEFORE planner cancellation.
     /// This guard invalidates speculative work. It cannot retract already posted input.
     pub fn interrupt(&self, _reason: Interrupt) -> u64 {
-        let before = self
-            .0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
-                Some((v & !1).saturating_add(2) & !1)
-            })
-            .unwrap();
-        (before >> 1).saturating_add(1).min(u64::MAX >> 1)
+        let mut current = self.0.load(Ordering::Acquire);
+        loop {
+            let stopped = (current & !1).saturating_add(2) & !1;
+            match self.0.compare_exchange_weak(
+                current,
+                stopped,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return stopped >> 1,
+                Err(actual) => current = actual,
+            }
+        }
     }
     /// Only a fresh, trusted intent can resume. Do not invoke on silence or reconnect.
     pub fn resume(&self, generation: u64) -> bool {

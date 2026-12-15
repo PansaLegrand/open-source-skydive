@@ -134,3 +134,28 @@ fn live_replay_preserves_ids_and_allows_only_typed_guide_marks() {
     turn["serverContent"] = json!({"interrupted":true});
     assert_eq!(live.decode(&turn), Ok(vec![LiveEvent::Interrupted]));
 }
+
+#[test]
+fn concurrent_takeovers_never_lose_an_interrupt() {
+    let gate = InterruptGate::default();
+    assert!(gate.resume(0));
+    std::thread::scope(|workers| {
+        for reason in [
+            Interrupt::Speech,
+            Interrupt::Escape,
+            Interrupt::Mouse,
+            Interrupt::Stop,
+        ] {
+            let gate = gate.clone();
+            workers.spawn(move || {
+                for _ in 0..250 {
+                    gate.interrupt(reason);
+                }
+            });
+        }
+    });
+    assert_eq!(gate.generation(), 1000);
+    assert!(!gate.resume(999));
+    assert!(!gate.can_dispatch(1000));
+    assert!(gate.resume(1000));
+}
