@@ -1,0 +1,127 @@
+use skydive_controller::{Controller, Decision::*, Mode, View};
+const BEFORE: View = View {
+    window: 7,
+    revision: 10,
+    target: 42,
+};
+const AFTER: View = View {
+    revision: 11,
+    ..BEFORE
+};
+
+fn armed() -> Controller {
+    let mut c = Controller::default();
+    assert!(c.arm(1, Mode::Act, BEFORE, 99));
+    c
+}
+
+#[test]
+fn cancel_beats_late_arm() {
+    let mut c = Controller::default();
+    c.cancel_through(2);
+    assert!(!c.arm(1, Mode::Act, BEFORE, 99));
+    assert!(!c.arm(2, Mode::Act, BEFORE, 99));
+    assert_eq!(c.dispatch(1, BEFORE), Cancelled);
+}
+
+#[test]
+fn guide_has_no_write_privilege() {
+    let mut c = Controller::default();
+    assert!(c.arm(1, Mode::Guide, BEFORE, 99));
+    assert_eq!(c.dispatch(1, BEFORE), ReadOnly);
+    assert!(!c.arm(1, Mode::Act, BEFORE, 99));
+}
+
+#[test]
+fn correction_rejects_old_action_and_old_cancellation() {
+    let mut c = armed();
+    c.cancel_through(1);
+    assert!(c.arm(2, Mode::Act, AFTER, 100));
+    c.cancel_through(1);
+    assert_eq!(c.dispatch(1, BEFORE), Cancelled);
+    assert_eq!(c.dispatch(2, AFTER), Permit);
+}
+
+#[test]
+fn scope_or_target_changes_retire_the_proposal() {
+    for view in [
+        AFTER,
+        View {
+            window: 8,
+            ..BEFORE
+        },
+        View {
+            target: 4,
+            ..BEFORE
+        },
+    ] {
+        let mut c = armed();
+        assert_eq!(c.dispatch(1, view), Refresh);
+        assert_eq!(c.dispatch(1, BEFORE), Cancelled);
+    }
+}
+
+#[test]
+fn late_and_wrong_receipts_cannot_complete_a_step() {
+    let mut c = armed();
+    assert_eq!(c.observe(1, AFTER, Some(99)), Cancelled);
+    assert_eq!(c.dispatch(1, BEFORE), Permit);
+    assert_eq!(c.observe(2, AFTER, Some(99)), Cancelled);
+    for view in [
+        BEFORE,
+        View {
+            target: 50,
+            ..AFTER
+        },
+        View {
+            window: 10,
+            ..AFTER
+        },
+    ] {
+        assert_eq!(c.observe(1, view, Some(99)), Unknown);
+    }
+    assert_eq!(c.observe(1, AFTER, None), Unknown);
+    assert_eq!(c.dispatch(1, BEFORE), Pending);
+    assert_eq!(c.observe(1, AFTER, Some(99)), Verified);
+    assert_eq!(c.dispatch(1, BEFORE), Cancelled);
+    assert!(!c.arm(1, Mode::Act, BEFORE, 99));
+}
+
+#[test]
+fn cancelling_an_issued_effect_requires_reconciliation() {
+    let mut c = armed();
+    assert_eq!(c.dispatch(1, BEFORE), Permit);
+    c.cancel_through(1);
+    assert!(!c.arm(2, Mode::Act, AFTER, 100));
+    assert_eq!(c.observe(1, AFTER, Some(20)), Mismatch);
+    assert!(c.arm(2, Mode::Act, AFTER, 100));
+}
+
+#[test]
+fn deterministic_mixed_replay() {
+    let mut c = Controller::default();
+    let mut verified = 0;
+    for n in 1..=10000 {
+        assert!(c.arm(n, Mode::Act, BEFORE, n));
+        match n % 4 {
+            0 => {
+                c.cancel_through(n);
+                assert_eq!(c.dispatch(n, BEFORE), Cancelled);
+            }
+            1 => assert_eq!(c.dispatch(n, AFTER), Refresh),
+            _ => {
+                assert_eq!(c.dispatch(n, BEFORE), Permit);
+                assert_eq!(c.dispatch(n, BEFORE), Pending);
+                assert_eq!(c.observe(n, AFTER, None), Unknown);
+                let expected = if n % 4 == 2 {
+                    verified += 1;
+                    Verified
+                } else {
+                    Mismatch
+                };
+                assert_eq!(c.observe(n, AFTER, Some(n / 2 * 2)), expected);
+            }
+        }
+    }
+    assert_eq!(verified, 2500);
+}
