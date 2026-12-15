@@ -2,6 +2,17 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## 0.5 build checks
+
+The [b516790 run](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49628331860) completed on 16 December 2026. Both jobs compiled the desktop app, ran the shared replay and checked the actual WebView. Each reported 25 passing Node tests with one explicit TODO for real supervised billing. Two opt-in provider tests remained outside the default desktop suites.
+
+| Host | Additional observations | Open checks |
+|---|---|---|
+| [Apple Silicon](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49628331860/job/152842204773) | 31 workspace and 48 desktop Rust tests passed. PDFKit generated the billing evidence and the isolated recovery trial passed. Speech readiness and synthetic frame conversion ran without audio capture. | Recognizer availability, actual speech, visible ink and physical takeover. |
+| [Windows x64](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49628331860/job/152842204271) | Both native probes ran in their own test processes. UI Automation isolated the intended control. The resize result was `foreground_resize_and_restore`. | End-user Windows desktop with varied DPI, permissions and monitors. No Windows voice or file selection claim. |
+
+The earlier Windows driver trial at d70a184 was unable to acquire foreground. The following run obtained it by letting the disposable app request focus for itself. No existing application was activated by the driver. The passing result came from the full positive branch, including refusal on a background window, rejection of a stale frame, final cancellation checks and a verified inverse.
+
 ## Assist replay
 
 Run `npm run bench:replay` to repeat the [Rust integration test](../crates/realtime-session/tests/assist_replay.rs). It feeds synthetic PCM through the media timeline, schedules late completions around the real controller and exercises an in-memory window. It has no device or model dependencies.

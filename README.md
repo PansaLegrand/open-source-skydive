@@ -6,7 +6,7 @@
 
 ## 0.5.0-dev.0 · Developer preview
 
-**Mac users can now try a real action without a key.** Choose a disposable window, click **Assist**, choose **Wider +80**, switch back to that window and hold still. After the change, try **Undo resize** the same way. [Test row selection and optional local voice](docs/local-assist.md) in a separate reports app. We also verified typed selection in Finder List view and resize with Undo in TextEdit on one Mac.
+**Mac and Windows users can try a real action without a key.** Choose a disposable window, click **Assist**, choose **Wider +80**, switch back to that window and hold still. After the change, try **Undo resize** the same way. [Test row selection and optional local voice](docs/local-assist.md) in a separate reports app. We also verified typed selection in Finder List view and resize with Undo in TextEdit on one Mac.
 
 Try a correction in **Assist**. Ask “Find the second report”, change the order in Skydive Reports, then say or type “Wait, the blue one”. Check the corrected guide. “Select it” requests one selection. Finder checks the matched item’s local file identity before selection. A second match prompts for the full name. Voice references are valid only for the next utterance.
 
@@ -58,7 +58,7 @@ npm run test:desktop
 
 For macOS use a recent Xcode toolchain with the macOS 14.2+ SDK. Run `sh scripts/package-mac.sh` after building to generate a local app with permission descriptions. The unbundled binary does not request microphone access. [CI](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) stores developer builds for seven days. These builds lack release signing and notarization.
 
-The [interruption replay](docs/benchmarks.md#assist-replay) checks 128 paired interruptions, changed targets and uncertain receipts without a microphone. [Benchmark evidence](docs/benchmarks.md) also covers a Mac selection and resize trial with an external synthetic app, simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
+The [interruption replay](docs/benchmarks.md#assist-replay) checks 128 paired interruptions, changed targets and uncertain receipts without a microphone. The [0.5 build checks](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49628331860) passed on hosted Apple Silicon and Windows x64, including the Windows foreground resize trial. [Benchmark evidence](docs/benchmarks.md) also covers a Mac selection and resize trial with an external synthetic app, simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
 
 ## Future supervised workflows
 
