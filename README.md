@@ -12,7 +12,7 @@
 |---|---|---|
 | Local exact-name app launches, practice editor, window list, static image guidance | Available | Available |
 | Optional typed planner | SSE or JSON from a configured chat service | Same |
-| Verified launch | Look for a new or focused matching app window. Unknown outcomes require user reconciliation. | Same conservative check. Process names may differ from shortcut labels. |
+| Verified launch | Check for a frontmost matching bundle with a visible window. | Check for a new or focused window with the expected process name. Uncertain matches require reconciliation. |
 | Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | UI Automation and Windows Graphics Capture pending |
 | Live voice + selected window | Opt-in Gemini Live development path. Read-only guidance and text replies. | Native microphone and screen backend pending |
 | Local Stop | On-screen Stop and double Escape when OS input monitoring is available | Stop and double Escape on an accessible desktop |

@@ -19,7 +19,7 @@ Read [the engineering charter](AGENT.md), [the current capability matrix](README
 - [x] Extract controller authority, independent computer-use drivers and a realtime media contract. Check replay ordering, negative display coordinates and unknown-result handling.
 - [x] Add macOS selected-window accessibility queries, memory-only ScreenCaptureKit snapshots, native tracking, a separate overlay and independent double-Escape polling. Test permissions, behavior and latency on real hardware before promotion.
 - [x] Add the Gemini Live guide transport, explicit macOS microphone path, single-window sampling and local speech-onset detector. Test protocol and synthetic PCM without claiming a hosted trial.
-- [x] Add an abortable typed SSE/JSON baseline with bounded context and validated previews. Route direct and reviewed launches through one controller. Require independent evidence for a verified launch.
+- [x] Add an abortable typed SSE/JSON baseline with bounded context and validated previews. Route direct and reviewed launches through one controller, including Mac applications whose localized labels differ from their bundle names. Require independent evidence for a verified launch.
 - [x] Keep Windows window listing, local launching, capability reports and shared tests in the build matrix. Windows voice, semantic control and native capture are still outstanding.
 
 ### Remaining exit gates

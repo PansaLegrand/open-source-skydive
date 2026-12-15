@@ -143,19 +143,22 @@ mod platform {
         resolve(name, default_roots()).is_ok()
     }
 
-    pub fn open(name: &str, current: impl FnOnce() -> bool) -> Result<(), &'static str> {
+    pub fn open(
+        name: &str,
+        current: impl FnOnce() -> bool,
+    ) -> Result<super::Receipt, &'static str> {
         let file = resolve(name, default_roots())?;
         if !current() {
             return Err("Launch cancelled.");
         }
         // Pass only the installed application's resolved path to Launch Services.
         let status = Command::new("/usr/bin/open")
-            .arg(file)
+            .arg(&file)
             .output()
             .map_err(|_| FAILED)?
             .status;
         if status.success() {
-            Ok(())
+            Ok(super::Receipt(file))
         } else {
             Err(FAILED)
         }
@@ -202,11 +205,15 @@ exit 0
         run_lookup(name, true).is_ok()
     }
 
-    pub fn open(name: &str, current: impl FnOnce() -> bool) -> Result<(), &'static str> {
+    pub fn open(
+        name: &str,
+        current: impl FnOnce() -> bool,
+    ) -> Result<super::Receipt, &'static str> {
         if !current() {
             return Err("Launch cancelled.");
         }
-        run_lookup(name, false)
+        run_lookup(name, false)?;
+        Ok(super::Receipt(name.to_owned()))
     }
 }
 
@@ -215,7 +222,7 @@ mod platform {
     pub fn exists(_: &str) -> bool {
         false
     }
-    pub fn open(_: &str, _: impl FnOnce() -> bool) -> Result<(), &'static str> {
+    pub fn open(_: &str, _: impl FnOnce() -> bool) -> Result<super::Receipt, &'static str> {
         Err("App launching is available on macOS and Windows.")
     }
 }
@@ -233,10 +240,34 @@ pub fn matches_installed(input: &str, smoke: bool) -> bool {
     platform::exists(&name)
 }
 
+#[cfg(target_os = "macos")]
+pub struct Receipt(std::path::PathBuf);
+#[cfg(not(target_os = "macos"))]
+pub struct Receipt(String);
+
+impl Receipt {
+    pub fn verified(
+        &self,
+        before: &[crate::native::WindowInfo],
+        after: &[crate::native::WindowInfo],
+    ) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = before;
+            crate::native::frontmost_bundle_pid(&self.0)
+                .is_some_and(|pid| after.iter().any(|w| w.pid == pid && w.bounds.is_valid()))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            crate::native::observed_launch(&self.0, before, after)
+        }
+    }
+}
+
 pub fn execute(
     permit: skydive_controller::ActionPermit<String>,
     current: impl FnOnce() -> bool,
-) -> Result<(), &'static str> {
+) -> Result<Receipt, &'static str> {
     platform::open(&permit.into_operation(), current)
 }
 #[cfg(test)]

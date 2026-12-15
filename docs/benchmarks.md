@@ -109,3 +109,5 @@ The opt-in synthetic GPT-4.1 mini image probe on the 0.3 planner returned a cent
 ## Benchmark reporting contract
 
 Report adapter, OS, hardware, model, cold/warm state, time of initial speech, first correct mark, first external effect, last interrupt, last stale dispatch, readback, task success, data sent and costs. State how clocks were aligned. Publish anonymous numeric event traces only for consented fixtures. Compare all attempts including dropped requests. Distinguish actual provider success from loopback, hosted builds from physical qualification, and a window focus change from verified document state.
+
+**Localized macOS launch regression.** In a packaged Apple Silicon test, the typed command `open Calculator` opened the app but name-only verification returned unknown because the window owner was localized. The corrected build compared the frontmost application bundle with the actual resolved path and checked that its PID owned a visible window. Repeating the same command on the running app produced the verified result. This checks application launch and focus only.

@@ -320,6 +320,19 @@ pub(crate) fn encode_base64(input: &[u8]) -> String {
     out
 }
 
+/// Independent, local-only readback of a focused application by bundle identity.
+#[cfg(target_os = "macos")]
+pub fn frontmost_bundle_pid(path: &std::path::Path) -> Option<u32> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn skydive_active_bundle_pid(path: *const std::ffi::c_char) -> i32;
+    }
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: Swift reads this NUL-terminated buffer synchronously and never retains it.
+    let pid = unsafe { skydive_active_bundle_pid(name.as_ptr()) };
+    (pid > 0).then_some(pid as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

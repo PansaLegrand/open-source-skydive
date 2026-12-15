@@ -28,7 +28,7 @@ The desktop is a host for three separate windows. The main window chooses a targ
 
 ### Launcher
 
-An exact match and an explicitly reviewed launch both arm an operation in the controller. The worker consumes a non-cloneable permit, calls the platform launcher and independently looks for a new or focused visible matching application window. A successful OS launch request without matching evidence leaves the controller in reconciliation. Aliases, background-only apps and identical process names can limit what a name match proves. This checks application visibility only. It never proves a document opened or an edit occurred.
+An exact match and an explicitly reviewed launch both arm an operation in the controller. The worker consumes a non-cloneable permit, calls the platform launcher and independently reads the frontmost bundle path and visible owner PID on macOS. Windows checks for a new or focused visible matching application window. A successful OS launch request without matching evidence leaves the controller in reconciliation. Aliases, background-only apps and identical process names can limit what a name match proves. This checks application visibility only. It never proves a document opened or an edit occurred.
 
 
 ### Invariants in `crates/controller`

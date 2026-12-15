@@ -87,3 +87,19 @@ public func skydiveCaptureWindow(
     }
     return request.copy(to: output, capacity: capacity)
 }
+
+// Match Launch Services' resolved bundle, even when the visible name is localized.
+import AppKit
+
+@_cdecl("skydive_active_bundle_pid")
+public func activeBundlePid(_ path: UnsafePointer<CChar>) -> Int32 {
+    autoreleasepool {
+        guard let requested = String(validatingUTF8: path),
+              let app = NSWorkspace.shared.frontmostApplication,
+              let running = app.bundleURL, !app.isTerminated else { return 0 }
+        let expected = URL(fileURLWithPath: requested, isDirectory: true)
+        guard running.resolvingSymlinksInPath().standardizedFileURL.path ==
+              expected.resolvingSymlinksInPath().standardizedFileURL.path else { return 0 }
+        return app.processIdentifier
+    }
+}

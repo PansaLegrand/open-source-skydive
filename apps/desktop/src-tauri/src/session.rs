@@ -705,7 +705,7 @@ struct Launcher<'a> {
 }
 impl InputActuator for Launcher<'_> {
     type Op = String;
-    type Receipt = Answer<()>;
+    type Receipt = Answer<launcher::Receipt>;
     fn execute(&mut self, permit: ActionPermit<String>) -> Self::Receipt {
         launcher::execute(permit, || lock_session(self.session).current(self.id))
     }
@@ -766,9 +766,9 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
         let name=permit.operation().clone();
         let requested=Launcher{session:&rt,id}.execute(permit);
         let mut evidence=None;
-        if requested.is_ok(){
+        if let Ok(receipt)=&requested{
             for _ in 0..20{
-                if native::observed_launch(&name,&before,&Desktop.windows()){
+                if receipt.verified(&before,&Desktop.windows()){
                     evidence=Some(1);break
                 }
                 if !lock_session(&rt).current(id){break}
