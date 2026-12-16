@@ -10,7 +10,7 @@
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
     "check:contract": "node scripts/check-contract.mjs",
-    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs",
+    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs benchmarks/boundaries.test.mjs",
     "bench:ocr": "sh scripts/billing-fixture/run.sh --ocr",
     "bench:certificates": "sh scripts/billing-fixture/run.sh",
     "bench:billing": "node --test benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs",

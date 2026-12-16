@@ -641,3 +641,9 @@ A cross-platform unit test covers direct application names, empty and indirect r
 An optional button appears only for an already selected window. The host binds the grant to the current planner connection and exact app, window, process and title. Each transcript must still be current and the host checks the fresh observation before transmission. Partial speech remains local. A suggested window cannot opt in until it has become the selected window. Mute, Stop, switching the target or changing connections cancels reuse. The grant is in memory. A later speech request still needs a microphone gesture.
 
 The native test checks the next speech onset, Stop, mute, changed process and title, missing selection and a new provider configuration. Two Chrome journeys used simulated final speech. The second turn skipped repeated review only for the exact grant. A changed title, planner or grant brought back the choice. Ending sharing during a delayed proposal prevented the stale action. Real speech quality and physical intervention remain separate gates.
+
+## Module boundary checks
+
+The controller builds with `#![no_std]` and `#![forbid(unsafe_code)]`. The [dependency checks](../benchmarks/boundaries.test.mjs) reject unauthorized direct packages, including aliases, build dependencies and inactive target entries. A media replay can consume the fake desktop as a development dependency. A runtime dependency on it is rejected.
+
+The shared driver test type-checks the native and fake surfaces and confirms that duplicate window identities cannot select a row. It does not require desktop input or establish full fake coverage. See the [audit table](architecture.md#five-module-boundaries) for the remaining manual checks.

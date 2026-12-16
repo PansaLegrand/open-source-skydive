@@ -135,6 +135,20 @@ flowchart LR
 
 **Model worker.** A future local model worker (M4) should be independently restartable over stdio/named pipe with bounded queues, budgets, and cancellation. A failed local load must never silently switch to a cloud service.
 
+## Five module boundaries
+
+Use the [engineering charter](../AGENT.md#five-boundaries-for-every-change) when extending these modules. The following table distinguishes current checks from work that still needs evidence.
+
+| Boundary | What the checkout enforces | Remaining work |
+|---|---|---|
+| [Permit kernel](../crates/controller/src/lib.rs) | Dependency-free, safe `no_std` Rust. The host consumes non-cloneable, single-use operation tickets and verifies results. Guide cannot issue an effect. | Keep consequential operations disabled. Before enabling any, prove that edits, retargeting, Stop and replay invalidate the exact approval. |
+| [Drivers](../crates/computer-use/src/driver.rs) | Desktop and FakeBackend implement display, semantic and priority interfaces. Native and fake actuators consume permits. Ambiguous windows fail closed. | Extend fake coverage to every real operation and capture format. Browser list receipts currently have their own adapter. Qualify real Mac and Windows behavior separately. |
+| [Pi](../apps/desktop/pi/loop.mjs) and [native bridge](../apps/desktop/src-tauri/src/session/pi.rs) | One worker can span verified window steps and an approved app transition. The scoped browser demo uses actual function calls. Rust checks the session and receipts. | Migrate remaining proposal-based desktop tools without expanding their grants. Keep app extensions outside the kernel. |
+| [Provider transport](../apps/desktop/src-tauri/src/agent/chat.rs) | The decoder handles fragmented SSE, inert keepalives and complete responses. Terminal output is checked against the native scope. | Split the remaining domain validation out of the wire decoder. Provider traits, tested local model adapters and OS credential storage are open. |
+| [Media](../crates/realtime-session/src/utterance.rs) and [voice](../apps/desktop/src-tauri/src/voice/local.rs) | Local input normalizes to CommandEvent. Onset interrupts, partial text stays local and approved final speech uses the same native proposal entry as typing. | The optional Live guide is a separate read-only path. Cloud ASR, TTS and actual cross-app speech tests remain open. |
+
+`npm run check:contract` uses [Cargo metadata](../scripts/boundaries.mjs) for both workspaces, including renamed, optional and target-specific direct dependencies. Review the allowed dependency roles alongside a justified module change. The check does not inspect transitive libraries or establish hardware behavior. The [release runner](../benchmarks/release/README.md) also checks named behavioral tests for stale permits, worker interruption, provider completion and speech corrections.
+
 ## Decisions
 
 ### ADR 01 · Own the controller, reuse agent loops

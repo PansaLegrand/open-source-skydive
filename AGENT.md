@@ -77,6 +77,16 @@ All device effects originate in the trusted Rust host. Keep a single session own
 
 ## 3. Put each decision in the right place
 
+### Five boundaries for every change
+
+Review each affected boundary against the [implementation and gaps](docs/architecture.md#five-module-boundaries). Include a test that would fail if the boundary were crossed. Document the exact limitation when an adapter or device is missing.
+
+1. **Permit kernel.** Keep the controller free of OS, UI, model and third-party dependencies. Only an `ActionPermit<Op>` may reach a mutating driver. Apply the [tier policy](#2-decide-whether-an-action-may-run) to the actual operation. Tier 2 stays disabled until a trusted, one-use confirmation binds the final destination and payload.
+2. **Drivers.** Keep Tauri, transport and prompt logic outside computer-use. Add reusable semantic click, type, shortcut, scroll, focus and capture capabilities through shared traits with a deterministic fake twin. Test stale identity, cancellation and readback on the same contract. Keep unsupported operations unavailable.
+3. **Pi and tools.** Pi owns general sequencing, turn state and recovery across app transitions. Rust owns grants, cancellation, execution and verification. Register a scoped tool with its schema, risk and typed executor together. Prefer an existing primitive to a new top-level Plan variant or app script. Future MCP adapters inherit the same constraints.
+4. **Providers.** Isolate protocol framing, streaming and vendor metadata from domain validation. Ignore inert telemetry and require verified completion. Keep credentials native. New providers and model profiles should plug into an adapter without changing the session. Use OS credential stores for any future persistent secrets.
+5. **Voice and media.** Keep VAD, ASR and future TTS replaceable. Normalize onset, partial and final events. Only approved final speech can enter the same Pi and controller path as typing. A media adapter cannot become an independent execution path.
+
 Trace an operation through these boundaries when reviewing a change. A model can suggest a goal. Only the local controller can authorize a change.
 
 ~~~mermaid
@@ -97,7 +107,8 @@ flowchart TD
 | [controller](crates/controller/src/lib.rs) | Instructions, one-shot authority, readback and reconciliation |
 | [computer-use](crates/computer-use/src/lib.rs) | Window identity, coordinates, capture, semantic targets, user priority, driver traits and fake backend. No Tauri or provider dependency. |
 | [realtime-session](crates/realtime-session/src/lib.rs) | Monotonic timeline, bounded audio, cursor history, latest frame, interruption and replaceable model wire protocol |
-| [Native session](apps/desktop/src-tauri/src/session.rs) · [host](apps/desktop/src-tauri/src/main.rs) | Own the conversation, scope, transport, capture lifetime, overlay, launcher and narrow IPC. [Route goals](apps/desktop/src-tauri/src/session/goal.rs) before choosing an executor. |
+| [Pi](apps/desktop/pi/loop.mjs) · [bridge](apps/desktop/src-tauri/src/session/pi.rs) | Sequence scoped tools, consume verified results and resume an approved task. |
+| [Native session](apps/desktop/src-tauri/src/session.rs) · [host](apps/desktop/src-tauri/src/main.rs) | Own grant and turn identity, history retention, cancellation, transport, capture lifetime, overlay, launcher and narrow IPC. |
 | [desktop UI](apps/desktop/ui/) | Display status, obtain explicit choices and show feedback. Never choose a target for a model-authorized mutation. |
 
 - Use async cancellable inference, bounded channels and explicit backpressure. Drop superseded video frames. Keep the provider frame budget independent of local tracking. One completed Chat Completions response, even over SSE, cannot prove a live voice session.

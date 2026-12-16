@@ -1,5 +1,6 @@
 // Cheap review gates, not a replacement for real app / hardware evidence.
 import assert from "node:assert/strict";
+import { checkWorkspaces } from "./boundaries.mjs";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -59,19 +60,7 @@ assert.equal(json("package-lock.json").version, version);
 assert(read(app + "/Cargo.toml").includes('version = "' + version + '"'));
 assert(read("README.md").includes(version));
 
-for (const name of ["controller", "computer-use", "realtime-session"]) {
-  const source = read("crates/" + name + "/Cargo.toml");
-  assert(
-    !/^(?:tauri|reqwest|tokio-tungstenite)\s*=/m.test(source),
-    "Keep UI and transport dependencies out of " + name,
-  );
-}
-const asr = read(app + "/asr/Cargo.toml");
-assert.doesNotMatch(asr, /^(?:tauri|reqwest|cpal|tokio|skydive-controller|skydive-computer-use)\s*=/m,
-  "Local recognition must build without a desktop, microphone, client or controller");
-const office = read(app + "/office/Cargo.toml");
-assert.doesNotMatch(office, /^(?:tauri|reqwest|cpal|tokio|skydive-[a-z-]+)\s*=/m,
-  "The saved-file utility cannot access the desktop, planner or controller");
+checkWorkspaces();
 const plan = read(rust + "/agent.rs");
 assert.doesNotMatch(plan, /reqwest::blocking/);
 assert.doesNotMatch(read(rust + "/session.rs"), /reqwest::blocking|notion::/);

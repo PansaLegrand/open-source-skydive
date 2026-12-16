@@ -1,3 +1,6 @@
+#![no_std]
+#![forbid(unsafe_code)]
+
 //! Single-owner policy for a scoped, reversible operation. No OS input or model access.
 //! The adapter must read the view again at dispatch and report independent evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,9 +124,9 @@ impl Controller {
             return false;
         }
         self.last_id = id;
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
         self.active = Some(Proposal {
-            nonce: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            nonce: NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed),
             id,
             mode,
             view,

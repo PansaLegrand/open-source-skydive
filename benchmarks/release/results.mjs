@@ -4,6 +4,7 @@ import { journeys } from "../interaction/cases.mjs";
 export const schema = 1;
 export const required = {
   core: [
+    "driver::tests::native_and_fake_share_observation_contracts_and_reject_ambiguous_scope",
     "browser::list::tests::list_input_requires_fresh_target_and_readback_and_stop_wins",
     "browser::list::tests::bounded_scroll_and_non_submitting_filter_cannot_expand_scope",
     "browser::tests::browser_receipt_requires_fresh_same_tab_destination",

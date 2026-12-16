@@ -24,10 +24,14 @@ pub trait DisplaySurface {
         Err("Raw frame capture unavailable.")
     }
     fn resolve_window(&self, scope: Scope) -> Result<WindowInfo, &'static str> {
-        self.windows()
+        let mut matches = self
+            .windows()
             .into_iter()
-            .find(|w| Scope::from(w) == scope && w.bounds.is_valid())
-            .ok_or("Window changed or no longer visible.")
+            .filter(|w| Scope::from(w) == scope);
+        matches
+            .next()
+            .filter(|w| w.bounds.is_valid() && matches.next().is_none())
+            .ok_or("Window changed, ambiguous or no longer visible.")
     }
 }
 pub trait SemanticSurface: DisplaySurface {
@@ -135,11 +139,14 @@ impl DisplaySurface for FakeBackend {
 }
 impl SemanticSurface for FakeBackend {
     fn snapshot(&self, scope: Scope, _: u64) -> Result<WindowObservation, &'static str> {
-        self.observations
+        let mut hits = self
+            .observations
             .iter()
-            .find(|o| Scope::from(&o.window) == scope)
+            .filter(|o| Scope::from(&o.window) == scope);
+        hits.next()
+            .filter(|o| o.window.bounds.is_valid() && hits.next().is_none())
             .cloned()
-            .ok_or("Missing fixture")
+            .ok_or("Missing or ambiguous fixture")
     }
 }
 impl UserPriorityMonitor for FakeBackend {
@@ -210,6 +217,43 @@ mod tests {
             semantic_available: true,
         }
     }
+    #[test]
+    fn native_and_fake_share_observation_contracts_and_reject_ambiguous_scope() {
+        fn surface<T: DisplaySurface + SemanticSurface + UserPriorityMonitor>() {}
+        fn actuator<T: InputActuator>() {}
+        surface::<Desktop>();
+        surface::<FakeBackend>();
+        actuator::<super::super::SemanticDriver<fn() -> bool>>();
+        actuator::<FakeBackend>();
+        let mut backend = FakeBackend {
+            observations: vec![fixture(), fixture()],
+            ..Default::default()
+        };
+        let scope = Scope::from(&backend.observations[0].window);
+        assert!(backend.resolve_window(scope).is_err());
+        assert!(backend.snapshot(scope, 1).is_err());
+        let mut c = Controller::default();
+        let view = View {
+            window: scope.id,
+            revision: 1,
+            target: 2,
+        };
+        let ticket = c
+            .arm_action(
+                1,
+                Mode::Act,
+                view,
+                1,
+                Select {
+                    scope,
+                    element: "report".into(),
+                },
+            )
+            .unwrap();
+        assert!(!backend.execute(c.authorize(ticket, view).unwrap()));
+        assert!(backend.selected.is_none());
+    }
+
     #[test]
     fn request_success_is_not_observation() {
         let mut w = fixture().window;
