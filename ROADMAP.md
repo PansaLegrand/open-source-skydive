@@ -6,6 +6,8 @@
 
 **Current build · 0.7.3 preview.** Whisper reuses verified weights and produces read-only interim transcripts. A stable spoken width change can proceed through the normal preview and single-use controller. The [evidence log](docs/benchmarks.md#voice-and-screen-review) distinguishes synthetic tests from device acceptance. Real unsaved Pages creation remains open. The [saved-file utility](docs/document-copies.md) remains available separately and earns no live application credit.
 
+The [component assessment](README.md#where-we-stand) is a dated estimate. Revisit it at major releases using the evidence log. The immediate planning goal is a demo in which the model chooses what to inspect and when to stop. Keep the M1 hardware gates open.
+
 ## Delivery order
 
 **The first product test is the exact sentence “open a new doc in pages”.** Keep the original text, including the lowercase wording. Treat opening the application and creating a document as distinct outcomes. This test drives the next changes in the interface, speech path, agent and desktop driver.

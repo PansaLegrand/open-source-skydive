@@ -4,7 +4,7 @@
 
 We’re building a desktop copilot you can interrupt. Type or speak a request, see what it points to in your app, and change your mind before it acts.
 
-[![macOS and Windows benchmarks](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) · [Build from source](#build-from-source) · [Try it](#try-it) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
+[![macOS and Windows benchmarks](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) · [Build from source](#build-from-source) · [Try it](#try-it) · [Progress](#where-we-stand) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Apache 2.0](LICENSE)
 
 > “Find the second report.”<br>
 > *The list changes order.*<br>
@@ -14,6 +14,36 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
 **Developer preview.** Typing works on both platforms. Voice builds include experimental on-device English transcription for Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+
+**Contributions and stars are welcome.** If you’d like to help, [share a reproducible task or a bug](https://github.com/PansaLegrand/open-source-skydive/issues), [contribute code or tests](CONTRIBUTING.md), or [star the project on GitHub](https://github.com/PansaLegrand/open-source-skydive). A short example of where the assistant got stuck is especially useful. Please use sample data and leave out personal information.
+
+## Where we stand
+
+**Early prototype · 0.7.3 developer preview · December 16, 2026.** The model can understand more requests than the desktop can safely carry out. Our next priority is letting it choose the next tool, check the result and recover when the screen changes.
+
+These are rough engineering estimates of progress toward the [product goal](docs/product.md). They don’t measure task success or predict a release date. See the [test results](docs/benchmarks.md) and [remaining release gates](ROADMAP.md#remaining-exit-gates) for measured evidence.
+
+| Component | Estimate | Maturity | What works or remains open |
+|---|---:|---|---|
+| LLM integration and intent | 80% | 🟢 Strong | Typed proposals, multilingual requests and corrections |
+| Safety and permissions | 80% | 🟢 Strong | Single-use permits, cancellation and result checks for supported actions |
+| Benchmark infrastructure | 80% | 🟢 Strong | Versioned reports, regression checks and opt-in model tests |
+| Document processing | 70% | 🟢 Functional | Create Word files and edit saved Word and PowerPoint copies |
+| Desktop interface | 65% | 🟡 Functional | Compact request field, review and Stop. First-use testing remains open |
+| Speech recognition | 65% | 🟡 Functional | Local English transcription. Real speakers and noisy rooms need testing |
+| Desktop observation | 55% | 🟡 Partial | Selected windows and accessible controls. Coverage varies by app |
+| Visual understanding | 55% | 🟡 Partial | Locate a control or summarize a screenshot with user approval |
+| Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
+| Agent planning | 40% | 🟠 Early | Bounded tool sequences. Long tasks still need supervision |
+| Recovery and replanning | 35% | 🟠 Early | One fresh guide after a layout change. Broader recovery remains open |
+| Browser navigation | 30% | 🟠 Early | Real Chrome navigation is confined to an isolated benchmark |
+| Cross-platform parity | 30% | 🟠 Early | Shared core. Windows still lacks several Mac capabilities |
+| Desktop manipulation | 25% | 🔴 Limited | Resize, Undo and selected controls. Native Pages creation remains open |
+| Continuous voice and vision | 20% | 🔴 Experimental | Streaming experiments. Moving-target trials remain open |
+| Conversation and task memory | 20% | 🔴 Limited | Recent turns and action results within a session |
+| Distribution | 15% | 🔴 Early | Developer builds. Signed installation and recovery remain open |
+| Spoken dialogue | 10% | 🔴 Experimental | Voice input works. Interruptible spoken replies remain open |
+| Official OSWorld evaluation | 0% | ⚪ Pending | No official run or score yet |
 
 ## Why Open Source Skydive?
 

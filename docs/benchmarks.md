@@ -2,6 +2,10 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Reading the component assessment
+
+The [README estimates](../README.md#where-we-stand) describe engineering maturity as of December 16, 2026. The local release run at `ceed6ce` passed all 14 requested suites, including eight live model probes, with 5 of 6 exact synthetic transcripts. A suite pass can mean a correct refusal or a scripted result. Use the [release profiles](../benchmarks/release/README.md) to interpret those counts. OSWorld has no reported score.
+
 ## Voice and screen review
 
 **16 December 2026 · 0.7.3 preview · Apple Silicon · CPU.** Run `npm run bench:offline-voice` after `npm run voice:setup`. The original six-case replay still produced five expected outcomes. The new paced case played synthetic PCM through the same activity detector, Whisper worker and native session with a synthetic accessibility observation. Four provisional transcripts arrived. The first matching Save button mark was ready at 1,484 ms. The last nonzero audio block began at 3,940 ms. Zero actions were issued. The result measures semantic mark preparation, excluding device input, real AX/UIA lookup and display latency.
