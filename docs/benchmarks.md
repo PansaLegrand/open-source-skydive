@@ -12,6 +12,10 @@ An independent [document checker](../crates/computer-use/src/document.rs) compar
 
 The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
 
+The [native task runner](../apps/desktop/src-tauri/src/session/document.rs) adds nine deterministic cases. They cover a launch that already created the blank editor, a sequence of separate focus, New and Blank permits, unsafe defaults and changed targets, two Stop and late-result cases, temporary foreground loss, conflicting receipts, a warm tab with existing unsaved work, and duplicate editors. The simulated host uses the production controller. None of these cases posts input to a real editor.
+
+**16 December 2026 · Apple Silicon · read-only inventory.** A separate disposable AppKit process displayed one synthetic text area and a File menu with Command-N and Shift-Command-N. Six initial attempts timed out without a verified foreground match. After opening the fixture through Finder, three consecutive probes each counted two AX window objects, three menus, one enabled Command-N candidate, one writable text area, zero sheets and zero tab groups. The sample had a single visible editor. Window counts cannot establish document identity. This diagnostic issued zero actions. No Pages documents were involved.
+
 ## 0.7 compact desktop entry
 
 On this Mac the first non-smoke startup exposed a missing Swift concurrency runtime search path. The build now links the system Swift runtime and the Mac smoke test constructs the real panel before exposing the composer. A manual packaged run displayed one accessible request button. Clicking it opened a 460 × 66 point field. Entering the original B10 sentence produced the explicit partial choice. Cancel preserved the sentence, issued no launch and collapsed back to the symbol on request.

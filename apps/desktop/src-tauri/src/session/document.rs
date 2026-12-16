@@ -1,0 +1,503 @@
+//! B10. Pure transitions over local observations. An adapter must check the
+//! exact permit again immediately before use. No UI, provider or disk calls.
+use super::{goal, Answer, Session};
+use crate::native::document::{
+    verify_blank_document, DocumentAttempt, DocumentId, DocumentSnapshot,
+};
+use skydive_controller::{ActionPermit, Decision, Mode, View};
+use std::ops::ControlFlow::{self, Break, Continue};
+
+pub(super) fn route(s: &mut Session, app: String) -> Answer<goal::Route> {
+    let id = s.begin_turn()?;
+    arm_offer(s, id, app.clone())?;
+    Ok(goal::Route::Offer {
+        app: goal::display_name(&app),
+        id,
+    })
+}
+
+pub(super) fn arm_offer(s: &mut Session, id: u64, app: String) -> Answer<()> {
+    // No platform currently qualifies identity, template safety and readback.
+    // Only this initial absence of an adapter can offer a smaller operation.
+    if !s.current(id) || s.issuing || s.pending_action.is_some() {
+        return Err("The document request is no longer current.");
+    }
+    let mut task = Task::new(id, None);
+    match task.advance(s, None, None) {
+        Break(Status::Offer) => s.arm_launch(id, app),
+        _ => Err("Document request changed. Please ask again."),
+    }
+}
+
+// Stable local handles. A menu label or key equivalent alone is insufficient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Launch,
+    Focus,
+    New,
+    CreateBlank,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Operation {
+    application: u64,
+    pid: Option<u32>,
+    step: Step,
+}
+
+#[derive(Clone)]
+struct Observation {
+    docs: DocumentSnapshot,
+    // Trusted observer correlates an intermediate app/chooser transition
+    // to an issued operation. Never take this from a proposal or UI content.
+    receipt_for: Option<u64>,
+    window: u64,
+    // Only an explicitly named app can be focused initially. A bystander
+    // taking focus during an operation must never trigger focus recovery.
+    foreground: bool,
+    may_focus: bool,
+    // True only after startup has settled and no unexpected dialog, template,
+    // storage destination or incomplete control scan makes a write unsafe.
+    safe: bool,
+    new_item: Option<u64>,
+    chooser: bool,
+    blank_item: Option<u64>,
+}
+
+impl Observation {
+    fn next(&self, first: bool) -> Option<(Step, View)> {
+        if !self.safe || !self.docs.complete {
+            return None;
+        }
+        let (step, target) = match self.docs.pid {
+            None if first
+                && self.window == 0
+                && self.docs.editors.is_empty()
+                && self.docs.focused_editor.is_none()
+                && !self.chooser =>
+            {
+                (Step::Launch, self.docs.application)
+            }
+            None | Some(0) => return None,
+            _ if self.window == 0 => return None,
+            _ if !self.foreground && first && self.may_focus => (Step::Focus, self.window),
+            _ if !self.foreground => return None,
+            _ if self.chooser => (Step::CreateBlank, self.blank_item?),
+            _ => (Step::New, self.new_item?),
+        };
+        (target != 0).then_some((
+            step,
+            View {
+                window: self.window,
+                revision: self.docs.revision,
+                target,
+            },
+        ))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Status {
+    Offer,
+    Blocked,
+    Stopped,
+    Unknown,
+    Verified(DocumentId),
+}
+
+struct Task {
+    turn: u64,
+    application: Option<u64>,
+    baseline: Option<DocumentSnapshot>,
+    pending: Option<(u64, Step, View)>,
+    finished: bool,
+    interrupted: bool,
+}
+
+impl Task {
+    fn new(turn: u64, application: Option<u64>) -> Self {
+        Self {
+            turn,
+            application,
+            baseline: None,
+            pending: None,
+            finished: false,
+            interrupted: false,
+        }
+    }
+
+    // Only one permit leaves this function at a time. The next invocation
+    // settles that receipt before considering a dependent operation.
+    fn advance(
+        &mut self,
+        s: &mut Session,
+        observed: Option<&Observation>,
+        fresh: Option<&Observation>,
+    ) -> ControlFlow<Status, ActionPermit<Operation>> {
+        if self.finished {
+            return Break(Status::Stopped);
+        }
+        let current = s.current(self.turn) && !self.interrupted;
+        if self.pending.is_none() && !current {
+            return Break(Status::Stopped);
+        }
+        let Some(application) = self.application else {
+            self.finished = true;
+            return Break(Status::Offer);
+        };
+        let valid = observed.filter(|o| {
+            let mut seen = std::collections::BTreeSet::new();
+            application != 0
+                && o.docs.application == application
+                && o.docs.complete
+                && o.docs.revision != 0
+                && !(o.chooser && o.docs.focused_editor.is_some())
+                && o.docs.focused_editor.is_none_or(|id| id.window == o.window)
+                && o.docs
+                    .focused_editor
+                    .is_none_or(|id| o.docs.editors.iter().any(|e| e.id == id))
+                && o.docs
+                    .editors
+                    .iter()
+                    .all(|e| e.id.document != 0 && e.id.window != 0 && seen.insert(e.id.document))
+        });
+        let first = self.baseline.is_none();
+        if let Some((id, step, source)) = self.pending {
+            // Uncertainty or takeover retires the continuation. A later
+            // readback can settle the old receipt, but cannot restart work.
+            self.interrupted = true;
+            let Some(before) = self.baseline.as_ref() else {
+                return Break(Status::Unknown);
+            };
+            let Some(now) = valid.filter(|o| {
+                o.safe && o.foreground && o.window != 0 && o.docs.revision > source.revision
+            }) else {
+                return Break(Status::Unknown);
+            };
+            let Some(pid) = now
+                .docs
+                .pid
+                .filter(|p| *p != 0 && before.pid.is_none_or(|old| old == *p))
+            else {
+                return Break(Status::Unknown);
+            };
+            let attempt = DocumentAttempt {
+                operation: id,
+                application,
+                pid,
+                baseline_revision: before.revision,
+            };
+            let verified = verify_blank_document(&attempt, before, &now.docs)
+                .ok()
+                .filter(|doc| doc.window == now.window && !now.chooser)
+                .filter(|_| now.receipt_for.is_none_or(|receipt| receipt == id));
+            // Only advance across an independently observed intermediate state.
+            // In particular an unchanged editor after New is never permission
+            // to send New again.
+            let intermediate = match step {
+                Step::Launch => true,
+                Step::Focus => now.window == source.window,
+                Step::New => now.chooser,
+                Step::CreateBlank => false,
+            } && now.receipt_for == Some(id)
+                && now.docs.editors == before.editors;
+            let readback = (verified.is_some() || intermediate).then_some(1);
+            let receipt = View {
+                revision: now.docs.revision,
+                ..source
+            };
+            if s.controller.observe(id, receipt, readback) != Decision::Verified {
+                return Break(Status::Unknown);
+            }
+            self.pending = None;
+            if let Some(doc) = verified {
+                self.finished = true;
+                return Break(Status::Verified(doc));
+            }
+            self.interrupted = false;
+        }
+        // Stop can settle an already issued receipt, never begin another step.
+        self.finished = true;
+        if !current {
+            return Break(Status::Stopped);
+        }
+        let Some(observed) = valid else {
+            return Break(Status::Blocked);
+        };
+        let Some((step, source)) = observed.next(first) else {
+            return Break(Status::Blocked);
+        };
+        let Some(check) = fresh else {
+            return Break(Status::Blocked);
+        };
+        if check.docs.application != application
+            || check.docs.pid != observed.docs.pid
+            || check.chooser != observed.chooser
+            || check.foreground != observed.foreground
+            || check.receipt_for != observed.receipt_for
+            || check.docs.editors != observed.docs.editors
+            || check.docs.focused_editor != observed.docs.focused_editor
+            || check.next(first) != Some((step, source))
+        {
+            return Break(Status::Blocked);
+        }
+        let id = s.alloc_id();
+        let op = Operation {
+            application,
+            pid: observed.docs.pid,
+            step,
+        };
+        let Some(ticket) = s.controller.arm_action(id, Mode::Act, source, 1, op) else {
+            return Break(Status::Blocked);
+        };
+        let Ok(permit) = s.controller.authorize(ticket, source) else {
+            return Break(Status::Blocked);
+        };
+        self.baseline = Some(observed.docs.clone());
+        self.pending = Some((id, step, source));
+        self.finished = false;
+        Continue(permit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::document::{Editor, Origin};
+
+    struct Fake {
+        session: Session,
+        task: Task,
+        scene: Observation,
+        log: Vec<Step>,
+    }
+
+    impl Fake {
+        fn new(pid: Option<u32>) -> Self {
+            let mut session = Session::new();
+            let id = session.begin_turn().unwrap();
+            let task = Task::new(id, Some(10));
+            let scene = Observation {
+                docs: DocumentSnapshot {
+                    application: 10,
+                    pid,
+                    revision: 1,
+                    complete: true,
+                    focused_editor: None,
+                    editors: vec![],
+                },
+                receipt_for: None,
+                window: if pid.is_some() { 30 } else { 0 },
+                foreground: pid.is_some(),
+                may_focus: false,
+                safe: true,
+                new_item: Some(44),
+                chooser: false,
+                blank_item: None,
+            };
+            Self {
+                session,
+                task,
+                scene,
+                log: vec![],
+            }
+        }
+
+        fn poll(&mut self) -> ControlFlow<Status, u64> {
+            let permit =
+                self.task
+                    .advance(&mut self.session, Some(&self.scene), Some(&self.scene))?;
+            let id = permit.id();
+            let op = permit.into_operation();
+            assert_eq!(op.application, self.scene.docs.application);
+            assert_eq!(op.pid, self.scene.docs.pid);
+            self.log.push(op.step);
+            Continue(id)
+        }
+
+        fn blank(&mut self, id: u64) -> DocumentId {
+            let doc = DocumentId {
+                window: 99,
+                document: 8,
+            };
+            self.scene.docs.revision += 1;
+            self.scene.receipt_for = Some(id);
+            self.scene.docs.pid = Some(22);
+            self.scene.docs.editors.push(Editor {
+                id: doc,
+                version: 1,
+                origin: Origin::CreatedBy(id),
+                blank: true,
+                editable: true,
+                unsaved: true,
+            });
+            self.scene.docs.focused_editor = Some(doc);
+            self.scene.window = doc.window;
+            self.scene.foreground = true;
+            self.scene.chooser = false;
+            doc
+        }
+    }
+
+    #[test]
+    fn cold_launch_can_finish_without_new() {
+        let mut app = Fake::new(None);
+        let launch = app.poll().continue_value().unwrap();
+        let id = app.blank(launch);
+        assert_eq!(app.poll(), Break(Status::Verified(id)));
+        assert_eq!(app.poll(), Break(Status::Stopped));
+        assert_eq!(app.log, [Step::Launch]);
+    }
+
+    #[test]
+    fn focus_new_and_blank_choice_each_take_one_permit() {
+        let mut app = Fake::new(Some(22));
+        app.scene.foreground = false;
+        app.scene.may_focus = true;
+        let focus = app.poll().continue_value().unwrap();
+        app.scene.docs.revision += 1;
+        app.scene.foreground = true;
+        app.scene.receipt_for = Some(focus);
+        let new = app.poll().continue_value().unwrap();
+        app.scene.docs.revision += 1;
+        app.scene.chooser = true;
+        app.scene.blank_item = Some(72);
+        app.scene.receipt_for = Some(new);
+        let create = app.poll().continue_value().unwrap();
+        assert!(focus < new && new < create);
+        let id = app.blank(create);
+        assert_eq!(app.poll(), Break(Status::Verified(id)));
+        assert_eq!(app.log, [Step::Focus, Step::New, Step::CreateBlank]);
+    }
+
+    #[test]
+    fn unsafe_defaults_unknown_templates_and_lost_focus_do_not_write() {
+        for case in 0..5 {
+            let mut app = Fake::new(Some(22));
+            match case {
+                0 => app.scene.safe = false,
+                1 => app.scene.chooser = true,
+                2 => app.scene.foreground = false,
+                3 => app.scene.docs.complete = false,
+                _ => app.scene.new_item = None,
+            }
+            assert_eq!(app.poll(), Break(Status::Blocked));
+            assert!(app.log.is_empty());
+        }
+        let mut app = Fake::new(Some(22));
+        let mut stolen = app.scene.clone();
+        stolen.docs.pid = Some(27);
+        assert!(matches!(
+            app.task
+                .advance(&mut app.session, Some(&app.scene), Some(&stolen)),
+            Break(Status::Blocked)
+        ));
+        assert!(app.log.is_empty());
+    }
+
+    #[test]
+    fn stop_blocks_dispatch_and_pending_receipts_do_not_replay() {
+        let mut app = Fake::new(Some(22));
+        app.session.stop_all();
+        assert_eq!(app.poll(), Break(Status::Stopped));
+        assert!(app.log.is_empty());
+
+        let mut app = Fake::new(Some(22));
+        let new = app.poll().continue_value().unwrap();
+        app.session.stop_all();
+        app.scene.docs.revision += 1;
+        assert_eq!(app.poll(), Break(Status::Unknown));
+        assert!(app.session.begin_turn().is_err());
+        let id = app.blank(new);
+        assert_eq!(app.poll(), Break(Status::Verified(id)));
+        assert_eq!(app.poll(), Break(Status::Stopped));
+        assert_eq!(app.log, [Step::New]);
+    }
+
+    #[test]
+    fn unrelated_or_late_intermediate_receipt_never_continues_after_stop() {
+        let mut app = Fake::new(None);
+        let launch = app.poll().continue_value().unwrap();
+        app.scene.docs.pid = Some(22);
+        app.scene.docs.revision += 1;
+        app.scene.window = 30;
+        app.scene.foreground = true;
+        app.scene.receipt_for = Some(launch + 1);
+        assert_eq!(app.poll(), Break(Status::Unknown));
+        app.session.stop_all();
+        app.scene.docs.revision += 1;
+        app.scene.receipt_for = Some(launch);
+        assert_eq!(app.poll(), Break(Status::Stopped));
+        assert_eq!(app.log, [Step::Launch]);
+    }
+
+    #[test]
+    fn a_bystander_temporarily_taking_focus_retires_follow_up_actions() {
+        let mut app = Fake::new(Some(22));
+        let id = app.poll().continue_value().unwrap();
+        app.scene.docs.revision += 1;
+        app.scene.chooser = true;
+        app.scene.blank_item = Some(92);
+        app.scene.receipt_for = Some(id);
+        app.scene.foreground = false;
+        assert_eq!(app.poll(), Break(Status::Unknown));
+        app.scene.docs.revision += 1;
+        app.scene.foreground = true;
+        assert_eq!(app.poll(), Break(Status::Stopped));
+        assert_eq!(app.log, [Step::New]);
+    }
+
+    #[test]
+    fn a_chooser_or_conflicting_receipt_cannot_look_like_a_blank_document() {
+        for conflicting in [true, false] {
+            let mut app = Fake::new(Some(22));
+            let request = app.poll().continue_value().unwrap();
+            app.blank(request);
+            if conflicting {
+                app.scene.receipt_for = Some(request + 1);
+            } else {
+                app.scene.chooser = true;
+            }
+            assert_eq!(app.poll(), Break(Status::Unknown));
+            assert_eq!(app.log, [Step::New]);
+            assert!(app.session.begin_turn().is_err());
+        }
+    }
+
+    #[test]
+    fn warm_tab_preserves_unsaved_work_and_never_counts_a_restored_editor() {
+        for restored in [true, false] {
+            let mut app = Fake::new(Some(22));
+            app.blank(75);
+            app.scene.docs.editors[0].id.document = 7;
+            app.scene.docs.editors[0].blank = false;
+            app.scene.docs.focused_editor = Some(app.scene.docs.editors[0].id);
+            let new = app.poll().continue_value().unwrap();
+            let doc = app.blank(new);
+            if restored {
+                app.scene.docs.editors[1].origin = Origin::Restored;
+            }
+            let outcome = if restored {
+                Status::Unknown
+            } else {
+                Status::Verified(doc)
+            };
+            assert_eq!(app.poll(), Break(outcome));
+            assert_eq!(app.log, [Step::New]);
+        }
+    }
+
+    #[test]
+    fn existing_chooser_and_duplicate_editors_never_send_new() {
+        let mut app = Fake::new(Some(22));
+        app.scene.chooser = true;
+        app.scene.blank_item = Some(92);
+        let create = app.poll().continue_value().unwrap();
+        app.blank(create);
+        app.blank(create);
+        app.scene.docs.editors[1].id.document += 1;
+        assert_eq!(app.poll(), Break(Status::Unknown));
+        assert!(app.session.begin_turn().is_err());
+        assert_eq!(app.log, [Step::CreateBlank]);
+    }
+}

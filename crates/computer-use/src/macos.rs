@@ -2,6 +2,7 @@
 //! queries, non-prompting permission checks, scoped single-window capture, and
 //! global Escape state inspection. Zero external Rust crate overhead.
 mod actions;
+pub(crate) mod document;
 pub(crate) use actions::{
     control_target, execute_semantic, physical_input_age_ms, review_control, row_target,
     visible_controls, visible_rows,

@@ -12,6 +12,8 @@ pub use semantic::*;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::document::{document_readiness, DocumentReadiness};
 #[cfg(target_os = "windows")]
 mod windows;
 

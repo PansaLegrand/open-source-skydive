@@ -372,11 +372,7 @@ impl Session {
                 display_name(&app)
             ))),
             Goal::OpenApp { app } => Ok(Route::Launch { app }),
-            Goal::CreateDocument { app } => {
-                let id = self.begin_turn()?;
-                self.arm_launch(id, app.clone())?;
-                Ok(Route::Offer { app: display_name(&app), id })
-            }
+            Goal::CreateDocument { app } => super::document::route(self, app),
         }
     }
 }

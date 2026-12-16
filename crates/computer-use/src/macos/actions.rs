@@ -78,7 +78,7 @@ fn check_scope(expected: &WindowInfo, focus: bool) -> Result<CfOwned> {
     Ok(root)
 }
 
-fn writable(el: &CfOwned, key: &str) -> Result<CfOwned> {
+pub(super) fn writable(el: &CfOwned, key: &str) -> Result<CfOwned> {
     let key = cf_str(key).ok_or(BLOCKED)?;
     let mut settable = 0;
     let status =
@@ -90,7 +90,7 @@ fn writable(el: &CfOwned, key: &str) -> Result<CfOwned> {
     }
 }
 
-fn children(el: &CfOwned, attr: &str, max: usize) -> Option<Vec<CfOwned>> {
+pub(super) fn children(el: &CfOwned, attr: &str, max: usize) -> Option<Vec<CfOwned>> {
     // SAFETY: the copied array outlives iteration and each returned object is retained.
     unsafe {
         let a = ax_attr(el.as_ptr(), attr)?;

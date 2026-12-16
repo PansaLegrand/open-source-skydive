@@ -4,6 +4,7 @@
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
+pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
@@ -789,8 +790,10 @@ pub async fn propose(
         let (marks, tracked_region) =
             build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
 
-        if let Plan::OpenApp { ref app } | Plan::CreateDocument { ref app } = plan {
-            s.arm_launch(id, app.clone())?;
+        match &plan {
+            Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
+            Plan::CreateDocument { app } => document::arm_offer(&mut s, id, app.clone())?,
+            _ => {}
         }
         // Pixel estimates are drawn only on the exact frozen thumbnail.
         // Moving a window cannot prove that the content inside it has not changed.

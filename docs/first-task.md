@@ -38,6 +38,18 @@ If a microphone, model or service is unavailable, keep the wording and any confi
 7. **Verify across windows.** The controller checks a receipt against its original operation and source view. Keep that constraint. The driver compares the baseline with fresh state, correlates the destination to that operation and returns evidence on the original receipt. Adopt the proven destination only after settlement. Never substitute the new window ID in the old ticket or let an unrelated focused window stand in for it.
 8. **Hand back control.** Confirm the destination belongs to Pages, is new, editable and blank, and is the only new document for this request. A title, window count, OS acknowledgement or screenshot alone is insufficient. Use semantic editor state and a trustworthy document identity or an independently verified equivalent. Do not type a test character into a user's document. Leave any uncertain operation locked. Cancel pending work on takeover and reconcile any effect already in flight without reissuing it.
 
+## Read-only Mac inventory
+
+The first adapter check is a separate developer diagnostic. In a disposable profile, open an editor with synthetic data. Run the command below with the path to its application bundle. The example path is illustrative. Running without a path reports the diagnostic process’s current Accessibility access. This can differ from the packaged application's access.
+
+~~~sh
+cargo run --locked -p skydive-computer-use --example document-readiness -- "/Applications/Pages.app"
+~~~
+
+Bring that editor forward within 15 seconds. The [reader](../crates/computer-use/src/macos/document.rs) checks bundle and process identity and counts the exposed window, sheet, menu and tab-group objects. It looks for enabled unmodified Command-N candidates and asks whether a text area's value is settable. It never reads that value, collects document names or presses a menu item. Missing access does not trigger a request. Loss of the foreground process discards the report.
+
+This inventory is deliberately shallow and bounded. A limited scan can miss controls. Even a successful scan cannot identify a unique new document, prove that it is blank, choose a safe template or rule out cloud storage. Do not convert counts into a grant. See the [evidence log](benchmarks.md#b10-document-request).
+
 ## Acceptance matrix
 
 The release suite must run on the actual desktop in a disposable profile. A deterministic replay of these cases is the first development milestone. Count failures, refusals, unsupported configurations and manual interventions separately.

@@ -128,7 +128,7 @@ cargo test --locked
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ~~~
 
-The [Pages check](docs/benchmarks.md#b10-document-request) includes the desktop smoke test and a simulated document checker. The [Windows resize trial](docs/benchmarks.md#05-build-checks) ran on a hosted desktop. See the [engineering charter](AGENT.md) for the full pre-commit checks.
+The [Pages check](docs/benchmarks.md#b10-document-request) includes the desktop smoke test, a simulated task runner and an independent document checker. The [Mac diagnostic](docs/first-task.md#read-only-mac-inventory) counts accessible controls in a disposable editor without invoking them. The [Windows resize trial](docs/benchmarks.md#05-build-checks) ran on a hosted desktop. See the [engineering charter](AGENT.md) for the full pre-commit checks.
 
 </details>
 
