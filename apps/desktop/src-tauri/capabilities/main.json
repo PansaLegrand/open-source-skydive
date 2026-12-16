@@ -16,6 +16,7 @@
     "allow-set-ink-color",
     "allow-emergency-stop",
     "allow-reconcile-ack",
+    "allow-review-answer-draft",
     "allow-prepare-document-copy",
     "allow-save-document-copy",
     "allow-propose",

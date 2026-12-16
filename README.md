@@ -37,6 +37,8 @@ Submitting a typed task sends the request, recent turns, installed app names, de
 
 **Try a multi-step request.** Ask “Open my browser and find yesterday’s sales report.” Review the launch. If Skydive verifies one focused window, check its title and choose **Continue with labels** or **Stop here**. The next turn can point to an exposed report link. You still navigate the page. [Evidence](docs/benchmarks.md#verified-launch-continuation)
 
+**Try the [synthetic sales report](benchmarks/sales-report/report.jpg).** Attach the image, ask for a summary and check the numbers. Name the document and choose **Review as Word draft**. Check the text before choosing **Save document** and a folder. Creating a draft uses the answer already on screen. [Evidence](docs/benchmarks.md#visual-report-to-word)
+
 **Try a conditional task on Mac.** In the paired Reports sample, ask “Check Show details and turn it on if it’s off.” The model can request a native state check, then answer or propose a change to that exact control. Review the proposed effect before **Run once**. A permission failure leaves the control unchanged. This [synthetic model test](docs/benchmarks.md#typed-desktop-tools) still needs a live desktop trial.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).

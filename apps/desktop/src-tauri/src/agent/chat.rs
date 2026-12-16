@@ -259,7 +259,13 @@ pub(super) async fn read(
     };
     let mut plain = Vec::new();
     let mut total = 0;
-    while let Some(bytes) = response.chunk().await.map_err(|_| INTERRUPTED)? {
+    while let Some(bytes) = response.chunk().await.map_err(|err| {
+        if err.is_timeout() {
+            "The planner timed out. Your request is still here. No action ran."
+        } else {
+            INTERRUPTED
+        }
+    })? {
         total += bytes.len();
         if total > MAX_WIRE {
             return Err("Planner response too large.");

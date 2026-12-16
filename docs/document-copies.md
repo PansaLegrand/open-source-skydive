@@ -4,6 +4,10 @@
 
 Open the small symbol and type one request. These operations use the saved file and the words you supply. The configured model interprets your wording and can draft new content. Check the proposal carefully. The native utility processes file bytes locally without Office. You choose the original and destination yourself.
 
+## Use an image answer
+
+After a reviewed capture or attachment, ask for a plain-text summary. Compare dates and values to the image. The answer alone cannot write a file. Enter a title and choose **Review as Word draft** within five minutes. This starts a separate local request using the full answer, including text beyond the conversation history limit. Only **Save document** and selecting a folder can write the new file. Each nonempty line becomes a paragraph. No screenshot is embedded.
+
 ## Change a deck
 
 1. Type `Replace "Draft" with "Final" in my presentation`.

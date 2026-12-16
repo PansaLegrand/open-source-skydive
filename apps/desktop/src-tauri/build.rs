@@ -5,6 +5,7 @@ fn main() {
     let commands = tauri_build::AppManifest::new().commands(&[
         "apply_proposal",
         "arm_step",
+        "review_answer_draft",
         "prepare_document_copy",
         "save_document_copy",
         "cancel_step",

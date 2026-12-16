@@ -54,6 +54,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 step 4 · Verified launch continuation.** The original task survives one verified app launch. A 60-second consent review can start a read-only follow-up in the identified window. [ ] Check a cold browser, multiple profiles, a renamed tab, revoked access and Stop on Mac and Windows. This does not close Pages creation or general browser navigation. [Evidence](docs/benchmarks.md#verified-launch-continuation)
 
+**M1 · Visual report to Word.** One read-only response can become a local text draft through a separate user choice. The verification path reopens a new file. [ ] Qualify the complete path with real speech, browser navigation, an approved window capture and native folder selection. The synthetic task earns no live desktop or OSWorld score. [Evidence](docs/benchmarks.md#visual-report-to-word)
+
 **Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

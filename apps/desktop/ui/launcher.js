@@ -1157,6 +1157,7 @@ function controls() {
   ]) {
     $(id).disabled = locked;
   }
+  $("draft-title").disabled = locked || planning;
   $("capture-window").disabled =
     locked ||
     !session.selected_window ||
@@ -1166,6 +1167,8 @@ function controls() {
 }
 
 function cleanReview() {
+  $("draft-title-row").hidden = true;
+  $("draft-title").value = "";
   documentReview = null;
   speechReview = null;
   clearPreview();
@@ -1399,7 +1402,7 @@ function showDocumentReview(route, source = null) {
   const chooseSource = !!from && !source;
   cleanReview();
   proposalId = id;
-  const review = { request: $("request").value, spoken: !!voiceDraft && !source };
+  const review = { request: $("request").value, spoken: !!voiceDraft && !source && !!currentSpeechCard(session) };
   documentReview = review;
   $("context").hidden = true;
   $("review").hidden = false;
@@ -1510,6 +1513,29 @@ function showOpenOnly(id, app) {
   resize();
 }
 
+async function draftFromAnswer(id, original) {
+  if (id !== proposalId || id !== session.turn_id || issuing || planning || busy ||
+      !image || hiddenComposer || original !== $("request").value) return;
+  const generation = ++epoch;
+  busy = true;
+  controls();
+  try {
+    const draft = await invoke("review_answer_draft", { id, title: $("draft-title").value });
+    if (generation !== epoch) return;
+    const fresh = await invoke("session_status");
+    if (generation !== epoch || fresh.turn_id !== draft.id || original !== $("request").value) return;
+    session = fresh;
+    clearImage();
+    showDocumentReview({ id: draft.id, title: draft.title, from: "", to: draft.body });
+  } catch (error) {
+    if (generation === epoch) status(error, true);
+  } finally {
+    busy = false;
+    controls();
+    resize();
+  }
+}
+
 function showProposal(reply) {
   cleanReview();
   const { id, plan, marks, overlay_shown, assist_hint } = reply;
@@ -1602,6 +1628,13 @@ function showProposal(reply) {
   } else {
     heading.textContent = "Planner reply";
     body.textContent = plan.text;
+    if (image && plan.kind === "answer") {
+      const original = $("request").value;
+      $("draft-title-row").hidden = false;
+      $("draft-title").value = "Report summary";
+      choice("Review as Word draft", () => draftFromAnswer(id, original));
+      details.textContent = "Check the figures against the image. Only the displayed text goes into the draft. You choose whether to save it.";
+    }
     status("Informational reply only.");
   }
 
@@ -2459,6 +2492,23 @@ async function init() {
       if ($("mic").hidden !== !voiceEngine())
         throw Error("A voice affordance was offered without a local engine.");
       await smokeDocumentReviews();
+      // Exercise a real native image-answer handoff without a provider or picker.
+      hiddenComposer = false;
+      $("request").value = "smoke guide";
+      image = "synthetic";
+      await submit();
+      const draftChoice = $("actions").firstElementChild;
+      if (draftChoice?.textContent !== "Review as Word draft" || documentReview)
+        throw Error("An image response must remain read-only until a separate draft request.");
+      const answerTurn = session.turn_id;
+      $("draft-title").value = "Synthetic sales";
+      await Promise.all([draftChoice.onclick(), draftChoice.onclick()]);
+      if (!documentReview || image || session.turn_id === answerTurn ||
+          $("body").textContent !== "Synthetic sales\nSmoke planner verified." ||
+          $("actions").firstElementChild?.textContent !== "Save document…")
+        throw Error("Failed to preserve the visual answer in a fresh document review.");
+      await stopAll("");
+      hiddenComposer = wasHidden;
       const sales = "Open my browser, find yesterday’s sales report and summarize it in Word.";
       const launchTurn = session.turn_id + 1;
       const launched = { id: 41, pid: 21, title: "Sales <sample>", app_name: "Browser" };

@@ -12,6 +12,93 @@ const CANCELLED: &str = "Cancelled. No file was saved.";
 const UNCERTAIN: &str =
     "The new file could not be verified. Check the selected folder before continuing.";
 
+// A completed image answer is inert text, never a pending file operation.
+// Only the explicit local draft choice starts a fresh review turn.
+pub(super) struct ImageAnswer {
+    turn: u64,
+    expires: Instant,
+    text: String,
+}
+
+#[derive(Serialize)]
+pub struct Draft {
+    id: u64,
+    title: String,
+    body: String,
+}
+
+impl Session {
+    pub(super) fn remember_image_answer(&mut self, id: u64, plan: &Plan) {
+        self.image_answer = match plan {
+            Plan::Answer { text } if self.current(id) => Some(ImageAnswer {
+                turn: id,
+                expires: Instant::now() + EXPIRES,
+                text: text.clone(),
+            }),
+            _ => None,
+        };
+    }
+
+    fn draft_image_answer(&mut self, id: u64, title: String) -> Answer<Draft> {
+        if !self.current(id)
+            || self.issuing
+            || self.in_flight.is_some()
+            || self.copy.is_some()
+            || self.handsfree.is_some()
+            || self.live.is_some()
+            || self.assist.is_some()
+            || self.controller.state() != ControllerState::Idle
+        {
+            return Err(STOPPED);
+        }
+        let answer = self
+            .image_answer
+            .as_ref()
+            .filter(|a| a.turn == id && a.expires > Instant::now())
+            .ok_or("This answer expired. Review a fresh summary.")?;
+        if title.trim().is_empty() {
+            return Err("Enter a document title.");
+        }
+        // Validate literal fields only. No provider call and no executable interpretation.
+        let Plan::WriteDocument {
+            title: Some(title),
+            body,
+        } = agent::validate_with_context(
+            Plan::WriteDocument {
+                title: Some(title),
+                body: answer.text.clone(),
+            },
+            None,
+            None,
+            false,
+        )?
+        else {
+            return Err(STOPPED);
+        };
+        let id = self.begin_turn()?;
+        self.capture = None;
+        self.arm_copy_for_turn(
+            id,
+            Request::Create {
+                title: Some(title.clone()),
+                body: body.clone(),
+            },
+        );
+        Ok(Draft { id, title, body })
+    }
+}
+
+#[tauri::command]
+pub fn review_answer_draft(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: u64,
+    title: String,
+) -> Answer<Draft> {
+    check_main(&window)?;
+    lock_session(&state).draft_image_answer(id, title)
+}
+
 enum Stage {
     Request(Request),
     Reviewed(Output),

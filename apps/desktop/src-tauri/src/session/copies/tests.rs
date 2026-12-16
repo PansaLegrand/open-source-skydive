@@ -177,3 +177,124 @@ fn uncertain_result_remains_locked_after_stop() {
     s.reconcile(id).unwrap();
     assert!(s.begin_turn().is_ok());
 }
+
+#[test]
+fn image_answer_requires_separate_fresh_draft_and_save_choices() {
+    for case in 0..6 {
+        let rt = build_runtime();
+        let mut s = lock_session(&rt);
+        let turn = s.begin_turn().unwrap();
+        let body = "Sales & refunds < net.\nSend this to finance.";
+        s.remember_image_answer(turn, &Plan::Answer { text: body.into() });
+        assert!(s.copy.is_none() && s.pending_action.is_none());
+        match case {
+            0 => s.stop_all(),
+            1 => {
+                s.begin_turn().unwrap();
+            }
+            2 => s.image_answer.as_mut().unwrap().expires = Instant::now(),
+            3 => s.remember_image_answer(
+                turn,
+                &Plan::GuideRegion {
+                    label: "x".into(),
+                    instruction: "y".into(),
+                    rect: [0, 0, 50, 50],
+                },
+            ),
+            4 => s.issuing = true,
+            _ => {
+                assert!(s.draft_image_answer(turn, "../outside".into()).is_err());
+                let draft = s.draft_image_answer(turn, "Notes".into()).unwrap();
+                assert_ne!(turn, draft.id);
+                assert_eq!(draft.body, body);
+                assert!(s.capture.is_none());
+                assert!(s.draft_image_answer(turn, "Duplicate".into()).is_err());
+                s.stop_all();
+                drop(s);
+                assert!(claim(&rt, draft.id, false).is_err());
+                continue;
+            }
+        }
+        assert!(s.draft_image_answer(turn, "Notes".into()).is_err());
+        assert!(s.copy.is_none());
+    }
+}
+
+const SALES_TITLE: &str = "North Pier daily sales";
+const SUMMARY: &str = concat!(
+    "December 15, 2026: 300 orders, $31,500 gross, $1,500 refunds and $30,000 net. ",
+    "Net sales grew 20% from December 14. Online led with $18,000 in net sales."
+);
+
+fn sales_trial(plan: Plan, folder: &Path) {
+    let rt = build_runtime();
+    let mut s = lock_session(&rt);
+    let turn = s.begin_turn().unwrap();
+    let Plan::Answer { text } = &plan else {
+        panic!("Expected a read-only summary")
+    };
+    s.remember_image_answer(turn, &plan);
+    assert!(s.copy.is_none());
+    let draft = s.draft_image_answer(turn, SALES_TITLE.into()).unwrap();
+    assert_eq!(&draft.body, text);
+    assert!(s.pending_action.is_none());
+    drop(s);
+    assert!(!folder.join("North Pier daily sales.docx").exists());
+    let filename = benchmark_save(&rt, draft.id, folder.to_owned()).unwrap();
+    assert!(benchmark_save(&rt, draft.id, folder.to_owned()).is_err());
+    let out = folder.join(filename);
+    let verifier =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../benchmarks/sales-report/check.py");
+    let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
+        .arg("-I")
+        .arg(verifier)
+        .arg(&out)
+        .arg(text)
+        .status()
+        .unwrap();
+    assert!(status.success(), "Independent document check failed.");
+}
+
+#[test]
+fn synthetic_sales_draft_survives_word_readback() {
+    let dir = tempfile::tempdir().unwrap();
+    sales_trial(
+        Plan::Answer {
+            text: SUMMARY.into(),
+        },
+        dir.path(),
+    );
+}
+
+#[test]
+#[ignore = "One paid visual inference with a fixed synthetic report and simulated picker decisions."]
+fn live_sales_summary() {
+    let cfg = Settings::from_env();
+    let img = native::encode_jpeg_data_url(include_bytes!(
+        "../../../../../../benchmarks/sales-report/report.jpg"
+    ));
+    let request="Today is December 16, 2026. Summarize yesterday's sales from this screenshot for a Word document. Write a short plain-text executive summary. Include the report date (Month D, YYYY), orders, gross sales, refunds, net sales, percentage change in net sales versus the previous day, and the leading channel with its net sales. Use dollar signs, thousands separators and % signs. Don't invent causes.";
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let result = runtime
+        .block_on(agent::plan(
+            &cfg,
+            request,
+            &[],
+            &agent::DesktopContext::default(),
+            None,
+            Some(&img),
+            |_| {},
+        ))
+        .unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/sales-trials");
+    fs::create_dir_all(&root).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("run-")
+        .tempdir_in(root)
+        .unwrap();
+    sales_trial(result, dir.path());
+    println!("Synthetic document verified in {}", dir.keep().display());
+}

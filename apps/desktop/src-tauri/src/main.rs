@@ -241,6 +241,7 @@ fn main() {
             session::set_ink_color,
             session::emergency_stop,
             session::reconcile_ack,
+            session::copies::review_answer_draft,
             session::copies::prepare_document_copy,
             session::copies::save_document_copy,
             session::propose,

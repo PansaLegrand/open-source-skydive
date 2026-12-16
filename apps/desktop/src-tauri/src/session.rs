@@ -119,6 +119,7 @@ pub struct Session {
     pub(crate) handsfree: Option<handsfree::Run>,
     speech_card: Option<handsfree::Card>,
     copy: Option<copies::Pending>,
+    image_answer: Option<copies::ImageAnswer>,
     undo: Option<assist::Inverse>,
     guided: Option<assist::Reference>,
     control_review: Option<assist::ControlReview>,
@@ -177,6 +178,7 @@ impl Session {
             handsfree: None,
             speech_card: None,
             copy: None,
+            image_answer: None,
             undo: None,
             guided: None,
             control_review: None,
@@ -249,6 +251,7 @@ impl Session {
         self.clear_suggestion();
         self.launch_task = None;
         self.copy = None;
+        self.image_answer = None;
         self.speech_card = None;
         self.feedback = None;
         self.guided = None;
@@ -267,6 +270,7 @@ impl Session {
     fn stop_all(&mut self) {
         self.launch_task = None;
         self.copy = None;
+        self.image_answer = None;
         self.clear_suggestion();
         self.feedback = None;
         self.handsfree.take();
@@ -1165,6 +1169,9 @@ pub async fn propose(
         let (marks, tracked_region) =
             build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
 
+        if has_image {
+            s.remember_image_answer(id, &plan);
+        }
         let saved_candidate = s.candidate.take();
         s.guided = row;
         let mut action_label = None;

@@ -379,3 +379,11 @@ The native test `selected_return_needs_the_exact_invocation_and_current_review` 
 The synthetic Kie Responses probe `live_sales_launch` used the original browser → sales report → Word request. The first call chose Safari from the fixture inventory. With a synthetic verified launch and two report controls, the second chose yesterday’s ID for guidance. Both calls took 12.66 seconds combined. No browser was launched, no report was fetched and no Word file was written in this probe.
 
 The native continuation tests reject ambiguous or absent windows, missing or unknown results, stale turns, expiry, duplicate approvals, changed requests and a second effect. The WebView smoke test checks that the named review transmits nothing until clicked, rejects an edited draft and submits only once on double-click. The follow-up rechecks the process, handle, app and title before disclosure and validates the controls again before presenting guidance. Pinned OSWorld scoring remains separate.
+
+## Visual report to Word
+
+The [North Pier fixture](../benchmarks/sales-report/index.html) shows a December 15 close generated on December 16, 2026. The first Kie vision request timed out at 45 seconds without a save. A new request under a 90-second image budget finished in 18.79 seconds. Text requests keep the 45-second limit. Neither path automatically resubmits.
+
+The live model returned 300 orders, $31,500 gross, $1,500 in refunds, $30,000 net, 20% net growth and $18,000 from Online. The test simulated the draft choice and folder selection, used the native write path once, then [reopened the Word package](../benchmarks/sales-report/check.py). The independent scorer checks paragraph equality, expected fixture values and negative controls. It does not score general summary quality. The browser and screenshot tests are separate and did not run as one unattended desktop task.
+
+The WebView test exercises the draft handoff and double-click suppression. Rust tests cover a missing or expired answer, new turns, Stop, invalid names, lost review authority and repeated saves. See [how to reproduce the case](../benchmarks/sales-report/README.md).
