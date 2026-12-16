@@ -51,6 +51,38 @@ fn normal(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn restricted_action(word: &str) -> bool {
+    matches!(
+        word,
+        "send" | "email" | "publish" | "share" | "upload" | "delete" | "overwrite" | "save"
+    )
+}
+
+fn launch_verb(word: &str) -> bool {
+    matches!(word, "open" | "start" | "launch" | "ouvre")
+}
+
+fn document_verb(word: &str) -> bool {
+    launch_verb(word) || matches!(word, "new" | "make" | "create" | "crée" | "creer" | "créer")
+}
+
+pub(super) fn action_verb(word: &str) -> bool {
+    restricted_action(word)
+        || document_verb(word)
+        || matches!(
+            word,
+            "select"
+                | "toggle"
+                | "switch"
+                | "wider"
+                | "widen"
+                | "narrower"
+                | "narrow"
+                | "undo"
+                | "click"
+        )
+}
+
 fn document_noun(word: &str) -> bool {
     matches!(
         word,
@@ -126,26 +158,6 @@ impl Goal {
         ) {
             return Ok(Stop);
         }
-        if words.iter().any(|w| {
-            matches!(
-                w.trim_matches([',', '.']),
-                "don't"
-                    | "don’t"
-                    | "never"
-                    | "not"
-                    | "cancel"
-                    | "stop"
-                    | "pause"
-                    | "instead"
-                    | "except"
-                    | "no"
-                    | "ne"
-                    | "pas"
-                    | "jamais"
-            )
-        }) {
-            return Ok(Stop);
-        }
         let instruction = lower.strip_prefix("please ").unwrap_or(&lower);
         let instruction = [
             "actually, ",
@@ -158,6 +170,42 @@ impl Goal {
         .iter()
         .find_map(|p| instruction.strip_prefix(p))
         .unwrap_or(instruction);
+        let raw = &phrase[lower.len() - instruction.len()..];
+        let start = words.len() - instruction.split_whitespace().count();
+        let Some((&verb, object)) = words[start..].split_first() else {
+            return Err(UNSAFE);
+        };
+        let creating = document_verb(verb);
+        // Only an explicit verb can invoke a local operation. Keep the
+        // strict object grammar for those requests, including malformed ones.
+        let local = super::assist::accepts(input);
+        let lookup = matches!(
+            verb,
+            "find" | "show" | "point" | "locate" | "highlight" | "circle"
+        );
+        let command = action_verb(verb) || (local && !lookup);
+        // A named control in a request for directions is not a command to
+        // pause the session. Scope this exception to unambiguous UI nouns.
+        if (lookup || matches!(verb, "where" | "what" | "why" | "how"))
+            && matches!(
+                words.last(),
+                Some(&("button" | "menu" | "checkbox" | "toolbar" | "tab"))
+            )
+            && !words.iter().any(|w| matches!(*w, "then" | "and" | "puis"))
+        {
+            return Ok(Other);
+        }
+        if words.iter().any(|w| {
+            let word = w.trim_matches([',', '.', ';']);
+            matches!(
+                word,
+                "don't" | "don’t" | "never" | "cancel" | "stop" | "pause" | "ne" | "pas" | "jamais"
+            ) || (word == "wait" && !local)
+                || (matches!(word, "no" | "not" | "instead" | "except")
+                    && (command || matches!(verb.trim_end_matches(','), "no" | "not" | "do")))
+        }) {
+            return Ok(Stop);
+        }
         let how = [
             "how do ",
             "how can ",
@@ -176,38 +224,31 @@ impl Goal {
         if how {
             return Ok(if document.is_some() { Explain } else { Other });
         }
-        if words.iter().any(|w| {
-            matches!(
-                w.trim_matches([',', '.', ';']),
-                "and"
-                    | "then"
-                    | "also"
-                    | "but"
-                    | "or"
-                    | "et"
-                    | "ou"
-                    | "puis"
-                    | "ensuite"
-                    | "send"
-                    | "email"
-                    | "publish"
-                    | "share"
-                    | "upload"
-                    | "delete"
-                    | "overwrite"
-                    | "save"
-            )
-        }) {
+        // An action word in a question or UI label is not an instruction.
+        // Keep explicit second steps blocked even after a read-only request.
+        if (lookup
+            && words.windows(2).any(|pair| {
+                matches!(pair[0], "and" | "then" | "et" | "puis" | "ensuite")
+                    && action_verb(pair[1])
+            }))
+            || (command
+                && words.iter().any(|w| {
+                    let word = w.trim_matches([',', '.', ';']);
+                    // Assist admits a conjunction only inside a single exact
+                    // toggle label. Never split it or discard part of the label.
+                    (word == "and" && !(local && verb == "toggle"))
+                        || matches!(
+                            word,
+                            "then" | "also" | "but" | "or" | "et" | "ou" | "puis" | "ensuite"
+                        )
+                        || restricted_action(word)
+                }))
+        {
             return Ok(Compound);
         }
-        let raw = &phrase[lower.len() - instruction.len()..];
-        let start = words.len() - instruction.split_whitespace().count();
-        let Some((&verb, object)) = words[start..].split_first() else {
-            return Err(UNSAFE);
-        };
-        let launch = matches!(verb, "open" | "start" | "launch" | "ouvre");
-        let creating =
-            launch || matches!(verb, "new" | "make" | "create" | "crée" | "creer" | "créer");
+        if local {
+            return Ok(LocalControl);
+        }
         let new = words
             .iter()
             .any(|w| matches!(*w, "new" | "blank" | "nouveau" | "vierge"))
@@ -258,7 +299,7 @@ impl Goal {
         {
             return Ok(ExistingDocument);
         }
-        if launch && !object.is_empty() {
+        if launch_verb(verb) && !object.is_empty() {
             if input.trim_end().ends_with('?')
                 && !lower.starts_with("can you ")
                 && !lower.starts_with("could you ")
@@ -268,9 +309,6 @@ impl Goal {
             return Ok(OpenApp {
                 app: app_name(raw.split_once(' ').ok_or(UNSAFE)?.1)?,
             });
-        }
-        if super::assist::accepts(input) {
-            return Ok(LocalControl);
         }
         Ok(Other)
     }
@@ -479,6 +517,75 @@ mod tests {
             ("Ouvre Pages puis ouvre le fichier", Goal::Compound),
         ] {
             assert_eq!(Goal::from_final(input), Ok(goal), "{input}");
+        }
+    }
+
+    #[test]
+    fn questions_and_ui_labels_reach_guide_without_issuing_an_operation() {
+        let mut session = Session::new();
+        for input in [
+            "Why is format not available?",
+            "I see no ruler",
+            "Point to the Save button",
+            "Find the Share menu",
+            "Point to the Cancel button",
+            "Where is the Stop button?",
+            "Why is there no Save button?",
+            "Show me the Delete button",
+            "What is the difference between Save and Share?",
+            "Which button should I use, Save or Delete?",
+        ] {
+            let goal = Goal::from_final(input).unwrap();
+            assert_eq!(goal, Goal::Other, "{input}");
+            assert_eq!(session.decide(goal, true, 0), Ok(Route::Ask), "{input}");
+            assert!(session.pending_action.is_none());
+        }
+    }
+
+    #[test]
+    fn scoped_labels_stay_whole_and_commands_stay_bounded() {
+        for input in [
+            "Toggle Show and Hide Sidebar",
+            "toggle Expand and Collapse Details",
+            "Find the Blue Report",
+            "Wait, the green one.",
+            "Make it wider",
+            "Make it narrower",
+        ] {
+            assert!(crate::session::assist::accepts(input), "{input}");
+            assert_eq!(Goal::from_final(input), Ok(Goal::LocalControl), "{input}");
+        }
+        for input in [
+            "Toggle A and B",
+            "Toggle Show and Hide Sidebar and share it",
+            "Toggle Show and Hide Sidebar then undo",
+            "Toggle Show and Hide ../file",
+            "Toggle Show and Hide",
+        ] {
+            assert!(!crate::session::assist::accepts(input), "{input}");
+            assert_eq!(Goal::from_final(input), Ok(Goal::Compound), "{input}");
+        }
+        for input in [
+            "Point to Save then delete it",
+            "Find the Share menu and send it",
+            "open Pages and save",
+            "create a new document in Pages or TextEdit",
+            "select Blue Report and email it",
+            "toggle Delete",
+            "wider then undo",
+        ] {
+            assert_eq!(Goal::from_final(input), Ok(Goal::Compound), "{input}");
+        }
+        for input in [
+            "No, open Pages",
+            "Do not open Pages",
+            "Don't toggle Show and Hide Sidebar",
+            "open Pages not Numbers",
+            "Wait",
+            "Wait, open Pages",
+            "toggle Show and Hide Sidebar, stop",
+        ] {
+            assert_eq!(Goal::from_final(input), Ok(Goal::Stop), "{input}");
         }
     }
 

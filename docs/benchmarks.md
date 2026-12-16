@@ -24,6 +24,10 @@ Foreground tests on 16 December 2026 cover ambiguity, stale turns, changed title
 
 The [hosted run for bd8806f](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49722866220) passed the Mac and Windows jobs, including the native popup lifecycle check. On Apple Silicon the packaged app displayed the small symbol, microphone off. Typing `wider` with Accessibility unavailable showed only the relevant access review. Cancel retained the request and left system access unchanged. The Pages offer and cancellation also worked in this build. A separate on-device availability check reported the US English recognizer configured but local recognition unavailable. No audio was captured.
 
+The review replay checks that “Why is format not available?”, “I see no ruler”, “Point to the Save button” and “Find the Share menu” stay eligible for reviewed guidance. A paired label like “Toggle Show and Hide Sidebar” is one literal target. It still has to resolve to one eligible native control. A second action, negated launch or malformed label fails closed.
+
+On this Mac a read-only check found 13 English regions advertised by the speech framework. None reported on-device recognition support. Discovery and locale selection tests do not qualify a microphone session.
+
 ## 0.6 control and media checks
 
 The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.

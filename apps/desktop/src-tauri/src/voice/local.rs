@@ -16,34 +16,64 @@ pub enum CommandEvent {
 
 pub struct LocalSpeech {
     accepting: Arc<AtomicBool>,
+    locale: String,
     #[cfg(target_os = "macos")]
     _microphone: super::Microphone,
 }
+
+#[cfg(any(target_os = "macos", test))]
+const NO_MODEL: &str = "No on-device English recognizer is available. In System Settings → Keyboard → Dictation → Languages, select an English region, then retry. You can still type.";
+
+#[cfg(any(target_os = "macos", test))]
+const UNAVAILABLE: &str =
+    "On-device English recognition is temporarily unavailable. Retry or type your request.";
 
 #[cfg(any(target_os = "macos", test))]
 fn unavailable_reason(status: i32) -> Option<&'static str> {
     match status {
         0 => None,
         1 => Some("Local voice needs the packaged Mac app. Typed commands are available."),
-        2 => Some("On-device US English is unavailable. Check System Settings > Keyboard > Dictation > Languages, then reopen Assist. Typed commands still work."),
+        2 => Some(NO_MODEL),
         3 => Some("Speech Recognition is blocked. Check System Settings > Privacy & Security > Speech Recognition."),
         4 => Some("Microphone access is blocked. Check System Settings > Privacy & Security > Microphone."),
+        5 => Some(UNAVAILABLE),
         _ => Some("Local voice is unavailable. Use a typed command."),
     }
 }
 
 impl LocalSpeech {
     pub fn unavailable() -> Option<&'static str> {
+        Self::check_locale(None)
+    }
+
+    /// Report the tag of the actual recognizer prepared for this session.
+    pub fn locale(&self) -> &str {
+        &self.locale
+    }
+
+    pub fn check(&self) -> Result<(), &'static str> {
+        match Self::check_locale(Some(self.locale())) {
+            None => Ok(()),
+            Some(reason) => Err(reason),
+        }
+    }
+
+    fn check_locale(locale: Option<&str>) -> Option<&'static str> {
         #[cfg(target_os = "macos")]
         {
             unsafe extern "C" {
-                fn skydive_speech_check() -> i32;
+                fn skydive_speech_check(locale: *const u8, count: usize) -> i32;
             }
-            // SAFETY: no arguments or stored references. The check only reads OS capability.
-            unavailable_reason(unsafe { skydive_speech_check() })
+            let (ptr, count) = locale.map_or((std::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
+            // SAFETY: nil requests discovery. Otherwise, Swift reads exactly
+            // count bytes synchronously and never retains this borrowed string.
+            unavailable_reason(unsafe { skydive_speech_check(ptr, count) })
         }
         #[cfg(not(target_os = "macos"))]
-        Some("Local voice currently requires macOS.")
+        {
+            let _ = locale;
+            Some("Local voice currently requires macOS.")
+        }
     }
 
     pub fn start(
@@ -174,10 +204,10 @@ mod mac {
     type Pcm = [i16; 320];
     type Block = (u64, Kind, bool, Pcm);
     const FAILED: &str =
-        "On-device recognition failed. Check English (US) speech support and try again.";
+        "On-device recognition failed. Check local English speech support and try again.";
 
     unsafe extern "C" {
-        fn skydive_speech_prepare(raw: *mut *mut c_void) -> i32;
+        fn skydive_speech_prepare(raw: *mut *mut c_void, locale: *mut u8, capacity: usize) -> i32;
         fn skydive_speech_authorize_mic() -> bool;
         fn skydive_speech_begin(raw: *mut c_void) -> bool;
         fn skydive_speech_append(raw: *mut c_void, samples: *const i16) -> bool;
@@ -202,18 +232,29 @@ mod mac {
         }
     }
     impl Recognizer {
-        fn new() -> Result<Self, &'static str> {
+        fn new() -> Result<(Self, String), &'static str> {
             let mut ptr = std::ptr::null_mut();
-            // SAFETY: The output slot is valid throughout synchronous preparation.
-            let status = unsafe { skydive_speech_prepare(&mut ptr) };
+            let mut tag = [0u8; 5];
+            // SAFETY: Both output slots remain valid for synchronous
+            // preparation. Swift writes the five-byte en-XX tag on success.
+            let status = unsafe { skydive_speech_prepare(&mut ptr, tag.as_mut_ptr(), tag.len()) };
             let failure = match status {
                 1 => "Open the packaged macOS app with microphone and speech descriptions.",
-                2 => "Local English (US) recognition unavailable. Check Dictation settings.",
+                2 => NO_MODEL,
                 3 => "Speech permission request timed out. Try again.",
                 4 => "Allow Speech Recognition in System Settings → Privacy & Security.",
+                5 => UNAVAILABLE,
                 _ => FAILED,
             };
-            NonNull::new(ptr).map(Self).ok_or(failure)
+            let recognizer = Self(NonNull::new(ptr).ok_or(failure)?);
+            if status != 0
+                || !tag.starts_with(b"en-")
+                || !tag[3..].iter().all(u8::is_ascii_uppercase)
+            {
+                return Err(failure);
+            }
+            let locale = std::str::from_utf8(&tag).map_err(|_| FAILED)?;
+            Ok((recognizer, locale.to_owned()))
         }
         fn append(&self, pcm: &Pcm) -> Result<(), &'static str> {
             // SAFETY: Swift synchronously copies exactly 320 signed samples.
@@ -316,7 +357,7 @@ mod mac {
         if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
             return Err("Stopped.");
         }
-        let recognizer = Recognizer::new()?;
+        let (recognizer, locale) = Recognizer::new()?;
         if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
             return Err("Stopped.");
         }
@@ -365,6 +406,7 @@ mod mac {
             .map_err(|_| "Could not start speech processing.")?;
         Ok(LocalSpeech {
             accepting,
+            locale,
             _microphone: mic,
         })
     }
@@ -404,7 +446,10 @@ mod tests {
     #[test]
     fn only_explicit_readiness_allows_the_voice_button() {
         assert_eq!(super::unavailable_reason(0), None);
-        for status in [-1, 1, 2, 3, 4, 99] {
+        assert_eq!(super::unavailable_reason(2), Some(NO_MODEL));
+        assert_eq!(super::unavailable_reason(5), Some(UNAVAILABLE));
+        assert_ne!(NO_MODEL, UNAVAILABLE);
+        for status in [-1, 1, 2, 3, 4, 5, 99] {
             assert!(super::unavailable_reason(status).is_some());
         }
     }

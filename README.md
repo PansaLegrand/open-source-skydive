@@ -10,7 +10,7 @@
 
 **Open the app and look near the top of your desktop.** Click the small symbol to type. On macOS hover over it and click the microphone, or use **Command Shift Space** if available, to start a local hands-free session. Click the microphone again to mute. **Stop** retires the task. The app starts with microphone and screen capture off.
 
-Use **…** for preferences, an explicit target, attachments or optional hosted guidance. **Help & examples** contains Practice and the paired Mac sample. Ordinary requests go in the same field. Voice is experimental and currently needs the US English on-device recognizer. There is no automatic upload when recognition is unavailable. Windows has a native symbol and text entry. Its microphone backend is pending.
+Use **…** for preferences, an explicit target, attachments or optional hosted guidance. **Help & examples** contains Practice and the paired Mac sample. Ordinary requests go in the same field. Voice is experimental. Skydive checks the available English regions in your preferred order and keeps one supported on-device recognizer for the session. There is no automatic upload when recognition is unavailable. Windows has a native symbol and text entry. Its microphone backend is pending.
 
 | Feature | macOS | Windows |
 |---|---|---|
@@ -21,6 +21,8 @@ Use **…** for preferences, an explicit target, attachments or optional hosted 
 | Local Assist | Window width and supported Finder or Reports row selection. Only the verified Reports companion allows changing Show details or choosing Compact or Comfortable. Typed commands and optional on-device English voice. | Experimental typed width change and Undo on supported standard windows. No voice or control invocation. |
 | Live voice + selected window | Optional Gemini Live guidance. Adaptive voice detection, local pointer alignment and up to one frame per second. No control actions. | Native microphone and screen backend pending |
 | Local Stop | On-screen Stop and double Escape when OS input monitoring is available | Stop and double Escape on an accessible desktop |
+
+Questions like “Why is format not available?” and “Point to the Save button” can go to guidance after review. An action word in a control label does not authorize the action.
 
 ### Try it
 

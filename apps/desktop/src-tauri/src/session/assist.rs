@@ -104,9 +104,12 @@ fn valid_target_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_alphanumeric() || " ._-".contains(c))
-        && !name
-            .split_whitespace()
-            .any(|w| matches!(w, "and" | "then" | "instead" | "or" | "except"))
+        && !name.split_whitespace().any(|w| {
+            matches!(
+                w.trim_matches('.'),
+                "and" | "then" | "instead" | "or" | "except"
+            )
+        })
 }
 
 /// Build a read-only Local Assist command hint from a native reversible control
@@ -182,11 +185,11 @@ fn parse(text: &str) -> Answer<Intent> {
             return Ok(Intent::Correct(word.to_string()));
         }
     }
+    let first = correction.split_whitespace().next().unwrap_or_default();
     if raw.split(|c: char| !c.is_alphanumeric()).any(|word| {
-        matches!(
-            word,
-            "stop" | "cancel" | "pause" | "wait" | "never" | "not" | "don't" | "don"
-        )
+        matches!(word, "stop" | "cancel" | "pause" | "wait" | "never" | "don")
+            || (matches!(word, "not" | "no")
+                && (matches!(first, "no" | "not" | "do") || super::goal::action_verb(first)))
     }) {
         return Ok(Intent::Stop);
     }
@@ -208,7 +211,19 @@ fn parse(text: &str) -> Answer<Intent> {
             // Control names are literal. Stripping articles or a trailing "tab"
             // can silently redirect a requested action to another control.
             if let Some(name) = raw.strip_prefix("toggle ") {
-                if !valid_target_name(name) {
+                // An opposing pair can describe one control. Validate its
+                // single object and pass the full literal label to resolution.
+                let object = [
+                    "show and hide ",
+                    "hide and show ",
+                    "expand and collapse ",
+                    "collapse and expand ",
+                ]
+                .iter()
+                .find_map(|prefix| name.strip_prefix(prefix));
+                if !valid_target_name(object.unwrap_or(name))
+                    || object.is_some_and(|s| s.split_whitespace().any(super::goal::action_verb))
+                {
                     return Err(NO_MATCH);
                 }
                 return Ok(Intent::Toggle(name.into()));
@@ -233,6 +248,16 @@ fn parse(text: &str) -> Answer<Intent> {
                 return Err(NO_MATCH);
             };
             let name = name.strip_prefix("the ").unwrap_or(name);
+            // Show resolves rows only. A request for a button or menu belongs
+            // to Guide, never a row with the same text.
+            if !select
+                && matches!(
+                    name.split_whitespace().next_back(),
+                    Some("menu" | "button" | "checkbox" | "toolbar" | "tab")
+                )
+            {
+                return Err(NO_MATCH);
+            }
             if !valid_target_name(name) {
                 return Err(NO_MATCH);
             }

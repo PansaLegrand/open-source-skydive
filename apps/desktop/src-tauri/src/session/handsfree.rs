@@ -236,7 +236,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
 fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
     let (tx, rx) = mpsc::sync_channel(24);
     let sender = signal.clone();
-    let _mic = LocalSpeech::start(signal.accepting.clone(), signal.deadline, move |event| {
+    let mic = LocalSpeech::start(signal.accepting.clone(), signal.deadline, move |event| {
         sender.receive(&tx, event)
     })?;
     let (turn, target) = {
@@ -255,15 +255,13 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
         Update {
             phase: "listening",
             turn,
-            text: String::new(),
+            text: format!("Listening on this device · {}", mic.locale()),
         },
     )?;
     let mut check = Instant::now();
     while signal.active() {
         if check.elapsed() >= Duration::from_millis(500) {
-            if let Some(reason) = LocalSpeech::unavailable() {
-                return Err(reason);
-            }
+            mic.check()?;
             if let Some(original) = &target {
                 let fresh = Desktop.resolve_window(Scope::from(original))?;
                 if fresh.title != original.title || fresh.app_name != original.app_name {

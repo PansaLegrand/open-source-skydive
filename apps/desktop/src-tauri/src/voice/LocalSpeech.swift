@@ -4,6 +4,57 @@ import AVFoundation
 import Foundation
 import Speech
 
+// The system's supported languages include online-only recognizers. Check the
+// actual local capability and availability before offering a voice session.
+protocol SpeechCandidate {
+  var locale: Locale { get }
+  var supportsOnDeviceRecognition: Bool { get }
+  var isAvailable: Bool { get }
+}
+extension SFSpeechRecognizer: SpeechCandidate {}
+
+enum EnglishSpeech {
+  // The command vocabulary is English. An unknown language, regionless
+  // locale or locale with extensions must never turn into an invented region.
+  static func tag(_ identifier: String) -> String? {
+    let parts = identifier.prefix { $0 != "@" }.split { $0 == "-" || $0 == "_" }
+    guard parts.first?.lowercased() == "en", parts.count >= 2 else { return nil }
+    let index = parts[1].count == 4 ? 2 : 1
+    guard parts.indices.contains(index), parts[index].count == 2,
+          parts[index].allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+    return "en-" + parts[index].uppercased()
+  }
+
+  static func candidates(preferred: [String], supported: [String]) -> [String] {
+    var unused = Set(supported.compactMap(tag))
+    // Preserve the user's English preferences. US English is a fallback,
+    // followed by a deterministic scan of the remaining English regions.
+    let order = preferred.compactMap(tag) + ["en-US"] + unused.sorted()
+    return order.filter { unused.remove($0) != nil }
+  }
+
+  static func select<R: SpeechCandidate>(_ tags: [String], lookup: (Locale) -> R?)
+    -> (recognizer: R?, status: Int32) {
+    var hasLocalModel = false
+    for name in tags {
+      guard tag(name) == name, let candidate = lookup(Locale(identifier: name)),
+            tag(candidate.locale.identifier) == name,
+            candidate.supportsOnDeviceRecognition else { continue }
+      hasLocalModel = true
+      if candidate.isAvailable { return (candidate, 0) }
+    }
+    return (nil, hasLocalModel ? 5 : 2)
+  }
+
+  static func discover(pinned: String? = nil)
+    -> (recognizer: SFSpeechRecognizer?, status: Int32) {
+    let tags = pinned.map { [$0] } ?? candidates(
+      preferred: Locale.preferredLanguages + [Locale.current.identifier],
+      supported: SFSpeechRecognizer.supportedLocales().map(\.identifier))
+    return select(tags) { SFSpeechRecognizer(locale: $0) }
+  }
+}
+
 final class TranscriptSlot {
   private let lock = NSLock()
   private var finished = false
@@ -97,31 +148,39 @@ private func hasSpeechDescriptions() -> Bool {
 // Opening Assist should not request permissions, start an engine or read audio.
 // A pending permission can be requested only by the explicit Start action.
 @_cdecl("skydive_speech_check")
-public func speechCheck() -> Int32 {
+public func speechCheck(_ bytes: UnsafePointer<UInt8>? = nil, _ count: Int = 0) -> Int32 {
   guard hasSpeechDescriptions() else { return 1 }
   let auth = SFSpeechRecognizer.authorizationStatus()
-  guard auth == .authorized || auth == .notDetermined else { return 3 }
+  guard auth == .authorized || (bytes == nil && auth == .notDetermined) else { return 3 }
   let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-  guard mic == .authorized || mic == .notDetermined else { return 4 }
-  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-        recognizer.supportsOnDeviceRecognition else { return 2 }
-  return 0
+  guard mic == .authorized || (bytes == nil && mic == .notDetermined) else { return 4 }
+  if let bytes {
+    // A running session never switches locale when settings or assets change.
+    guard count == 5, let pinned = String(bytes: UnsafeBufferPointer(start: bytes, count: count),
+                                           encoding: .utf8) else { return 2 }
+    return EnglishSpeech.discover(pinned: pinned).status
+  }
+  return EnglishSpeech.discover().status
 }
 
 // The caller must keep its permission request off the main thread.
 @_cdecl("skydive_speech_prepare")
-public func speechPrepare(_ handle: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Int32 {
+public func speechPrepare(_ handle: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
+                          _ locale: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int32 {
   handle.pointee = nil
-  guard !Thread.isMainThread, hasSpeechDescriptions() else { return 1 }
-  guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
-    recognizer.supportsOnDeviceRecognition else { return 2 }
+  guard !Thread.isMainThread, hasSpeechDescriptions(), capacity >= 5 else { return 1 }
+  let choice = EnglishSpeech.discover()
+  guard let recognizer = choice.recognizer else { return choice.status }
   if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
     let ready = DispatchSemaphore(value: 0)
     SFSpeechRecognizer.requestAuthorization { _ in ready.signal() }
     guard ready.wait(timeout: .now() + 90) == .success else { return 3 }
   }
   guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return 4 }
-  guard recognizer.isAvailable, let local = LocalRecognizer(recognizer) else { return 2 }
+  guard recognizer.supportsOnDeviceRecognition,
+        let tag = EnglishSpeech.tag(recognizer.locale.identifier) else { return 2 }
+  guard recognizer.isAvailable, let local = LocalRecognizer(recognizer) else { return 5 }
+  for (index, byte) in tag.utf8.enumerated() { locale[index] = byte }
   handle.pointee = Unmanaged.passRetained(local).toOpaque()
   return 0
 }
