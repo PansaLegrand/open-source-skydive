@@ -536,3 +536,11 @@ A supported sequence keeps one Pi worker across native turns. The worker can ask
 On Mac, the real WebView worker paused for a synthetic resize. An isolated Rust controller issued one permit, recorded a verified result and consumed the receipt once. The same worker then requested another model turn. The trial checked that the original goal and verified width were still present. The release runner requires this result separately from the seven conditional inspection comparisons.
 
 All 34 Chrome interaction cases passed with simulated native IPC. The new case checked the same Pi ticket and a new native turn after verification. Additional tests covered cancelled and uncertain receipts, stale IDs, a late result and isolation of pre-change control readings. No live provider, physical resize or Finder selection was involved. The complete spoken desktop gate remains open.
+
+## Pi decision catalog
+
+The [Pi worker](../apps/desktop/pi/decisions.mjs) builds a decision list from its grant and actual tool results. It never parses the user’s words to select that list. Rust checks the list before inference and the final decision against the held proposal. Only the native host can provide instructions from the [packaged catalog](../apps/desktop/pi/catalog.json).
+
+On Mac the WebView matched the original seven scripted cases and resumed a verified synthetic resize. `npm run test:pi` exercises English and Chinese phrases, unavailable actions, the inspection budget and changed window state. Native tests reject a forged profile, duplicate decision and attempt to add a tool. The isolated link profile is for the browser benchmark.
+
+At `42e5cc3`, the general system instructions used 7,408 UTF-8 bytes even for a text-only spoken question. The new text-only instructions use 657 bytes, compared with 6,157 for a fully scoped initial task. These are instruction lengths only. They exclude user input, model tokens, tool results, quota and latency.

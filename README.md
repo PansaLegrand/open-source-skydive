@@ -132,6 +132,8 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 **Pi Agent Core** now runs the desktop planner’s model turns and control inspections in a bundled worker. Rust keeps the configured provider connection, permissions, Stop, action validation and verification. For a supported sequence in one window, Pi waits for the verified desktop result before requesting the next model decision. [How resumption works](docs/benchmarks.md#pi-and-verified-window-steps). [Seven matched cases](docs/benchmarks.md#pi-desktop-comparison) [Integration plan](ROADMAP.md#next-commits-in-order) · [Worker tests](docs/benchmarks.md#embedded-pi-worker)
 
+Pi narrows the model’s choices to the current task. **Share text only** offers an answer. A screenshot allows read-only guidance. After a control read, the model can finish, inspect further within the grant or propose a supported change to the last checked target. [Evidence](docs/benchmarks.md#pi-decision-catalog)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

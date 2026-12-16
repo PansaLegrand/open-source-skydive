@@ -2367,7 +2367,7 @@ async function init() {
         piTrace.push(call.op);
         if (call.op === "inspect" && call.element_id === "example") return { kind: "state", on: true };
         if (call.op === "infer" && !call.checks.length) return { kind: "inspect_control", element_id: "example" };
-        if (call.op === "infer" && call.checks.length === 1 && call.checks[0].on === true) return { kind: "proposed" };
+        if (call.op === "infer" && call.checks.length === 1 && call.checks[0].on === true) return { kind: "proposed", decision:"answer" };
         if (call.op !== "finish") throw Error("Invalid Pi read");
       }, AbortSignal.timeout(5000));
       if (piTrace.join() !== "infer,inspect,infer,finish") throw Error("Incomplete Pi worker turn");

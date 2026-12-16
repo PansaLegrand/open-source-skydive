@@ -15,13 +15,16 @@ const LOST: &str = "The Pi worker did not complete the request. Check the build 
 pub enum Call {
     Infer {
         checks: Vec<agent::Fact>,
+        menu: agent::Menu,
         after: Option<u64>,
     },
     AwaitStep {},
     Inspect {
         element_id: String,
     },
-    Finish {},
+    Finish {
+        decision: String,
+    },
     Abort {},
 }
 
@@ -32,7 +35,7 @@ pub enum Reply {
     State { on: bool },
     WindowStep,
     Verified { turn: u64, receipt: u64 },
-    Proposed,
+    Proposed { decision: &'static str },
     Closed,
 }
 
@@ -113,6 +116,7 @@ pub(super) struct Bridge<'a> {
     reply: Option<oneshot::Sender<Reply>>,
     after: Option<u64>,
     can_step: bool,
+    profile: agent::Profile,
     parked: bool,
 }
 impl<'a> Bridge<'a> {
@@ -128,8 +132,14 @@ impl<'a> Bridge<'a> {
             reply: None,
             after: None,
             can_step: false,
+            profile: agent::Profile::Task,
             parked: false,
         }
+    }
+
+    pub(super) fn scoped(mut self, profile: agent::Profile) -> Self {
+        self.profile = profile;
+        self
     }
 
     pub(super) fn with_steps(mut self, allowed: bool) -> Self {
@@ -165,7 +175,7 @@ impl<'a> Bridge<'a> {
         }
         self.seq += 1;
         if let Some((task, can_inspect)) = start {
-            let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect,"canStep":self.can_step});
+            let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect,"canStep":self.can_step,"scope":self.profile});
             self.app
                 .emit_to("main", "pi:start", message)
                 .map_err(|_| LOST)?;
@@ -206,7 +216,7 @@ impl Bridge<'_> {
         mut self,
         task: &str,
         can_inspect: bool,
-        mut infer: impl FnMut(String) -> P,
+        mut infer: impl FnMut(String, agent::Menu) -> P,
         mut read: impl FnMut(String) -> R,
         mut progress: impl FnMut(&[String]),
     ) -> Answer<(Plan, agent::Evidence, Option<Paused>)>
@@ -235,12 +245,26 @@ impl Bridge<'_> {
                 return Err(STALE);
             }
             let reply = match call {
-                Call::Infer { checks, after } => {
+                Call::Infer {
+                    checks,
+                    after,
+                    menu,
+                } => {
                     if after != self.after {
                         return Err(STALE);
                     }
                     let query = gate.query(task, &checks)?;
-                    let proposal = infer(query).await?;
+                    menu.verify(
+                        self.profile,
+                        checks.len(),
+                        after.is_some(),
+                        can_inspect,
+                        self.can_step,
+                    )?;
+                    let proposal = infer(query, menu.clone()).await?;
+                    if !menu.contains(&proposal) {
+                        return Err(STALE);
+                    }
                     if !current() {
                         return Err(STALE);
                     }
@@ -274,8 +298,11 @@ impl Bridge<'_> {
                     self.parked = true;
                     return Ok((plan, gate.facts, Some(paused)));
                 }
-                Call::Finish {} => {
+                Call::Finish { decision } => {
                     let outcome = gate.finish()?;
+                    if outcome.0.decision() != decision {
+                        return Err(STALE);
+                    }
                     self.reply
                         .take()
                         .ok_or(LOST)?
@@ -323,7 +350,9 @@ impl Gate {
                 if matches!(proposal, Plan::WindowStep { .. }) {
                     Reply::WindowStep
                 } else {
-                    Reply::Proposed
+                    Reply::Proposed {
+                        decision: proposal.decision(),
+                    }
                 }
             }
         };
@@ -361,7 +390,16 @@ mod tests {
             send,
         });
         for (id, key, seq) in [(turn + 1, 9, 3), (turn, 8, 3), (turn, 9, 2), (turn, 9, 4)] {
-            assert!(s.receive_pi(id, key, seq, Call::Finish {}).is_err());
+            assert!(s
+                .receive_pi(
+                    id,
+                    key,
+                    seq,
+                    Call::Finish {
+                        decision: "answer".into()
+                    }
+                )
+                .is_err());
         }
         let response = s
             .receive_pi(
@@ -371,13 +409,29 @@ mod tests {
                 Call::Infer {
                     checks: vec![],
                     after: None,
+                    menu: serde_json::from_value(json!({"profile":"text","decisions":["answer"]}))
+                        .unwrap(),
                 },
             )
             .unwrap();
-        assert!(s.receive_pi(turn, 9, 3, Call::Finish {}).is_err());
+        assert!(s
+            .receive_pi(
+                turn,
+                9,
+                3,
+                Call::Finish {
+                    decision: "answer".into()
+                }
+            )
+            .is_err());
         let (_, respond) = receive.await.unwrap();
-        respond.send(Reply::Proposed).unwrap();
-        assert_eq!(response.await.unwrap(), Reply::Proposed);
+        respond
+            .send(Reply::Proposed { decision: "answer" })
+            .unwrap();
+        assert_eq!(
+            response.await.unwrap(),
+            Reply::Proposed { decision: "answer" }
+        );
         let (send, receive) = oneshot::channel();
         s.pi = Some(Waiting {
             turn,
@@ -387,7 +441,16 @@ mod tests {
         });
         s.stop_all();
         assert!(receive.await.is_err());
-        assert!(s.receive_pi(turn, 9, 4, Call::Finish {}).is_err());
+        assert!(s
+            .receive_pi(
+                turn,
+                9,
+                4,
+                Call::Finish {
+                    decision: "answer".into()
+                }
+            )
+            .is_err());
         assert!(s.pending_tool.is_none() && s.pending_action.is_none());
     }
 

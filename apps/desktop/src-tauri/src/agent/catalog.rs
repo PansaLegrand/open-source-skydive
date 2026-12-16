@@ -1,0 +1,201 @@
+//! Pi chooses which decisions the model sees. Only packaged instructions
+//! may reach the provider. An IPC message cannot introduce a prompt or tool.
+use super::{Answer, Plan};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::OnceLock,
+};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    Task,
+    Text,
+    Guide,
+    Vision,
+    Launch,
+    Progress,
+    Checked,
+    Links,
+}
+
+#[derive(Deserialize)]
+struct ProfileSpec {
+    instruction: String,
+    decisions: Vec<String>,
+}
+#[derive(Deserialize)]
+struct Catalog {
+    base: String,
+    profiles: HashMap<Profile, ProfileSpec>,
+    definitions: HashMap<String, String>,
+}
+
+fn catalog() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../pi/catalog.json"))
+            .expect("Invalid packaged decision catalog")
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Menu {
+    profile: Profile,
+    decisions: Vec<String>,
+}
+const BAD: &str = "The agent requested an unavailable decision. Nothing ran.";
+impl Menu {
+    pub fn verify(
+        &self,
+        grant: Profile,
+        inspected: usize,
+        resumed: bool,
+        can_inspect: bool,
+        can_step: bool,
+    ) -> Answer<()> {
+        let expected = if inspected > 0 {
+            Profile::Checked
+        } else if resumed {
+            Profile::Progress
+        } else {
+            grant
+        };
+        if self.profile != expected || (expected != grant && grant != Profile::Task) {
+            return Err(BAD);
+        }
+        let data = catalog();
+        let allowed = &data.profiles.get(&expected).ok_or(BAD)?.decisions;
+        let mut unique = HashSet::new();
+        if self.decisions.len() > allowed.len() || !self.decisions.iter().any(|d| d == "answer") {
+            return Err(BAD);
+        }
+        for name in &self.decisions {
+            if !unique.insert(name)
+                || !allowed.contains(name)
+                || !data.definitions.contains_key(name)
+                || (name == "inspect_control"
+                    && (!can_inspect || inspected >= super::reasoning::MAX_READS))
+                || (name == "window_step" && !can_step)
+            {
+                return Err(BAD);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn contains(&self, plan: &Plan) -> bool {
+        self.decisions.iter().any(|d| d == plan.decision())
+    }
+    pub(super) fn matches_data(&self, image: bool, links: bool) -> bool {
+        image == (self.profile == Profile::Vision) && links == (self.profile == Profile::Links)
+    }
+    pub(super) fn instructions(&self) -> String {
+        let c = catalog();
+        let profile = &c.profiles[&self.profile];
+        let mut prompt = format!("{}\n{}\nAvailable decisions", c.base, profile.instruction);
+        for decision in &self.decisions {
+            prompt.push('\n');
+            prompt.push_str(&c.definitions[decision]);
+        }
+        prompt
+    }
+    #[cfg(test)]
+    pub(super) fn reference(profile: Profile) -> Self {
+        Self {
+            profile,
+            decisions: catalog().profiles[&profile].decisions.clone(),
+        }
+    }
+}
+
+impl Plan {
+    pub fn decision(&self) -> &'static str {
+        match self {
+            Self::Answer { .. } => "answer",
+            Self::OpenApp { .. } => "open_app",
+            Self::OpenForTask { .. } => "open_for_task",
+            Self::CreateDocument { .. } => "create_document",
+            Self::WriteDocument { .. } => "write_document",
+            Self::EditDocumentCopy { .. } => "edit_document_copy",
+            Self::DraftMessage { .. } => "draft_message",
+            Self::GuideElement { .. } => "guide_element",
+            Self::GuideRegion { .. } => "guide_region",
+            Self::Clarify { .. } => "clarify",
+            Self::WindowAction { .. } => "window_action",
+            Self::WindowStep { .. } => "window_step",
+            Self::InspectControl { .. } => "inspect_control",
+            Self::FollowLink { .. } => "follow_link",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pi_can_narrow_the_offered_decisions_but_cannot_expand_the_grant() {
+        for (profile, allowed) in [
+            (Profile::Text, &["answer"][..]),
+            (Profile::Guide, &["answer", "guide_element"]),
+            (Profile::Launch, &["answer", "guide_element", "clarify"]),
+            (
+                Profile::Vision,
+                &["answer", "guide_element", "guide_region", "clarify"],
+            ),
+            (Profile::Links, &["answer", "follow_link"]),
+        ] {
+            let mut menu = Menu::reference(profile);
+            assert_eq!(menu.decisions, allowed);
+            menu.verify(profile, 0, false, false, false).unwrap();
+            assert!(!menu.contains(&Plan::OpenApp {
+                app: "Pages".into()
+            }));
+            assert!(menu.verify(Profile::Task, 0, false, true, true).is_err());
+            menu.decisions.truncate(1);
+            menu.verify(profile, 0, false, false, false).unwrap();
+            for injected in [
+                "answer",
+                "window_action",
+                "inspect_control",
+                "send_mail",
+                "delete",
+            ] {
+                menu.decisions.push(injected.into());
+                assert!(menu.verify(profile, 0, false, true, true).is_err());
+                menu.decisions.pop();
+            }
+        }
+    }
+
+    #[test]
+    fn pi_follows_current_evidence_and_receipts_before_calling_the_model() {
+        let task = Menu::reference(Profile::Task);
+        task.verify(Profile::Task, 0, false, true, true).unwrap();
+        assert!(task.verify(Profile::Task, 1, false, true, true).is_err());
+        assert!(task.verify(Profile::Task, 0, true, true, true).is_err());
+        let mut checked = Menu::reference(Profile::Checked);
+        checked.verify(Profile::Task, 1, false, true, true).unwrap();
+        assert!(checked
+            .verify(Profile::Task, 1, false, false, true)
+            .is_err());
+        assert!(checked.verify(Profile::Task, 3, true, true, true).is_err());
+        checked.decisions.retain(|d| d != "inspect_control");
+        checked.verify(Profile::Task, 3, true, true, true).unwrap();
+        let progress = Menu::reference(Profile::Progress);
+        progress.verify(Profile::Task, 0, true, true, true).unwrap();
+        assert!(progress
+            .verify(Profile::Task, 0, false, true, true)
+            .is_err());
+        assert!(progress
+            .verify(Profile::Task, 0, true, true, false)
+            .is_err());
+        for spec in catalog().profiles.values() {
+            for name in &spec.decisions {
+                assert!(catalog().definitions[name].contains(&format!(r#""kind":"{name}""#)));
+            }
+        }
+    }
+}

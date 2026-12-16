@@ -6,7 +6,7 @@ const task = "Check Comfortable view first. Only then inspect details.";
 const run = (exchange, canInspect = true, signal = new AbortController().signal) =>
   runDesktopTurn({ task, canInspect }, exchange, signal);
 const inspect = (element_id) => ({ kind: "inspect_control", element_id });
-const proposed = { kind: "proposed" };
+const proposed = { kind: "proposed", decision: "answer" };
 
 test("Pi carries ordered native tool results into each model turn", async () => {
   const calls = [];
@@ -23,14 +23,21 @@ test("Pi carries ordered native tool results into each model turn", async () => 
     return replies.shift();
   });
   const view = { element_id: "view", on: true };
-  assert.deepEqual(calls, [
-    { op: "infer", checks: [] },
-    { op: "inspect", element_id: "view" },
-    { op: "infer", checks: [view] },
-    { op: "inspect", element_id: "details" },
-    { op: "infer", checks: [view, { element_id: "details", on: false }] },
-    { op: "finish" },
-  ]);
+  assert.deepEqual(
+    calls.filter((c) => c.menu).map((c) => c.menu.profile),
+    ["task", "checked", "checked"],
+  );
+  assert.deepEqual(
+    calls.map(({ menu, ...rest }) => rest),
+    [
+      { op: "infer", checks: [] },
+      { op: "inspect", element_id: "view" },
+      { op: "infer", checks: [view] },
+      { op: "inspect", element_id: "details" },
+      { op: "infer", checks: [view, { element_id: "details", on: false }] },
+      { op: "finish", decision: "answer" },
+    ],
+  );
 });
 
 test("Pi ends a one-shot answer with no tools", async () => {
@@ -115,12 +122,22 @@ test("Pi waits for verification and scopes reads to the new window state", async
   );
   receipt.resolve({ kind: "verified", receipt: 9 });
   await run;
-  assert.deepEqual(seen.slice(4), [
-    { op: "infer", checks: [], after: 9 },
-    { op: "inspect", element_id: "after" },
-    { op: "infer", checks: [{ element_id: "after", on: false }], after: 9 },
-    { op: "finish" },
-  ]);
+  assert.deepEqual(
+    seen
+      .slice(4)
+      .filter((c) => c.menu)
+      .map((c) => c.menu.profile),
+    ["progress", "checked"],
+  );
+  assert.deepEqual(
+    seen.slice(4).map(({ menu, ...rest }) => rest),
+    [
+      { op: "infer", checks: [], after: 9 },
+      { op: "inspect", element_id: "after" },
+      { op: "infer", checks: [{ element_id: "after", on: false }], after: 9 },
+      { op: "finish", decision: "answer" },
+    ],
+  );
 });
 
 test("unknown steps, denial and Stop never trigger another Pi request", async () => {
@@ -141,4 +158,60 @@ test("unknown steps, denial and Stop never trigger another Pi request", async ()
     );
     assert.deepEqual(seen, outcome === "disallowed" ? ["infer"] : ["infer", "await_step"]);
   }
+});
+
+test("Pi scopes answers, visual guidance and launch follow-ups independently of phrasing", async () => {
+  for (const [scope, names] of [
+    ["text", ["answer"]],
+    ["guide", ["answer", "guide_element"]],
+    ["vision", ["answer", "guide_element", "guide_region", "clarify"]],
+    ["launch", ["answer", "guide_element", "clarify"]],
+    ["links", ["answer", "follow_link"]],
+  ]) {
+    for (const phrase of ["open Pages", "别打开应用，只告诉我怎么做。", "Select it."]) {
+      const calls = [];
+      await runDesktopTurn(
+        { task: phrase, scope },
+        async (call) => {
+          calls.push(call);
+          return proposed;
+        },
+        new AbortController().signal,
+      );
+      assert.deepEqual(calls[0].menu, { profile: scope, decisions: names });
+      assert.deepEqual(calls[1], { op: "finish", decision: "answer" });
+    }
+    await assert.rejects(
+      runDesktopTurn(
+        { task, scope },
+        async () => ({ kind: "proposed", decision: "open_app" }),
+        new AbortController().signal,
+      ),
+    );
+  }
+});
+
+test("Pi removes unrelated decisions after inspecting a control and retires reads at the limit", async () => {
+  const menus = [];
+  const replies = [
+    inspect("a"),
+    { kind: "state", on: true },
+    inspect("b"),
+    { kind: "state", on: true },
+    inspect("c"),
+    { kind: "state", on: false },
+    proposed,
+    null,
+  ];
+  await run(async (call) => {
+    if (call.op === "infer") menus.push(call.menu);
+    return replies.shift();
+  });
+  assert.equal(menus.length, 4);
+  assert.ok(menus[0].decisions.includes("draft_message"));
+  for (const m of menus.slice(1)) {
+    assert.equal(m.profile, "checked");
+    assert.ok(!m.decisions.includes("open_app") && !m.decisions.includes("draft_message"));
+  }
+  assert.deepEqual(menus[3].decisions, ["answer", "window_action"]);
 });

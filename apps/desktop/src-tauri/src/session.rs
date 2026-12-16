@@ -1062,21 +1062,23 @@ pub async fn propose(
                     || lock_session(&result_rt).current(id),
                     |frame| {
                         let (cfg, prompt, context) = (&cfg, &prompt, &context);
-                        let bridge = pi::Bridge::new(&result_rt, &event_app, id);
+                        let bridge = pi::Bridge::new(&result_rt, &event_app, id)
+                            .scoped(agent::Profile::Launch);
                         async move {
                             let frame = &frame;
                             bridge
                                 .run(
                                     prompt,
                                     false,
-                                    |query| async move {
-                                        agent::plan(
+                                    |query, menu| async move {
+                                        agent::plan_with_menu(
                                             cfg,
                                             &query,
                                             &[],
                                             context,
                                             Some(frame),
                                             None,
+                                            menu,
                                             |_| {},
                                         )
                                         .await
@@ -1103,12 +1105,19 @@ pub async fn propose(
                         "Connect a planner in Settings to guide windows or interpret tasks.",
                     );
                 }
-                let prompt=match (voice_only && !voice_task,speech_window.is_some()) {
-                    (true,true)=>format!("Read-only voice guidance. Return guide_element for one clearly matching observed control or answer for clarification. The user's words are: {input}"),
-                    (true,false)=>format!("Return answer only. Clarify unclear speech without proposing an action. The user's words are: {input}"),
-                    _ if advancing=>progress.as_ref().ok_or("Missing task.")?.prompt(),
-                    _=>input.clone(),
+                let profile = match (
+                    has_image,
+                    voice_only && !voice_task,
+                    speech_window.is_some(),
+                ) {
+                    (true, _, _) => agent::Profile::Vision,
+                    (_, true, true) => agent::Profile::Guide,
+                    (_, true, false) => agent::Profile::Text,
+                    _ => agent::Profile::Task,
                 };
+                let prompt = progress
+                    .as_ref()
+                    .map_or_else(|| input.clone(), window_task::Task::prompt);
                 let preview = |preview: &Plan| {
                     if let Some(correlation) = preview_id.filter(|_| !advancing) {
                         if lock_session(&result_rt).current(id)
@@ -1125,8 +1134,12 @@ pub async fn propose(
                     }
                 };
                 let snapshot = obs.as_ref();
-                let can_inspect =
-                    contextual && !has_image && snapshot.is_some_and(|o| o.semantic_available);
+                let can_inspect = contextual
+                    && !has_image
+                    && snapshot.is_some_and(|o| {
+                        o.semantic_available
+                            && o.elements.iter().any(native::has_binary_control_shape)
+                    });
                 let inspect = |element_id: String| async move {
                     let frame = snapshot
                         .ok_or("Choose a window before inspecting a control.")?
@@ -1137,7 +1150,7 @@ pub async fn propose(
                     .await
                     .map_err(|_| "Inspection interrupted.")?
                 };
-                let infer = |query: String| {
+                let infer = |query: String, menu: agent::Menu| {
                     let (cfg, history, context, image, rt) =
                         (&cfg, &history, &context, image.as_deref(), &result_rt);
                     async move {
@@ -1147,10 +1160,14 @@ pub async fn propose(
                         if let Some(token) = speech_previous {
                             lock_session(rt).check_spoken_target(id, token)?;
                         }
-                        agent::plan(cfg, &query, history, context, snapshot, image, preview).await
+                        agent::plan_with_menu(
+                            cfg, &query, history, context, snapshot, image, menu, preview,
+                        )
+                        .await
                     }
                 };
                 let mut bridge = pi::Bridge::new(&result_rt, &event_app, id)
+                    .scoped(profile)
                     .with_steps(contextual && !has_image && snapshot.is_some());
                 if let Some(receipt) = task_turn {
                     let waiting = progress

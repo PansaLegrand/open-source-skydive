@@ -5,7 +5,7 @@ use crate::native::{self, UiElement, WindowInfo, WindowObservation};
 use serde_json::json;
 use std::future::Future;
 
-const MAX_READS: usize = 3;
+pub(super) const MAX_READS: usize = 3;
 const CHANGED: &str = "A checked control changed. Ask again to use the current view.";
 const STOPPED: &str = "The request was stopped or replaced.";
 const INVALID: &str = "The planner exceeded the inspected controls’ scope. Nothing changed.";

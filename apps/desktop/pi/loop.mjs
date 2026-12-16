@@ -1,5 +1,6 @@
 // Pi owns iteration, tool scheduling and the transcript for a single request.
 // The host retains credentials, the scoped prompt, and all terminal payloads.
+import { decisionsFor } from "./decisions.mjs";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
@@ -8,7 +9,7 @@ const name = "inspect_control";
 const stepName = "await_verified_step";
 const text = (value) => ({ type: "text", text: value });
 
-export async function runDesktopTurn({ task, canInspect, canStep }, exchange, signal) {
+export async function runDesktopTurn({ task, canInspect, canStep, scope = "task" }, exchange, signal) {
   const call = async (request) => {
     signal.throwIfAborted();
     const result = await exchange(request);
@@ -50,6 +51,7 @@ export async function runDesktopTurn({ task, canInspect, canStep }, exchange, si
   // Convert the host's validated structured response into Pi's message format.
   // A terminal response refers to the proposal held natively. No JS message
   // can specify an action, a destination, an endpoint or an alternate prompt.
+  let finalDecision;
   const stream = async (_model, { messages }) => {
     const results = messages.filter((m) => m.role === "toolResult");
     if (results.some((m) => m.isError || !m.details || ![name, stepName].includes(m.toolName)))
@@ -59,7 +61,10 @@ export async function runDesktopTurn({ task, canInspect, canStep }, exchange, si
     const lastStep = results.findLastIndex((m) => m.toolName === stepName);
     const checks = results.slice(lastStep + 1).map((m) => m.details);
     const after = lastStep < 0 ? {} : { after: results[lastStep].details.receipt };
-    const next = await call({ op: "infer", checks, ...after });
+    const menu = decisionsFor({ scope, canInspect, canStep }, checks, after.after);
+    const next = await call({ op: "infer", checks, menu, ...after });
+    const decision = next.kind === "proposed" ? next.decision : next.kind;
+    if (!menu.decisions.includes(decision)) throw Error("Decision outside current menu");
     let content, stopReason;
     if (
       next.kind === "inspect_control" &&
@@ -79,8 +84,9 @@ export async function runDesktopTurn({ task, canInspect, canStep }, exchange, si
     } else if (next.kind === "window_step" && canStep) {
       content = [{ type: "toolCall", name: stepName, id: "step-" + results.length, arguments: {} }];
       stopReason = "toolUse";
-    } else if (next.kind === "proposed") {
-      content = [text("Proposal held by host")];
+    } else if (next.kind === "proposed" && !["inspect_control", "window_step"].includes(decision)) {
+      finalDecision = decision;
+      content = [text(decision)];
       stopReason = "stop";
     } else {
       throw Error("Unexpected native reply");
@@ -117,5 +123,5 @@ export async function runDesktopTurn({ task, canInspect, canStep }, exchange, si
     stream,
   );
   if (completed.at(-1)?.stopReason !== "stop") throw Error("Pi turn interrupted");
-  await call({ op: "finish" });
+  await call({ op: "finish", decision: finalDecision });
 }
