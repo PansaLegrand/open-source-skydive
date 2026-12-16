@@ -61,6 +61,8 @@ In the sample app, start with Amber selected. Use the following commands one at 
 
 For Finder the matched row must refer to a local item with accessible metadata. The host compares its local URL and file identity without opening its contents. Remote locations, symbolic links and unavailable metadata are refused. The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. The model interprets “Wait, the blue one” as a correction. Only approve a selection when you intend to act.
 
+For a read-only tracking check on an interactive Mac, run `npm run bench:m1:tracking`. A temporary Reports window takes focus and reorders itself once, then closes. Leave it in front during the test. The independent log checks the guide rectangle before and after the move and verifies that Amber stayed selected. The regular Reports app does not reorder itself. [Results and limits](benchmarks.md#tracking-a-reordered-report).
+
 ## Optional local speech
 
 The voice build checks the Whisper model before starting microphone capture. A model-free Mac build checks for a supported local English recognizer instead. If neither is available, type the request or install the [voice build](offline-voice.md).

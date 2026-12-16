@@ -1777,10 +1777,19 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
             let data = {
                 let s = lock_session(&rt);
                 s.scope()
+                    .zip(s.last_observation.as_ref())
                     .filter(|_| !s.active_marks.is_empty())
-                    .map(|scope| (scope, s.active_id, s.active_marks.clone()))
+                    .map(|(scope, obs)| {
+                        (
+                            scope,
+                            s.active_id,
+                            obs.window.clone(),
+                            s.active_marks.clone(),
+                            s.guided.clone(),
+                        )
+                    })
             };
-            let Some((scope, id, mut marks)) = data else {
+            let Some((scope, id, expected, mut marks, guide)) = data else {
                 if shown.take().is_some() {
                     overlay::hide(&app)
                 }
@@ -1791,18 +1800,50 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                 if !win.is_focused {
                     return Ok(None);
                 }
+                focus::check_identity(&expected, &win)?;
+                if let Some(reference) = guide {
+                    let ok = match marks.as_mut_slice() {
+                        [mark] => reference.track(&win, mark, native::tracked_row).is_ok(),
+                        _ => false,
+                    };
+                    // An AX scan can outlive the foreground window it inspected.
+                    let current = Desktop.resolve_window(scope)?;
+                    focus::check_identity(&expected, &current)?;
+                    if !current.is_focused || current.bounds != win.bounds {
+                        return Ok(None);
+                    }
+                    return Ok(Some((win.bounds, marks, ok)));
+                }
                 let obs = Desktop.snapshot(scope, 0)?;
                 if !obs.window.is_focused {
                     return Ok(None);
                 }
-                Ok::<_, &'static str>(Some(obs))
+                focus::check_identity(&expected, &obs.window)?;
+                let ok = marks.iter_mut().all(|m| {
+                    let Some(target) = m.element_id.as_ref() else {
+                        return false;
+                    };
+                    let mut candidates = obs
+                        .elements
+                        .iter()
+                        .filter(|el| el.id == *target && el.bounds.intersects(obs.window.bounds));
+                    let Some(el) = candidates.next() else {
+                        return false;
+                    };
+                    if candidates.next().is_some() {
+                        return false;
+                    }
+                    m.bounds = el.bounds;
+                    true
+                });
+                Ok::<_, &'static str>(Some((obs.window.bounds, marks, ok)))
             })
             .await;
             if !lock_session(&rt).current(id) {
                 continue;
             }
-            let obs = match probe {
-                Ok(Ok(Some(obs))) => obs,
+            let (bounds, marks, ok) = match probe {
+                Ok(Ok(Some(frame))) => frame,
                 Ok(Ok(None)) => {
                     if shown.take().is_some() {
                         overlay::hide(&app)
@@ -1825,23 +1866,6 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                     continue;
                 }
             };
-            let ok = marks.iter_mut().all(|m| {
-                let Some(target) = m.element_id.as_ref() else {
-                    return false;
-                };
-                let mut candidates = obs
-                    .elements
-                    .iter()
-                    .filter(|el| el.id == *target && el.bounds.intersects(obs.window.bounds));
-                let Some(el) = candidates.next() else {
-                    return false;
-                };
-                if candidates.next().is_some() {
-                    return false;
-                }
-                m.bounds = el.bounds;
-                true
-            });
             {
                 let mut s = lock_session(&rt);
                 if !s.current(id) || s.scope() != Some(scope) {
@@ -1857,7 +1881,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                 }
                 s.active_marks = marks.clone();
             }
-            let frame = (id, obs.window.bounds, marks);
+            let frame = (id, bounds, marks);
             if shown.as_ref() != Some(&frame) {
                 if overlay::show(&app, frame.1, frame.2.clone()).is_ok()
                     && lock_session(&rt).current(id)

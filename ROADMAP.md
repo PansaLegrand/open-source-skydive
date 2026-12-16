@@ -88,6 +88,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 steps 4 and 6 · Spoken window selection.** The first spoken task can use a named foreground window without a prior trip to the picker. [ ] Test real microphone invocation with the composer collapsed, two similar windows, expiry, a bystander taking focus and a new utterance before sharing on both platforms. [Evidence](docs/benchmarks.md#spoken-planning-in-the-previous-window)
 
+**M1 step 4 · Reordered rows.** Both guide rectangles matched the foreground Mac fixture and Amber stayed selected. [ ] Measure actual overlay placement and timing in Reports and Finder. Repeat with replacements, duplicate names, movement, interruption and revoked access. [Evidence](docs/benchmarks.md#tracking-a-reordered-report)
+
 **Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

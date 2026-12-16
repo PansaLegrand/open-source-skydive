@@ -11,10 +11,10 @@ import { compare, editor, interactions, javascript, markdown, required, rust, sc
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
 const { values } = parseArgs({ options: {
-  editor: { type: "boolean" }, browser: { type: "boolean" }, live: { type: "boolean" }, voice: { type: "boolean" }, baseline: { type: "string" },
+  tracking: { type: "boolean" }, editor: { type: "boolean" }, browser: { type: "boolean" }, live: { type: "boolean" }, voice: { type: "boolean" }, baseline: { type: "string" },
 }});
-if (values.editor && (process.platform !== "darwin" || process.env.CI))
-  throw Error("--editor requires an interactive Mac desktop outside CI.");
+if ((values.editor || values.tracking) && (process.platform !== "darwin" || process.env.CI))
+  throw Error("Foreground testing requires an interactive Mac desktop outside CI.");
 const { version } = JSON.parse(readFileSync("package.json"));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
 function execute(cmd, args, extra = {}, timeout = 900_000) {
@@ -31,7 +31,7 @@ function git(...args) {
   return r.output.trim();
 }
 const live = values.live ? plannerProfile() : {};
-const profile = ["offline", values.browser && "browser", values.voice && "voice", values.editor && "editor", values.live && "live"].filter(Boolean).join("+");
+const profile = ["offline", values.browser && "browser", values.voice && "voice", values.editor && "editor", values.tracking && "tracking", values.live && "live"].filter(Boolean).join("+");
 const report = {
   schema, version, commit: git("rev-parse", "HEAD"),
   dirty: Boolean(git("status","--porcelain","--untracked-files=no")),
@@ -93,6 +93,12 @@ if (values.voice) {
 if (values.editor) {
   run("editor", "native AppKit, synthetic windows", process.execPath, ["scripts/b10/observe.mjs"], editor, {}, 240_000);
 } else skip("editor", "synthetic windows", "requires --editor on Mac");
+if (values.tracking) {
+  run("tracking", "native report geometry, synthetic rows", process.execPath,
+    ["scripts/m1-fixture/track.mjs"], output => ({
+      ok: output.trim() === "m1_tracking=matched frames=2 selection_changes=0"
+    }));
+} else skip("tracking", "synthetic rows", "requires --tracking on Mac");
 const probes = ["intent", "correction", "row_tools", "inspect_tool", "conditional_controls", "critical_boundaries", "window_sequence", "vision", "sales_launch", "sales_summary"];
 let binary;
 if ((values.live || values.browser) && report.suites.every(s => s.status !== "fail")) {

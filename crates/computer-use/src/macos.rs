@@ -5,7 +5,7 @@ mod actions;
 pub(crate) mod document;
 pub(crate) use actions::{
     control_target, execute_semantic, physical_input_age_ms, review_control, review_row,
-    review_rows, row_target, visible_controls, visible_rows,
+    review_rows, row_target, tracked_row, visible_controls, visible_rows,
 };
 
 use super::{CapabilityReport, CapturedFrame, Point, Rect, UiElement, WindowInfo};
@@ -506,6 +506,34 @@ fn element_id(
     format!("ax:{:016x}", hash.finish())
 }
 
+const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+
+// AppKit table rows can expose selection without an AXEnabled attribute.
+// Never turn an explicit false, a malformed value or a failed AX read into true.
+fn usable_element(
+    role: &str,
+    enabled: Result<bool, i32>,
+    selectable: impl FnOnce() -> bool,
+) -> bool {
+    match enabled {
+        Ok(value) => value,
+        Err(AX_ERROR_ATTRIBUTE_UNSUPPORTED) if role == "AXRow" => selectable(),
+        Err(_) => false,
+    }
+}
+
+fn element_enabled(node: &CfOwned, role: &str) -> bool {
+    // SAFETY: retained AX handles and type-checked boolean values.
+    let enabled = unsafe {
+        ax_attr_result(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr()).ok_or(-1))
+    };
+    usable_element(role, enabled, || {
+        let selected =
+            unsafe { ax_attr(node.as_ptr(), "AXSelected").and_then(|v| cf_to_bool(v.as_ptr())) };
+        selected.is_some() && actions::writable(node, "AXSelected").is_ok()
+    })
+}
+
 // Guide may show a partial result. Control discovery must reject any partial
 // scan, including an unreadable subtree, omitted sibling or time exhaustion.
 fn walk_elements(
@@ -513,7 +541,6 @@ fn walk_elements(
     root: CfOwned,
     mut visit: impl FnMut(&CfOwned, UiElement),
 ) -> bool {
-    const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
     const AX_ERROR_NO_VALUE: i32 = -25212;
     const LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
     let started = std::time::Instant::now();
@@ -579,11 +606,7 @@ fn walk_elements(
                     let native = unsafe { CFHash(node.as_ptr()) };
                     let id =
                         element_id(window, &path, &role, &label, identifier.as_deref(), native);
-                    let enabled = unsafe {
-                        ax_attr(node.as_ptr(), "AXEnabled")
-                            .and_then(|v| cf_to_bool(v.as_ptr()))
-                            .unwrap_or(false)
-                    };
+                    let enabled = element_enabled(&node, &role);
                     emitted += 1;
                     visit(
                         &node,
@@ -730,6 +753,21 @@ mod tests {
         assert!(!matches_scope(&w, w.bounds, "Other"));
         assert!(!matches_scope(&w, Rect { x: 15., ..w.bounds }, "Report"));
     }
+    #[test]
+    fn row_selection_evidence_is_only_for_an_unsupported_enabled_attribute() {
+        let omitted = Err(AX_ERROR_ATTRIBUTE_UNSUPPORTED);
+        assert!(usable_element("AXRow", omitted, || true));
+        assert!(!usable_element("AXRow", omitted, || false));
+        for role in ["AXButton", "AXCheckBox", "AXTextArea"] {
+            assert!(!usable_element(role, omitted, || panic!("wrong role")));
+        }
+        for enabled in [Ok(false), Err(-25212), Err(-25204), Err(-1)] {
+            assert!(!usable_element("AXRow", enabled, || panic!(
+                "unsafe fallback"
+            )));
+        }
+    }
+
     #[test]
     fn semantic_identity_follows_motion_but_rejects_replaced_rows() {
         let mut w = fixture();

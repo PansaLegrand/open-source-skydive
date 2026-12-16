@@ -97,6 +97,25 @@ pub fn review_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>, &'static 
         Err("Row lookup unavailable.")
     }
 }
+/// One native scan for a local row guide. File identity never enters a mark or prompt.
+pub struct TrackedRow {
+    pub visible: Vec<(String, Rect)>,
+    pub bounds: Rect,
+    pub binding: u64,
+}
+
+pub fn tracked_row(window: &WindowInfo, name: &str) -> Result<TrackedRow, &'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::tracked_row(window, name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, name);
+        Err("Row tracking unavailable.")
+    }
+}
+
 pub fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'static str> {
     #[cfg(target_os = "macos")]
     {

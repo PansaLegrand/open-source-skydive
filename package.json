@@ -34,6 +34,7 @@
     "bench:documents": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::copies -- --nocapture && cargo test --locked --manifest-path apps/desktop/src-tauri/office/Cargo.toml && npm run test:desktop",
     "bench:b10:observe": "node scripts/b10/observe.mjs",
     "bench:b10": "cargo test --locked -p skydive-computer-use document::tests && cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::document::tests && npm run test:desktop",
+    "bench:m1:tracking": "node scripts/m1-fixture/track.mjs",
     "bench:m1": "node scripts/m1-fixture/verify.mjs",
     "bench:release": "node benchmarks/release/run.mjs",
     "demo:brain": "node benchmarks/brain/demo.mjs",

@@ -29,6 +29,7 @@ export const required = {
     "session::continuation::tests::only_verified_launch_and_one_exact_review_can_continue",
     "session::continuation::tests::changed_request_expiry_stop_and_late_completion_retire_continuation",
     "session::assist::tests::cancellation_precedes_a_delayed_worker_for_100_trials",
+    "session::assist::reference::tests::reordered_guide_follows_the_item_without_moving_dispatch_authority",
     "session::handsfree::tests::onset_interrupts_before_receiving_worker_is_scheduled",
     "session::handsfree::tests::spoken_window_requires_a_current_review_and_is_revoked_by_onset_or_blur",
     "session::copies::tests::synthetic_sales_draft_survives_word_readback",

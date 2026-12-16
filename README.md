@@ -97,6 +97,8 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Start from speech in your current app.** With no window selected, focus the sample Reports window and start local voice. Say “Select Green Report.” When the transcript appears, check the window title and choose **Plan in Reports**. This shares the named window context and starts a fresh conversation for that window. [Evidence](docs/benchmarks.md#spoken-planning-in-the-previous-window)
 
+**Follow a report through a reorder on Mac.** In a window task with row labels, a guide can follow the same report when its position changes. Run `npm run bench:m1:tracking` for a read-only check in a temporary Reports window. The test needs existing Accessibility access. [Evidence](docs/benchmarks.md#tracking-a-reordered-report)
+
 **Try a conditional task on Mac.** In the paired Reports sample, ask “First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged.” Watch which controls the agent checks. A supported change proceeds after the interruptible preview. [Three model trials with synthetic controls](docs/benchmarks.md#conditional-control-planning) cover both no-change outcomes. A live desktop trial remains open.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).

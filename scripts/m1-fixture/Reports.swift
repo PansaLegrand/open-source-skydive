@@ -121,6 +121,12 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     reloading = false
     window.delegate = self
     emit("start")
+    #if M1_TRACKING
+    // Only compiled into the disposable tracking trial. The independent
+    // fixture changes its own order. The observer has no input channel.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.swapRows() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { self.window.close() }
+    #endif
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int { order.count }

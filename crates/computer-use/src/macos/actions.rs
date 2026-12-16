@@ -360,10 +360,26 @@ pub(crate) fn review_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
 pub(crate) fn review_row(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
     let list = rows(window, check_scope(window, false)?)?;
     let row = list.resolve(name)?;
-    if row.name != name {
+    if row.name != name || !element_enabled(&row.node, "AXRow") {
         return Err(REFRESH);
     }
     Ok((row.bounds, binding(&row.node, &row.name, list.finder)?))
+}
+
+pub(crate) fn tracked_row(window: &WindowInfo, name: &str) -> Result<crate::TrackedRow> {
+    let list = rows(window, check_scope(window, true)?)?;
+    let row = list.resolve(name)?;
+    if row.name != name || !element_enabled(&row.node, "AXRow") {
+        return Err(REFRESH);
+    }
+    let bounds = row.bounds;
+    let binding = binding(&row.node, name, list.finder)?;
+    let visible = list.rows.into_iter().map(|r| (r.name, r.bounds)).collect();
+    Ok(crate::TrackedRow {
+        visible,
+        bounds,
+        binding,
+    })
 }
 
 pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
@@ -810,7 +826,8 @@ fn select(
     {
         return Err(CHANGED);
     }
-    if fresh.finder != list.finder
+    if !element_enabled(&latest.node, "AXRow")
+        || fresh.finder != list.finder
         || binding(&latest.node, &latest.name, fresh.finder)? != expected_key
     {
         return Err(REFRESH);
