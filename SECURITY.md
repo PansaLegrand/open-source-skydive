@@ -48,7 +48,7 @@ Use synthetic content for testing. Avoid sensitive documents, passwords and noti
 
 Native macOS capture uses [ScreenCaptureKit snapshots](crates/computer-use/src/macos_capture.swift) on macOS 14 or newer, with permission. The app processes captured frames and microphone samples in memory and does not write a raw media archive. An image file you attach still exists at its original location. The OS, other software or a provider may have different storage and retention behavior. Windows can request a selected-window image through PrintWindow. Unavailable or uniform output fails closed. Windows Live microphone streaming and row selection remain unavailable. Selected snapshots may include numbered reference marks. Coordinates do not authorize effects.
 
-The Mac debug-only Pages trial requires an explicit disposable profile setting and existing Automation, Accessibility and Input Monitoring grants. It sends a typed creation event only in a foreground instance with no open windows or documents. An uncertain result requires reconciliation.
+The one-request unsaved editor choice is separate from image sharing. For creation in Pages or running Windows Word, the host may inspect the body text of prior unsaved documents locally to compare fingerprints. The selected-editor choice permits one insertion, append or selection replacement. A short-lived inverse can contain the prior text in native memory. Only the opaque target ID and selection status accompany the normal model context. The text a person supplies in the request still goes to the configured planner. An uncertain result requires reconciliation. Use **Review Pages Automation access** in Settings to initiate the OS permission prompt explicitly.
 
 ## Optional private controls
 

@@ -87,6 +87,7 @@
             </svg>
           </button>
         </div>
+        <label id="editor-option" hidden><input type="checkbox" id="editor-access" /> <span id="editor-disclosure"></span></label>
         <label id="visual-option" hidden><input type="checkbox" id="visual-window" /> If controls are unclear, share one marked image of this window with the planner for my next typed request. Check live marks locally for up to 20 seconds.</label>
         <div id="tools">
           <button id="assist" disabled aria-controls="assist-panel">Window actions</button>
@@ -320,6 +321,7 @@
             <button type="button" id="forget-profile">Forget saved</button>
           </div>
         </form>
+        <button type="button" id="pages-access" hidden>Review Pages Automation access…</button>
         <button type="button" id="start-local">Use installed offline planner</button>
         <button type="button" id="install-voice">Download and verify Whisper Base (141 MiB)</button>
         <p>Downloads the pinned voice model from Hugging Face. Audio stays on your device.</p>

@@ -58,9 +58,10 @@ impl Session {
                     | WindowTool::UndoResize => {
                         self.scope().is_some() || self.target.suggestion.is_some()
                     }
-                    WindowTool::ScrollDown { .. } | WindowTool::ScrollUp { .. } => {
-                        self.scope().is_some()
-                    }
+                    WindowTool::Press { .. }
+                    | WindowTool::EditText { .. }
+                    | WindowTool::ScrollDown { .. }
+                    | WindowTool::ScrollUp { .. } => self.scope().is_some(),
                     WindowTool::SelectRow { .. } => {
                         self.scope().is_some() && self.target.guided.is_some()
                     }

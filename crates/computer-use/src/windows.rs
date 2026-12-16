@@ -5,6 +5,7 @@ pub(crate) mod capture;
 pub(crate) mod editor;
 mod group;
 mod resize;
+pub(crate) mod word;
 pub(crate) use group::guide_surface;
 pub(crate) mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};
@@ -73,7 +74,7 @@ struct EnumState {
     windows: Vec<WindowInfo>,
 }
 
-fn process_name(pid: u32) -> String {
+fn process_path(pid: u32) -> String {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
@@ -86,13 +87,15 @@ fn process_name(pid: u32) -> String {
         if ok == 0 || len == 0 {
             return String::new();
         }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&full)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default()
-            .to_owned()
+        String::from_utf16_lossy(&buf[..len as usize])
     }
+}
+fn process_name(pid: u32) -> String {
+    Path::new(&process_path(pid))
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 unsafe extern "system" fn enum_cb(hwnd: isize, lparam: isize) -> i32 {

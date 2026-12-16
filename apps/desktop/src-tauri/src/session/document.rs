@@ -339,9 +339,9 @@ impl Owner {
         let view = job.open.view(self.revision());
         let ready = self.issue(job.open, view, Open::execute)?;
         let empty = match ready {
-            Ready::Pages(op) => {
+            Ready::Document(op) => {
                 let view = op.view();
-                self.issue(op, view, Empty::create_pages)?
+                self.issue(op, view, Empty::create_document)?
             }
             Ready::New(op) => {
                 let view = op.view(self.revision());

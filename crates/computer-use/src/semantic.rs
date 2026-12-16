@@ -33,6 +33,8 @@ pub fn has_binary_control_shape(el: &UiElement) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SemanticOp {
+    Edit(crate::buffer::Edit),
+    Press(UiElement),
     Scroll(crate::Scroll),
     SelectRow {
         name: String,
@@ -113,6 +115,12 @@ pub(crate) fn navigation(role: &str, label: &str) -> bool {
 impl skydive_controller::ActionPolicy for SemanticAction {
     fn risk_tier(&self) -> skydive_controller::RiskTier {
         match &self.op {
+            SemanticOp::Edit(edit) if !edit.allowed(&self.window) => {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::Press(el) if !crate::press::eligible(el) => {
+                skydive_controller::RiskTier::Consequential
+            }
             SemanticOp::Scroll(op) if op.next().is_none() => {
                 skydive_controller::RiskTier::Consequential
             }

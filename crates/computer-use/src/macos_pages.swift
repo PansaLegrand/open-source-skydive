@@ -69,21 +69,71 @@ private struct Pages {
         return ids
     }
 
-    // The initial hardware trial admits only an empty foreground Pages
-    // instance. Restored documents, sheets and choosers remain unsupported.
-    func empty() -> Bool {
-        let root = AXUIElementCreateApplication(pid)
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &value) == .success
-            && (value as? [AXUIElement])?.isEmpty == true && documents()?.numberOfItems == 0
+    // Identify each open document independently of title and front-to-back
+    // order. Expose only process-local hashes to the Rust receipt checker.
+    func token(_ id: String) -> UInt64 {
+        var key = Hasher()
+        key.combine(pid)
+        key.combine(id)
+        return UInt64(bitPattern: Int64(key.finalize()))
+    }
+
+    func inventory() -> [[UInt64]]? {
+        let app = AXUIElementCreateApplication(pid)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app,kAXWindowsAttribute as CFString,&raw) == .success,
+              let windows = raw as? [AXUIElement], windows.count <= 8,
+              let ids = documents(), ids.numberOfItems == windows.count else { return nil }
+        for window in windows {
+            var subrole: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window,kAXSubroleAttribute as CFString,&subrole) == .success,
+                  subrole as? String == "AXStandardWindow" else { return nil }
+            var modal: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window,kAXModalAttribute as CFString,&modal) == .success,
+                  modal as? Bool == false else { return nil }
+            var sheets: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(window,"AXSheets" as CFString,&sheets)
+            guard result == .attributeUnsupported || result == .noValue ||
+                  (result == .success && (sheets as? [AXUIElement])?.isEmpty == true) else { return nil }
+        }
+        var records = [[UInt64]]()
+        var available = Set<String>()
+        for index in windows.indices {
+            guard let id = ids.atIndex(index+1)?.stringValue, !id.isEmpty,
+                  available.insert(id).inserted else { return nil }
+        }
+        for index in windows.indices {
+            guard let window = spec("cwin","indx",Descriptor(int32:Int32(index+1))),
+                  let number = property("ID  ",window)?.int32Value, number > 0,
+                  let doc = property("docu",window),
+                  let id = property("ID  ",doc)?.stringValue, available.remove(id) != nil,
+                  property("file",doc)?.typeCodeValue == code("msng"),
+                  property("pDbo",doc)?.booleanValue == true,
+                  let modified = property("imod",doc)?.booleanValue,
+                  let assigned = property("Tmpl",doc),
+                  let template = property("ID  ",assigned)?.stringValue,
+                  let body = property("pTxt",doc)?.stringValue, body.utf8.count <= 1_048_576
+            else { return nil }
+            var digest = Hasher()
+            digest.combine(body.utf8.count)
+            for byte in body.utf8 { digest.combine(byte) }
+            digest.combine(modified)
+            digest.combine(template)
+            records.append([token(id),UInt64(number),UInt64(bitPattern:Int64(digest.finalize())),body.isEmpty ? 1 : 0])
+        }
+        guard available.isEmpty, Set(records.map { $0[0] }).count == records.count,
+              Set(records.map { $0[1] }).count == records.count, Pages(pid) != nil else { return nil }
+        return records.sorted { $0[0] < $1[0] }
     }
 
     func blankTemplate() -> Descriptor? {
-        guard let template = spec("tmpl", "name", Descriptor(string: "Blank")),
-              let id = property("ID  ", template)?.stringValue,
-              ["Blank", "com.apple.iWork.Pages.template.Blank"].contains(id)
-        else { return nil }
-        return spec("tmpl", "ID  ", Descriptor(string: id))
+        // Probe stable built-in template identifiers directly, independent
+        // of the localized display name or the user's default template.
+        for id in ["com.apple.iWork.Pages.template.Blank", "Blank"] {
+            if let template = spec("tmpl", "ID  ", Descriptor(string: id)),
+               property("ID  ", template)?.stringValue == id { return template }
+        }
+        return nil
     }
 
     func make(_ template: Descriptor) -> Descriptor? {
@@ -98,7 +148,7 @@ private struct Pages {
     func readback(_ created: Descriptor, _ template: Descriptor) -> UInt64? {
         guard created.descriptorType == typeObjectSpecifier,
               let id = property("ID  ", created)?.stringValue, !id.isEmpty,
-              let ids = documents(), ids.numberOfItems == 1, ids.atIndex(1)?.stringValue == id,
+              let records = inventory(), records.contains(where: { $0[0] == token(id) && $0[3] == 1 }),
               let window = spec("cwin", "indx", Descriptor(int32: 1)),
               let doc = property("docu", window), property("ID  ", doc)?.stringValue == id,
               let assigned = property("Tmpl", doc),
@@ -110,29 +160,30 @@ private struct Pages {
               property("imod", doc)?.booleanValue == false,
               Pages(pid) != nil
         else { return nil }
-        var key = Hasher()
-        key.combine(pid)
-        key.combine(id)
-        return UInt64(bitPattern: Int64(key.finalize()))
+        return token(id)
     }
 }
 
-@_cdecl("skydive_pages_empty")
-public func pagesEmpty(_ pid: Int32) -> Bool {
+@_cdecl("skydive_pages_inventory")
+public func pagesInventory(_ pid: Int32, _ buffer: UnsafeMutablePointer<UInt64>, _ capacity: Int32) -> Int32 {
     autoreleasepool {
-        guard let pages = Pages(pid), pages.empty(), pages.blankTemplate() != nil else { return false }
-        return Pages(pid) != nil
+        guard let pages = Pages(pid), pages.blankTemplate() != nil, let rows = pages.inventory(),
+              rows.count * 4 <= Int(capacity) else { return -1 }
+        for (i, value) in rows.flatMap({$0}).enumerated() { buffer[i] = value }
+        return Int32(rows.count)
     }
 }
 
 // 0 = definitely not sent, 1 = uncertain, 2 = independently read back.
 @_cdecl("skydive_pages_blank")
-public func pagesBlank(_ pid: Int32, _ context: UnsafeRawPointer,
+public func pagesBlank(_ pid: Int32, _ expected: UnsafePointer<UInt64>, _ count: Int32, _ context: UnsafeRawPointer,
                        _ active: @convention(c) (UnsafeRawPointer) -> Bool,
                        _ token: UnsafeMutablePointer<UInt64>) -> Int32 {
     autoreleasepool {
         guard let pages = Pages(pid), let template = pages.blankTemplate(),
-              pages.empty(), Pages(pid) != nil, active(context) else { return 0 }
+              let baseline = pages.inventory(), count >= 0, count < 8, baseline.count == Int(count),
+              baseline.flatMap({$0}).elementsEqual(UnsafeBufferPointer(start:expected,count:Int(count)*4)),
+              Pages(pid) != nil, active(context) else { return 0 }
         guard let doc = pages.make(template), let id = pages.readback(doc, template), id != 0 else { return 1 }
         token.pointee = id
         return 2
@@ -190,8 +241,9 @@ public func startEditor(_ pages: Bool, _ expected: Int32, _ context: UnsafeRawPo
 private extension Pages {
     func insert(token: UInt64, text: String, current: () -> Bool) -> Int32 {
         guard !text.isEmpty, let template = blankTemplate(),
-              let ids = documents(), ids.numberOfItems == 1,
-              let id = ids.atIndex(1)?.stringValue,
+              let before = inventory(), let windowBefore = spec("cwin","indx",Descriptor(int32:1)),
+              let front = property("docu",windowBefore),
+              let id = property("ID  ",front)?.stringValue, self.token(id) == token,
               let doc = spec("docu", "ID  ", Descriptor(string: id)),
               let body = spec("prop", "prop", Descriptor(typeCode: code("pTxt")), doc),
               readback(doc, template) == token else { return 0 }
@@ -200,8 +252,8 @@ private extension Pages {
         request.setParam(Descriptor(string: text), forKeyword: code("data"))
         guard Pages(pid) != nil, property("pTxt", doc)?.stringValue == "", current() else { return 0 }
         _ = result(request)
-        guard Pages(pid) != nil, let after = documents(), after.numberOfItems == 1,
-              after.atIndex(1)?.stringValue == id,
+        guard Pages(pid) != nil, let after = inventory(), after.count == before.count,
+              after.filter({ $0[0] != token }) == before.filter({ $0[0] != token }),
               let window = spec("cwin", "indx", Descriptor(int32: 1)),
               let displayed = property("docu", window),
               property("ID  ", displayed)?.stringValue == id,
@@ -219,5 +271,18 @@ public func fillPages(_ pid: Int32, _ token: UInt64, _ raw: UnsafePointer<CChar>
     autoreleasepool {
         guard let pages = Pages(pid), let text = String(validatingUTF8: raw) else { return 0 }
         return pages.insert(token: token, text: text) { active(context) }
+    }
+}
+
+// Called only from the explicit Pages Automation setup button.
+@_cdecl("skydive_request_pages_access")
+public func requestPagesAccess() -> Bool {
+    autoreleasepool {
+        let pid = editorPID(true)
+        guard pid > 0, Bundle.main.object(forInfoDictionaryKey: "NSAppleEventsUsageDescription") != nil
+        else { return false }
+        let target = Descriptor(processIdentifier: pid)
+        guard let address = target.aeDesc else { return false }
+        return AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, true) == noErr
     }
 }

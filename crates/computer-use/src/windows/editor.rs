@@ -14,7 +14,7 @@ const CHANGED: &str = "Notepad is not a fresh empty classic editor.";
 unsafe extern "system" {
     fn GetSystemDirectoryW(path: *mut u16, size: u32) -> u32;
 }
-pub(crate) fn launch(active: &dyn Fn() -> bool) -> Result<Option<u32>> {
+fn notepad() -> Result<std::path::PathBuf> {
     let mut buf = [0u16; 512];
     let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), 512) } as usize;
     if len == 0 || len >= buf.len() {
@@ -22,6 +22,17 @@ pub(crate) fn launch(active: &dyn Fn() -> bool) -> Result<Option<u32>> {
     }
     let editor = std::path::PathBuf::from(String::from_utf16(&buf[..len]).map_err(|_| CHANGED)?)
         .join("notepad.exe");
+    Ok(editor)
+}
+fn is_classic(w: &WindowInfo) -> bool {
+    notepad().is_ok_and(|editor| {
+        editor
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(&super::process_path(w.pid)))
+    })
+}
+pub(crate) fn launch(active: &dyn Fn() -> bool) -> Result<Option<u32>> {
+    let editor = notepad()?;
     if !editor.is_absolute() || !active() {
         return Err(CHANGED);
     }
@@ -55,7 +66,8 @@ fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> Option<usize> {
     (sent.0 != 0).then_some(result)
 }
 fn focused(w: &WindowInfo) -> Option<HWND> {
-    if !w.is_focused
+    if !is_classic(w)
+        || !w.is_focused
         || !w.app_name.eq_ignore_ascii_case("notepad")
         || !matches!(
             w.title.as_str(),
@@ -125,4 +137,106 @@ pub(crate) fn fill(
     }
     let _ = send(hwnd, EM_REPLACESEL, 1, data.as_ptr() as isize);
     Ok(())
+}
+
+fn selected(w: &WindowInfo, focus: bool) -> Option<HWND> {
+    if !is_classic(w) {
+        return None;
+    }
+    if focus {
+        return focused(w);
+    }
+    let main = HWND(w.id as u32 as i32 as isize as *mut _);
+    if class(main)? != "Notepad"
+        || !w.app_name.eq_ignore_ascii_case("notepad")
+        || !matches!(
+            w.title.as_str(),
+            "Untitled - Notepad" | "*Untitled - Notepad"
+        )
+    {
+        return None;
+    }
+    let mut pid = 0;
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let thread = GetWindowThreadProcessId(main, Some(&raw mut pid));
+        if thread == 0 || pid != w.pid {
+            return None;
+        }
+        GetGUIThreadInfo(thread, &raw mut gui).ok()?;
+        let child = gui.hwndFocus;
+        if gui.hwndActive != main
+            || GetParent(child).ok()? != main
+            || class(child)? != "Edit"
+            || GetWindowThreadProcessId(child, Some(&raw mut pid)) != thread
+            || pid != w.pid
+        {
+            return None;
+        }
+        let style = GetWindowLongW(child, GWL_STYLE) as u32;
+        (style & ES_MULTILINE as u32 != 0
+            && style & (ES_READONLY as u32 | ES_PASSWORD as u32 | WS_DISABLED.0) == 0)
+            .then_some(child)
+    }
+}
+pub(crate) fn read_buffer(w: &WindowInfo, focus: bool) -> Option<crate::buffer::Snapshot> {
+    if super::word::is_word(w.pid) {
+        return super::word::buffer(w, focus);
+    }
+    let child = selected(w, focus)?;
+    let n = send(child, WM_GETTEXTLENGTH, 0, 0)?;
+    if n > 16384 {
+        return None;
+    }
+    let mut text = vec![0u16; n + 1];
+    if send(child, WM_GETTEXT, n + 1, text.as_mut_ptr() as isize)? != n {
+        return None;
+    }
+    text.pop();
+    let packed = send(child, 0xb0, 0, 0)?; // EM_GETSEL
+    let selection = (packed & 65535, (packed >> 16) & 65535);
+    if selected(w, focus)? != child {
+        return None;
+    }
+    Some(crate::buffer::Snapshot {
+        document: (u64::from(w.pid) << 32) | child.0 as u32 as u64,
+        text,
+        selection,
+        bounds: w.bounds,
+    })
+}
+pub(crate) fn edit(
+    w: &WindowInfo,
+    op: &crate::buffer::Edit,
+    active: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    if super::word::is_word(w.pid) {
+        return super::word::edit(w, op, active);
+    }
+    let hwnd = focused(w).ok_or(CHANGED)?;
+    op.check(w)?;
+    if hwnd.0 as u32 != op.before.document as u32 || !active() {
+        return Err(CHANGED);
+    }
+    if op.before.selection != op.range {
+        let _ = send(hwnd, 0xb1, op.range.0, op.range.1 as isize); // EM_SETSEL
+    }
+    let Some(current) = read_buffer(w, true) else {
+        return Ok(None);
+    };
+    if !op.before.matches(&current) || current.selection != op.range || !active() {
+        return Ok(None);
+    }
+    let mut text = op.replacement.clone();
+    text.push(0);
+    let _ = send(hwnd, 0xc2, 1, text.as_ptr() as isize); // EM_REPLACESEL
+    let Some(after) = crate::find_window(w.id).filter(|a| a.is_focused && a.pid == w.pid) else {
+        return Ok(None);
+    };
+    Ok(read_buffer(&after, true)
+        .as_ref()
+        .and_then(|s| op.verified(s)))
 }

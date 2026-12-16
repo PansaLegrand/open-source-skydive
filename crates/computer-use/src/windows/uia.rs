@@ -334,7 +334,7 @@ fn inspect(
     expires: Instant,
     mut tabs: Option<&mut Vec<Tab>>,
     excerpt: bool,
-    mut bar: Option<&mut Bar>,
+    mut bar: Option<&mut Target>,
 ) -> Option<Vec<UiElement>> {
     let hwnd = HWND(window.id as u32 as i32 as isize as *mut _);
     if !current(window, hwnd) {
@@ -390,10 +390,7 @@ fn inspect(
                         ));
                     }
                     Some(Visit::Emit(item)) => {
-                        if let Some(bar) = bar
-                            .as_deref_mut()
-                            .filter(|bar| item.role == "ScrollBar" && bar.id == item.id)
-                        {
+                        if let Some(bar) = bar.as_deref_mut().filter(|bar| bar.id == item.id) {
                             if bar.found.is_some() {
                                 return None;
                             }
@@ -594,7 +591,7 @@ pub(super) fn select(
 use ::windows::Win32::UI::Accessibility::{
     IUIAutomationRangeValuePattern, OrientationType_Vertical, UIA_RangeValuePatternId,
 };
-struct Bar {
+struct Target {
     id: String,
     found: Option<(UiElement, IUIAutomationElement, u64)>,
 }
@@ -611,13 +608,16 @@ fn bar(
     if w.pid == 0 || w.pid == std::process::id() || w.id == 0 || w.id > u32::MAX as u64 {
         return None;
     }
-    let mut bar = Bar {
+    let mut bar = Target {
         id: id.to_owned(),
         found: None,
     };
     let deadline = Instant::now() + DEADLINE;
     inspect(client, w, deadline, None, false, Some(&mut bar))?;
     let (element, node, path) = bar.found?;
+    if element.role != "ScrollBar" {
+        return None;
+    }
     unsafe {
         let pattern: IUIAutomationRangeValuePattern =
             node.GetCurrentPatternAs(UIA_RangeValuePatternId).ok()?;
@@ -693,6 +693,90 @@ pub(super) fn scroll(
                         && valid()
                 })
                 .and_then(|(after, _, _)| op.verified(&after)))
+        }
+    })
+}
+
+pub(super) fn press(
+    w: &WindowInfo,
+    item: &UiElement,
+    active: impl Fn() -> bool,
+) -> Result<Option<u64>, &'static str> {
+    use ::windows::Win32::UI::Accessibility::{
+        ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
+        IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
+        UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
+    };
+    let start = Instant::now();
+    let valid = || {
+        active()
+            && super::physical_input_age_ms()
+                .is_some_and(|age| u128::from(age) > start.elapsed().as_millis())
+    };
+    if !crate::press::eligible(item) {
+        return Err(LOST);
+    }
+    with_client(|client| {
+        let locate = || {
+            let mut target = Target {
+                id: item.id.clone(),
+                found: None,
+            };
+            let deadline = Instant::now() + DEADLINE;
+            let items = inspect(client, w, deadline, None, false, Some(&mut target))?;
+            if items
+                .iter()
+                .filter(|e| e.label.eq_ignore_ascii_case(&item.label))
+                .count()
+                != 1
+            {
+                return None;
+            }
+            let (actual, node, path) = target.found?;
+            if actual != *item {
+                return None;
+            }
+            unsafe {
+                let state: IUIAutomationExpandCollapsePattern =
+                    node.GetCurrentPatternAs(UIA_ExpandCollapsePatternId).ok()?;
+                let expansion = state.CurrentExpandCollapseState().ok()?;
+                if !node.CurrentIsEnabled().ok()?.as_bool()
+                    || !matches!(visit(&node,w,path,deadline,false)?,Visit::Emit(el) if el==actual)
+                    || super::GetForegroundWindow() as u32 as u64 != w.id
+                {
+                    return None;
+                }
+                Some((node, expansion))
+            }
+        };
+        let (before, state) = locate().ok_or(LOST)?;
+        if state != ExpandCollapseState_Collapsed {
+            return Err(LOST);
+        }
+        unsafe {
+            let invoke: IUIAutomationInvokePattern = before
+                .GetCurrentPatternAs(UIA_InvokePatternId)
+                .map_err(|_| LOST)?;
+            let pattern: IUIAutomationExpandCollapsePattern = before
+                .GetCurrentPatternAs(UIA_ExpandCollapsePatternId)
+                .map_err(|_| LOST)?;
+            if pattern.CurrentExpandCollapseState().ok() != Some(ExpandCollapseState_Collapsed)
+                || !current(w, HWND(w.id as u32 as i32 as isize as *mut _))
+                || super::GetForegroundWindow() as u32 as u64 != w.id
+                || !valid()
+            {
+                return Err(LOST);
+            }
+            let _ = invoke.Invoke();
+            Ok(locate()
+                .filter(|(node, status)| {
+                    *status == ExpandCollapseState_Expanded
+                        && valid()
+                        && client
+                            .CompareElements(&before, node)
+                            .is_ok_and(|x| x.as_bool())
+                })
+                .map(|_| 1))
         }
     })
 }

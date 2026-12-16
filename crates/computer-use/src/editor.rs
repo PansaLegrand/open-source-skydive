@@ -11,6 +11,7 @@ enum Editor {
     Pages,
     TextEdit,
     Notepad,
+    Word,
 }
 
 pub struct Open {
@@ -20,7 +21,7 @@ pub struct Open {
 }
 
 pub enum Ready {
-    Pages(NewBlank),
+    Document(NewBlank),
     Blank(Empty),
     New(Shortcut),
 }
@@ -39,7 +40,9 @@ pub struct Insert {
 
 impl ActionPolicy for Open {
     fn risk_tier(&self) -> RiskTier {
-        if self.expected == 0 || (self.editor == Editor::Pages && self.expected > 0) {
+        if self.expected == 0
+            || (matches!(self.editor, Editor::Pages | Editor::Word) && self.expected > 0)
+        {
             RiskTier::Bounded
         } else {
             RiskTier::Consequential
@@ -99,13 +102,20 @@ impl Open {
             "TextEdit" if cfg!(target_os = "macos") => Editor::TextEdit,
             "Pages" if cfg!(target_os = "macos") => Editor::Pages,
             "Notepad" if cfg!(windows) => Editor::Notepad,
+            "Word" | "Microsoft Word" if cfg!(windows) => Editor::Word,
             _ => return None,
         };
         #[cfg(target_os = "macos")]
         let expected = unsafe { skydive_editor_pid(editor == Editor::Pages) };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        let expected = if editor == Editor::Word {
+            crate::windows::word::candidate()?
+        } else {
+            0
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
         let expected = 0;
-        if expected < 0 || (expected > 0 && editor != Editor::Pages) {
+        if expected < 0 || (expected > 0 && !matches!(editor, Editor::Pages | Editor::Word)) {
             return None;
         }
         let source = crate::list_windows()
@@ -160,7 +170,7 @@ impl Open {
                 }
                 if pages {
                     if let Some(blank) = NewBlank::prepare("Pages", permit.view().revision + 1) {
-                        return Ok(Some(Ready::Pages(blank)));
+                        return Ok(Some(Ready::Document(blank)));
                     }
                 } else if crate::macos::document::empty_app(pid) {
                     std::thread::sleep(Duration::from_millis(300));
@@ -169,7 +179,13 @@ impl Open {
                     }
                 }
             }
-            if op.editor != Editor::Pages {
+            #[cfg(windows)]
+            if op.editor == Editor::Word && front == pid {
+                if let Some(blank) = NewBlank::prepare("Word", permit.view().revision + 1) {
+                    return Ok(Some(Ready::Document(blank)));
+                }
+            }
+            if !matches!(op.editor, Editor::Pages | Editor::Word) {
                 if let Some(blank) = observe(pid, op.editor, "") {
                     return Ok(Some(Ready::Blank(blank)));
                 }
@@ -201,6 +217,9 @@ impl Open {
     }
     #[cfg(windows)]
     fn start(&self, current: &dyn Fn() -> bool) -> Result<Option<u32>> {
+        if self.editor == Editor::Word {
+            return crate::windows::word::activate(self.expected as u32, current);
+        }
         crate::windows::editor::launch(current)
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -262,14 +281,18 @@ impl Shortcut {
     }
 }
 impl Empty {
-    pub fn create_pages(
+    pub fn create_document(
         permit: ActionPermit<NewBlank>,
         active: &dyn Fn() -> bool,
     ) -> Result<Option<Self>> {
         use crate::{blank::BlankDriver, InputActuator};
         Ok(BlankDriver(active).execute(permit)?.map(|id| Self {
             id,
-            editor: Editor::Pages,
+            editor: if cfg!(windows) {
+                Editor::Word
+            } else {
+                Editor::Pages
+            },
         }))
     }
     pub fn id(&self) -> DocumentId {
@@ -335,6 +358,16 @@ impl Insert {
                 }
                 _ => Ok(None),
             };
+        }
+        #[cfg(windows)]
+        if op.empty.editor == Editor::Word {
+            let state = crate::windows::word::buffer(&w, true)
+                .filter(|s| s.text.is_empty() && s.document == id.document)
+                .ok_or(STALE)?;
+            let edit = crate::buffer::Edit::bind(&w, state, crate::buffer::Mode::Insert, &op.text)?;
+            return Ok(crate::windows::word::edit(&w, &edit, &active)?
+                .filter(|v| *v == 1)
+                .map(|_| id));
         }
         if observe(w.pid, op.empty.editor, "").is_none_or(|v| v.id != id) || !active() {
             return Err(STALE);

@@ -855,7 +855,7 @@ impl InputActuator for Launcher<'_> {
 }
 
 #[tauri::command]
-pub fn request_assist_permission(window: WebviewWindow, permission: String) -> Answer<()> {
+pub async fn request_assist_permission(window: WebviewWindow, permission: String) -> Answer<()> {
     check_main(&window)?;
     if smoke_requested() {
         return Err("No permission requests during a smoke test.");
@@ -863,6 +863,8 @@ pub fn request_assist_permission(window: WebviewWindow, permission: String) -> A
     #[cfg(target_os = "macos")]
     {
         let accessibility = match permission.as_str() {
+            "pages"=>return tauri::async_runtime::spawn_blocking(native::request_pages_access).await
+                .ok().filter(|v|*v).map(|_|()).ok_or("Use a bundled app with Pages running. Check Automation access in System Settings."),
             "accessibility" => true,
             "input" => false,
             _ => return Err("Unknown permission."),

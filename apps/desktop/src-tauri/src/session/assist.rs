@@ -41,6 +41,7 @@ fn still_focused(first: Instant, bounds: Rect, w: &WindowInfo, age: u64) -> bool
 
 #[derive(Clone)]
 pub(super) enum Inverse {
+    Text(native::buffer::Edit),
     Resize {
         before: WindowInfo,
         width: u32,
@@ -286,6 +287,31 @@ impl Host {
         let mut undo_after = None;
 
         let (op, bounds, caption) = match &intent {
+            WindowTool::Press { element_id } => {
+                let menu = native::press::read(&w, element_id)?;
+                let caption = format!("Open {} menu", menu.label);
+                let bounds = menu.bounds;
+                (SemanticOp::Press(menu), bounds, caption)
+            }
+            WindowTool::EditText {
+                element_id,
+                mode,
+                text,
+            } => {
+                let edit = native::buffer::Edit::prepare(&w, element_id, *mode, text)?;
+                let bounds = edit.bounds();
+                undo_after = Some(Inverse::Text(edit.inverse()));
+                let action = match mode {
+                    native::buffer::Mode::Insert => "Insert",
+                    native::buffer::Mode::Append => "Append",
+                    native::buffer::Mode::ReplaceSelection => "Replace selection with",
+                };
+                (
+                    SemanticOp::Edit(edit),
+                    bounds,
+                    format!("{action} {} characters", text.chars().count()),
+                )
+            }
             WindowTool::ScrollDown { element_id } | WindowTool::ScrollUp { element_id } => {
                 let down = matches!(intent, WindowTool::ScrollDown { .. });
                 let scroll = native::Scroll::read(&w, element_id, down)?;
@@ -380,6 +406,15 @@ impl Host {
             WindowTool::Undo => {
                 let saved = lock_session(&self.rt).reviews.undo.clone();
                 match saved {
+                    Some(Inverse::Text(edit)) => {
+                        edit.check(&w)?;
+                        let bounds = edit.bounds();
+                        (
+                            SemanticOp::Edit(edit),
+                            bounds,
+                            "Undo verified editor change".to_owned(),
+                        )
+                    }
                     Some(Inverse::Toggle {
                         before,
                         element_id,
@@ -495,6 +530,12 @@ impl Host {
                 return Err(CHANGED);
             }
             match &op {
+                SemanticOp::Edit(edit) => edit.check(&fresh)?,
+                SemanticOp::Press(el) => {
+                    if native::press::read(&fresh, &el.id)? != *el {
+                        return Err(CHANGED);
+                    }
+                }
                 SemanticOp::Scroll(scroll) => {
                     if native::Scroll::read(&fresh, &scroll.element.id, scroll.down)? != *scroll {
                         return Err(CHANGED);
@@ -539,6 +580,7 @@ impl Host {
                 }
                 SemanticOp::Resize { .. } => {}
             }
+            let text_change = matches!(op, SemanticOp::Edit(_));
             let (id, view, permit) = {
                 let mut s = lock_session(&self.rt);
                 if !s.current(self.token)
@@ -573,6 +615,14 @@ impl Host {
             trace("permitted", self.token);
             let readback =
                 SemanticDriver(|| safe() && self.guard.gate.can_dispatch(g)).execute(permit);
+            let editor_window = if text_change && matches!(readback, Ok(Some(1))) && safe() {
+                Desktop
+                    .resolve_window(Scope::from(&w))
+                    .ok()
+                    .filter(|v| v.is_focused && v.app_name == w.app_name && v.bounds == w.bounds)
+            } else {
+                None
+            };
             let mut s = lock_session(&self.rt);
             s.execution.revision += 1;
             let after = View {
@@ -584,9 +634,25 @@ impl Host {
             readback?;
             match decision {
                 Decision::Verified => {
+                    if !s.current(self.token) {
+                        return Err(STOPPED);
+                    }
+                    if let Some(fresh) = editor_window {
+                        if let Some(obs) = s
+                            .target
+                            .last_observation
+                            .as_mut()
+                            .filter(|o| Scope::from(&o.window) == Scope::from(&fresh))
+                        {
+                            obs.window = fresh;
+                            obs.elements.clear();
+                        }
+                    }
                     if matches!(
                         intent,
-                        WindowTool::ScrollDown { .. }
+                        WindowTool::Press { .. }
+                            | WindowTool::EditText { .. }
+                            | WindowTool::ScrollDown { .. }
                             | WindowTool::ScrollUp { .. }
                             | WindowTool::Wider
                             | WindowTool::Narrower
@@ -657,7 +723,9 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -
                 && matches!(
                     typed,
                     Some(
-                        WindowTool::SelectTab { .. }
+                        WindowTool::Press { .. }
+                            | WindowTool::EditText { .. }
+                            | WindowTool::SelectTab { .. }
                             | WindowTool::ScrollUp { .. }
                             | WindowTool::ScrollDown { .. }
                     )

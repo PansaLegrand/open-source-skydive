@@ -914,6 +914,8 @@ pub(crate) fn execute_semantic(
                 .is_some_and(|age| u128::from(age) > started.elapsed().as_millis())
     };
     match action.op {
+        SemanticOp::Edit(op) => edit_buffer(&action.window, &op, &still_current),
+        SemanticOp::Press(el) => open_menu(&action.window, &el, &still_current),
         SemanticOp::Scroll(op) => scroll(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,
@@ -1040,6 +1042,188 @@ fn scroll(
         .ok()
         .filter(|(_, after)| same_node(&node, after) && current())
         .and_then(|(after, _)| op.verified(&after)))
+}
+
+fn menu_node(w: &WindowInfo, expected: &UiElement) -> Result<(CfOwned, bool)> {
+    let root = check_scope(w, true)?;
+    let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
+    let mut found = None;
+    let mut hits = 0;
+    let complete = walk_elements(w, start, |node, item| {
+        if item
+            .label
+            .trim()
+            .eq_ignore_ascii_case(expected.label.trim())
+        {
+            hits += 1;
+        }
+        if item == *expected {
+            found = unsafe { CfOwned::from_retain(node.as_ptr()) };
+        }
+    });
+    let node = found.ok_or(CHANGED)?;
+    if !complete
+        || hits != 1
+        || !identity(&node, w.pid)
+        || !inside(w.bounds, expected.bounds)
+        || text(&node, "AXTitle").as_deref() != Some(expected.label.as_str())
+        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|p| same_node(&p, &root))
+        || !supports_action(&node, "AXPress")
+        || !same_node(&root, &check_scope(w, true)?)
+    {
+        return Err(CHANGED);
+    }
+    let expanded =
+        unsafe { ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr())) }
+            .ok_or(BLOCKED)?;
+    Ok((node, expanded))
+}
+
+fn open_menu(w: &WindowInfo, el: &UiElement, active: &impl Fn() -> bool) -> Result<Option<u64>> {
+    if !crate::press::eligible(el) {
+        return Err(BLOCKED);
+    }
+    let (node, expanded) = menu_node(w, el)?;
+    if expanded {
+        return Err(BLOCKED);
+    }
+    let press = cf_str("AXPress").ok_or(BLOCKED)?;
+    if unsafe { ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
+        != Some(true)
+        || unsafe { ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr())) }
+            != Some(false)
+        || unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds)
+    {
+        return Err(CHANGED);
+    }
+    guard(active)?;
+    // Exactly one native press. No coordinate fallback, even on a lost reply.
+    unsafe {
+        AXUIElementPerformAction(node.as_ptr(), press.as_ptr());
+    }
+    Ok(press_readback(
+        1,
+        Instant::now() + Duration::from_millis(450),
+        || {
+            let (now, open) = menu_node(w, el).ok()?;
+            (same_node(&now, &node) && active()).then_some(i64::from(open))
+        },
+    ))
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Selection {
+    start: isize,
+    length: isize,
+}
+const CF_RANGE: u32 = 4;
+fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::Snapshot)> {
+    unsafe extern "C" {
+        fn skydive_editor_pid(pages: bool) -> i32;
+    }
+    if unsafe { skydive_editor_pid(false) } != w.pid as i32 {
+        return None;
+    }
+    let root = check_scope(w, focus).ok()?;
+    // Require explicit evidence of no represented file. AX timeouts are
+    // never an unsaved-state signal.
+    if !matches!(
+        unsafe { ax_attr_result(root.as_ptr(), "AXDocument") },
+        Err(-25212)
+    ) || unsafe { ax_attr(root.as_ptr(), "AXURL") }.is_some()
+    {
+        return None;
+    }
+    let app = unsafe { CfOwned::from_create(AXUIElementCreateApplication(w.pid as i32)) }?;
+    if !prepare_ax(app.as_ptr()) {
+        return None;
+    }
+    let editor = unsafe { ax_attr(app.as_ptr(), "AXFocusedUIElement") }?;
+    if !prepare_ax(editor.as_ptr())
+        || !identity(&editor, w.pid)
+        || text(&editor, "AXRole").as_deref() != Some("AXTextArea")
+        || text(&editor, "AXSubrole").as_deref() == Some("AXSecureTextField")
+        || !unsafe { ax_attr(editor.as_ptr(), "AXWindow") }
+            .is_some_and(|parent| same_node(&parent, &root))
+        || unsafe { ax_attr(editor.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
+            == Some(false)
+    {
+        return None;
+    }
+    writable(&editor, "AXSelectedText").ok()?;
+    let mut range = Selection::default();
+    let p = editor.as_ptr();
+    let snapshot = unsafe {
+        let selected = ax_attr(p, "AXSelectedTextRange")?;
+        if CFGetTypeID(selected.as_ptr()) != AXValueGetTypeID()
+            || AXValueGetValue(selected.as_ptr(), CF_RANGE, (&raw mut range).cast()) == 0
+        {
+            return None;
+        }
+        let start = usize::try_from(range.start).ok()?;
+        let end = start.checked_add(usize::try_from(range.length).ok()?)?;
+        let value = cf_to_string(ax_attr(p, "AXValue")?.as_ptr())?;
+        let bounds = ax_bounds(p)?;
+        if !bounds.intersects(w.bounds) {
+            return None;
+        }
+        let mut key = DefaultHasher::new();
+        (w.pid, CFHash(root.as_ptr()), CFHash(p)).hash(&mut key);
+        crate::buffer::Snapshot {
+            document: key.finish(),
+            text: value.encode_utf16().collect(),
+            selection: (start, end),
+            bounds,
+        }
+    };
+    Some((editor, snapshot))
+}
+pub(crate) fn read_buffer(w: &WindowInfo, focus: bool) -> Option<crate::buffer::Snapshot> {
+    buffer_node(w, focus).map(|(_, s)| s)
+}
+fn edit_buffer(
+    w: &WindowInfo,
+    op: &crate::buffer::Edit,
+    active: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    let (node, before) = buffer_node(w, true).ok_or(CHANGED)?;
+    if op.before != before || !op.allowed(w) {
+        return Err(CHANGED);
+    }
+    let value =
+        cf_str(&String::from_utf16(&op.replacement).map_err(|_| BLOCKED)?).ok_or(BLOCKED)?;
+    let key = writable(&node, "AXSelectedText")?;
+    if before.selection != op.range {
+        let range = Selection {
+            start: op.range.0 as isize,
+            length: (op.range.1 - op.range.0) as isize,
+        };
+        let selected =
+            unsafe { CfOwned::from_create(AXValueCreate(CF_RANGE, (&raw const range).cast())) }
+                .ok_or(BLOCKED)?;
+        let range_key = writable(&node, "AXSelectedTextRange")?;
+        guard(active)?;
+        unsafe {
+            AXUIElementSetAttributeValue(node.as_ptr(), range_key.as_ptr(), selected.as_ptr());
+        }
+    }
+    let Some((fresh, current)) = buffer_node(w, true) else {
+        return Ok(None);
+    };
+    if !same_node(&node, &fresh)
+        || !before.matches(&current)
+        || current.selection != op.range
+        || !active()
+    {
+        return Ok(None);
+    }
+    unsafe {
+        AXUIElementSetAttributeValue(node.as_ptr(), key.as_ptr(), value.as_ptr());
+    }
+    Ok(read_buffer(w, true)
+        .as_ref()
+        .and_then(|after| op.verified(after)))
 }
 
 #[cfg(test)]

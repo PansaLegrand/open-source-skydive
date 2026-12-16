@@ -195,21 +195,41 @@ pub struct Turn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WindowTool {
-    ScrollDown { element_id: String },
-    ScrollUp { element_id: String },
+    Press {
+        element_id: String,
+    },
+    EditText {
+        element_id: String,
+        mode: crate::native::buffer::Mode,
+        text: String,
+    },
+    ScrollDown {
+        element_id: String,
+    },
+    ScrollUp {
+        element_id: String,
+    },
     Wider,
     Narrower,
     Undo,
     UndoResize,
-    SelectRow { element_id: String },
-    Toggle { element_id: String },
-    SelectTab { element_id: String },
+    SelectRow {
+        element_id: String,
+    },
+    Toggle {
+        element_id: String,
+    },
+    SelectTab {
+        element_id: String,
+    },
 }
 
 impl WindowTool {
     pub fn element_id(&self) -> Option<&str> {
         match self {
-            Self::ScrollDown { element_id }
+            Self::Press { element_id }
+            | Self::EditText { element_id, .. }
+            | Self::ScrollDown { element_id }
             | Self::ScrollUp { element_id }
             | Self::SelectRow { element_id }
             | Self::Toggle { element_id }
@@ -219,6 +239,17 @@ impl WindowTool {
     }
     pub fn describe(&self, obs: Option<&WindowObservation>) -> Answer<String> {
         let verb = match self {
+            Self::Press { .. } => "Open menu",
+            Self::EditText { mode, text, .. } => {
+                if !crate::native::editor::valid_text(text) {
+                    return Err("Invalid draft text.");
+                }
+                match mode {
+                    crate::native::buffer::Mode::Insert => "Insert at caret in",
+                    crate::native::buffer::Mode::ReplaceSelection => "Replace selection in",
+                    crate::native::buffer::Mode::Append => "Append to",
+                }
+            }
             Self::Wider => return Ok("Widen window by 80".into()),
             Self::Narrower => return Ok("Narrow window by 80".into()),
             Self::Undo => return Ok("Undo last verified change".into()),
@@ -240,6 +271,8 @@ impl WindowTool {
                 matches!(el.role.as_str(), "AXScrollBar" | "ScrollBar")
                     && el.bounds.height > el.bounds.width
             }
+            Self::Press { .. } => crate::native::press::eligible(el),
+            Self::EditText { .. } => el.role == "DraftBuffer" && el.id.starts_with("draft:"),
             Self::SelectRow { .. } => el.role == "AXRow",
             Self::Toggle { .. } => control_kind(&el.role) == Some(ControlKind::Toggle),
             Self::SelectTab { .. } => control_kind(&el.role) == Some(ControlKind::Select),
@@ -648,7 +681,10 @@ pub fn validate_with_context(
         Plan::WindowStep { tool } => {
             if has_image
                 || observation.is_none()
-                || matches!(tool, WindowTool::Undo | WindowTool::UndoResize)
+                || matches!(
+                    tool,
+                    WindowTool::Undo | WindowTool::UndoResize | WindowTool::EditText { .. }
+                )
             {
                 return Err("A sequence requires a selected window and distinct supported steps.");
             }

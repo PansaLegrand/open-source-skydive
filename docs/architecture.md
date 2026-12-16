@@ -60,6 +60,10 @@ The desktop is a host for three separate windows. The main window chooses a targ
 | [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
 | [session](../apps/desktop/src-tauri/src/session.rs) · [overlay](../apps/desktop/src-tauri/src/overlay.rs) | Scope, recent turns, separate priority and tracking tasks, display lifecycle and decision authority. |
 
+### Native editor authority
+
+[Session state](../apps/desktop/src-tauri/src/session/owners.rs) groups the selected target, turn execution, voice lifecycle and reviews under one owner. [Proposal handling](../apps/desktop/src-tauri/src/session/proposal.rs) checks one-request media and editor scope separately. A live image can support a read-only guide. An editor change must carry an independently observed draft ID. The [buffer driver](../crates/computer-use/src/buffer.rs) binds text, selection, document and window to that ID, verifies the full plain-text result and prepares an expiring inverse. [Menu presses](../crates/computer-use/src/press.rs) require an eligible navigation control and a readable collapsed state. The OS adapter must independently observe expansion after a single press. A label such as New or Blank alone cannot authorize creation.
+
 ### Scoped functions and walkthroughs
 
 The desktop [function schemas](../apps/desktop/src-tauri/src/agent/registry/desktop.rs) come from the locally verified Pi menu. Both protocols use one complete call and strict native arguments. The native function adapter converts the proposal into the existing typed plan and retains the actual target and permissions. The isolated browser and desktop scopes share the native registration contract. Their executors and grants stay separate. Both desktop protocols stream completed function calls. Validated read-only arguments can update the preview before the terminal event. The old structured-text path is available to comparison tests.

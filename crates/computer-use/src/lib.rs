@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 pub mod blank;
 pub mod browser;
+pub mod buffer;
 mod changes;
 pub mod document;
 pub use changes::Changes;
 mod driver;
 pub mod editor;
 mod fake;
+pub mod press;
 pub mod privacy;
 pub use fake::FakeDesktop;
 pub mod grounding;
@@ -405,6 +407,14 @@ pub fn encode_base64(input: &[u8]) -> String {
 }
 
 /// Independent, local-only readback of a focused application by bundle identity.
+#[cfg(target_os = "macos")]
+pub fn request_pages_access() -> bool {
+    unsafe extern "C" {
+        fn skydive_request_pages_access() -> bool;
+    }
+    unsafe { skydive_request_pages_access() }
+}
+
 #[cfg(target_os = "macos")]
 pub fn request_assist_permission(accessibility: bool) {
     unsafe extern "C" {

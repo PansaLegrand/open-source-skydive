@@ -19,6 +19,8 @@ pub async fn propose(
     task_turn: Option<u64>,
     excerpt_turn: Option<u64>,
     visual_window: Option<SpeechWindow>,
+    edit_window: Option<SpeechWindow>,
+    new_editor: Option<bool>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
     overlay::hide(&app);
@@ -106,6 +108,29 @@ pub async fn propose(
             }
             if image.is_some() && !local.vision {
                 return Err("This offline profile has no verified vision projector.");
+            }
+        }
+        if edit_window.is_some() || new_editor == Some(true) {
+            if continuing
+                || advancing
+                || voice_only
+                || reading
+                || image.is_some()
+                || visual_window.is_some()
+                || s.target.capture.is_some()
+                || smoke_requested()
+                || !contextual
+            {
+                return Err("Review an unsaved editor separately.");
+            }
+            if let Some(grant) = &edit_window {
+                if new_editor == Some(true)
+                    || Some(grant.check(s.target.last_observation.as_ref())?) != s.scope()
+                {
+                    return Err("Check the selected editor.");
+                }
+            } else if s.scope().is_some() {
+                return Err("Clear the selected window before creating a document.");
             }
         }
         if let Some(grant) = &visual_window {
@@ -256,6 +281,16 @@ pub async fn propose(
             }
             if let Some(excerpt) = &excerpt {
                 excerpt.check(obs.as_ref().map(|f| &f.window))?;
+            }
+            if let Some(grant) = &edit_window {
+                let frame = obs.as_mut().ok_or("Select an unsaved editor.")?;
+                grant.check(Some(frame))?;
+                let window = frame.window.clone();
+                let element =
+                    tauri::async_runtime::spawn_blocking(move || native::buffer::element(&window))
+                        .await
+                        .map_err(|_| "Editor inspection interrupted.")??;
+                frame.elements.push(element);
             }
             let capture = if let Some(frame) = obs.as_ref().filter(|_| has_image) {
                 let saved = lock_session(&result_rt)
@@ -489,6 +524,32 @@ pub async fn propose(
                     vision::guide(&result_rt, &event_app, id, &cfg, &input, current).await?;
                 grounded = true;
             }
+            if matches!(
+                plan,
+                Plan::WindowAction {
+                    tool: agent::WindowTool::EditText { .. }
+                }
+            ) && edit_window.is_none()
+            {
+                return Err("Select the editor and approve one unsaved edit.");
+            }
+            if edit_window.is_some()
+                && !matches!(
+                    &plan,
+                    Plan::Answer { .. }
+                        | Plan::Clarify { .. }
+                        | Plan::WindowAction {
+                            tool: agent::WindowTool::EditText { .. }
+                        }
+                )
+            {
+                return Err("The model proposed a different task. No editor action ran.");
+            }
+            if new_editor == Some(true)
+                && !matches!(&plan, Plan::Answer { .. } | Plan::CreateDocument { .. })
+            {
+                return Err("This request only allows a new unsaved document.");
+            }
             if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
             }
@@ -632,14 +693,13 @@ pub async fn propose(
             };
             let blank = match &plan {
                 Plan::CreateDocument { app, .. }
-                    if cfg!(debug_assertions)
+                    if new_editor == Some(true)
                         && !smoke_requested()
                         && !has_image
                         && !continuing
                         && !advancing
                         && contextual
-                        && selected_window.is_none()
-                        && std::env::var("SKY_B10_DISPOSABLE").as_deref() == Ok("1") =>
+                        && selected_window.is_none() =>
                 {
                     let name = app.clone();
                     tauri::async_runtime::spawn_blocking(move || {

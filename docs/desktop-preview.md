@@ -14,9 +14,11 @@ Run `npm run build:preview:mac` with Node 22.19 or newer, Rust, the Apple develo
 
 ## Editor experiment
 
-Follow [B10](first-task.md#empty-pages-experiment) in a disposable profile. The default app keeps the smaller launch offer. The development flag enables a distinct native permit for launch or focus, any required New operation and insertion. Only a newly observed empty editor can receive a draft. No keyboard posting or clipboard substitution is involved. The host checks the full resulting text locally.
+Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Use the one-request editor option in **…** with no window selected to ask for a new document in Pages, TextEdit, running Windows Word or classic Notepad. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
 
-The Mac experiment targets Pages and TextEdit. TextEdit requires a fresh instance and an accessible standard window. Existing Pages work, restored tabs or a chooser can block creation. On Windows only classic Notepad with an English untitled window and one verified focused Win32 Edit control is eligible. Redirection to another process or a packaged tabbed editor stays unresolved. Word and general form entry remain open.
+To change a draft, select an untitled TextEdit, classic Notepad or eligible Windows Word window first. Choose **Allow one typed request to edit this unsaved … buffer**. Type “Insert Project update at the caret”, “Append the sentence ‘Review on Friday.’” or “Replace the selected words with June forecast”. The host checks the document, text and UTF-16 selection locally and offers an opaque editor ID. The planner receives a caret or selection indicator along with the normally disclosed window context. A change during planning retires the ID. The editor and automatic screenshot choices are mutually exclusive.
+
+Use **Undo** in the same window within 90 seconds. It applies a checked inverse to the inserted range only while the verified buffer, position and document still match. The implementation checks plain text. It has no rich formatting guarantee. Use plain, disposable drafts. Editing arbitrary existing Pages selections, saved files and modern tabbed Notepad is unsupported. Hardware qualification is still open.
 
 ## Optional sources and Skills
 

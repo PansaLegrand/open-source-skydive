@@ -63,12 +63,23 @@ let session = {
 let windowsList = [];
 let pixels = null;
 let image = null;
+let editorGrant=null;
+$("editor-access").onchange=()=>{
+  editorGrant=$("editor-access").checked ? speechWindowOf(session)??"new" : null;
+  if (editorGrant) clearVisualGrant();
+  renderStatus();
+};
+function clearEditorGrant(){
+  editorGrant=null;
+  $("editor-access").checked=false;
+}
 let visualGrant = null;
 function clearVisualGrant() {
   visualGrant=null;
   $("visual-window").checked=false;
 }
 $("visual-window").onchange=()=>{
+  if ($("visual-window").checked) clearEditorGrant();
   visualGrant=$("visual-window").checked?speechWindowOf(session):null;
   renderStatus();
 };
@@ -1179,6 +1190,7 @@ $("privacy").onclick=async()=>{
   }catch(e){status(e,true);}
 };
 function renderStatus() {
+  $("pages-access").hidden=session.capabilities.platform!=="macos";
   $("privacy").textContent=session.private?"Resume from private mode":"Pause for private work";
   if (!approvedVoiceWindow(session)) voiceScope = null;
   $("end-voice-window").hidden = !voiceScope;
@@ -1226,6 +1238,12 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = session.private || !session.planner_connected || (hasVoice() && !planning);
+  const canEdit=session.planner_connected && !image && !session.private && !hasVoice() && (!win || !!speechWindowOf(session));
+  $("editor-option").hidden=!canEdit;
+  $("editor-disclosure").textContent=win ?
+    "Allow one typed request to edit this unsaved TextEdit, Word or classic Notepad buffer. Text is checked locally. The planner sees a caret or selection indicator." :
+    "Allow the next typed request to create a new unsaved document. Use a disposable profile. Existing Pages or Word drafts are checked locally.";
+  if (!canEdit || (editorGrant && (editorGrant==="new" ? !!win : !sameSpeechWindow(editorGrant,session)))) clearEditorGrant();
   const canGround = !!speechWindowOf(session) && session.planner_connected &&
     session.capabilities.screen_capture && !image && !session.private && !hasVoice();
   $("visual-option").hidden=!canGround;
@@ -1239,7 +1257,7 @@ function renderStatus() {
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
     : "Routine actions run automatically. Stop anytime. Planner input · " +
-    ["request", "local date", "recent turns", "installed apps and default browser", included, image ? "image" : visualGrant ? "one window image if needed" : ""]
+    ["request", "local date", "recent turns", "installed apps and default browser", included, editorGrant ? "one unsaved editor request" : "", image ? "image" : visualGrant ? "one window image if needed" : ""]
       .filter(Boolean)
       .join(", ");
 
@@ -1454,6 +1472,7 @@ async function stopAll(
 }
 
 function clearImage() {
+  clearEditorGrant();
   clearVisualGrant();
   pixels = null;
   image = null;
@@ -2005,11 +2024,15 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
     previewId = generation;
     const visualWindow = !image && !excerptTurn && !continueTurn && !taskTurn &&
       visualGrant && sameSpeechWindow(visualGrant,session) ? visualGrant : null;
+    const editing = !image && !excerptTurn && !continueTurn && !taskTurn && editorGrant;
+    clearEditorGrant();
     clearVisualGrant();
     const reply = await invoke("propose", {
       task,
       image,
       ...(visualWindow ? { visualWindow } : {}),
+      ...(editing==="new" && !session.selected_window ? {newEditor:true} :
+          editing && editing!=="new" && sameSpeechWindow(editing,session) ? {editWindow:editing} : {}),
       continueTurn, taskTurn, ...(excerptTurn === null ? {} : { excerptTurn }), expectedTurn: session.turn_id,
       previewId: generation,
     });
@@ -2241,6 +2264,13 @@ async function setup(action) {
     resize();
   }
 }
+$("pages-access").onclick=async()=>{
+  if (busy||planning||issuing||hasVoice()||session.private||smokeMode) return;
+  try{
+    await invoke("request_assist_permission",{permission:"pages"});
+    status("Pages Automation access is available.");
+  }catch(error){status(error,true);}
+};
 $("start-local").onclick=()=>setup("offline");
 $("install-voice").onclick=()=>setup("voice");
 $("save-profile").onclick=()=>setup("test_save");

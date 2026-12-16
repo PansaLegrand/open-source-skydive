@@ -7,6 +7,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub struct FakeDesktop {
     pub backend: FakeBackend,
+    pub buffers: HashMap<u64, (Vec<u16>, (usize, usize))>,
     pub values: HashMap<String, f64>,
     pub issued: Vec<u64>,
     pub lose_readback: bool,
@@ -33,6 +34,24 @@ impl InputActuator for FakeDesktop {
             return Err(STALE);
         }
         let actual = match &op {
+            SemanticOp::Edit(edit) => {
+                let buffer = self.buffers.get_mut(&edit.before.document).ok_or(STALE)?;
+                if buffer.0 != edit.before.text || buffer.1 != edit.before.selection {
+                    return Err(STALE);
+                }
+                let after = edit.expected();
+                *buffer = (after.text.clone(), after.selection);
+                edit.verified(&after) == Some(1)
+            }
+            SemanticOp::Press(el) => {
+                if self.backend.resolve(scope, &el.id).as_ref() != Some(el)
+                    || self.values.get(&el.id) != Some(&0.)
+                {
+                    return Err(STALE);
+                }
+                self.values.insert(el.id.clone(), 1.);
+                self.values.get(&el.id) == Some(&1.)
+            }
             SemanticOp::InvokeElement {
                 element_id,
                 role,
@@ -125,8 +144,9 @@ mod tests {
     use skydive_controller::{Controller, Decision, Mode, View};
 
     #[test]
-    fn scroll_and_tab_have_one_shot_cancellation_stale_and_unknown_semantics() {
-        for tab in [true, false] {
+    fn scroll_tab_press_and_edit_have_one_shot_cancellation_stale_and_unknown_semantics() {
+        for kind in 0..4 {
+            let tab = kind == 0;
             for mode in 0..6 {
                 let bounds = Rect {
                     x: 0.,
@@ -144,14 +164,20 @@ mod tests {
                 };
                 let item = UiElement {
                     id: "item".into(),
-                    role: if tab { "TabItem" } else { "ScrollBar" }.into(),
+                    role: match kind {
+                        0 => "TabItem",
+                        1 => "ScrollBar",
+                        2 => "Button",
+                        _ => "DraftBuffer",
+                    }
+                    .into(),
                     enabled: true,
                     bounds: Rect {
                         width: 16.,
                         ..bounds
                     },
                     value: None,
-                    label: "General".into(),
+                    label: if kind == 2 { "View" } else { "General" }.into(),
                 };
                 let mut fake = FakeDesktop::default();
                 fake.values.insert(item.id.clone(), 0.);
@@ -163,7 +189,27 @@ mod tests {
                     captured_at_ms: 1,
                     semantic_available: true,
                 });
-                let op = if tab {
+                let op = if kind == 3 {
+                    let state = crate::buffer::Snapshot {
+                        document: 9,
+                        text: "old".encode_utf16().collect(),
+                        selection: (0, 3),
+                        bounds,
+                    };
+                    fake.buffers
+                        .insert(9, (state.text.clone(), state.selection));
+                    SemanticOp::Edit(
+                        crate::buffer::Edit::bind(
+                            &window,
+                            state,
+                            crate::buffer::Mode::ReplaceSelection,
+                            "new",
+                        )
+                        .unwrap(),
+                    )
+                } else if kind == 2 {
+                    SemanticOp::Press(item)
+                } else if tab {
                     SemanticOp::InvokeElement {
                         element_id: item.id,
                         role: item.role,
@@ -193,6 +239,7 @@ mod tests {
                 match mode {
                     0 => fake.backend.escape = true,
                     1 => fake.backend.observations[0].window.pid += 1,
+                    2 if kind == 3 => fake.buffers.get_mut(&9).unwrap().1 = (1, 2),
                     2 => fake.backend.observations[0].elements[0].id = "decoy".into(),
                     3 => fake.backend.observations[0].revision += 1,
                     4 => fake.lose_readback = true,

@@ -167,6 +167,21 @@ pub(crate) fn restrict(
             }));
             true
         }
+        Some("window_action"|"window_step")=>{
+            let final_step=schema["name"]=="window_action";
+            let options=schema["parameters"]["properties"]["tool"]["anyOf"].as_array_mut().expect("static tool schema");
+            let menus:Vec<_>=elements.iter().filter(|e|crate::native::press::eligible(e)).map(|e|&e.id).collect();
+            if !menus.is_empty(){
+                options.push(object(json!({"operation":{"type":"string","enum":["press"]},"element_id":{"type":"string","enum":menus}})));
+            }
+            if let Some(buffer)=elements.iter().find(|e|final_step && e.role=="DraftBuffer" && e.enabled){
+                options.push(object(json!({
+                    "operation":{"type":"string","enum":["edit_text"]},"element_id":{"type":"string","enum":[buffer.id]},
+                    "mode":{"type":"string","enum":["insert","append","replace_selection"]},"text":{"type":"string"}
+                })));
+            }
+            true
+        }
         _ => true,
     });
 }
@@ -249,4 +264,25 @@ mod tests {
             assert!(bind("window_step", raw).is_err());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_draft_function_requires_an_observed_opaque_buffer() {
+    use crate::agent::{Menu, Profile};
+    let mut obs = crate::agent::tests::checkbox();
+    let menu = Menu::reference(Profile::Task);
+    assert!(!json!(menu.offered(Some(&obs)).unwrap())
+        .to_string()
+        .contains("\"edit_text\""));
+    obs.elements[0].role = "DraftBuffer".into();
+    obs.elements[0].id = "draft:1".into();
+    let tools = menu.offered(Some(&obs)).unwrap();
+    let action = tools.iter().find(|s| s["name"] == "window_action").unwrap();
+    assert!(action.to_string().contains("\"edit_text\""));
+    let (_,plan)=bind("window_action",r#"{"tool":{"operation":"edit_text","element_id":"draft:1","text":"Report","mode":"replace_selection"}}"#).unwrap();
+    assert!(crate::agent::validate(plan.clone(), Some(&obs), false).is_ok());
+    assert!(crate::agent::validate(plan.clone(), Some(&obs), true).is_err());
+    obs.elements[0].id = "draft:2".into();
+    assert!(crate::agent::validate(plan, Some(&obs), false).is_err());
 }

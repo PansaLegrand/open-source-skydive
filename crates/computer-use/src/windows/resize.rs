@@ -257,6 +257,23 @@ pub(crate) fn execute_semantic(
     }
     let approved = permit.view().window;
     let SemanticAction { window, op } = permit.into_operation();
+    if let SemanticOp::Edit(ref edit) = op {
+        if window.id != approved {
+            return Err(CHANGED);
+        }
+        let start = Instant::now();
+        return super::editor::edit(&window, edit, &|| {
+            current()
+                && physical_input_age_ms()
+                    .is_some_and(|a| u128::from(a) > start.elapsed().as_millis())
+        });
+    }
+    if let SemanticOp::Press(ref item) = op {
+        if window.id != approved || !window.is_focused {
+            return Err(CHANGED);
+        }
+        return super::uia::press(&window, item, current);
+    }
     if let SemanticOp::Scroll(ref scroll) = op {
         if window.id != approved {
             return Err(CHANGED);

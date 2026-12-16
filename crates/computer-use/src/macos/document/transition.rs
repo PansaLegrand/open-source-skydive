@@ -92,16 +92,11 @@ fn role(node: &CfOwned, attribute: &str) -> Option<String> {
 
 pub(crate) fn editable_blank(path: &Path, pid: u32) -> bool {
     snapshot(path, pid).is_ok_and(|editors| {
-        matches!(
-            editors.as_slice(),
-            [Surface {
-                focused: true,
-                settable: true,
-                enabled: Some(true),
-                empty: Some(true),
-                ..
-            }]
-        )
+        let mut focused = editors.iter().filter(|e| e.focused);
+        focused
+            .next()
+            .is_some_and(|e| e.settable && e.enabled == Some(true) && e.empty == Some(true))
+            && focused.next().is_none()
     })
 }
 

@@ -921,3 +921,20 @@ test(journeys.visualGrant,async t=>{
   await f.deliver(1,{plan:{kind:"answer",text:"Review this window."}});
   assert.equal(f.starts.length,0);
 });
+
+test(journeys.editorGrant,async t=>{
+  const f=await fixture(t);
+  await f.button("More options").click();
+  await f.page.locator("#visual-window").check();
+  await f.page.locator("#editor-access").check();
+  assert.equal(await f.page.locator("#visual-window").isChecked(),false);
+  await f.button("More options").click();
+  await f.submit("Insert the new heading");
+  assert.deepEqual(f.plans[0].args.editWindow,win);
+  assert.equal(f.plans[0].args.visualWindow,undefined);
+  await f.deliver(0,{plan:{kind:"answer",text:"No matching editor."}});
+  await f.submit("Read the headings");
+  assert.equal(f.plans[1].args.editWindow,undefined);
+  await f.deliver(1,{plan:{kind:"answer",text:"Read only."}});
+  assert.equal(f.starts.length,0);
+});

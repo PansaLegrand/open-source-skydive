@@ -712,3 +712,7 @@ The first live Kie.ai Sol run after restoring SSE passed six synthetic decisions
 ## Owned walkthrough surfaces
 
 Run `npm run bench:guide:group` with Accessibility access on an interactive Mac. A temporary AppKit process presents a parent, attaches a differently sized sheet and brings an unrelated document from the same PID forward. The native observer found the parent and the sheet’s control, then rejected the sibling. This fixture does not exercise a physical tap, real application menu or Windows device. The Windows ownership reader cross-compiled. The walkthrough regression also covers a short-lived input timestamp, keyboard-driven changes, geometry-only updates and a different PID.
+
+## Unsaved draft and press checks
+
+The native fake tests cover menu expansion, selection replacement, cancellation, changed process and object, stale revision and a lost receipt. UTF-16 tests cover emoji boundaries, insertion, replacement, append and restoration. The launcher's 44 simulated interactions include a check that an editor grant clears the visual choice and cannot carry into the next task. The Windows driver, including the running Word automation path, passed the Windows GNU cross-target lint build on an Apple Silicon Mac. These checks do not certify Office, live Pages or actual device Undo.
