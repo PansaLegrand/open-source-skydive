@@ -130,6 +130,8 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 ## How it works
 
+We’re integrating **Pi Agent Core** to manage model turns and tool results. A bundled worker now runs inside the launcher smoke test. Rust retains desktop permissions, Stop, private provider settings and action verification. [Integration plan](ROADMAP.md#next-commits-in-order) · [Worker tests](docs/benchmarks.md#embedded-pi-worker)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

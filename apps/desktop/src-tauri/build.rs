@@ -1,6 +1,21 @@
 #[path = "src/voice/build.rs"]
 mod voice_build;
 fn main() {
+    for path in [
+        "../pi",
+        "../../../package-lock.json",
+        "../../../scripts/build-pi.mjs",
+    ] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    let pi = std::process::Command::new("node")
+        .arg("../../../scripts/build-pi.mjs")
+        .status()
+        .expect("Install Node.js to bundle Pi Agent Core");
+    assert!(
+        pi.success(),
+        "Pi build failed. Install dependencies with npm ci --ignore-scripts."
+    );
     voice_build::compile();
     let commands = tauri_build::AppManifest::new().commands(&[
         "apply_proposal",

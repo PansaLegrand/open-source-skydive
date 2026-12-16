@@ -88,7 +88,8 @@ const registered = handler
   .split(",")
   .map((x) => x.trim().split("::").at(-1))
   .filter(Boolean);
-const manifest = read(app + "/build.rs");
+const manifest = read(app + "/build.rs").split("AppManifest::new().commands(&[")[1]?.split("]")[0];
+assert(manifest, "Missing command manifest");
 const listed = [...manifest.matchAll(/"([a-z_]+)"/g)].map((x) => x[1]);
 assert.deepEqual(
   registered.sort(),

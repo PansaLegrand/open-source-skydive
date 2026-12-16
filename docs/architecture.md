@@ -139,7 +139,13 @@ flowchart LR
 
 ### ADR 01 · Own the controller, reuse agent loops
 
-Use [Pi Agent Core](https://github.com/earendil-works/pi/tree/main/packages/agent) as the reasoning benchmark candidate. Its MIT-licensed loop is pinned in the **benchmark only**. Our interruption benchmark proved that `steer()` alone allows queued tool batches to execute 25/25 times. Deterministic cancellation belongs at the native host boundary (`skydive_controller::Controller` + Tokio task abort).
+**Decision.** Embed [Pi Agent Core](https://github.com/earendil-works/pi/tree/main/packages/agent) for general model turns, tool scheduling and tool-result follow-ups. Keep one native Rust owner of the human request, sharing grants, provider settings, OS observations, effect authorization and verified receipts. Maintain the existing Kie Responses profile and Chat Completions adapter. Pi AI supplies the local message and validation utilities. A provider change requires separate evidence.
+
+The first [worker](../apps/desktop/pi/loop.mjs) runs a disposable Pi loop inside the launcher. It has one sequential tool, `inspect_control`, when the current scope permits it. The [bundle](../scripts/build-pi.mjs) excludes provider SDKs. It requires Node at build time only. No key, endpoint, file handle, shell, raw image or OS permission enters the worker. Pi can request inference, return the results of a typed read and finish a turn. The native host must match each observation to its own record. It retains the final proposal and all effect arguments. A worker failure stops the request.
+
+**Interruption.** In the [two-tool experiment](benchmarks.md#b01--sequential-interruption), Pi steering alone allowed the second tool in all 25 runs. Both an abort and a separate generation check suppressed it in all 25 runs. On Stop, revoke the native turn immediately, abort inference and terminate that worker. Treat any later tool result as stale. The controller reconciles dispatched operations independently.
+
+**Migration.** Prove the bundle inside the WebView, then move ordinary desktop planning and conditional inspections to Pi. Compare against the original Rust loop with synthetic observations. Next move follow-ups across verified effects behind the same tool interface. Keep the existing native checks for identity, readback, interruption, disclosure and budgets throughout. Track [remaining work](../ROADMAP.md#next-commits-in-order). A scripted test cannot establish live provider or device parity.
 
 ### ADR 02 · Codex is optional
 

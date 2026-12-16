@@ -514,3 +514,9 @@ Starting a new listener or typing over a completed guide used to discard the nat
 A three-turn interaction in Chrome replayed two spoken guides and a typed “Select it.” Only the third request reached the simulated action controller. All 32 launcher cases passed. Rust tests cover the first phrase after microphone restart, typed editing, stale turns, expiry, pending actions, duplicates and position reuse. No user wording is parsed to infer a reference.
 
 Two attempts to extend the Mac tracking test failed during the second observation, including one with the window already gone. The temporary build now waits for a baseline before it reorders and stays open until the observer finishes. The test coordinator relays only the phase change. It never passes a target, ID or position between processes. Three consecutive foreground runs matched both rectangles, located the current ID for Blue and recorded zero selection changes. The target and proposal are synthetic. A real microphone, model response, rendered mark and verified Finder selection remain separate checks.
+
+## Embedded Pi worker
+
+The pinned Pi Agent Core 1.10.0 worker built to 71,910 bytes on Mac with esbuild 0.25.12, including license notices. The real launcher WebView completed a scripted model request, one binary control read, a second model request with the returned state and a final proposal acknowledgement. No Node process is required on the end user’s desktop.
+
+`npm run test:pi` checks ordered multi-read feedback, a tool-free request, missing or disallowed reads and cancellation during a delayed provider or tool reply. The [original interruption trial](#b01--sequential-interruption) remains separate. The worker test does not contact a live provider, grant access or act on the desktop.

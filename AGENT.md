@@ -30,6 +30,8 @@ Apply those questions to each B10 case or spoken correction. Record the user-vis
 
 ### Keep one conversation
 
+- Use [Pi Agent Core](docs/architecture.md#adr-01--own-the-controller-reuse-agent-loops) for general turn orchestration and tool-result iteration. Extend its typed tools for new capabilities. Keep credentials, disclosure, cancellation, validation, device authority and verification in the native host. Preserve existing scoped paths during migration and compare their results before retiring them.
+
 - A configured language model interprets every free-form task, including corrections and stable speech. Never route human requests with keyword lists, regexes, prefix parsing or aliases. Local interruption, fixed buttons, argument validation and OS identity checks remain deterministic. Missing or failed inference must preserve the draft and grant no action. Use synthetic provider responses in offline CI.
 - Treat the submitted task as intent for supported routine steps in the granted scope. Run them without per-step permission dialogs. Keep the preview, immediate Stop, takeover checks and verified results. Ask for missing information, new data-sharing scope or a different goal when required. Never silently accept partial fulfillment.
 - Confirm only at the final consequential boundary. Compose and revise drafts freely. Sending, deleting, overwriting, purchasing and changing access remain disabled in this preview. Any future implementation must bind a fresh confirmation to the final target and payload and invalidate it on edits, interruption or scope change.

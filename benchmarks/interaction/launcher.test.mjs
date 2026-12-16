@@ -53,7 +53,7 @@ async function fixture(t, permission=true, previous=null) {
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*", route=>{
     const {origin,pathname}=new URL(route.request().url());
-    if (origin!=="https://launcher.invalid" || !["/launcher.html","/launcher.css","/launcher.js","/align.js"].includes(pathname))
+    if (origin!=="https://launcher.invalid" || !["/launcher.html","/launcher.css","/launcher.js","/align.js","/pi-bridge.js","/pi-worker.js"].includes(pathname))
       return route.abort();
     const body=readFileSync(new URL("../../apps/desktop/ui"+pathname,import.meta.url));
     const contentType=pathname.endsWith(".js")?"text/javascript":pathname.endsWith(".css")?"text/css":"text/html";

@@ -13,6 +13,8 @@ Track missing human or device evidence in the [roadmap TODOs](ROADMAP.md#todos-f
 
 Use stable Rust with rustfmt and Clippy, CMake, libclang and the platform C++ toolchain. Node.js 22.19 or newer and npm are needed for the benchmark and smoke scripts. CI uses Node 24. Follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). macOS needs Xcode developer tools with Swift and an SDK containing ScreenCaptureKit. Windows needs MSVC C++ build tools, the Rust MSVC toolchain and WebView2. No global Tauri CLI is needed.
 
+Desktop builds run `scripts/build-pi.mjs` through Cargo. Use Node 22.19 or later and install the locked npm dependencies first. Run `npm run test:pi` to exercise the loop offline. The generated worker is ignored by Git. Keep the Pi MIT and TypeBox notices in the bundle.
+
 The [root workspace](Cargo.toml) builds three Rust crates. The [desktop workspace](apps/desktop/src-tauri/Cargo.toml) contains the app, the [offline ASR library](apps/desktop/src-tauri/asr/Cargo.toml) and the isolated [saved-file utility](apps/desktop/src-tauri/office/Cargo.toml). Update the corresponding lockfiles when dependencies change. Run these commands from the repository root with the default Cargo target directory.
 
 ~~~sh

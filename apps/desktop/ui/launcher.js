@@ -1,3 +1,4 @@
+import { runPi } from "./pi-bridge.js";
 import { alignHint } from "./align.js";
 
 // Only the native session can mark a completed, bound task as routine.
@@ -161,7 +162,9 @@ async function showComposer(kind) {
 }
 
 function revealDecision() {
-  if (hasSymbol && (hiddenComposer || document.hidden)) void shell("type");
+  // The isolated replay models visibility via hiddenComposer. The real
+  // smoke WebView stays hidden even during a simulated foreground request.
+  if (hasSymbol && (hiddenComposer || (!replay?.snapshot && document.hidden))) void shell("type");
 }
 
 function acceptsSpeech(phase, turn) {
@@ -2357,6 +2360,16 @@ async function init() {
   if (await invoke("is_smoke")) {
     smokeMode = true;
     try {
+      const piTrace = [];
+      const sample = { task: "Check the sample", canInspect: true };
+      await runPi(sample, async call => {
+        piTrace.push(call.op);
+        if (call.op === "inspect" && call.element_id === "example") return { kind: "state", on: true };
+        if (call.op === "infer" && !call.checks.length) return { kind: "inspect_control", element_id: "example" };
+        if (call.op === "infer" && call.checks.length === 1 && call.checks[0].on === true) return { kind: "proposed" };
+        if (call.op !== "finish") throw Error("Invalid Pi read");
+      }, AbortSignal.timeout(5000));
+      if (piTrace.join() !== "infer,inspect,infer,finish") throw Error("Incomplete Pi worker turn");
       const rejected = await invoke("start_assist", {
         shortcut: "wider",
         expectedTurn: session.turn_id,
@@ -2613,7 +2626,7 @@ async function init() {
       const scopedChoice=$("actions").children[2];
       if (scopedChoice?.textContent!=="Plan in Editor <demo>") throw Error("Spoken window planning is missing.");
       await scopedChoice.onclick();
-      if (replay.outbound!==4 || replay.shared.speechWindow?.id!==target.id ||
+      if (replay.unexpected.length || replay.outbound!==4 || replay.shared.speechWindow?.id!==target.id ||
           replay.shared.speechPlan!==true || replay.actions.join()!=="apply_proposal,start_assist" ||
           !$("review").hidden)
         throw Error("A scoped spoken task must enter native preview once.");

@@ -37,6 +37,13 @@ Measure completion against the original request. For “update the deck”, coun
 
 ## Next commits in order
 
+**Pi integration · M1 steps 4 and 6.** Use Pi for the general loop and keep the device controller native. [Architecture decision](docs/architecture.md#adr-01--own-the-controller-reuse-agent-loops)
+
+1. [x] Bundle Pi Agent Core with a scoped tool and verify its turn sequence inside the launcher WebView. [Evidence](docs/benchmarks.md#embedded-pi-worker)
+2. [ ] Route real desktop requests through Pi with the existing private provider adapter. Compare tool decisions, invalid reads, Stop and stale results against the Rust reference.
+3. [ ] Move the next-step decision after verified desktop effects into Pi. Keep the controller’s receipt, takeover and capability checks. Remove duplicate production loops only after matching behavior.
+4. [ ] Measure cold and warm latency, peak memory, provider usage and package size on Mac and Windows. Qualify the active Kie path and the spoken Finder correction independently.
+
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.
 
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.

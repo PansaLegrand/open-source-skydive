@@ -10,7 +10,7 @@
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
     "check:contract": "node scripts/check-contract.mjs",
-    "test": "npm run check:contract && npm run bench && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs",
+    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs",
     "bench:ocr": "sh scripts/billing-fixture/run.sh --ocr",
     "bench:certificates": "sh scripts/billing-fixture/run.sh",
     "bench:billing": "node --test benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs",
@@ -38,12 +38,17 @@
     "bench:m1": "node scripts/m1-fixture/verify.mjs",
     "bench:release": "node benchmarks/release/run.mjs",
     "demo:brain": "node benchmarks/brain/demo.mjs",
-    "test:interaction": "node --test --test-reporter=tap benchmarks/interaction/launcher.test.mjs"
+    "test:interaction": "npm run build:pi && node --test --test-reporter=tap benchmarks/interaction/launcher.test.mjs",
+    "build:pi": "node scripts/build-pi.mjs",
+    "test:pi": "npm run build:pi && node --test benchmarks/pi.test.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.66.0"
+  },
+  "dependencies": {
     "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0",
-    "playwright-core": "1.66.0"
+    "@earendil-works/pi-schema": "1.10.0"
   }
 }
