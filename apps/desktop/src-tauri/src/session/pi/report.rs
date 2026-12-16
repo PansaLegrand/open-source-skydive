@@ -1,9 +1,10 @@
 //! Developer demo. One Pi worker, a fresh intercepted Chrome profile and
 //! a new local Word file. The ordinary launcher cannot grant this scope.
 use super::super::isolated::{Readback, Workspace};
+use super::registry::{self, Operation};
 use super::*;
 use crate::agent::functions::{self, Function, Outcome};
-use native::browser::{ListTool, Page};
+use native::browser::Page;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -33,51 +34,21 @@ fn view(page: &Page) -> Value {
     json!({"revision":page.revision,"local_search":filter,"visible_links":links})
 }
 
-fn offered(page: &Page) -> Vec<&'static str> {
-    let mut names = vec![];
-    if let Some(v) = &page.viewport {
-        if v.query.is_empty() {
-            names.push("type_text");
-        }
-        if v.next.is_some() {
-            names.push("scroll");
-        }
-    }
-    if !page.links.is_empty() {
-        names.push("click_element");
-    }
-    names
-}
-
 fn perform(
     w: &mut Workspace,
-    f: &Function,
+    operation: &Operation,
     current: impl Fn() -> bool,
 ) -> Answer<Option<Readback>> {
-    let id = || {
-        f.args["element_id"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or(INVALID)
-    };
-    match f.name.as_str() {
-        "type_text" => w.list(
-            ListTool::Filter {
-                element_id: id()?,
-                text: f.args["text"].as_str().ok_or(INVALID)?.to_owned(),
-            },
-            current,
-        )?,
-        "scroll" => w.list(ListTool::ScrollDown, current)?,
-        "click_element" => {
-            w.follow(&id()?, &current)?;
-            // The expected document ID is local to the test evaluator.
+    match operation {
+        Operation::List(tool) => w.list(tool.clone(), current)?,
+        Operation::Link(id) => {
+            w.follow(id, &current)?;
+            // Only the evaluator knows the expected destination.
             if w.page.document != 2 {
                 return Err(INVALID);
             }
             return w.read(current).map(Some);
         }
-        _ => return Err(INVALID),
     }
     Ok(None)
 }
@@ -120,7 +91,7 @@ pub(super) async fn run(
     ];
     let mut request = bridge.exchange(Some((GOAL, false)), None).await?;
     let mut proofs: Vec<Proof> = Vec::new();
-    let mut pending: Option<Function> = None;
+    let mut pending: Option<Function<Operation>> = None;
     let mut summary = None;
     let mut captured = false;
     let mut calls = 0;
@@ -132,13 +103,16 @@ pub(super) async fn run(
             Call::Model { results }
                 if pending.is_none() && summary.is_none() && results == proofs && calls < MAX =>
             {
-                let names = offered(&w.page);
-                if names.is_empty() != captured {
+                let schemas = registry::offer(&w.page)?;
+                if schemas.is_empty() != captured {
                     return Err(INVALID);
                 }
                 calls += 1;
                 println!("report_inference={calls}");
-                let decision = functions::infer(&cfg, &input, &names).await?;
+                let decision = functions::infer(&cfg, &input, &schemas, |name, raw| {
+                    registry::bind(&w.page, name, raw)
+                })
+                .await?;
                 if !lock_session(rt).current(turn) {
                     return Err(STALE);
                 }
@@ -166,7 +140,8 @@ pub(super) async fn run(
                     .ok_or(STALE)?;
                 let state = rt.clone();
                 let (workspace, executed, read) = tauri::async_runtime::spawn_blocking(move || {
-                    let observed = perform(&mut w, &f, || lock_session(&state).current(turn))?;
+                    let observed =
+                        perform(&mut w, &f.operation, || lock_session(&state).current(turn))?;
                     Ok::<_, &'static str>((w, f, observed))
                 })
                 .await

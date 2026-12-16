@@ -72,7 +72,13 @@ const server = createServer(async (req, res) => {
         content: [{ type: "output_text", text: JSON.stringify({ summary }) }],
       };
     } else {
-      if (tools.length !== 1 || tools[0].name !== expected[i] || parallel_tool_calls !== false)
+      if (
+        tools.length !== 1 ||
+        tools[0].name !== expected[i] ||
+        "tier" in tools[0] ||
+        "executor" in tools[0] ||
+        parallel_tool_calls !== false
+      )
         throw Error();
       const view = i ? JSON.parse(receipts[i - 1].output) : null;
       if (

@@ -3,61 +3,49 @@
 use super::*;
 use serde_json::Value;
 const BAD: &str = "The provider returned no valid completed tool or answer.";
-const DEFINITIONS: &str = include_str!("../../../pi/functions.json");
 
 #[derive(Debug)]
-pub(crate) struct Function {
+pub(crate) struct Function<Op> {
+    pub operation: Op,
     pub id: String,
     pub name: String,
     pub args: Value,
 }
-pub(crate) enum Outcome {
-    Function(Function),
+pub(crate) enum Outcome<Op> {
+    Function(Function<Op>),
     Answer(String),
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Text {
-    element_id: String,
-    text: String,
-}
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Click {
-    element_id: String,
-}
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Scroll {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Summary {
     summary: String,
 }
 
-impl Function {
-    fn parse(item: &Value, offered: &[&str]) -> Answer<Self> {
+// Keep arguments in their original string form through strict decoding.
+type BindResult<Op> = Answer<(Value, Op)>;
+impl<Op> Function<Op> {
+    fn parse(
+        item: &Value,
+        offered: &[Value],
+        bind: impl FnOnce(&str, &str) -> BindResult<Op>,
+    ) -> Answer<Self> {
         let id = item["call_id"].as_str().ok_or(BAD)?;
         let name = item["name"].as_str().ok_or(BAD)?;
         let raw = item["arguments"].as_str().ok_or(BAD)?;
         if id.is_empty()
             || id.len() > 160
             || id.chars().any(char::is_control)
-            || !offered.contains(&name)
+            || !offered.iter().any(|schema| schema["name"] == name)
             || item["type"] != "function_call"
             || !(item["status"].is_null() || item["status"] == "completed")
             || raw.len() > 1024
         {
             return Err(BAD);
         }
-        let args = match name {
-            "type_text" => json!(serde_json::from_str::<Text>(raw).map_err(|_| BAD)?),
-            "click_element" => json!(serde_json::from_str::<Click>(raw).map_err(|_| BAD)?),
-            "scroll" => json!(serde_json::from_str::<Scroll>(raw).map_err(|_| BAD)?),
-            _ => return Err(BAD),
-        };
+        let (args, operation) = bind(name, raw)?;
         Ok(Self {
+            operation,
             id: id.to_owned(),
             name: name.to_owned(),
             args,
@@ -71,7 +59,11 @@ impl Function {
     }
 }
 
-fn decode(reply: &Value, offered: &[&str]) -> Answer<Outcome> {
+fn decode<Op>(
+    reply: &Value,
+    offered: &[Value],
+    bind: impl FnOnce(&str, &str) -> BindResult<Op>,
+) -> Answer<Outcome<Op>> {
     if reply["status"] != "completed"
         || !reply["error"].is_null()
         || !reply["incomplete_details"].is_null()
@@ -94,10 +86,15 @@ fn decode(reply: &Value, offered: &[&str]) -> Answer<Outcome> {
     if outputs.next().is_some() {
         return Err(BAD);
     }
-    Ok(Outcome::Function(Function::parse(item, offered)?))
+    Ok(Outcome::Function(Function::parse(item, offered, bind)?))
 }
 
-pub(crate) async fn infer(cfg: &Settings, input: &[Value], offered: &[&str]) -> Answer<Outcome> {
+pub(crate) async fn infer<Op>(
+    cfg: &Settings,
+    input: &[Value],
+    offered: &[Value],
+    bind: impl FnOnce(&str, &str) -> BindResult<Op>,
+) -> Answer<Outcome<Op>> {
     if cfg.protocol != Protocol::Responses {
         return Err(BAD);
     }
@@ -107,12 +104,7 @@ pub(crate) async fn infer(cfg: &Settings, input: &[Value], offered: &[&str]) -> 
         body["text"] = json!({"format":{"type":"json_schema","name":"summary","strict":true,
             "schema":{"type":"object","required":["summary"],"additionalProperties":false,"properties":{"summary":{"type":"string"}}}}});
     } else {
-        let mut tools: Vec<Value> = serde_json::from_str(DEFINITIONS).map_err(|_| BAD)?;
-        tools.retain(|t| t["name"].as_str().is_some_and(|n| offered.contains(&n)));
-        if tools.len() != offered.len() {
-            return Err(BAD);
-        }
-        body["tools"] = json!(tools);
+        body["tools"] = json!(offered);
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(false);
     }
@@ -143,7 +135,7 @@ pub(crate) async fn infer(cfg: &Settings, input: &[Value], offered: &[&str]) -> 
         BAD
     })?;
     crate::session::pi::trial::usage(&parsed);
-    decode(&parsed, offered).inspect_err(|_| {
+    decode(&parsed, offered, bind).inspect_err(|_| {
         let category = if parsed["status"] != "completed" {
             "not_completed"
         } else if offered.is_empty() {
@@ -167,7 +159,18 @@ mod tests {
     fn function_calls_require_one_complete_offered_item_and_strict_arguments() {
         let f = json!({"type":"function_call","name":"click_element","call_id":"t7","status":"completed","arguments":r#"{"element_id":"a"}"#});
         let ok = json!({"status":"completed","output":[{"type":"reasoning"},f]});
-        let allowed = &["click_element"];
+        #[derive(Deserialize, Serialize)]
+        #[serde(deny_unknown_fields)]
+        struct Example {
+            element_id: String,
+        }
+        let allowed = &[json!({"name":"click_element"})];
+        let decode = |response: &Value, schemas: &[Value]| {
+            super::decode(response, schemas, |_, raw| {
+                let item = serde_json::from_str::<Example>(raw).map_err(|_| BAD)?;
+                Ok((json!(item), ()))
+            })
+        };
         let Outcome::Function(function) = decode(&ok, allowed).unwrap() else {
             panic!()
         };
@@ -176,7 +179,7 @@ mod tests {
         assert_eq!(items[0]["call_id"], items[1]["call_id"]);
         assert_eq!(items[1]["type"], "function_call_output");
         assert!(decode(&ok, &[]).is_err());
-        assert!(decode(&ok, &["scroll"]).is_err());
+        assert!(decode(&ok, &[json!({"name":"scroll"})]).is_err());
         for mode in 0..7 {
             let mut bad = ok.clone();
             match mode {

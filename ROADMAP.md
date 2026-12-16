@@ -64,6 +64,8 @@ Measure completion against the original request. For “update the deck”, coun
 
 **M1 · Permit policy.** [Tier tests](docs/benchmarks.md#typed-permit-policy) require explicit classification on every typed actuator. [ ] Keep Tier 2 off until approval, invalidation, readback and reconciliation are tested together.
 
+**Pi browser registry.** [Three scoped tools](docs/benchmarks.md#scoped-tool-registration) share one schema, tier and executor registry. [ ] Extend the same contract to ordinary desktop functions as their driver tests qualify. Keep OS credentials and voice adapters separate.
+
 **Engineering review · M1 onward.** Apply the [five boundaries](AGENT.md#five-boundaries-for-every-change) on each change. [Direct dependencies and ambiguous window handling](docs/benchmarks.md#module-boundary-checks) have regression coverage. [ ] Close gaps in driver twins, the tool registry, provider isolation, OS credential storage and media adapters as those paths are extended. Preserve the [desktop release gates](#remaining-exit-gates).
 
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.

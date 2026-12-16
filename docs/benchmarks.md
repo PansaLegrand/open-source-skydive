@@ -653,3 +653,9 @@ The shared driver test type-checks the native and fake surfaces and confirms tha
 The controller requires a native `ActionPolicy` implementation for each operation passed to `arm_action`. Only `RiskTier::Bounded` in Act mode may proceed. The controller checks again at authorization. The lower-level practice state machine cannot construct an `ActionPermit`.
 
 The [scenario tests](../crates/controller/tests/scenarios.rs) reject read-only and consequential requests, Guide mode, a risk change after arming, replay and new operations during an unknown outcome. A compile-fail example checks that raw strings cannot be armed. The launch adapter now accepts a typed launch operation. These checks do not enable Tier 2 or replace the native target and permission checks.
+
+## Scoped tool registration
+
+The debug browser tools register type, scroll and link selection through the [Pi function registry](../apps/desktop/pi/functions.json). The Responses adapter checks framing and call identity. A separate Rust binding decodes strict arguments, checks the current page and constructs the native operation. The host dispatches its stored operation only after Pi echoes the same call ID, name and arguments. There is no name-based dispatch in the report workflow.
+
+Registry tests reject duplicate names, unknown executors, changed risk, widened schemas, duplicate arguments, altered IDs and stale offers. The loopback provider checks that executor and tier metadata never enter the function schema on the wire. The Mac Chrome replay verified the filter, scroll, navigation, page text, capture and independently reopened Word package. It used scripted provider output and no paid service. Ordinary desktop proposals and full hardware qualification remain separate.

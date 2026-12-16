@@ -1,33 +1,61 @@
 [
   {
-    "type": "function",
-    "name": "type_text",
-    "description": "Fill an empty local, non-submitting filter with a short category. Use the category label without a date.",
-    "strict": true,
-    "parameters": {
-      "type": "object",
-      "properties": { "element_id": { "type": "string" }, "text": { "type": "string" } },
-      "required": ["element_id", "text"],
-      "additionalProperties": false
+    "tier": 1,
+    "executor": "filter",
+    "schema": {
+      "type": "function",
+      "name": "type_text",
+      "description": "Fill an empty local, non-submitting filter with a short category. Use the category label without a date.",
+      "strict": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "element_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["element_id", "text"],
+        "additionalProperties": false
+      }
     }
   },
   {
-    "type": "function",
-    "name": "scroll",
-    "description": "Scroll down one bounded viewport to reveal more results.",
-    "strict": true,
-    "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+    "tier": 1,
+    "executor": "scroll_down",
+    "schema": {
+      "type": "function",
+      "name": "scroll",
+      "description": "Scroll down one bounded viewport to reveal more results.",
+      "strict": true,
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
   },
   {
-    "type": "function",
-    "name": "click_element",
-    "description": "Open one visible link by its current element ID. Match the requested date exactly. Returns the page text and a read-only capture.",
-    "strict": true,
-    "parameters": {
-      "type": "object",
-      "properties": { "element_id": { "type": "string" } },
-      "required": ["element_id"],
-      "additionalProperties": false
+    "tier": 1,
+    "executor": "follow_link",
+    "schema": {
+      "type": "function",
+      "name": "click_element",
+      "description": "Open one visible link by its current element ID. Match the requested date exactly. Returns the page text and a read-only capture.",
+      "strict": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "element_id": {
+            "type": "string"
+          }
+        },
+        "required": ["element_id"],
+        "additionalProperties": false
+      }
     }
   }
 ]

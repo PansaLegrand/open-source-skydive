@@ -5,6 +5,8 @@ use tokio::sync::oneshot;
 #[cfg(debug_assertions)]
 mod comparison;
 #[cfg(debug_assertions)]
+mod registry;
+#[cfg(debug_assertions)]
 mod report;
 #[cfg(debug_assertions)]
 pub(crate) mod trial;

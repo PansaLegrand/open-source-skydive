@@ -17,6 +17,8 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::pi::registry::tests::registry_rejects_duplicate_names_unreviewed_risks_and_changed_schemas",
+    "session::pi::registry::tests::browser_offer_and_binding_use_the_same_scoped_registration",
     "session::handsfree::tests::voice_window_consent_survives_onset_but_never_stop_or_retargeting",
     "launcher::tests::windows_indirect_browser_names_need_a_registered_family_and_unique_install",
     "session::continuation::tests::launch_waiter_is_retired_on_stop_mismatch_or_denied_scope",

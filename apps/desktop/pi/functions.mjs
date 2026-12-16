@@ -14,7 +14,9 @@ export async function runFunctions(task, exchange, signal) {
     signal.throwIfAborted();
     return reply;
   };
-  const tools = definitions.map((def) => ({
+  // Only the wire schema belongs to Pi. Risk and executor bindings stay
+  // native, and can never be supplied as tool arguments.
+  const tools = definitions.map(({ schema: def }) => ({
     ...def,
     label: def.name,
     async execute(id, args) {
