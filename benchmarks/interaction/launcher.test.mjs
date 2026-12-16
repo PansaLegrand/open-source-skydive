@@ -759,3 +759,27 @@ test(journeys.piGuide,{timeout:10000},async t=>{
     assert.deepEqual(call.menu.decisions,["answer","guide_element","clarify"]);
   assert.equal(f.starts.length+f.effects.length,0);
 });
+
+test(journeys.piLaunch,{timeout:10000},async t=>{
+  const f=await fixture(t);
+  const held=Promise.withResolvers(),done=Promise.withResolvers();
+  f.pi.respond=async ({seq,call})=>{
+    if(seq===0) return {kind:"proposed",decision:"open_for_task"};
+    if(call.op==="await_step")return held.promise;
+    if(call.op==="infer")return {kind:"proposed",decision:"guide_element"};
+    if(call.op==="observe")return {kind:"observed",stable:true};
+    if(call.op==="finish")done.resolve();
+    return {kind:"closed"};
+  };
+  await f.notify("pi:start",{task:"Open the browser and find my report.",turn:2,ticket:13,scope:"task"});
+  await eventually(()=>f.pi.calls.length===2);
+  assert.deepEqual(f.pi.calls[1].call,{op:"await_step"});
+  held.resolve({kind:"verified",turn:3,receipt:2});
+  await done.promise;
+  assert.deepEqual(f.pi.calls.map(c=>[c.turn,c.ticket,c.call.op]),[
+    [2,13,"infer"],[2,13,"await_step"],[3,13,"infer"],[3,13,"observe"],[3,13,"finish"]
+  ]);
+  assert.equal(f.pi.calls[2].call.menu.profile,"launch");
+  assert.equal(f.pi.calls[2].call.after,2);
+  assert.equal(f.effects.length+f.starts.length,0);
+});

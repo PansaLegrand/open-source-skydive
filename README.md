@@ -144,6 +144,8 @@ In isolated Chrome, Skydive can fill a local filter, scroll to results, open an 
 
 **Try the browser-to-Word demo.** Run `npm run demo:report -- --show` with Chrome. Watch Pi filter a sample archive, scroll, open the requested report and write a checked Word file. This local replay uses scripted model responses. The separate live Terra run completed in 96 seconds. [Evidence](docs/benchmarks.md#pi-chrome-to-word)
 
+When a task starts by opening an app, the original Pi conversation can resume in that window. Review the named window before sharing its labels. The follow-up can point something out, ask a question or answer. [Evidence](docs/benchmarks.md#pi-across-an-app-launch)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

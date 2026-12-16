@@ -625,3 +625,9 @@ The Responses parser also tolerates inert metadata and formatting differences th
 The file contained 300 orders, $31,500 gross, $1,500 refunds, $30,000 net, 20% growth and $18,000 Online. The live run used the work in progress based on `5f961e9`. The separate loopback test supplies deterministic function calls and a prewritten summary. Both use actual Chrome and the native writer.
 
 The host launched Chrome and preauthorized the synthetic archive and a new local output. Each screen offered only approved operations. Pi used genuine provider call IDs and returned each verified result as a function output. The final read-only response had no action tools. This exercise does not establish an arbitrary website workflow, interactive voice latency or Windows support.
+
+## Pi across an app launch
+
+Compound launch requests now park a Pi tool until the controller verifies the app and the user chooses the named window. The original worker receives the receipt on the new native turn. The follow-up can use only read-only decisions and must recheck the view. The one-window sharing choice is still required. It is separate from authorization to launch the app.
+
+A Chrome launcher test checked that the same worker ticket spanned two native turns and that no follow-up occurred while the receipt was withheld. JavaScript tests rejected cancellation, a missing receipt and a second launch. Rust separately verified expiry, mismatched destinations, superseded requests, Stop and one-use consumption. The app launch and consent were simulated. These tests confer no hardware credit.

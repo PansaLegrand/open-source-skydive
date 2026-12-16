@@ -322,3 +322,56 @@ test("browser functions stop on takeover, missing or substituted receipts and re
     );
   }
 });
+
+test("an app transition keeps one Pi conversation and waits for the new disclosure", async () => {
+  for (const mode of ["allow", "cancel", "lost", "wrong"]) {
+    const calls = [],
+      gate = Promise.withResolvers(),
+      waiting = Promise.withResolvers(),
+      abort = new AbortController();
+    const result = runDesktopTurn(
+      {
+        task: "Open my browser and find yesterday’s report.",
+        scope: "task",
+        canInspect: true,
+        canStep: true,
+      },
+      async (call) => {
+        calls.push(call);
+        if (call.op === "await_step") {
+          waiting.resolve();
+          return gate.promise;
+        }
+        if (call.op === "observe") return { kind: "observed", stable: true };
+        return {
+          kind: "proposed",
+          decision: call.after == null || mode === "wrong" ? "open_for_task" : "guide_element",
+        };
+      },
+      abort.signal,
+    );
+    await waiting.promise;
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["infer", "await_step"],
+    );
+    if (mode === "cancel") abort.abort();
+    gate.resolve(mode === "lost" ? { kind: "unknown" } : { kind: "verified", receipt: 3 });
+    if (mode !== "allow") await assert.rejects(result);
+    else await result;
+    if (mode === "cancel" || mode === "lost") assert.equal(calls.length, 2);
+    else {
+      assert.deepEqual(calls[2].menu, {
+        profile: "launch",
+        decisions: ["answer", "guide_element", "clarify"],
+      });
+      assert.equal(calls[2].after, 3);
+      assert.deepEqual(
+        calls.map((c) => c.op),
+        mode === "wrong"
+          ? ["infer", "await_step", "infer"]
+          : ["infer", "await_step", "infer", "observe", "finish"],
+      );
+    }
+  }
+});

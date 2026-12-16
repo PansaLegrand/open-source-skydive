@@ -146,6 +146,19 @@ pub(super) struct Paused {
     reply: oneshot::Sender<Reply>,
 }
 
+#[cfg(test)]
+pub(super) fn test_pause() -> (Paused, oneshot::Receiver<Reply>) {
+    let (reply, rx) = oneshot::channel();
+    (
+        Paused {
+            ticket: 1,
+            seq: 2,
+            reply,
+        },
+        rx,
+    )
+}
+
 // A fresh ticket also distinguishes a fresh observation in the same turn.
 pub(super) struct Bridge<'a> {
     rt: &'a Runtime,
@@ -366,7 +379,7 @@ impl Bridge<'_> {
                     let plan = gate
                         .pending
                         .take()
-                        .filter(|p| matches!(p, Plan::WindowStep { .. }))
+                        .filter(|p| matches!(p, Plan::WindowStep { .. } | Plan::OpenForTask { .. }))
                         .ok_or(STALE)?;
                     let paused = Paused {
                         ticket: self.ticket,
@@ -450,7 +463,10 @@ impl Gate {
     }
     fn finish(self) -> Answer<(Plan, agent::Evidence)> {
         match self.pending {
-            None | Some(Plan::InspectControl { .. } | Plan::WindowStep { .. }) => Err(STALE),
+            None
+            | Some(
+                Plan::InspectControl { .. } | Plan::WindowStep { .. } | Plan::OpenForTask { .. },
+            ) => Err(STALE),
             Some(plan) => Ok((plan, self.facts)),
         }
     }

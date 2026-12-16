@@ -58,7 +58,7 @@ impl Menu {
     ) -> Answer<()> {
         let expected = if inspected > 0 {
             Profile::Checked
-        } else if resumed {
+        } else if resumed && grant != Profile::Launch {
             Profile::Progress
         } else {
             grant

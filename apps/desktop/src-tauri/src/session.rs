@@ -869,7 +869,18 @@ pub async fn propose(
     };
     let scoped_task = voice_task && (speech_window.is_some() || speech_previous.is_some());
     let contextual = !voice_only || scoped_task;
-    let (id, cfg, history, selected_window, expected_window, guided, rev, progress, spoken_source) = {
+    let (
+        id,
+        cfg,
+        history,
+        selected_window,
+        expected_window,
+        guided,
+        rev,
+        progress,
+        spoken_source,
+        launch_worker,
+    ) = {
         let mut s = lock_session(&state);
         if !s.current(expected_turn) {
             return Err("This request was stopped or superseded. Nothing was sent.");
@@ -878,12 +889,12 @@ pub async fn propose(
         if let Some(run) = &progress {
             request_date = run.date();
         }
-        let resumed = if let Some(turn) = continue_turn {
-            let (target, day) = s.accept_continuation(turn, &task)?;
-            request_date = day;
-            Some(target)
+        let (resumed, launch_worker) = if let Some(turn) = continue_turn {
+            let (target, launch) = s.accept_continuation(turn, &task)?;
+            request_date = launch.request_date;
+            (Some(target), Some((launch.worker, turn)))
         } else {
-            None
+            (None, None)
         };
         if let Some(grant) = &speech_window {
             if !voice_only || Some(grant.check(s.last_observation.as_ref())?) != s.scope() {
@@ -953,6 +964,7 @@ pub async fn propose(
             s.revision,
             progress,
             spoken_source,
+            launch_worker,
         )
     };
 
@@ -1058,7 +1070,9 @@ pub async fn propose(
             let mut evidence = agent::Evidence::default();
             let mut plan = if continuing {
                 let frame = obs.as_mut().ok_or("The launched window is unavailable.")?;
+                let (worker, receipt) = launch_worker.ok_or("The original Pi session expired.")?;
                 pi::Bridge::new(&result_rt, &event_app, id)
+                    .resume(worker, receipt)
                     .launched(frame)
                     .run(
                         &input,
@@ -1197,7 +1211,7 @@ pub async fn propose(
                     Some(run) => run,
                     None => window_task::Task::new(&input, w, request_date)?,
                 };
-                run.paused = Some(paused.ok_or("Missing Pi follow-up.")?);
+                run.paused = Some(paused.take().ok_or("Missing Pi follow-up.")?);
                 remaining = Some(run);
                 plan = Plan::WindowAction { tool };
             }
@@ -1321,7 +1335,7 @@ pub async fn propose(
             } else {
                 None
             };
-            Ok((plan, obs, review, row, checks, remaining))
+            Ok((plan, obs, review, row, checks, remaining, paused))
         });
         s.in_flight = Some((id, h.abort_handle()));
         h
@@ -1329,7 +1343,7 @@ pub async fn propose(
     let plan_result = handle
         .await
         .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs, review, row, checks, remaining) = match plan_result {
+    let (plan, fresh_obs, review, row, checks, remaining, launch_waiter) = match plan_result {
         Ok(p) => p,
         Err(e) => {
             let mut s = lock_session(&state);
@@ -1375,8 +1389,14 @@ pub async fn propose(
         let mut target_app = None;
         match &plan {
             Plan::OpenForTask { app } => {
+                let worker = launch_waiter.ok_or("Missing Pi launch follow-up.")?;
                 s.arm_launch(id, app.clone())?;
-                s.launch_task = Some(continuation::LaunchTask::new(id, &task, request_date));
+                s.launch_task = Some(continuation::LaunchTask::new(
+                    id,
+                    &task,
+                    request_date,
+                    worker,
+                ));
             }
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
             Plan::CreateDocument { app } => document::arm_offer(&mut s, id, app.clone())?,

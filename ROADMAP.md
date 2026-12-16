@@ -56,6 +56,8 @@ Measure completion against the original request. For “update the deck”, coun
 
 **M1 to M2 · One Pi conversation in Chrome.** Four live Terra requests produced a verified Word document from an isolated synthetic archive. [ ] Repeat with independent layouts, physical interruption and fresh spoken instructions. Keep general website access unavailable until navigation and text-entry grants are qualified. [Evidence](docs/benchmarks.md#pi-chrome-to-word)
 
+**M1 · Launch continuity.** Keep the worker and original request alive across one verified launch and a scoped label-sharing choice. [ ] Test a cold start and two competing windows in the packaged app on both platforms. [Evidence](docs/benchmarks.md#pi-across-an-app-launch)
+
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.
 
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.

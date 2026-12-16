@@ -8,16 +8,23 @@ const LIMIT: Duration = Duration::from_secs(60);
 pub(super) struct LaunchTask {
     turn: u64,
     request: String,
-    request_date: Option<time::Date>,
+    pub(super) request_date: Option<time::Date>,
+    pub(super) worker: pi::Paused,
     target: Option<(WindowInfo, Instant)>,
 }
 
 impl LaunchTask {
-    pub(super) fn new(turn: u64, request: &str, request_date: Option<time::Date>) -> Self {
+    pub(super) fn new(
+        turn: u64,
+        request: &str,
+        request_date: Option<time::Date>,
+        worker: pi::Paused,
+    ) -> Self {
         Self {
             turn,
             request: request.into(),
             request_date,
+            worker,
             target: None,
         }
     }
@@ -56,7 +63,7 @@ impl Session {
         &mut self,
         turn: u64,
         request: &str,
-    ) -> Answer<(WindowInfo, Option<time::Date>)> {
+    ) -> Answer<(WindowInfo, LaunchTask)> {
         if !self.current(turn)
             || self.capture.is_some()
             || self.handsfree.is_some()
@@ -69,7 +76,7 @@ impl Session {
         if task.request != request {
             return Err(EXPIRED);
         }
-        Ok((w, task.request_date))
+        Ok((w, task))
     }
 }
 
@@ -284,6 +291,7 @@ mod tests {
             id,
             TASK,
             Some(time::Date::from_calendar_date(2025, time::Month::December, 31).unwrap()),
+            pi::test_pause().0,
         ));
         (s, id)
     }
@@ -307,8 +315,8 @@ mod tests {
         s.settle_launch_task(id, Decision::Verified, Some(assist::tests::target()));
         assert!(s.scope().is_none());
         assert!(s.accept_continuation(id + 1, TASK).is_err());
-        let (w, date) = s.accept_continuation(id, TASK).unwrap();
-        assert_eq!(date.unwrap().to_string(), "2025-12-31");
+        let (w, launch) = s.accept_continuation(id, TASK).unwrap();
+        assert_eq!(launch.request_date.unwrap().to_string(), "2025-12-31");
         assert_eq!(w, assist::tests::target());
         assert!(s.accept_continuation(id, TASK).is_err());
     }
@@ -331,6 +339,42 @@ mod tests {
                 _ => {}
             }
             assert!(s.accept_continuation(id, TASK).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn launch_waiter_is_retired_on_stop_mismatch_or_denied_scope() {
+        for mode in 0..4 {
+            let (mut s, id) = launch();
+            let (worker, mut response) = pi::test_pause();
+            s.launch_task.as_mut().unwrap().worker = worker;
+            s.settle_launch_task(
+                id,
+                if mode == 0 {
+                    Decision::Mismatch
+                } else {
+                    Decision::Verified
+                },
+                Some(assist::tests::target()),
+            );
+            if mode != 0 {
+                assert!(matches!(
+                    response.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                ));
+                match mode {
+                    1 => s.stop_all(),
+                    2 => {
+                        assert!(s.accept_continuation(id, "new request").is_err());
+                    }
+                    _ => {
+                        let (_, grant) = s.accept_continuation(id, TASK).unwrap();
+                        assert!(s.accept_continuation(id, TASK).is_err());
+                        drop(grant);
+                    }
+                }
+            }
+            assert!(response.await.is_err());
         }
     }
 

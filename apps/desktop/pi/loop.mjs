@@ -48,6 +48,19 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     },
   };
 
+  const launch = {
+    ...step,
+    name: "await_launch",
+    label: "Wait for app",
+    description: "Wait for verified launch and an explicit grant to share the new window.",
+    async execute() {
+      const result = await step.execute();
+      scope = "launch";
+      canInspect = canStep = false;
+      return result;
+    },
+  };
+
   // A verified launch permits one fresh look if the controls change.
   // The native host holds both views and refuses a changed scope.
   const observe = {
@@ -75,13 +88,14 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     const results = messages.filter((m) => m.role === "toolResult");
     if (
       results.some(
-        (m) => m.isError || !m.details || ![name, stepName, observe.name].includes(m.toolName),
+        (m) =>
+          m.isError || !m.details || ![name, stepName, launch.name, observe.name].includes(m.toolName),
       )
     )
       throw Error("Unverified tool result");
     // A verified effect starts a fresh observation. Keep Pi's transcript
     // while scoping control evidence to the current desktop state.
-    const lastStep = results.findLastIndex((m) => m.toolName === stepName);
+    const lastStep = results.findLastIndex((m) => m.toolName === stepName || m.toolName === launch.name);
     const views = results.filter((m) => m.toolName === observe.name);
     if (views.length && (scope !== "launch" || views.length > 1 || views[0].details.stable !== false))
       throw Error("The window kept changing");
@@ -109,6 +123,9 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
           arguments: { element_id: next.element_id },
         },
       ];
+      stopReason = "toolUse";
+    } else if (next.kind === "proposed" && decision === "open_for_task" && scope === "task") {
+      content = [{ type: "toolCall", name: launch.name, id: "launch", arguments: {} }];
       stopReason = "toolUse";
     } else if (next.kind === "window_step" && canStep) {
       content = [{ type: "toolCall", name: stepName, id: "step-" + results.length, arguments: {} }];
@@ -145,7 +162,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
       tools: [
         ...(canInspect ? [inspect] : []),
         ...(canStep ? [step] : []),
-        ...(scope === "launch" ? [observe] : []),
+        ...(scope === "launch" ? [observe] : scope === "task" ? [launch, observe] : []),
       ],
     },
     {
