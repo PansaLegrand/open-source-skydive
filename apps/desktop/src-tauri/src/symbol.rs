@@ -251,7 +251,7 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                         // Only a visible, interactive field can arbitrate an
                         // in-progress edit. A hidden field is never required
                         // for starting or processing ordinary voice commands.
-                        if session::lock_session(&control).handsfree.is_none() {
+                        if session::lock_session(&control).voice.handsfree.is_none() {
                             if OPEN.load(Ordering::Acquire) {
                                 let _ = host.emit_to("main", "symbol:voice-request", turn);
                                 continue;
@@ -270,7 +270,7 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                         if let Err(reason) = result {
                             let mut s = session::lock_session(&control);
                             if s.current(turn) {
-                                s.feedback = Some((std::time::Instant::now(), false));
+                                s.execution.feedback = Some((std::time::Instant::now(), false));
                             }
                             drop(s);
                             let _ = host.emit_to("main", "symbol:notice", reason);

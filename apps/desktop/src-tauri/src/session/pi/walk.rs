@@ -52,7 +52,7 @@ async fn transition(
         let mut s = lock_session(rt);
         if !s.current(id)
             || s.scope() != Some(scope)
-            || s.active_marks.as_slice() != std::slice::from_ref(mark)
+            || s.target.active_marks.as_slice() != std::slice::from_ref(mark)
             || w.bounds != frame.window.bounds
         {
             return Err(EXPIRED);
@@ -79,7 +79,8 @@ async fn transition(
             if !point.is_some_and(|p| hit(mark.bounds, p)) {
                 return Err(EXPIRED);
             }
-            s.active_marks.clear();
+            s.target.active_marks.clear();
+            s.target.region = None;
             break;
         }
         old_down = down;
@@ -130,30 +131,30 @@ struct Walk {
 impl Walk {
     fn take(s: &mut Session, id: u64) -> Answer<Self> {
         if !s.current(id)
-            || s.in_flight.is_some()
-            || s.issuing
-            || s.assist.is_some()
-            || s.live.is_some()
-            || s.handsfree.is_some()
-            || s.capture.is_some()
-            || s.guided.is_some()
-            || s.pending_tool.is_some()
+            || s.execution.in_flight.is_some()
+            || s.execution.issuing
+            || s.execution.assist.is_some()
+            || s.voice.live.is_some()
+            || s.voice.handsfree.is_some()
+            || s.target.capture.is_some()
+            || s.target.guided.is_some()
+            || s.reviews.pending_tool.is_some()
             || s.controller.state() != ControllerState::Idle
         {
             return Err(EXPIRED);
         }
-        let (request, until) = s.guide_request.take().ok_or(EXPIRED)?;
-        let frame = s.last_observation.clone().ok_or(EXPIRED)?;
-        let [mark] = s.active_marks.as_slice() else {
+        let (request, until) = s.target.guide_request.take().ok_or(EXPIRED)?;
+        let frame = s.target.last_observation.clone().ok_or(EXPIRED)?;
+        let [mark] = s.target.active_marks.as_slice() else {
             return Err(EXPIRED);
         };
         if Instant::now() >= until
             || s.scope() != Some(Scope::from(&frame.window))
-            || mark.element_id.is_none()
+            || (mark.element_id.is_none() && s.target.region.is_none())
         {
             return Err(EXPIRED);
         }
-        s.control_review = None;
+        s.reviews.control_review = None;
         Ok(Self {
             request,
             frame,
@@ -189,13 +190,18 @@ impl Walk {
                 return Err(STALE);
             }
             menu.verify(agent::Profile::Guide, 0, false, false, false)?;
-            let before = self
-                .frame
-                .elements
-                .iter()
-                .find(|e| Some(&e.id) == self.mark.element_id.as_ref())
-                .ok_or(EXPIRED)?;
-            clicked.push(before.label.clone());
+            let label = match &self.mark.element_id {
+                Some(id) => self
+                    .frame
+                    .elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .ok_or(EXPIRED)?
+                    .label
+                    .clone(),
+                None => self.mark.label.clone(),
+            };
+            clicked.push(label);
             self.frame = transition(&rt, &app, id, &self.frame, &self.mark, &mut stream).await?;
             let query=format!("GUIDE_PROGRESS {}. The user clicked these controls in order. Guide the next visible step or answer if finished or uncertain. Original request: {}",serde_json::json!(clicked),self.request);
             let mut mismatch = None;
@@ -245,15 +251,15 @@ impl Walk {
                     if !s.current(id) || s.scope() != Some(scope) {
                         return Err(STALE);
                     }
-                    s.revision += 1;
+                    s.execution.revision += 1;
                     let (marks, _) =
-                        build_marks(&plan, Some(&self.frame), s.revision, &s.ink_color);
+                        build_marks(&plan, Some(&self.frame), s.execution.revision, &s.ink_color);
                     let [mark] = marks.as_slice() else {
                         return Err(EXPIRED);
                     };
                     self.mark = mark.clone();
-                    s.last_observation = Some(self.frame.clone());
-                    s.active_marks = marks;
+                    s.target.last_observation = Some(self.frame.clone());
+                    s.target.active_marks = marks;
                     drop(s);
                     let _ = app.emit_to(
                         "main",
@@ -315,7 +321,7 @@ pub async fn follow_guide(
             .await
             .map_err(|_| EXPIRED)?
         });
-        s.in_flight = Some((id, handle.abort_handle()));
+        s.execution.in_flight = Some((id, handle.abort_handle()));
         handle
     };
     let result = handle.await.unwrap_or(Err(EXPIRED));
@@ -323,10 +329,10 @@ pub async fn follow_guide(
     if !s.current(id) {
         return Err(STALE);
     }
-    s.pi = None;
-    s.in_flight = None;
+    s.execution.pi = None;
+    s.execution.in_flight = None;
     if result.is_err() {
-        s.active_marks.clear();
+        s.target.active_marks.clear();
     }
     result
 }
@@ -348,9 +354,9 @@ mod tests {
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
         assert!(Walk::take(&mut s, id).is_err());
-        s.guide_request = Some(("where".into(), Instant::now() + Duration::from_secs(30)));
+        s.target.guide_request = Some(("where".into(), Instant::now() + Duration::from_secs(30)));
         s.stop_all();
-        assert!(s.guide_request.is_none());
+        assert!(s.target.guide_request.is_none());
         assert!(Walk::take(&mut s, id).is_err());
     }
 }

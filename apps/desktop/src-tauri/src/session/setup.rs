@@ -35,10 +35,10 @@ fn profile(cfg: Settings) -> Answer<Settings> {
 fn claim(rt: &Runtime, expected: u64) -> Answer<u64> {
     let mut s = lock_session(rt);
     if !s.current(expected)
-        || s.handsfree.is_some()
+        || s.voice.handsfree.is_some()
         || s.scope().is_some()
-        || s.capture.is_some()
-        || s.in_flight.is_some()
+        || s.target.capture.is_some()
+        || s.execution.in_flight.is_some()
         || smoke_requested()
     {
         return Err(EXPIRED);

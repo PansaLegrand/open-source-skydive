@@ -16,11 +16,11 @@ impl Session {
     pub(super) fn automatic(&self, id: u64, plan: &Plan, read_only: bool) -> Option<Automatic> {
         if read_only
             || !self.current(id)
-            || self.capture.is_some()
-            || self.issuing
-            || self.live.is_some()
-            || self.handsfree.is_some()
-            || self.assist.is_some()
+            || self.target.capture.is_some()
+            || self.execution.issuing
+            || self.voice.live.is_some()
+            || self.voice.handsfree.is_some()
+            || self.execution.assist.is_some()
             || self.controller_status().1.is_some()
         {
             return None;
@@ -28,6 +28,7 @@ impl Session {
         match plan {
             Plan::CreateDocument { .. }
                 if self
+                    .reviews
                     .blank
                     .as_ref()
                     .is_some_and(|job| job.turn == id && Instant::now() < job.until) =>
@@ -36,6 +37,7 @@ impl Session {
             }
             Plan::OpenApp { .. } | Plan::OpenForTask { .. }
                 if self
+                    .reviews
                     .pending_action
                     .as_ref()
                     .is_some_and(|(turn, _, _, expires)| {
@@ -45,7 +47,7 @@ impl Session {
                 Some(Automatic::Launch)
             }
             Plan::WindowAction { tool }
-                if self.pending_tool.as_ref().is_some_and(|pending| {
+                if self.reviews.pending_tool.as_ref().is_some_and(|pending| {
                     &pending.tool == tool && pending.expires > Instant::now()
                 }) =>
             {
@@ -53,13 +55,17 @@ impl Session {
                     WindowTool::Wider
                     | WindowTool::Narrower
                     | WindowTool::Undo
-                    | WindowTool::UndoResize => self.scope().is_some() || self.suggestion.is_some(),
+                    | WindowTool::UndoResize => {
+                        self.scope().is_some() || self.target.suggestion.is_some()
+                    }
                     WindowTool::ScrollDown { .. } | WindowTool::ScrollUp { .. } => {
                         self.scope().is_some()
                     }
-                    WindowTool::SelectRow { .. } => self.scope().is_some() && self.guided.is_some(),
+                    WindowTool::SelectRow { .. } => {
+                        self.scope().is_some() && self.target.guided.is_some()
+                    }
                     WindowTool::Toggle { .. } | WindowTool::SelectTab { .. } => {
-                        self.scope().is_some() && self.control_review.is_some()
+                        self.scope().is_some() && self.reviews.control_review.is_some()
                     }
                 };
                 bound.then_some(Automatic::Window)
@@ -97,7 +103,7 @@ mod tests {
     fn only_current_bound_tools_run_without_a_prompt() {
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
-        s.selected_window = Some(Scope::from(&assist::tests::target()));
+        s.target.selected_window = Some(Scope::from(&assist::tests::target()));
         for tool in [
             WindowTool::Wider,
             WindowTool::Narrower,
@@ -111,7 +117,7 @@ mod tests {
             },
         ] {
             let plan = Plan::WindowAction { tool: tool.clone() };
-            s.pending_tool = Some(assist::PendingTool {
+            s.reviews.pending_tool = Some(assist::PendingTool {
                 tool: tool.clone(),
                 expires: Instant::now() + Duration::from_secs(1),
             });
@@ -121,7 +127,7 @@ mod tests {
             );
             assert_eq!(s.automatic(id, &plan, true), None);
             assert_eq!(s.automatic(id + 1, &plan, false), None);
-            s.pending_tool.as_mut().unwrap().expires = Instant::now();
+            s.reviews.pending_tool.as_mut().unwrap().expires = Instant::now();
             assert_eq!(s.automatic(id, &plan, false), None);
         }
     }
@@ -147,6 +153,6 @@ mod tests {
             text: "Send this message".into(),
         };
         assert_eq!(s.automatic(id, &draft, false), None);
-        assert!(s.pending_action.is_none() && s.pending_tool.is_none());
+        assert!(s.reviews.pending_action.is_none() && s.reviews.pending_tool.is_none());
     }
 }

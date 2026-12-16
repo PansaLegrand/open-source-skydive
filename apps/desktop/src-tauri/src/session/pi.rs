@@ -101,6 +101,7 @@ impl Session {
     ) -> Answer<oneshot::Receiver<Reply>> {
         if !self.current(turn)
             || !self
+                .execution
                 .pi
                 .as_ref()
                 .is_some_and(|w| (w.turn, w.ticket, w.seq) == (turn, ticket, seq))
@@ -108,7 +109,8 @@ impl Session {
             return Err(STALE);
         }
         let (respond, reply) = oneshot::channel();
-        self.pi
+        self.execution
+            .pi
             .take()
             .ok_or(STALE)?
             .send
@@ -230,10 +232,10 @@ impl<'a> Bridge<'a> {
         let (send, receive) = oneshot::channel();
         {
             let mut s = lock_session(self.rt);
-            if !s.current(self.turn) || s.pi.is_some() {
+            if !s.current(self.turn) || s.execution.pi.is_some() {
                 return Err(STALE);
             }
-            s.pi = Some(Waiting {
+            s.execution.pi = Some(Waiting {
                 turn: self.turn,
                 ticket: self.ticket,
                 seq: self.seq,
@@ -490,7 +492,7 @@ mod tests {
         let mut s = Session::new();
         let turn = s.begin_turn().unwrap();
         let (send, receive) = oneshot::channel();
-        s.pi = Some(Waiting {
+        s.execution.pi = Some(Waiting {
             turn,
             ticket: 9,
             seq: 3,
@@ -540,7 +542,7 @@ mod tests {
             Reply::Proposed { decision: "answer" }
         );
         let (send, receive) = oneshot::channel();
-        s.pi = Some(Waiting {
+        s.execution.pi = Some(Waiting {
             turn,
             ticket: 9,
             seq: 4,
@@ -558,7 +560,7 @@ mod tests {
                 }
             )
             .is_err());
-        assert!(s.pending_tool.is_none() && s.pending_action.is_none());
+        assert!(s.reviews.pending_tool.is_none() && s.reviews.pending_action.is_none());
     }
 
     #[tokio::test]
@@ -574,7 +576,7 @@ mod tests {
         for mode in 0..3 {
             let mut s = Session::new();
             let w = assist::tests::target();
-            s.selected_window = Some(Scope::from(&w));
+            s.target.selected_window = Some(Scope::from(&w));
             let turn = s.begin_turn().unwrap();
             let mut task = window_task::Task::new("resize then check", &w, None).unwrap();
             let (reply, receiver) = oneshot::channel();
@@ -583,7 +585,7 @@ mod tests {
                 seq: 2,
                 reply,
             });
-            s.window_task = Some(window_task::Progress::Pending {
+            s.execution.window_task = Some(window_task::Progress::Pending {
                 turn,
                 task,
                 tool: wider.clone(),

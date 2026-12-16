@@ -136,12 +136,12 @@ impl Session {
         review_turn: Option<u64>,
         element_id: Option<&str>,
     ) -> Answer<Option<ControlReview>> {
-        let review = match (review_turn, self.control_review.take()) {
+        let review = match (review_turn, self.reviews.control_review.take()) {
             (None, None) => return Ok(None),
             (Some(turn), Some(r)) if self.current(turn) && r.turn == turn => r,
             _ => return Err(STALE),
         };
-        if self.capture.is_some()
+        if self.target.capture.is_some()
             || self.scope() != Some(Scope::from(&review.window))
             || element_id != Some(review.hint.element_id.as_str())
             || !review.fresh(Instant::now())
@@ -222,8 +222,8 @@ mod tests {
     #[test]
     fn only_exact_scoped_one_shot_review_can_be_consumed() {
         let mut s = Session::new();
-        s.active_id = 7;
-        s.selected_window = Some(Scope::from(&target()));
+        s.execution.active_id = 7;
+        s.target.selected_window = Some(Scope::from(&target()));
         let run = Some("ax:original");
         for (turn, cmd) in [
             (None, run),
@@ -232,22 +232,22 @@ mod tests {
             (Some(7), Some("toggle Other")),
             (Some(7), Some("wider")),
         ] {
-            s.control_review = Some(review());
+            s.reviews.control_review = Some(review());
             assert!(s.take_control_review(turn, cmd).is_err());
             assert!(s.take_control_review(Some(7), run).is_err());
         }
-        s.control_review = Some(review());
+        s.reviews.control_review = Some(review());
         assert!(s.take_control_review(Some(7), run).unwrap().is_some());
         assert!(s.take_control_review(Some(7), run).is_err());
-        s.control_review = Some(review());
-        s.selected_window = None;
+        s.reviews.control_review = Some(review());
+        s.target.selected_window = None;
         assert!(s.take_control_review(Some(7), run).is_err());
-        s.control_review = Some(review());
+        s.reviews.control_review = Some(review());
         s.begin_turn().unwrap();
-        assert!(s.control_review.is_none());
-        s.control_review = Some(review());
+        assert!(s.reviews.control_review.is_none());
+        s.reviews.control_review = Some(review());
         s.stop_all();
-        assert!(s.control_review.is_none());
+        assert!(s.reviews.control_review.is_none());
     }
 
     #[test]

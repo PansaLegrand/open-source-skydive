@@ -4,10 +4,10 @@ impl Session {
     pub(super) fn enter_private(&mut self) {
         self.stop_all();
         self.private = true;
-        self.selected_window = None;
-        self.last_observation = None;
-        self.last_window_bounds = None;
-        self.undo = None;
+        self.target.selected_window = None;
+        self.target.last_observation = None;
+        self.target.last_window_bounds = None;
+        self.reviews.undo = None;
         self.history.clear();
         self.history_turn = None;
     }
@@ -25,7 +25,7 @@ pub fn private_handoff(
     let status = {
         let mut s = lock_session(&state);
         if resume {
-            if !s.private || s.active_id != expected || s.issuing {
+            if !s.private || s.execution.active_id != expected || s.execution.issuing {
                 return Err("Private mode changed. Review the current task.");
             }
             s.stop_all();
@@ -44,7 +44,7 @@ pub fn private_handoff(
 fn handoff_revokes_cached_scope_and_blocks_late_work_even_after_stop() {
     let mut s = Session::new();
     let id = s.begin_turn().unwrap();
-    s.selected_window = Some(Scope { id: 1, pid: 2 });
+    s.target.selected_window = Some(Scope { id: 1, pid: 2 });
     s.push_history("draft", "old".into());
     s.enter_private();
     assert!(s.history.is_empty() && s.scope().is_none() && !s.current(id));

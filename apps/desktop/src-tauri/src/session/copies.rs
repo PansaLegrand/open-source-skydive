@@ -29,7 +29,7 @@ pub struct Draft {
 
 impl Session {
     pub(super) fn remember_image_answer(&mut self, id: u64, plan: &Plan) {
-        self.image_answer = match plan {
+        self.reviews.image_answer = match plan {
             Plan::Answer { text } if self.current(id) => Some(ImageAnswer {
                 turn: id,
                 expires: Instant::now() + EXPIRES,
@@ -41,17 +41,18 @@ impl Session {
 
     fn draft_image_answer(&mut self, id: u64, title: String) -> Answer<Draft> {
         if !self.current(id)
-            || self.issuing
-            || self.in_flight.is_some()
-            || self.copy.is_some()
-            || self.handsfree.is_some()
-            || self.live.is_some()
-            || self.assist.is_some()
+            || self.execution.issuing
+            || self.execution.in_flight.is_some()
+            || self.reviews.copy.is_some()
+            || self.voice.handsfree.is_some()
+            || self.voice.live.is_some()
+            || self.execution.assist.is_some()
             || self.controller.state() != ControllerState::Idle
         {
             return Err(STOPPED);
         }
         let answer = self
+            .reviews
             .image_answer
             .as_ref()
             .filter(|a| a.turn == id && a.expires > Instant::now())
@@ -76,7 +77,7 @@ impl Session {
             return Err(STOPPED);
         };
         let id = self.begin_turn()?;
-        self.capture = None;
+        self.target.capture = None;
         self.arm_copy_for_turn(
             id,
             Request::Create {
@@ -113,17 +114,18 @@ pub(super) struct Pending {
 impl Session {
     pub(super) fn copy_waiting(&mut self) -> bool {
         if self
+            .reviews
             .copy
             .as_ref()
             .is_some_and(|pending| Instant::now() >= pending.deadline)
         {
-            self.copy.take();
+            self.reviews.copy.take();
         }
-        self.copy.is_some()
+        self.reviews.copy.is_some()
     }
 
     pub(super) fn arm_copy_for_turn(&mut self, id: u64, request: Request) {
-        self.copy = Some(Pending {
+        self.reviews.copy = Some(Pending {
             turn: id,
             deadline: Instant::now() + EXPIRES,
             stage: Stage::Request(request),
@@ -136,32 +138,32 @@ impl Session {
 fn claim(rt: &Runtime, id: u64, source: bool) -> Answer<(IssuingGuard, Stage, Instant)> {
     let mut s = lock_session(rt);
     if !s.current(id)
-        || s.issuing
-        || s.capture.is_some()
-        || s.live.is_some()
-        || s.assist.is_some()
+        || s.execution.issuing
+        || s.target.capture.is_some()
+        || s.voice.live.is_some()
+        || s.execution.assist.is_some()
         || s.controller.state() != ControllerState::Idle
     {
         return Err(STOPPED);
     }
-    let pending = s.copy.as_ref().ok_or(STOPPED)?;
+    let pending = s.reviews.copy.as_ref().ok_or(STOPPED)?;
     if pending.turn != id
         || matches!(&pending.stage, Stage::Request(Request::Replace { .. })) != source
     {
         return Err("Review the current document request first.");
     }
-    let pending = s.copy.take().ok_or(STOPPED)?;
+    let pending = s.reviews.copy.take().ok_or(STOPPED)?;
     if Instant::now() >= pending.deadline {
         return Err(STOPPED);
     }
-    if let Some(run) = s.handsfree.take() {
+    if let Some(run) = s.voice.handsfree.take() {
         if !run.current() {
             s.stop_all();
             return Err(STOPPED);
         }
     }
-    s.speech_card = None;
-    s.issuing = true;
+    s.voice.speech_card = None;
+    s.execution.issuing = true;
     Ok((
         IssuingGuard { rt: rt.clone() },
         pending.stage,
@@ -188,7 +190,7 @@ fn prepare(
     if !s.current(id) || Instant::now() >= deadline {
         return Err(STOPPED);
     }
-    s.copy = Some(Pending {
+    s.reviews.copy = Some(Pending {
         turn: id,
         deadline: Instant::now() + EXPIRES,
         stage: Stage::Reviewed(output),
@@ -209,14 +211,14 @@ fn save(rt: &Runtime, id: u64, stage: Stage, folder: PathBuf, deadline: Instant)
     let target = operation.target();
     let permit = {
         let mut s = lock_session(rt);
-        if !s.current(id) || !s.issuing || Instant::now() >= deadline {
+        if !s.current(id) || !s.execution.issuing || Instant::now() >= deadline {
             return Err(STOPPED);
         }
         let action = s.alloc_id();
-        s.revision += 1;
+        s.execution.revision += 1;
         let view = View {
             window: 0,
-            revision: s.revision,
+            revision: s.execution.revision,
             target,
         };
         let ticket = s
@@ -236,11 +238,11 @@ fn settle(s: &mut Session, action: u64, source: View, outcome: Outcome) -> Answe
         Outcome::Refused(_) => Some(0),
         Outcome::Unknown => None,
     };
-    s.revision += 1;
+    s.execution.revision += 1;
     let decision = s.controller.observe(
         action,
         View {
-            revision: s.revision,
+            revision: s.execution.revision,
             ..source
         },
         evidence,

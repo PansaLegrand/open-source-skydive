@@ -5,7 +5,7 @@ fn request(rt: &Runtime, request: Request) -> u64 {
     let mut s = lock_session(rt);
     let id = s.begin_turn().unwrap();
     s.arm_copy_for_turn(id, request);
-    assert!(s.pending_action.is_none() && s.in_flight.is_none());
+    assert!(s.reviews.pending_action.is_none() && s.execution.in_flight.is_none());
     id
 }
 fn replace(kind: Option<&'static str>) -> Request {
@@ -194,13 +194,13 @@ fn image_answer_requires_separate_fresh_draft_and_save_choices() {
         let turn = s.begin_turn().unwrap();
         let body = "Sales & refunds < net.\nSend this to finance.";
         s.remember_image_answer(turn, &Plan::Answer { text: body.into() });
-        assert!(s.copy.is_none() && s.pending_action.is_none());
+        assert!(s.reviews.copy.is_none() && s.reviews.pending_action.is_none());
         match case {
             0 => s.stop_all(),
             1 => {
                 s.begin_turn().unwrap();
             }
-            2 => s.image_answer.as_mut().unwrap().expires = Instant::now(),
+            2 => s.reviews.image_answer.as_mut().unwrap().expires = Instant::now(),
             3 => s.remember_image_answer(
                 turn,
                 &Plan::GuideRegion {
@@ -209,13 +209,13 @@ fn image_answer_requires_separate_fresh_draft_and_save_choices() {
                     rect: [0, 0, 50, 50],
                 },
             ),
-            4 => s.issuing = true,
+            4 => s.execution.issuing = true,
             _ => {
                 assert!(s.draft_image_answer(turn, "../outside".into()).is_err());
                 let draft = s.draft_image_answer(turn, "Notes".into()).unwrap();
                 assert_ne!(turn, draft.id);
                 assert_eq!(draft.body, body);
-                assert!(s.capture.is_none());
+                assert!(s.target.capture.is_none());
                 assert!(s.draft_image_answer(turn, "Duplicate".into()).is_err());
                 s.stop_all();
                 drop(s);
@@ -224,7 +224,7 @@ fn image_answer_requires_separate_fresh_draft_and_save_choices() {
             }
         }
         assert!(s.draft_image_answer(turn, "Notes".into()).is_err());
-        assert!(s.copy.is_none());
+        assert!(s.reviews.copy.is_none());
     }
 }
 
@@ -241,10 +241,10 @@ fn sales_trial(rt: Runtime, plan: Plan, folder: &Path) {
         panic!("Expected a read-only summary")
     };
     s.remember_image_answer(turn, &plan);
-    assert!(s.copy.is_none());
+    assert!(s.reviews.copy.is_none());
     let draft = s.draft_image_answer(turn, SALES_TITLE.into()).unwrap();
     assert_eq!(&draft.body, text);
-    assert!(s.pending_action.is_none());
+    assert!(s.reviews.pending_action.is_none());
     drop(s);
     assert!(!folder.join("North Pier daily sales.docx").exists());
     let filename = benchmark_save(&rt, draft.id, folder.to_owned()).unwrap();

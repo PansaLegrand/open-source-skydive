@@ -70,7 +70,7 @@ pub fn live_status(
     Ok(Status {
         configured: s.live_config.ready(),
         supported: cfg!(target_os = "macos"),
-        active: s.live.is_some(),
+        active: s.voice.live.is_some(),
     })
 }
 #[tauri::command]
@@ -80,7 +80,7 @@ pub fn stop_live(
     state: State<'_, Runtime>,
 ) -> Result<(), &'static str> {
     check_main(&window)?;
-    let live = lock_session(&state).live.take();
+    let live = lock_session(&state).voice.live.take();
     drop(live);
     overlay::hide(&app);
     Ok(())
@@ -98,7 +98,7 @@ pub async fn start_live(
     }
     overlay::hide(&app);
     let mut s = lock_session(&state);
-    if s.handsfree.is_some() {
+    if s.voice.handsfree.is_some() {
         return Err("Mute local speech before switching to hosted guidance.");
     }
     let scope = s.scope().ok_or("Choose a window before starting Live.")?;
@@ -126,10 +126,10 @@ pub async fn start_live(
     let worker = tokio::spawn(async move {
         let outcome = run(&app, &runtime, grant, feed, rx).await;
         let mut s = lock_session(&runtime);
-        if !s.current(id) || s.live.is_none() {
+        if !s.current(id) || s.voice.live.is_none() {
             return;
         }
-        s.live.take();
+        s.voice.live.take();
         drop(s);
         overlay::hide(&app);
         match outcome {
@@ -138,7 +138,7 @@ pub async fn start_live(
         }
     })
     .abort_handle();
-    s.live = Some(Running {
+    s.voice.live = Some(Running {
         alive,
         handle,
         microphone: None,
@@ -321,6 +321,7 @@ async fn run(
     {
         let mut session = lock_session(rt);
         let current = session
+            .voice
             .live
             .as_mut()
             .filter(|v| Arc::ptr_eq(&v.alive, &grant.alive))

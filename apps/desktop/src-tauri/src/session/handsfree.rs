@@ -202,7 +202,7 @@ impl Card {
 
 impl Session {
     pub(super) fn visible_voice(&self) -> Option<&Card> {
-        let card = self.speech_card.as_ref()?;
+        let card = self.voice.speech_card.as_ref()?;
         if !self.current(card.turn) {
             return None;
         }
@@ -212,10 +212,10 @@ impl Session {
         }
     }
     fn record_voice(&mut self, turn: u64, text: String, route: goal::Route) -> bool {
-        if !self.current(turn) || self.handsfree.is_none() {
+        if !self.current(turn) || self.voice.handsfree.is_none() {
             return false;
         }
-        self.speech_card = Some(Card {
+        self.voice.speech_card = Some(Card {
             turn,
             text,
             route,
@@ -225,10 +225,10 @@ impl Session {
     }
 
     fn reviewed_voice(&self, turn: u64) -> Option<&Card> {
-        self.speech_card.as_ref().filter(|card| {
+        self.voice.speech_card.as_ref().filter(|card| {
             self.current(turn)
                 && card.turn == turn
-                && self.handsfree.as_ref().is_some_and(Run::listening)
+                && self.voice.handsfree.as_ref().is_some_and(Run::listening)
                 && card.created.elapsed() < Duration::from_secs(30)
         })
     }
@@ -241,7 +241,7 @@ impl Session {
     ) -> Answer<()> {
         if extra
             || !self.settings.ready()
-            || self.capture.is_some()
+            || self.target.capture.is_some()
             || !self
                 .reviewed_voice(turn)
                 .is_some_and(|c| c.route == goal::Route::Ask && c.text == text)
@@ -250,19 +250,19 @@ impl Session {
         }
         // Retire the exact generation before leaving the local session. A
         // stopped mic cannot be restarted by a late renderer acknowledgment.
-        let run = self.handsfree.take().ok_or(LOST)?;
+        let run = self.voice.handsfree.take().ok_or(LOST)?;
         if !run.current() {
             self.stop_all();
             return Err(LOST);
         }
-        self.speech_card = None;
+        self.voice.speech_card = None;
         Ok(())
     }
 }
 
 pub(crate) fn panel_target(rt: &Runtime) -> Option<(u64, String, String)> {
     let s = lock_session(rt);
-    if let Some((_, text)) = s.handsfree.as_ref()?.partial(s.active_id) {
+    if let Some((_, text)) = s.voice.handsfree.as_ref()?.partial(s.execution.active_id) {
         let preview: String = text
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -323,6 +323,7 @@ fn notify(app: &AppHandle, update: Update) -> Answer<()> {
 
 fn owns(session: &Session, signal: &Arc<Signal>) -> bool {
     session
+        .voice
         .handsfree
         .as_ref()
         .is_some_and(|run| Arc::ptr_eq(&run.lease.signal, signal))
@@ -336,43 +337,47 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         return None;
     }
     if matches!(packet.event, CommandEvent::Onset) {
-        if session.handsfree.as_ref()?.lease.generation >= packet.generation {
+        if session.voice.handsfree.as_ref()?.lease.generation >= packet.generation {
             return None;
         }
-        let mut run = session.handsfree.take()?;
+        let mut run = session.voice.handsfree.take()?;
         // Planning consumes the listener, so the next scoped voice
         // request starts at generation one in a new listener.
         let first = run.lease.generation == 0 && packet.generation == 1;
-        let guided = if first { session.guided.take() } else { None };
+        let guided = if first {
+            session.target.guided.take()
+        } else {
+            None
+        };
         // Only the first uninterrupted utterance can use the original hint.
         let candidate = if first {
-            session.candidate.take()
+            session.target.candidate.take()
         } else {
             None
         };
         // Retire pending work on speech onset without cancelling the
         // explicit sharing choice. A true Stop or Mute clears both.
-        let sharing = session.voice_scope.take();
+        let sharing = session.voice.voice_scope.take();
         session.stop_all();
-        session.voice_scope = sharing;
-        session.candidate = candidate;
-        session.guided = guided;
+        session.voice.voice_scope = sharing;
+        session.target.candidate = candidate;
+        session.target.guided = guided;
         run.lease.generation = packet.generation;
-        run.pending = Some(session.active_id);
+        run.pending = Some(session.execution.active_id);
         run.onset = Some(packet.arrived);
         run.partial = None;
         run.transcribing = false;
         run.last_final = None;
-        session.handsfree = Some(run);
+        session.voice.handsfree = Some(run);
         return Some(Update {
             phase: "onset",
-            turn: session.active_id,
+            turn: session.execution.active_id,
             text: String::new(),
         });
     }
-    let run = session.handsfree.as_mut()?;
+    let run = session.voice.handsfree.as_mut()?;
     let turn = run.pending?;
-    if session.active_id != turn || packet.generation != run.lease.generation {
+    if session.execution.active_id != turn || packet.generation != run.lease.generation {
         return None;
     }
     run.partial = None;
@@ -384,7 +389,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         CommandEvent::Discarded => {
             run.pending = None;
             run.transcribing = false;
-            session.guided = None;
+            session.target.guided = None;
             (
                 "listening",
                 "I couldn’t make out a complete command. Please repeat.".into(),
@@ -404,7 +409,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
             run.pending = None;
             run.transcribing = false;
             if packet.arrived.elapsed() > MAX_DELAY || text.trim().is_empty() || pause(&text) {
-                session.guided = None;
+                session.target.guided = None;
                 (
                     "listening",
                     "Paused. Say a fresh request or Stop.".to_owned(),
@@ -432,8 +437,11 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
         }
         signal.ready.store(true, Ordering::Release);
         (
-            s.active_id,
-            s.last_observation.as_ref().map(|obs| obs.window.clone()),
+            s.execution.active_id,
+            s.target
+                .last_observation
+                .as_ref()
+                .map(|obs| obs.window.clone()),
         )
     };
     let _ = notify(
@@ -493,7 +501,7 @@ fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
             return;
         }
         session.stop_all();
-        session.active_id
+        session.execution.active_id
     };
     let end = signal.end.get().copied().unwrap_or_else(|| match result {
         Err(reason) => End::Error(reason),
@@ -511,7 +519,7 @@ fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
         End::Error(error) => {
             let mut s = lock_session(&rt);
             if s.current(turn) {
-                s.feedback = Some((Instant::now(), false));
+                s.execution.feedback = Some((Instant::now(), false));
             }
             drop(s);
             ("error", error)
@@ -528,15 +536,15 @@ fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
 }
 
 fn begin_listening(s: &mut Session, expected_turn: u64, signal: Arc<Signal>) -> Answer<u64> {
-    if !s.current(expected_turn) || s.handsfree.is_some() || s.capture.is_some() {
+    if !s.current(expected_turn) || s.voice.handsfree.is_some() || s.target.capture.is_some() {
         return Err("The request changed. Check the selected app and try again.");
     }
     let guide = s.completed_guide(expected_turn);
-    let candidate = s.candidate.take();
+    let candidate = s.target.candidate.take();
     let turn = s.begin_turn()?;
-    s.candidate = candidate;
-    s.guided = guide;
-    s.handsfree = Some(Run::new(signal));
+    s.target.candidate = candidate;
+    s.target.guided = guide;
+    s.voice.handsfree = Some(Run::new(signal));
     Ok(turn)
 }
 
@@ -566,21 +574,23 @@ pub(crate) fn start(app: &AppHandle, rt: &Runtime, expected_turn: u64) -> Answer
 
 pub(crate) fn mute(rt: &Runtime) -> u64 {
     let mut s = lock_session(rt);
-    s.voice_scope = None;
-    if let Some(run) = s.handsfree.take() {
-        s.speech_card = None;
+    s.voice.voice_scope = None;
+    if let Some(run) = s.voice.handsfree.take() {
+        s.voice.speech_card = None;
         // Retire any queued transcript. Mute does not cancel a distinct turn
         // already accepted by the router. Stop always invalidates everything.
         if !run.current()
-            || run.pending == Some(s.active_id)
-            || run.last_final.is_some_and(|(_, id)| id == s.active_id)
+            || run.pending == Some(s.execution.active_id)
+            || run
+                .last_final
+                .is_some_and(|(_, id)| id == s.execution.active_id)
         {
             s.stop_all();
         } else {
             run.lease.signal.muted.store(true, Ordering::Release);
         }
     }
-    s.active_id
+    s.execution.active_id
 }
 
 #[cfg(test)]
@@ -599,7 +609,7 @@ mod tests {
     fn fixture() -> (Session, Arc<Signal>) {
         let mut s = Session::new();
         let signal = Signal::new();
-        s.handsfree = Some(Run::new(signal.clone()));
+        s.voice.handsfree = Some(Run::new(signal.clone()));
         (s, signal)
     }
 
@@ -639,8 +649,12 @@ mod tests {
         assert!(!timely(Instant::now() - MAX_DELAY));
         let mut s = lock_session(&rt);
         assert!(s.record_voice(question.turn, question.text.clone(), route));
-        assert!(s.pending_action.is_none() && s.in_flight.is_none() && s.history.is_empty());
-        assert_eq!(s.speech_card.as_ref().unwrap().text, question.text);
+        assert!(
+            s.reviews.pending_action.is_none()
+                && s.execution.in_flight.is_none()
+                && s.history.is_empty()
+        );
+        assert_eq!(s.voice.speech_card.as_ref().unwrap().text, question.text);
         // The onset is on the callback thread, the worker has not seen it yet.
         let _ = packet(&signal, CommandEvent::Onset);
         assert!(s
@@ -656,7 +670,7 @@ mod tests {
         };
         for mode in 0..4 {
             let (mut s, signal, question) = final_question();
-            s.candidate = candidate();
+            s.target.candidate = candidate();
             let turn = question.turn;
             assert!(s.window_hint().is_none());
             assert!(s.record_voice(turn, question.text.clone(), goal::Route::Ask));
@@ -664,26 +678,26 @@ mod tests {
             assert!(s.spoken_candidate(turn, token + 1).is_err());
             assert!(s.spoken_candidate(turn + 1, token).is_err());
             assert!(s.spoken_candidate(turn, token).is_ok());
-            assert!(s.scope().is_none() && s.last_observation.is_none());
+            assert!(s.scope().is_none() && s.target.last_observation.is_none());
             match mode {
                 0 => {
                     let _ = packet(&signal, CommandEvent::Onset);
                 }
-                1 => s.speech_card.as_mut().unwrap().created -= Duration::from_secs(31),
-                2 => s.candidate = candidate(),
+                1 => s.voice.speech_card.as_mut().unwrap().created -= Duration::from_secs(31),
+                2 => s.target.candidate = candidate(),
                 _ => {
                     s.accept_spoken_question(turn, &question.text, false)
                         .unwrap();
-                    let hint = s.candidate.take();
+                    let hint = s.target.candidate.take();
                     let id = s.begin_turn().unwrap();
-                    s.candidate = hint;
+                    s.target.candidate = hint;
                     assert!(s.check_spoken_target(id, token).is_ok());
                     s.clear_suggestion();
                     assert!(s.check_spoken_target(id, token).is_err());
                 }
             }
             assert!(s.spoken_candidate(turn, token).is_err());
-            assert!(s.scope().is_none() && s.pending_tool.is_none());
+            assert!(s.scope().is_none() && s.reviews.pending_tool.is_none());
         }
     }
 
@@ -717,8 +731,8 @@ mod tests {
             label: "Blue".into(),
             instruction: "Here.".into(),
         };
-        s.active_marks = build_marks(&guide, Some(&frame), 1, DEFAULT_INK).0;
-        s.guided = Some(
+        s.target.active_marks = build_marks(&guide, Some(&frame), 1, DEFAULT_INK).0;
+        s.target.guided = Some(
             assist::Reference::capture(
                 &frame,
                 "row-a",
@@ -727,8 +741,8 @@ mod tests {
             )
             .unwrap(),
         );
-        s.selected_window = Some(Scope::from(&window));
-        s.last_observation = Some(frame);
+        s.target.selected_window = Some(Scope::from(&window));
+        s.target.last_observation = Some(frame);
         s.push_history("Wait, the blue one.", "Guided Blue Report".into());
         (s, turn)
     }
@@ -747,16 +761,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(request.text, "Select it.");
-        assert!(s.guided.is_some() && s.active_marks.is_empty());
-        assert!(s.pending_tool.is_none() && s.pending_action.is_none());
+        assert!(s.target.guided.is_some() && s.target.active_marks.is_empty());
+        assert!(s.reviews.pending_tool.is_none() && s.reviews.pending_action.is_none());
         apply(&mut s, &signal, packet(&signal, CommandEvent::Onset)).unwrap();
-        assert!(s.guided.is_none());
+        assert!(s.target.guided.is_none());
 
         let (mut s, turn) = completed_report();
         s.interrupt_for_edit(Some(turn));
-        assert!(s.guided.is_some() && s.pending_tool.is_none() && s.active_marks.is_empty());
+        assert!(
+            s.target.guided.is_some()
+                && s.reviews.pending_tool.is_none()
+                && s.target.active_marks.is_empty()
+        );
         s.interrupt_for_edit(None);
-        assert!(s.guided.is_none());
+        assert!(s.target.guided.is_none());
 
         for mode in 0..3 {
             let (mut s, turn) = completed_report();
@@ -764,7 +782,7 @@ mod tests {
                 0 => s.interrupt_for_edit(Some(turn + 1)),
                 1 => s.interrupt_for_edit(None),
                 _ => {
-                    s.pending_tool = Some(assist::PendingTool {
+                    s.reviews.pending_tool = Some(assist::PendingTool {
                         tool: agent::WindowTool::SelectRow {
                             element_id: "row-a".into(),
                         },
@@ -773,7 +791,7 @@ mod tests {
                     s.interrupt_for_edit(Some(turn));
                 }
             }
-            assert!(s.guided.is_none() && s.pending_tool.is_none());
+            assert!(s.target.guided.is_none() && s.reviews.pending_tool.is_none());
         }
     }
 
@@ -781,8 +799,8 @@ mod tests {
     fn voice_window_consent_survives_onset_but_never_stop_or_retargeting() {
         for mode in 0..6 {
             let (mut s, turn) = completed_report();
-            let w = s.last_observation.as_ref().unwrap().window.clone();
-            s.voice_scope = Some(VoiceScope {
+            let w = s.target.last_observation.as_ref().unwrap().window.clone();
+            s.voice.voice_scope = Some(VoiceScope {
                 id: turn,
                 planner: Arc::downgrade(&s.settings),
                 window: SpeechWindow {
@@ -799,10 +817,17 @@ mod tests {
             assert_eq!(s.voice_grant(), Some(turn));
             match mode {
                 0 => s.stop_all(),
-                1 => s.selected_window = None,
-                2 => s.last_observation.as_mut().unwrap().window.title.push('!'),
+                1 => s.target.selected_window = None,
+                2 => s
+                    .target
+                    .last_observation
+                    .as_mut()
+                    .unwrap()
+                    .window
+                    .title
+                    .push('!'),
                 3 => s.settings = Arc::new(Settings::default()),
-                4 => s.last_observation.as_mut().unwrap().window.pid += 1,
+                4 => s.target.last_observation.as_mut().unwrap().window.pid += 1,
                 _ => {
                     let rt = Arc::new(Mutex::new(s));
                     mute(&rt);
@@ -820,7 +845,7 @@ mod tests {
         let id = question.turn;
         assert!(s.record_voice(id, question.text, goal::Route::Ask));
         assert!(s.visible_voice().is_some());
-        s.speech_card.as_mut().unwrap().created -= Duration::from_secs(31);
+        s.voice.speech_card.as_mut().unwrap().created -= Duration::from_secs(31);
         assert!(s.visible_voice().is_none());
     }
 
@@ -839,7 +864,7 @@ mod tests {
         assert!(signal.active());
         s.accept_spoken_question(turn, &text, false).unwrap();
         assert!(!signal.active());
-        assert!(s.handsfree.is_none() && s.speech_card.is_none());
+        assert!(s.voice.handsfree.is_none() && s.voice.speech_card.is_none());
         assert!(s.accept_spoken_question(turn, &text, false).is_err());
     }
 
@@ -870,7 +895,7 @@ mod tests {
             packet(&voice, CommandEvent::Final(phrase.into()))
         )
         .is_none());
-        assert!(s.pending_action.is_none());
+        assert!(s.reviews.pending_action.is_none());
         assert!(s.history.is_empty());
     }
 
@@ -879,13 +904,13 @@ mod tests {
         let (mut s, voice) = fixture();
         let turn = s.begin_turn().unwrap();
         s.arm_launch(turn, "Example".into()).unwrap();
-        let lease = s.handsfree.as_ref().unwrap().lease();
+        let lease = s.voice.handsfree.as_ref().unwrap().lease();
         let onset = packet(&voice, CommandEvent::Onset);
         assert!(!lease.current());
         assert!(!s.current(turn));
-        assert!(s.pending_action.is_some());
+        assert!(s.reviews.pending_action.is_some());
         let update = apply(&mut s, &voice, onset).unwrap();
-        assert!(s.pending_action.is_none());
+        assert!(s.reviews.pending_action.is_none());
         assert!(s.current(update.turn));
         assert!(!lease.current());
         let stale = packet(&voice, CommandEvent::Final("open Pages".into()));
@@ -903,7 +928,7 @@ mod tests {
             voice.receive(&tx, CommandEvent::Final(text.into()));
             voice.receive(&tx, CommandEvent::Onset);
             assert!(!voice.active());
-            assert!(!s.handsfree.as_ref().unwrap().current());
+            assert!(!s.voice.handsfree.as_ref().unwrap().current());
             assert_eq!(rx.try_iter().count(), 1);
             assert_eq!(
                 matches!(voice.end.get(), Some(End::Stop)),
@@ -933,8 +958,8 @@ mod tests {
         let retired = packet(&voice, CommandEvent::Onset);
         s.stop_all();
         let replacement = Signal::new();
-        s.handsfree = Some(Run::new(replacement.clone()));
-        let current = s.active_id;
+        s.voice.handsfree = Some(Run::new(replacement.clone()));
+        let current = s.execution.active_id;
         assert!(apply(&mut s, &voice, retired).is_none());
         assert!(s.current(current));
         assert!(owns(&s, &replacement));
@@ -962,7 +987,7 @@ mod tests {
                 assert_eq!(turn, id);
             }
             assert!(!voice.active());
-            assert!(lock_session(&rt).handsfree.is_none());
+            assert!(lock_session(&rt).voice.handsfree.is_none());
         }
     }
 }

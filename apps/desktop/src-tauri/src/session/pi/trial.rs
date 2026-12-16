@@ -264,7 +264,7 @@ impl Trial {
                     prior,
                     context,
                     frame,
-                    image,
+                    image.map(agent::Image::Uploaded),
                     menu,
                     self.native_tools,
                     |_| {},

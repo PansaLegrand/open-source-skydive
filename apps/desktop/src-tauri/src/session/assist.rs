@@ -72,17 +72,20 @@ pub(super) struct PendingTool {
 
 impl Session {
     fn take_tool(&mut self, turn: u64, shortcut: Option<Shortcut>) -> Answer<WindowTool> {
-        if !self.current(turn) || self.handsfree.is_some() || self.capture.is_some() {
+        if !self.current(turn) || self.voice.handsfree.is_some() || self.target.capture.is_some() {
             return Err(STOPPED);
         }
-        match (shortcut, self.pending_tool.take()) {
+        match (shortcut, self.reviews.pending_tool.take()) {
             (None, Some(tool)) if tool.expires > Instant::now() => Ok(tool.tool),
             (None, None) => self
+                .reviews
                 .control_review
                 .as_ref()
                 .map(ControlReview::tool)
                 .ok_or(review::STALE),
-            (Some(button), None) if self.scope().is_some() && self.control_review.is_none() => {
+            (Some(button), None)
+                if self.scope().is_some() && self.reviews.control_review.is_none() =>
+            {
                 Ok(match button {
                     Shortcut::Wider => WindowTool::Wider,
                     Shortcut::Narrower => WindowTool::Narrower,
@@ -269,7 +272,7 @@ impl Host {
             if !s.current(self.token) || !self.guard.valid(g) {
                 return Err(STOPPED);
             }
-            s.guided.take()
+            s.target.guided.take()
         };
         let w = self.wait_focus(g)?;
         let start = Instant::now();
@@ -375,7 +378,7 @@ impl Host {
                 )
             }
             WindowTool::Undo => {
-                let saved = lock_session(&self.rt).undo.clone();
+                let saved = lock_session(&self.rt).reviews.undo.clone();
                 match saved {
                     Some(Inverse::Toggle {
                         before,
@@ -434,7 +437,8 @@ impl Host {
                 }
             }
             WindowTool::Wider | WindowTool::Narrower | WindowTool::UndoResize => {
-                let width = resize_target(&w, &intent, lock_session(&self.rt).undo.as_ref())?;
+                let width =
+                    resize_target(&w, &intent, lock_session(&self.rt).reviews.undo.as_ref())?;
                 if !matches!(intent, WindowTool::UndoResize) {
                     undo_after = Some(Inverse::Resize {
                         before: w.clone(),
@@ -537,14 +541,18 @@ impl Host {
             }
             let (id, view, permit) = {
                 let mut s = lock_session(&self.rt);
-                if !s.current(self.token) || s.issuing || !safe() || !self.guard.gate.resume(g) {
+                if !s.current(self.token)
+                    || s.execution.issuing
+                    || !safe()
+                    || !self.guard.gate.resume(g)
+                {
                     return Err(STOPPED);
                 }
                 let id = s.alloc_id();
-                s.revision += 1;
+                s.execution.revision += 1;
                 let view = View {
                     window: w.id,
-                    revision: s.revision,
+                    revision: s.execution.revision,
                     target: hash_str(&caption),
                 };
                 let action = SemanticAction { window: fresh, op };
@@ -556,7 +564,7 @@ impl Host {
                     .controller
                     .authorize(ticket, view)
                     .map_err(|d| d.as_str())?;
-                s.issuing = true;
+                s.execution.issuing = true;
                 (id, view, permit)
             };
             let _issue = IssuingGuard {
@@ -566,9 +574,9 @@ impl Host {
             let readback =
                 SemanticDriver(|| safe() && self.guard.gate.can_dispatch(g)).execute(permit);
             let mut s = lock_session(&self.rt);
-            s.revision += 1;
+            s.execution.revision += 1;
             let after = View {
-                revision: s.revision,
+                revision: s.execution.revision,
                 ..view
             };
             let decision = s.controller.observe(id, after, readback.unwrap_or(Some(0)));
@@ -587,7 +595,7 @@ impl Host {
                             | WindowTool::Toggle { .. }
                             | WindowTool::SelectTab { .. }
                     ) {
-                        s.undo = undo_after;
+                        s.reviews.undo = undo_after;
                     }
                     let receipt = format!("Verified {caption}.");
                     if let Some(task) = follow_up.filter(|_| safe()) {
@@ -608,9 +616,9 @@ impl Host {
         if !s.current(self.token) {
             return;
         }
-        s.assist.take();
+        s.execution.assist.take();
         if self.handoff.is_some() {
-            s.feedback = Some((Instant::now(), result.is_ok()));
+            s.execution.feedback = Some((Instant::now(), result.is_ok()));
         }
         s.record_tool_result(self.proposal_turn, &result);
         drop(s);
@@ -678,7 +686,7 @@ pub async fn start_assist(
     }
     let caps = native::capabilities();
     let mut s = lock_session(state);
-    if s.window_task.is_some() && shortcut.is_some() {
+    if s.execution.window_task.is_some() && shortcut.is_some() {
         return Err(STOPPED);
     }
     let typed = s.take_tool(expected_turn, shortcut)?;
@@ -689,22 +697,27 @@ pub async fn start_assist(
         _ => None,
     };
     if !matches!(typed, WindowTool::SelectRow { .. }) {
-        s.guided = None;
+        s.target.guided = None;
     }
     check_platform(&caps, Some(&typed))?;
-    if s.live.is_some() || s.assist.is_some() {
+    if s.voice.live.is_some() || s.execution.assist.is_some() {
         return Err(STOPPED);
     }
-    let (target, handoff) = if s.suggestion.is_some() {
+    let (target, handoff) = if s.target.suggestion.is_some() {
         let candidate = s.accept_suggestion(expected_turn, &typed)?;
         (candidate.window().clone(), Some((candidate, window)))
     } else {
         (
-            s.last_observation.as_ref().ok_or(CHANGED)?.window.clone(),
+            s.target
+                .last_observation
+                .as_ref()
+                .ok_or(CHANGED)?
+                .window
+                .clone(),
             None,
         )
     };
-    let follow_up = if s.window_task.is_some() {
+    let follow_up = if s.execution.window_task.is_some() {
         Some(s.take_step(expected_turn, &typed, &target)?)
     } else {
         None
@@ -728,7 +741,7 @@ pub async fn start_assist(
         guard: guard.clone(),
         color: s.ink_color.clone(),
     };
-    s.assist = Some(Run { guard, token });
+    s.execution.assist = Some(Run { guard, token });
     trace("started", token);
     drop(s);
     overlay::hide(app);
@@ -739,7 +752,7 @@ pub async fn start_assist(
     {
         let mut s = lock_session(state);
         if s.current(token) {
-            s.assist.take();
+            s.execution.assist.take();
         }
         return Err("Could not start local Assist.");
     }
@@ -779,20 +792,20 @@ pub(super) mod tests {
             tool: WindowTool::Wider,
             expires: Instant::now() + Duration::from_secs(2),
         };
-        s.pending_tool = Some(proposal());
+        s.reviews.pending_tool = Some(proposal());
         assert!(s.take_tool(id + 1, None).is_err());
         assert_eq!(s.take_tool(id, None), Ok(WindowTool::Wider));
         assert!(s.take_tool(id, None).is_err());
-        s.pending_tool = Some(proposal());
+        s.reviews.pending_tool = Some(proposal());
         assert!(s.take_tool(id, Some(Shortcut::Narrower)).is_err());
-        s.pending_tool = Some(PendingTool {
+        s.reviews.pending_tool = Some(PendingTool {
             expires: Instant::now(),
             ..proposal()
         });
         assert!(s.take_tool(id, None).is_err());
-        s.pending_tool = Some(proposal());
+        s.reviews.pending_tool = Some(proposal());
         s.stop_all();
-        assert!(s.pending_tool.is_none());
+        assert!(s.reviews.pending_tool.is_none());
         assert!(s.take_tool(id, None).is_err());
     }
     #[test]

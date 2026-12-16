@@ -169,9 +169,9 @@ pub async fn preview_source(
         let mut s = lock_session(&state);
         if !s.current(expected)
             || s.scope().is_some()
-            || s.in_flight.is_some()
-            || s.capture.is_some()
-            || s.handsfree.is_some()
+            || s.execution.in_flight.is_some()
+            || s.target.capture.is_some()
+            || s.voice.handsfree.is_some()
             || task.trim().is_empty()
             || task.len() > 900
             || smoke_requested()
@@ -196,7 +196,7 @@ pub async fn preview_source(
             .await
             .map_err(|_| STOPPED)?
         });
-        s.in_flight = Some((turn, job.abort_handle()));
+        s.execution.in_flight = Some((turn, job.abort_handle()));
         (turn, job)
     };
     let result = job.await.unwrap_or(Err(STOPPED));
@@ -204,7 +204,7 @@ pub async fn preview_source(
     if !s.current(turn) {
         return Err(STOPPED);
     }
-    s.in_flight = None;
+    s.execution.in_flight = None;
     excerpt::external(&mut s, turn, task, result?)
 }
 

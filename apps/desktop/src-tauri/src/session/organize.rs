@@ -329,15 +329,15 @@ pub async fn organize_file(
     let turn = {
         let mut s = lock_session(&rt);
         if !s.current(expected)
-            || s.handsfree.is_some()
-            || s.in_flight.is_some()
+            || s.voice.handsfree.is_some()
+            || s.execution.in_flight.is_some()
             || s.scope().is_some()
-            || s.capture.is_some()
+            || s.target.capture.is_some()
         {
             return Err(STALE);
         }
         let id = s.begin_turn()?;
-        s.issuing = true;
+        s.execution.issuing = true;
         id
     };
     let guard = IssuingGuard { rt: rt.clone() };
@@ -387,8 +387,8 @@ pub async fn organize_file(
             let mut s = lock_session(&rt);
             if !s.current(turn) {return Err(STALE);}
             let action = s.alloc_id();
-            s.revision += 1;
-            let view = View { window:0, target, revision:s.revision };
+            s.execution.revision += 1;
+            let view = View { window:0, target, revision:s.execution.revision };
             let ticket = s.controller.arm_action(action, Mode::Act, view, 1, approved).ok_or(STALE)?;
             (s.controller.authorize(ticket,view).map_err(|_|STALE)?, view)
         };
@@ -398,8 +398,8 @@ pub async fn organize_file(
             current() && native::physical_input_age_ms().is_some_and(|a| u128::from(a)>start.elapsed().as_millis())
         });
         let mut s = lock_session(&rt);
-        s.revision += 1;
-        let after = View { revision:s.revision, ..view };
+        s.execution.revision += 1;
+        let after = View { revision:s.execution.revision, ..view };
         match s.controller.observe(action,after,observed) {
             Decision::Verified=>Ok("Move verified. The file is at the reviewed destination.".into()),
             Decision::Mismatch=>Err(STALE),

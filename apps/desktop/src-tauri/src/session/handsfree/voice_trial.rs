@@ -25,7 +25,7 @@ fn verify_note(rt: &Runtime, text: &str, turn: u64, folder: &Path) -> bool {
         if !s.current(turn) {
             return false;
         }
-        s.handsfree.take();
+        s.voice.handsfree.take();
         let id = s.begin_turn().unwrap();
         s.arm_copy_for_turn(
             id,
@@ -85,7 +85,7 @@ pub(super) fn run() {
         assert!(pcm.len() <= 640000 && pcm.len().is_multiple_of(640));
         let signal = Signal::new();
         let rt = build_runtime();
-        lock_session(&rt).handsfree = Some(Run::new(signal.clone()));
+        lock_session(&rt).voice.handsfree = Some(Run::new(signal.clone()));
         let sender = signal.clone();
         let (tx, rx) = mpsc::sync_channel(24);
         let start = Instant::now();
@@ -135,7 +135,7 @@ pub(super) fn run() {
         exact += usize::from(matched);
         passed += usize::from(routed);
         println!("fixture={name} load_us={load_us} after_feed_ms={} onsets={onsets} words_match={matched} result={routed}",start.elapsed().as_millis());
-        assert!(lock_session(&rt).in_flight.is_none());
+        assert!(lock_session(&rt).execution.in_flight.is_none());
         drop(pipeline);
     }
 

@@ -40,22 +40,22 @@ impl Session {
         if !self.current(id) {
             return;
         }
-        if let Some(task) = self.launch_task.as_mut().filter(|t| t.turn == id) {
+        if let Some(task) = self.execution.launch_task.as_mut().filter(|t| t.turn == id) {
             if outcome == Decision::Verified {
                 if let Some(window) = window {
                     task.target = Some((window, Instant::now() + LIMIT));
                     return;
                 }
             }
-            self.launch_task = None;
+            self.execution.launch_task = None;
         }
     }
     pub(super) fn continuation_window(&self) -> Option<&WindowInfo> {
-        let task = self.launch_task.as_ref()?;
+        let task = self.execution.launch_task.as_ref()?;
         let (w, expires) = task.target.as_ref()?;
         (self.current(task.turn)
             && Instant::now() < *expires
-            && !self.issuing
+            && !self.execution.issuing
             && self.controller.state() == ControllerState::Idle)
             .then_some(w)
     }
@@ -65,14 +65,14 @@ impl Session {
         request: &str,
     ) -> Answer<(WindowInfo, LaunchTask)> {
         if !self.current(turn)
-            || self.capture.is_some()
-            || self.handsfree.is_some()
-            || self.in_flight.is_some()
+            || self.target.capture.is_some()
+            || self.voice.handsfree.is_some()
+            || self.execution.in_flight.is_some()
         {
             return Err(EXPIRED);
         }
         let w = self.continuation_window().ok_or(EXPIRED)?.clone();
-        let task = self.launch_task.take().ok_or(EXPIRED)?;
+        let task = self.execution.launch_task.take().ok_or(EXPIRED)?;
         if task.request != request {
             return Err(EXPIRED);
         }
@@ -287,7 +287,7 @@ mod tests {
     fn launch() -> (Session, u64) {
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
-        s.launch_task = Some(LaunchTask::new(
+        s.execution.launch_task = Some(LaunchTask::new(
             id,
             TASK,
             Some(time::Date::from_calendar_date(2025, time::Month::December, 31).unwrap()),
@@ -334,7 +334,16 @@ mod tests {
                 2 => {
                     s.begin_turn().unwrap();
                 }
-                3 => s.launch_task.as_mut().unwrap().target.as_mut().unwrap().1 = Instant::now(),
+                3 => {
+                    s.execution
+                        .launch_task
+                        .as_mut()
+                        .unwrap()
+                        .target
+                        .as_mut()
+                        .unwrap()
+                        .1 = Instant::now()
+                }
                 4 => assert!(s.accept_continuation(id, "other").is_err()),
                 _ => {}
             }
@@ -347,7 +356,7 @@ mod tests {
         for mode in 0..4 {
             let (mut s, id) = launch();
             let (worker, mut response) = pi::test_pause();
-            s.launch_task.as_mut().unwrap().worker = worker;
+            s.execution.launch_task.as_mut().unwrap().worker = worker;
             s.settle_launch_task(
                 id,
                 if mode == 0 {

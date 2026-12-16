@@ -123,46 +123,20 @@ struct StoppedEvent {
 #[derive(Clone)]
 struct TrackedRegion;
 
+mod owners;
+mod vision;
 pub struct Session {
+    pub(crate) target: owners::TargetState,
+    pub(crate) execution: owners::TurnExecution,
+    pub(crate) voice: owners::VoiceDuplexState,
+    pub(crate) reviews: owners::ReviewLedger,
+
     private: bool,
     controller: Controller,
     settings: Arc<Settings>,
     local: Option<local::Worker>,
-    next_id: u64,
-    active_id: u64,
-    revision: u64,
-    issuing: bool,
-    selected_window: Option<Scope>,
-    candidate: Option<focus::Candidate>,
-    suggestion: Option<focus::Suggestion>,
-    pub(crate) feedback: Option<(Instant, bool)>,
-    capture: Option<(Scope, String, WindowObservation)>,
     pub(crate) live_config: live::Config,
-    pub(crate) live: Option<listening::Running>,
-    assist: Option<assist::Run>,
-    pub(crate) handsfree: Option<handsfree::Run>,
-    speech_card: Option<handsfree::Card>,
-    voice_scope: Option<VoiceScope>,
-    copy: Option<copies::Pending>,
-    image_answer: Option<copies::ImageAnswer>,
-    undo: Option<assist::Inverse>,
-    guided: Option<assist::Reference>,
-    control_review: Option<assist::ControlReview>,
-    pending_tool: Option<assist::PendingTool>,
-    last_observation: Option<WindowObservation>,
-    last_window_bounds: Option<Rect>,
-    active_marks: Vec<OverlayMark>,
-    playback: Option<playback::Monitor>,
-    reply_turn: Option<u64>,
-    guide_request: Option<(String, Instant)>,
-    excerpt: Option<excerpt::Preview>,
 
-    launch_task: Option<continuation::LaunchTask>,
-    window_task: Option<window_task::Progress>,
-    pending_action: Option<(u64, Armed<launcher::Launch>, View, Instant)>,
-    blank: Option<document::Job>,
-    in_flight: Option<(u64, AbortHandle)>,
-    pi: Option<pi::Waiting>,
     history: Vec<Turn>,
     history_turn: Option<u64>,
     ink_color: String,
@@ -182,7 +156,7 @@ struct IssuingGuard {
 
 impl Drop for IssuingGuard {
     fn drop(&mut self) {
-        lock_session(&self.rt).issuing = false;
+        lock_session(&self.rt).execution.issuing = false;
     }
 }
 
@@ -194,49 +168,23 @@ impl Session {
             Settings::from_env()
         };
         Self {
+            target: Default::default(),
+            execution: owners::TurnExecution {
+                revision: 1,
+                ..Default::default()
+            },
+            voice: Default::default(),
+            reviews: Default::default(),
             private: false,
             controller: Controller::default(),
             settings: Arc::new(config),
             local: None,
-            next_id: 0,
-            active_id: 0,
-            revision: 1,
-            issuing: false,
             live_config: if smoke_requested() {
                 live::Config::default()
             } else {
                 live::Config::from_env()
             },
-            live: None,
-            assist: None,
-            handsfree: None,
-            speech_card: None,
-            voice_scope: None,
-            copy: None,
-            image_answer: None,
-            undo: None,
-            guided: None,
-            control_review: None,
-            pending_tool: None,
-            capture: None,
-            selected_window: None,
-            candidate: None,
-            suggestion: None,
-            feedback: None,
-            last_observation: None,
-            last_window_bounds: None,
-            active_marks: Vec::new(),
-            playback: None,
-            reply_turn: None,
-            guide_request: None,
-            excerpt: None,
 
-            launch_task: None,
-            window_task: None,
-            pending_action: None,
-            blank: None,
-            in_flight: None,
-            pi: None,
             history: Vec::new(),
             history_turn: None,
             ink_color: DEFAULT_INK.to_owned(),
@@ -244,30 +192,36 @@ impl Session {
     }
 
     fn alloc_id(&mut self) -> u64 {
-        self.next_id = self.next_id.max(self.controller.last_id()) + 1;
-        self.next_id
+        self.execution.next_id = self.execution.next_id.max(self.controller.last_id()) + 1;
+        self.execution.next_id
     }
 
-    fn abort_in_flight(&mut self) {
-        self.pi = None;
-        if let Some((_, handle)) = self.in_flight.take() {
-            handle.abort();
-        }
+    fn retire_proposals(&mut self) {
+        self.clear_suggestion();
+        self.execution.abort();
+        self.target.clear_guidance();
+        self.voice.retire_reply();
+        self.reviews.retire();
     }
 
     pub(crate) fn current(&self, id: u64) -> bool {
         !self.private
-            && self.active_id == id
-            && self.handsfree.as_ref().is_none_or(handsfree::Run::current)
+            && self.execution.active_id == id
+            && self
+                .voice
+                .handsfree
+                .as_ref()
+                .is_none_or(handsfree::Run::current)
     }
     pub(crate) fn check_live_scope(&self) -> Answer<()> {
-        self.last_observation
+        self.target
+            .last_observation
             .as_ref()
             .ok_or("Select a clean window.")?
             .check_disclosure()
     }
     pub(crate) fn scope(&self) -> Option<Scope> {
-        self.selected_window
+        self.target.selected_window
     }
     // Check the caller's snapshot and allocate the new turn under the same
     // lock. Stop or a window change can beat an async IPC request to the host.
@@ -275,9 +229,9 @@ impl Session {
         if !self.current(expected_turn) {
             return Err("Assist request expired. Check the selected window and try again.");
         }
-        let previous = self.guided.take();
+        let previous = self.target.guided.take();
         let id = self.begin_turn()?;
-        self.guided = previous;
+        self.target.guided = previous;
         Ok(id)
     }
 
@@ -285,13 +239,13 @@ impl Session {
         if self.private {
             return Err("Resume from private mode before starting a new task.");
         }
-        if self.assist.is_some() {
+        if self.execution.assist.is_some() {
             return Err("End Local Assist first.");
         }
-        if self.live.is_some() {
+        if self.voice.live.is_some() {
             return Err("End Live first.");
         }
-        if self.issuing {
+        if self.execution.issuing {
             return Err("Wait for the current action to finish.");
         }
         if matches!(
@@ -302,28 +256,10 @@ impl Session {
                 "Previous action outcome is unknown. Reconcile before starting a new step.",
             );
         }
-        self.clear_suggestion();
-        self.launch_task = None;
-        self.window_task = None;
-        self.copy = None;
-        self.image_answer = None;
-        self.speech_card = None;
-        self.feedback = None;
-        self.guided = None;
-        self.control_review = None;
-        self.pending_tool = None;
-        self.abort_in_flight();
+        self.retire_proposals();
         let id = self.alloc_id();
         self.controller.cancel_through(id.saturating_sub(1));
-        self.active_id = id;
-        self.pending_action = None;
-        self.blank = None;
-        self.active_marks.clear();
-        self.guide_request = None;
-        self.playback = None;
-        self.reply_turn = None;
-        self.excerpt = None;
-
+        self.execution.active_id = id;
         Ok(id)
     }
 
@@ -333,57 +269,38 @@ impl Session {
         if !self.current(turn)
             || self.history_turn != Some(turn)
             || self.scope().is_none()
-            || self.pending_tool.is_some()
-            || self.pending_action.is_some()
-            || self.in_flight.is_some()
-            || self.handsfree.is_some()
-            || self.assist.is_some()
-            || self.issuing
-            || self.capture.is_some()
-            || self.live.is_some()
+            || self.reviews.pending_tool.is_some()
+            || self.reviews.pending_action.is_some()
+            || self.execution.in_flight.is_some()
+            || self.voice.handsfree.is_some()
+            || self.execution.assist.is_some()
+            || self.execution.issuing
+            || self.target.capture.is_some()
+            || self.voice.live.is_some()
         {
             return None;
         }
-        self.guided.clone()
+        self.target.guided.clone()
     }
 
     fn interrupt_for_edit(&mut self, editing_turn: Option<u64>) {
         let guide = editing_turn.and_then(|turn| self.completed_guide(turn));
         self.stop_all();
-        self.guided = guide;
+        self.target.guided = guide;
     }
 
     fn stop_all(&mut self) {
-        self.voice_scope = None;
-        self.launch_task = None;
-        self.window_task = None;
-        self.copy = None;
-        self.image_answer = None;
-        self.clear_suggestion();
-        self.feedback = None;
-        self.handsfree.take();
-        self.speech_card = None;
-        self.guided = None;
-        self.control_review = None;
-        self.pending_tool = None;
-        self.capture = None;
-        self.live.take();
-        self.assist.take();
-        self.abort_in_flight();
+        self.retire_proposals();
+        self.voice = Default::default();
+        self.target.capture = None;
+        self.execution.assist.take();
         let id = self.alloc_id();
         self.controller.cancel_through(id);
-        self.active_id = id;
-        self.pending_action = None;
-        self.blank = None;
-        self.active_marks.clear();
-        self.guide_request = None;
-        self.playback = None;
-        self.reply_turn = None;
-        self.excerpt = None;
+        self.execution.active_id = id;
     }
 
     fn push_history(&mut self, user_task: &str, assistant_summary: String) {
-        self.history_turn = Some(self.active_id);
+        self.history_turn = Some(self.execution.active_id);
         self.history.push(Turn {
             role: "user".into(),
             content: user_task.chars().take(500).collect(),
@@ -418,21 +335,21 @@ impl Session {
     }
 
     fn reconcile(&mut self, id: u64) -> Answer<()> {
-        if self.issuing {
+        if self.execution.issuing {
             return Err("Wait for the current action to finish before reconciling.");
         }
         if !self.controller.acknowledge_reconciled(id) {
             return Err("No matching pending action to reconcile.");
         }
-        self.pending_action = None;
-        self.blank = None;
+        self.reviews.pending_action = None;
+        self.reviews.blank = None;
         Ok(())
     }
 
     fn controller_status(&self) -> (&'static str, Option<u64>) {
         // Authorization reserves a receipt before native dispatch. Only an
         // unresolved outcome after the worker exits may be acknowledged.
-        if self.issuing {
+        if self.execution.issuing {
             return ("issuing", None);
         }
         match self.controller.state() {
@@ -448,21 +365,27 @@ impl Session {
         let (controller_state, pending_reconciliation_id) = self.controller_status();
         SessionStatus {
             private: self.private,
-            turn_id: self.active_id,
+            turn_id: self.execution.active_id,
             protocol: self.settings.protocol,
-            assisting: self.assist.is_some(),
+            assisting: self.execution.assist.is_some(),
             listening: self
+                .voice
                 .handsfree
                 .as_ref()
                 .is_some_and(handsfree::Run::listening),
             voice_engine: crate::voice::LocalSpeech::engine(),
-            starting_voice: self.handsfree.as_ref().is_some_and(|v| !v.listening()),
+            starting_voice: self
+                .voice
+                .handsfree
+                .as_ref()
+                .is_some_and(|v| !v.listening()),
             speech_card: self.visible_voice().cloned(),
             voice_window_grant: self.voice_grant(),
             speech_partial: self
+                .voice
                 .handsfree
                 .as_ref()
-                .and_then(|h| h.partial(self.active_id))
+                .and_then(|h| h.partial(self.execution.active_id))
                 .map(|(_, s)| s.to_owned()),
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
@@ -474,17 +397,23 @@ impl Session {
             continuation_window: self.continuation_window().cloned(),
             next_step_ready: self.next_ready(),
             previous_window: self.window_hint(),
-            selected_window: self.last_observation.as_ref().map(|o| o.window.clone()),
+            selected_window: self
+                .target
+                .last_observation
+                .as_ref()
+                .map(|o| o.window.clone()),
             element_count: self
+                .target
                 .last_observation
                 .as_ref()
                 .map(|o| o.elements.len())
                 .unwrap_or(0),
             semantic_available: self
+                .target
                 .last_observation
                 .as_ref()
                 .is_some_and(|o| o.semantic_available),
-            active_mark_count: self.active_marks.len(),
+            active_mark_count: self.target.active_marks.len(),
             controller_state,
             pending_reconciliation_id,
             capabilities: native::capabilities(),
@@ -659,20 +588,20 @@ pub async fn select_window(
     overlay::hide(&app);
     let (id, rev) = {
         let mut s = lock_session(&state);
-        if s.issuing || s.live.is_some() || s.assist.is_some() {
+        if s.execution.issuing || s.voice.live.is_some() || s.execution.assist.is_some() {
             return Err("Finish the active operation first.");
         }
         s.stop_all();
-        s.undo = None;
-        s.selected_window = None;
-        s.last_observation = None;
-        s.last_window_bounds = None;
+        s.reviews.undo = None;
+        s.target.selected_window = None;
+        s.target.last_observation = None;
+        s.target.last_window_bounds = None;
         s.history.clear();
-        s.revision += 1;
+        s.execution.revision += 1;
         if window_id.is_none() {
             return Ok(s.status());
         }
-        (s.active_id, s.revision)
+        (s.execution.active_id, s.execution.revision)
     };
     let target = Scope {
         id: window_id.ok_or("Select a window.")?,
@@ -685,9 +614,9 @@ pub async fn select_window(
     if !s.current(id) {
         return Err("Window selection superseded.");
     }
-    s.selected_window = Some(target);
-    s.last_window_bounds = Some(obs.window.bounds);
-    s.last_observation = Some(obs);
+    s.target.selected_window = Some(target);
+    s.target.last_window_bounds = Some(obs.window.bounds);
+    s.target.last_observation = Some(obs);
     Ok(s.status())
 }
 
@@ -699,34 +628,22 @@ pub async fn capture_selected_window(
     check_main(&window)?;
     let (target, id) = {
         let mut s = lock_session(&state);
-        let target = s.scope().ok_or("Choose a window first.")?;
+        let w = s
+            .target
+            .last_observation
+            .clone()
+            .ok_or("Choose a window first.")?;
         let id = s.begin_turn()?;
-        s.capture = None;
-        (target, id)
+        s.target.capture = None;
+        (w, id)
     };
-    let (jpeg, observed) = tauri::async_runtime::spawn_blocking(move || {
-        let before = Desktop.snapshot(target, id)?;
-        before.check_disclosure()?;
-        let frame = Desktop.capture_frame(target)?;
-        let after = Desktop.snapshot(target, id)?;
-        if before.window != after.window
-            || before.elements != after.elements
-            || before.semantic_available != after.semantic_available
-        {
-            return Err("The window changed during capture. Review a fresh frame.");
-        }
-        let marks = native::grounding::badges(&after);
-        let jpeg = native::grounding::annotate(frame, &marks)
-            .ok_or("Could not prepare a scoped capture.")?;
-        Ok((native::encode_jpeg_data_url(&jpeg), after))
-    })
-    .await
-    .map_err(|_| "Scoped capture interrupted.")??;
+    let capture = vision::Capture::take(&state, id, target).await?;
     let mut s = lock_session(&state);
-    if !s.current(id) || s.scope() != Some(target) {
+    if !s.current(id) || s.scope() != Some(capture.scope) {
         return Err("Capture superseded.");
     }
-    s.capture = Some((target, jpeg.clone(), observed));
+    let jpeg = capture.data.clone();
+    s.target.capture = Some(Arc::new(capture));
     Ok(jpeg)
 }
 
@@ -782,7 +699,7 @@ pub fn configure(
         candidate
     };
     s.begin_turn()?;
-    s.capture = None;
+    s.target.capture = None;
     s.local = None;
     s.settings = Arc::new(next);
     s.history.clear();
@@ -842,12 +759,15 @@ struct VoiceScope {
 
 impl Session {
     fn voice_grant(&self) -> Option<u64> {
-        let grant = self.voice_scope.as_ref()?;
-        let w = grant.window.check(self.last_observation.as_ref()).ok()?;
+        let grant = self.voice.voice_scope.as_ref()?;
+        let w = grant
+            .window
+            .check(self.target.last_observation.as_ref())
+            .ok()?;
         (self.scope() == Some(w)
             && grant.planner.ptr_eq(&Arc::downgrade(&self.settings))
-            && self.capture.is_none()
-            && self.live.is_none())
+            && self.target.capture.is_none()
+            && self.voice.live.is_none())
         .then_some(grant.id)
     }
 }
@@ -903,848 +823,21 @@ fn attach_row_labels(o: &mut WindowObservation, rows: &[(String, Rect)]) {
     }
 }
 
-// Each argument is a separate, versioned Tauri IPC field.
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn propose(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, Runtime>,
-    task: String,
-    expected_turn: u64,
-    image: Option<String>,
-    preview_id: Option<u64>,
-    speech_turn: Option<u64>,
-    speech_window: Option<SpeechWindow>,
-    speech_previous: Option<u64>,
-    speech_plan: Option<bool>,
-    speech_sharing: Option<SpeechSharing>,
-    continue_turn: Option<u64>,
-    task_turn: Option<u64>,
-    excerpt_turn: Option<u64>,
-) -> Answer<ProposalReply> {
-    check_main(&window)?;
-    overlay::hide(&app);
-
-    if task.trim().is_empty() || task.len() > 16384 {
-        return Err("Enter a request up to 16 KB.");
-    }
-    let continuing = continue_turn.is_some();
-    let advancing = task_turn.is_some();
-    if advancing
-        && (continuing
-            || speech_turn.is_some()
-            || speech_plan.is_some()
-            || speech_window.is_some()
-            || image.is_some())
-    {
-        return Err("This review cannot change the task scope.");
-    }
-    if continuing
-        && (speech_turn.is_some()
-            || speech_window.is_some()
-            || speech_plan.is_some()
-            || image.is_some())
-    {
-        return Err("Review this launch separately.");
-    }
-    let voice_only = speech_turn.is_some();
-    let voice_task = speech_plan.unwrap_or(false);
-    if speech_previous.is_some() && (!voice_task || speech_window.is_some() || smoke_requested()) {
-        return Err("Review one spoken window task first.");
-    }
-    if speech_sharing.is_some() && (!voice_task || speech_window.is_none() || smoke_requested()) {
-        return Err("Choose a spoken task in the selected window first.");
-    }
-    if voice_task && (!voice_only || image.is_some()) {
-        return Err("Review the spoken task first.");
-    }
-    // Capture once, before desktop inspection or inference. The app-launch
-    // continuation keeps the original day even across a midnight boundary.
-    let mut request_date =
-        if excerpt_turn.is_some() || continuing || (voice_only && !voice_task) || smoke_requested()
-        {
-            None
-        } else {
-            time::OffsetDateTime::now_local().ok().map(|d| d.date())
-        };
-    let scoped_task = voice_task && (speech_window.is_some() || speech_previous.is_some());
-    let reading = excerpt_turn.is_some();
-    if reading
-        && (voice_only
-            || advancing
-            || continuing
-            || image.is_some()
-            || speech_window.is_some()
-            || speech_plan.is_some())
-    {
-        return Err("Share this text separately.");
-    }
-    let contextual = (!voice_only || scoped_task) && !reading;
-    let (
-        id,
-        cfg,
-        history,
-        selected_window,
-        expected_window,
-        guided,
-        rev,
-        progress,
-        spoken_source,
-        launch_worker,
-        excerpt,
-    ) = {
-        let mut s = lock_session(&state);
-        if !s.current(expected_turn) {
-            return Err("This request was stopped or superseded. Nothing was sent.");
-        }
-        if let Some(SpeechSharing::Continue { id }) = &speech_sharing {
-            if s.voice_grant() != Some(*id) {
-                return Err("Voice window sharing ended. Review this request again.");
-            }
-        }
-        if let Some(local) = s.local.as_mut() {
-            if !local.alive() {
-                return Err("The local planner exited. Restart it in Settings.");
-            }
-            if image.is_some() && !local.vision {
-                return Err("This offline profile has no verified vision projector.");
-            }
-        }
-        let excerpt = excerpt_turn
-            .map(|turn| excerpt::take(&mut s, turn, &task))
-            .transpose()?;
-        let progress = task_turn.map(|turn| s.take_next(turn, &task)).transpose()?;
-        if let Some(run) = &progress {
-            request_date = run.date();
-        }
-        let (resumed, launch_worker) = if let Some(turn) = continue_turn {
-            let (target, launch) = s.accept_continuation(turn, &task)?;
-            request_date = launch.request_date;
-            (Some(target), Some((launch.worker, turn)))
-        } else {
-            (None, None)
-        };
-        if let Some(grant) = &speech_window {
-            if !voice_only || Some(grant.check(s.last_observation.as_ref())?) != s.scope() {
-                return Err("Review the named window and question first.");
-            }
-        }
-        // A hint is local to this reviewed final utterance. Echoing a token
-        // cannot select a different window, bypass transcript review or add history.
-        let spoken_source = speech_previous
-            .map(|token| s.spoken_candidate(expected_turn, token))
-            .transpose()?;
-        if let Some(turn) = speech_turn {
-            s.accept_spoken_question(turn, &task, image.is_some() || preview_id.is_some())?;
-        } else if s.handsfree.is_some() {
-            return Err("Mute local speech before sharing anything with a planner.");
-        }
-        if let (Some(target), Some(data)) = (s.scope(), image.as_ref()) {
-            if !s
-                .capture
-                .as_ref()
-                .is_some_and(|(scope, stored, _)| *scope == target && stored == data)
-            {
-                return Err(
-                    "Image does not match this window. Capture again or clear the selection.",
-                );
-            }
-        }
-        let prior_candidate = if !continuing
-            && (!voice_only || voice_task)
-            && image.is_none()
-            && s.in_flight.is_none()
-        {
-            s.candidate.take()
-        } else {
-            None
-        };
-        // Carry the verified reference through exactly one planning turn.
-        // Selection still requires fresh identity and list checks at dispatch.
-        let guided = if !continuing && image.is_none() && contextual && spoken_source.is_none() {
-            s.guided.take()
-        } else {
-            None
-        };
-        let id = s.begin_turn()?;
-        // Explicit, in-memory choice for this exact connection and window.
-        // An ordinary later request never inherits additional disclosure.
-        if let (Some(SpeechSharing::Begin {}), Some(target)) = (&speech_sharing, &speech_window) {
-            s.voice_scope = Some(VoiceScope {
-                id,
-                window: target.clone(),
-                planner: Arc::downgrade(&s.settings),
-            });
-        } else if speech_sharing.is_none() && !advancing {
-            s.voice_scope = None;
-        }
-        // Keep this revocable on focus loss while inference is pending.
-        s.candidate = prior_candidate;
-        s.revision += 1;
-        (
-            id,
-            s.settings.clone(),
-            if advancing || continuing || !contextual || spoken_source.is_some() {
-                Vec::new()
-            } else {
-                s.history.clone()
-            },
-            if let Some(w) = resumed.as_ref() {
-                Some(Scope::from(w))
-            } else if voice_only && speech_window.is_none() {
-                None
-            } else {
-                s.selected_window
-            },
-            resumed
-                .or_else(|| spoken_source.as_ref().map(|c| c.window().clone()))
-                .or_else(|| s.last_observation.as_ref().map(|o| o.window.clone())),
-            guided,
-            s.revision,
-            progress,
-            spoken_source,
-            launch_worker,
-            excerpt,
-        )
-    };
-
-    let result_rt = Arc::clone(&state);
-    let event_app = app.clone();
-    let input = task.clone();
-
-    let has_image = image.is_some();
-    let handle = {
-        // Install cancellation authority before spawning any slow accessibility
-        // work. The task checks the same generation before disclosing observations.
-        let mut s = lock_session(&state);
-        if !s.current(id) {
-            return Err("Request superseded.");
-        }
-        let h = tokio::spawn(async move {
-            let mut obs = if let Some(source) = spoken_source {
-                Some(focus::inspect_previous(window, source, rev).await?)
-            } else if let Some(scope) = selected_window {
-                Some(
-                    tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
-                        .await
-                        .map_err(|_| "Window inspection interrupted.")??,
-                )
-            } else {
-                None
-            };
-            if let Some(current) = obs.as_ref() {
-                current.check_disclosure()?;
-                focus::check_identity(
-                    expected_window
-                        .as_ref()
-                        .ok_or("Select a window before sharing.")?,
-                    &current.window,
-                )?;
-            }
-            if let Some(excerpt) = &excerpt {
-                excerpt.check(obs.as_ref().map(|f| &f.window))?;
-            }
-            if let Some(frame) = obs.as_ref().filter(|_| has_image) {
-                let s = lock_session(&result_rt);
-                let (_, _, approved) = s.capture.as_ref().ok_or("Capture expired.")?;
-                if approved.window.bounds != frame.window.bounds
-                    || approved.window.title != frame.window.title
-                    || approved.elements != frame.elements
-                    || approved.semantic_available != frame.semantic_available
-                {
-                    return Err("The controls changed since capture. Review a new image.");
-                }
-            }
-            if let Some(run) = &progress {
-                let current = obs.as_ref().ok_or("No current target.")?;
-                run.check_window(&current.window, &native::capabilities())?;
-                run.check_takeover(native::physical_input_age_ms())?;
-            }
-            let mut rows = Vec::new();
-            if let Some(o) = obs.as_mut().filter(|o| {
-                contextual
-                    && !continuing
-                    && !has_image
-                    && o.semantic_available
-                    && o.elements.iter().any(|e| e.role == "AXRow")
-            }) {
-                let w = o.window.clone();
-                rows = tauri::async_runtime::spawn_blocking(move || native::review_rows(&w))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default();
-                attach_row_labels(o, &rows);
-            }
-            // Update the transient history sent to this model call. A slot
-            // from the old AX tree may now refer to a different report.
-            let mut history = history;
-            let mut current_guide = None;
-            if let Some(prior) = &guided {
-                if let Some(frame) = &obs {
-                    let (prior, frame, rows) = (prior.clone(), frame.clone(), rows.clone());
-                    current_guide = tauri::async_runtime::spawn_blocking(move || {
-                        prior.current_id(&frame, &rows, native::review_row)
-                    })
-                    .await
-                    .ok()
-                    .flatten();
-                }
-                if let Some(last) = history.last_mut().filter(|t| t.role == "assistant") {
-                    last.content = prior.summary(current_guide.as_deref());
-                }
-            }
-            let mut context = if reading
-                || advancing
-                || continuing
-                || (voice_only && !voice_task)
-                || smoke_requested()
-            {
-                agent::DesktopContext::default()
-            } else {
-                tauri::async_runtime::spawn_blocking(|| agent::DesktopContext {
-                    platform: native::capabilities().platform,
-                    catalog: launcher::catalog(),
-                    ..Default::default()
-                })
-                .await
-                .unwrap_or_default()
-            };
-            context.request_date = request_date;
-            if !lock_session(&result_rt).current(id) {
-                return Err("Request superseded.");
-            }
-            if let Some(token) = speech_previous {
-                lock_session(&result_rt).check_spoken_target(id, token)?;
-            }
-            if let Some(grant) = &speech_window {
-                grant.check(obs.as_ref())?;
-            }
-            #[cfg(debug_assertions)]
-            if smoke_requested() {
-                pi::compare_smoke(&result_rt, &event_app, id).await?;
-            }
-            let mut progress = progress;
-            let mut paused = None;
-            let mut evidence = agent::Evidence::default();
-            let mut plan = if continuing {
-                let frame = obs.as_mut().ok_or("The launched window is unavailable.")?;
-                let (worker, receipt) = launch_worker.ok_or("The original Pi session expired.")?;
-                pi::Bridge::new(&result_rt, &event_app, id)
-                    .resume(worker, receipt)
-                    .launched(frame)
-                    .run(
-                        &input,
-                        false,
-                        |query, menu, observed| {
-                            let (cfg, context) = (&cfg, &context);
-                            async move {
-                                let current = observed.ok_or("Missing window observation.")?;
-                                agent::plan_with_menu(
-                                    cfg,
-                                    &query,
-                                    &[],
-                                    context,
-                                    Some(&current),
-                                    None,
-                                    menu,
-                                    true,
-                                    |_| {},
-                                )
-                                .await
-                            }
-                        },
-                        pi::no_read,
-                        |_| {},
-                    )
-                    .await?
-                    .0
-            } else {
-                if !cfg.ready() && !smoke_requested() {
-                    return Err(
-                        "Connect a planner in Settings to guide windows or interpret tasks.",
-                    );
-                }
-                let profile = match (
-                    has_image,
-                    reading || (voice_only && !voice_task),
-                    speech_window.is_some(),
-                ) {
-                    (true, _, _) => agent::Profile::Vision,
-                    (_, true, true) => agent::Profile::Guide,
-                    (_, true, false) => agent::Profile::Text,
-                    _ => agent::Profile::Task,
-                };
-                let prompt = progress
-                    .as_ref()
-                    .map_or_else(|| input.clone(), window_task::Task::prompt);
-                let preview = |preview: &Plan| {
-                    if let Some(correlation) = preview_id.filter(|_| !advancing) {
-                        if lock_session(&result_rt).current(id)
-                            && matches!(
-                                preview,
-                                Plan::GuideElement { .. }
-                                    | Plan::GuideRegion { .. }
-                                    | Plan::Answer { .. }
-                                    | Plan::Clarify { .. }
-                            )
-                        {
-                            let _=event_app.emit_to("main","session:preview",serde_json::json!({"id":correlation,"text":summarize_plan(preview)}));
-                        }
-                    }
-                };
-                let snapshot = obs.as_ref().filter(|_| !reading);
-                let can_inspect = contextual
-                    && !has_image
-                    && snapshot.is_some_and(|o| {
-                        o.semantic_available
-                            && o.elements.iter().any(native::has_binary_control_shape)
-                    });
-                let inspect = |element_id: String| async move {
-                    let frame = snapshot
-                        .ok_or("Choose a window before inspecting a control.")?
-                        .clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        agent::Inspection::read(&frame, &element_id, native::review_control)
-                    })
-                    .await
-                    .map_err(|_| "Inspection interrupted.")?
-                };
-                let infer = |query: String, menu: agent::Menu, _| {
-                    let query = match &excerpt {
-                        Some(p) => p.prompt(&query),
-                        None => query,
-                    };
-                    let (cfg, history, context, image, rt) =
-                        (&cfg, &history, &context, image.as_deref(), &result_rt);
-                    async move {
-                        if smoke_requested() {
-                            return agent::smoke_proposal(&query);
-                        }
-                        if let Some(token) = speech_previous {
-                            lock_session(rt).check_spoken_target(id, token)?;
-                        }
-                        agent::plan_with_menu(
-                            cfg, &query, history, context, snapshot, image, menu, true, preview,
-                        )
-                        .await
-                    }
-                };
-                let mut bridge = pi::Bridge::new(&result_rt, &event_app, id)
-                    .scoped(profile)
-                    .with_steps(contextual && !has_image && snapshot.is_some());
-                if let Some(receipt) = task_turn {
-                    let waiting = progress
-                        .as_mut()
-                        .and_then(|task| task.paused.take())
-                        .ok_or(
-                            "The original Pi conversation is unavailable. No step was retried.",
-                        )?;
-                    bridge = bridge.resume(waiting, receipt);
-                }
-                let report = |checks: &[String]| {
-                    if let Some(correlation) = preview_id.filter(|_| !advancing) {
-                        let message = serde_json::json!({
-                            "id": correlation,
-                            "text": format!("Checked {}", checks.join(" · "))
-                        });
-                        let _ = event_app.emit_to("main", "session:preview", message);
-                    }
-                };
-                let (result, checks, waiting) = bridge
-                    .run(&prompt, can_inspect, infer, inspect, report)
-                    .await?;
-                paused = waiting;
-                evidence = checks;
-                result
-            };
-            if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
-                return Err("The reply exceeded the approved guidance. No action was taken.");
-            }
-            if let Some(run) = &progress {
-                run.allow(&plan)?;
-                run.check_takeover(native::physical_input_age_ms())?;
-            }
-            let mut remaining = None;
-            if let Plan::WindowStep { tool } = plan {
-                if !contextual || continuing || has_image {
-                    return Err("Choose a window for this task.");
-                }
-                let w = &obs.as_ref().ok_or("Select a window for this task.")?.window;
-                let mut run = match progress {
-                    Some(run) => run,
-                    None => window_task::Task::new(&input, w, request_date)?,
-                };
-                run.paused = Some(paused.take().ok_or("Missing Pi follow-up.")?);
-                remaining = Some(run);
-                plan = Plan::WindowAction { tool };
-            }
-            if !smoke_requested() {
-                match &mut plan {
-                    Plan::OpenApp { app }
-                    | Plan::OpenForTask { app }
-                    | Plan::CreateDocument { app, .. } => {
-                        let query = app.clone();
-                        let resolved = tauri::async_runtime::spawn_blocking(move || {
-                            launcher::resolve_installed(&query, false)
-                        })
-                        .await
-                        .map_err(|_| "App lookup interrupted.")?;
-                        match resolved {
-                            Ok(canonical) => *app = canonical,
-                            Err(_) => plan = Plan::Answer {
-                                text: format!("I couldn’t find an installed app matching “{app}” on this device."),
-                            },
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if let (Some(grant), Plan::GuideElement { element_id, .. }) =
-                (speech_window.as_ref().filter(|_| !voice_task), &plan)
-            {
-                let scope = grant.check(obs.as_ref())?;
-                if !lock_session(&result_rt).current(id) {
-                    return Err("Request superseded.");
-                }
-                let current =
-                    tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
-                        .await
-                        .map_err(|_| "Window inspection interrupted.")??;
-                grant.check(Some(&current))?;
-                let unique = |observation: &WindowObservation| {
-                    let mut hits = observation.elements.iter().filter(|e| e.id == *element_id);
-                    let el = hits.next()?;
-                    (hits.next().is_none()
-                        && el.enabled
-                        && el.bounds.intersects(observation.window.bounds))
-                    .then(|| el.clone())
-                };
-                let prior = obs.as_ref().and_then(unique);
-                if prior.is_none() || prior != unique(&current) {
-                    return Err("That control moved or changed. Ask for a new guide.");
-                }
-            }
-            let mut row = None;
-            if let Some(o) = obs
-                .as_ref()
-                .filter(|_| !continuing && !has_image && contextual)
-            {
-                let target = match &plan {
-                    Plan::WindowAction {
-                        tool: agent::WindowTool::SelectRow { element_id },
-                    }
-                    | Plan::GuideElement { element_id, .. } => Some(element_id),
-                    _ => None,
-                };
-                if let Some(id) =
-                    target.filter(|id| o.elements.iter().any(|e| e.id == **id && e.role == "AXRow"))
-                {
-                    let reviewed_id = id.clone();
-                    let copy = o.clone();
-                    let proof = tauri::async_runtime::spawn_blocking(move || {
-                        assist::Reference::capture(&copy, &reviewed_id, &rows, native::review_row)
-                    })
-                    .await
-                    .map_err(|_| "Row inspection interrupted.")??;
-                    if matches!(plan, Plan::WindowAction { .. })
-                        && guided.as_ref().is_some_and(|prior| {
-                            current_guide.as_deref() != Some(id.as_str())
-                                || !proof.matches_prior(prior)
-                        })
-                    {
-                        return Err(
-                            "The guided item changed. Review a fresh guide before selecting.",
-                        );
-                    }
-                    row = Some(proof);
-                }
-            }
-            // Bind the completed proposal to a fresh native control and state.
-            let checks = evidence.labels();
-            let review = if !continuing
-                && (!advancing || matches!(plan, Plan::WindowAction { .. }))
-                && contextual
-                && !has_image
-                && cfg!(any(target_os = "macos", target_os = "windows"))
-                && matches!(
-                    plan,
-                    Plan::GuideElement { .. }
-                        | Plan::WindowAction {
-                            tool: agent::WindowTool::Toggle { .. }
-                                | agent::WindowTool::SelectTab { .. }
-                        }
-                )
-                && lock_session(&result_rt).current(id)
-            {
-                let review_plan = plan.clone();
-                let review_obs = obs.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    let caps = native::capabilities();
-                    if !caps.accessibility || !caps.global_stop {
-                        return None;
-                    }
-                    assist::ControlReview::capture(
-                        id,
-                        &review_plan,
-                        review_obs.as_ref(),
-                        has_image,
-                        native::review_control,
-                    )?
-                    .bind(evidence)
-                })
-                .await
-                .ok()
-                .flatten()
-            } else {
-                None
-            };
-            let blank = match &plan {
-                Plan::CreateDocument { app, .. }
-                    if cfg!(debug_assertions)
-                        && !smoke_requested()
-                        && !has_image
-                        && !continuing
-                        && !advancing
-                        && contextual
-                        && selected_window.is_none()
-                        && std::env::var("SKY_B10_DISPOSABLE").as_deref() == Ok("1") =>
-                {
-                    let name = app.clone();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        native::editor::Open::prepare(&name)
-                    })
-                    .await
-                    .ok()
-                    .flatten()
-                }
-                _ => None,
-            };
-            Ok((plan, obs, review, row, checks, remaining, paused, blank))
-        });
-        s.in_flight = Some((id, h.abort_handle()));
-        h
-    };
-    let plan_result = handle
-        .await
-        .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs, review, row, checks, remaining, launch_waiter, blank) = match plan_result
-    {
-        Ok(p) => p,
-        Err(e) => {
-            let mut s = lock_session(&state);
-            if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
-                s.in_flight = None;
-                s.pi = None;
-                s.voice_scope = None;
-                s.candidate = None;
-                if e == native::privacy::PRIVATE {
-                    s.enter_private();
-                }
-            }
-            return Err(e);
-        }
-    };
-
-    let more_steps = remaining.is_some();
-    let (marks, assist_hint, target_app, action_label, automatic, can_follow) = {
-        let mut s = lock_session(&state);
-        if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
-            s.in_flight = None;
-        }
-        if s.active_id != id || s.issuing {
-            return Err("Stopped. Superseded proposal discarded.");
-        }
-        if let Some(token) = speech_previous {
-            s.check_spoken_target(id, token)?;
-        }
-        if let Some(obs) = fresh_obs {
-            if continuing || speech_previous.is_some() {
-                s.selected_window = Some(Scope::from(&obs.window));
-                s.history.clear();
-                s.undo = None;
-            }
-            s.last_window_bounds = Some(obs.window.bounds);
-            s.last_observation = Some(obs);
-        }
-        let (marks, tracked_region) =
-            build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
-
-        if has_image || reading {
-            s.remember_image_answer(id, &plan);
-        }
-        let saved_candidate = s.candidate.take();
-        s.guided = row;
-        let mut action_label = None;
-        let mut target_app = None;
-        match &plan {
-            Plan::OpenForTask { app } => {
-                let worker = launch_waiter.ok_or("Missing Pi launch follow-up.")?;
-                s.arm_launch(id, app.clone())?;
-                s.launch_task = Some(continuation::LaunchTask::new(
-                    id,
-                    &task,
-                    request_date,
-                    worker,
-                ));
-            }
-            Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
-            Plan::CreateDocument { app, body } => {
-                if let Some(open) = blank {
-                    s.blank = Some(document::Job {
-                        turn: id,
-                        open,
-                        body: body.clone(),
-                        until: Instant::now() + Duration::from_secs(30),
-                    });
-                    action_label = Some(format!("New unsaved document in {app}"));
-                } else {
-                    document::arm_offer(&mut s, id, app.clone())?
-                }
-            }
-            Plan::WriteDocument { title, body } => s.arm_copy_for_turn(
-                id,
-                copies::Request::Create {
-                    title: title.clone(),
-                    body: body.clone(),
-                },
-            ),
-            Plan::EditDocumentCopy { from, to, kind } => {
-                let static_kind = match kind.as_deref() {
-                    Some("docx") => Some("docx"),
-                    Some("pptx") => Some("pptx"),
-                    _ => None,
-                };
-                s.arm_copy_for_turn(
-                    id,
-                    copies::Request::Replace {
-                        from: from.clone(),
-                        to: to.clone(),
-                        kind: static_kind,
-                    },
-                );
-            }
-            Plan::WindowAction { tool } => {
-                let label = tool.describe(s.last_observation.as_ref())?;
-                match tool {
-                    agent::WindowTool::Toggle { .. } | agent::WindowTool::SelectTab { .. }
-                        if review.is_none() =>
-                    {
-                        return Err(
-                            "This control cannot be changed safely. Ask for a guide instead.",
-                        )
-                    }
-                    agent::WindowTool::SelectRow { .. } if s.guided.is_none() => {
-                        return Err("This row cannot be verified.")
-                    }
-                    _ => {}
-                }
-                if let Some(cand) = saved_candidate {
-                    target_app = s.suggest_with_candidate(cand, tool.clone());
-                }
-                action_label = Some(review.as_ref().map(|r| r.hint().effect).unwrap_or(label));
-                if s.selected_window.is_some() || target_app.is_some() {
-                    s.window_task = remaining.map(|task| window_task::Progress::Pending {
-                        turn: id,
-                        task,
-                        tool: tool.clone(),
-                    });
-                    s.pending_tool = Some(assist::PendingTool {
-                        tool: tool.clone(),
-                        expires: Instant::now() + Duration::from_secs(30),
-                    });
-                }
-            }
-            _ => {}
-        }
-        // Pixel estimates are drawn only on the exact frozen thumbnail.
-        // Moving a window cannot prove that the content inside it has not changed.
-        if tracked_region.is_none() {
-            s.active_marks = marks.clone();
-        }
-        s.control_review = review
-            .filter(|_| s.capture.is_none() && (marks.len() == 1 || s.pending_tool.is_some()));
-        let assist_hint = s.control_review.as_ref().map(assist::ControlReview::hint);
-        if contextual {
-            let summary = match &plan {
-                Plan::GuideElement { element_id, .. } => s
-                    .last_observation
-                    .as_ref()
-                    .and_then(|o| o.elements.iter().find(|e| &e.id == element_id))
-                    .map(|e| format!("Guided observed {:?} ({})", e.label, e.id))
-                    .unwrap_or_else(|| summarize_plan(&plan)),
-                _ => action_label
-                    .as_ref()
-                    .map(|label| format!("Proposed {label}"))
-                    .unwrap_or_else(|| summarize_plan(&plan)),
-            };
-            s.push_history(&task, summary);
-        }
-        let automatic = s.automatic(
-            id,
-            &plan,
-            has_image || continuing || (voice_only && !voice_task),
-        );
-        if matches!(
-            plan,
-            Plan::Answer { .. }
-                | Plan::GuideElement { .. }
-                | Plan::GuideRegion { .. }
-                | Plan::Clarify { .. }
-        ) {
-            s.reply_turn = Some(id);
-        }
-        let can_follow = !smoke_requested()
-            && !has_image
-            && !advancing
-            && !continuing
-            && s.guided.is_none()
-            && s.scope().is_some()
-            && marks.len() == 1
-            && matches!(plan, Plan::GuideElement { .. })
-            && task.len() <= 2500;
-        if can_follow {
-            s.guide_request = Some((task.clone(), Instant::now() + Duration::from_secs(60)));
-        }
-        (
-            marks,
-            assist_hint,
-            target_app,
-            action_label,
-            automatic,
-            can_follow,
-        )
-    };
-    let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
-    Ok(ProposalReply {
-        id,
-        plan,
-        marks,
-        overlay_shown,
-        excerpt_answer: reading,
-        can_follow,
-        assist_hint,
-        target_app,
-        action_label,
-        checks,
-        more_steps,
-        automatic,
-    })
-}
+pub(crate) mod proposal;
 
 impl Session {
     fn arm_launch(&mut self, id: u64, name: String) -> Answer<()> {
         let view = View {
             window: 0,
-            revision: self.revision,
+            revision: self.execution.revision,
             target: hash_str(&name),
         };
         let ticket = self
             .controller
             .arm_action(id, Mode::Act, view, 1, launcher::Launch(name))
             .ok_or("Controller busy. Reconcile before launching.")?;
-        self.pending_action = Some((id, ticket, view, Instant::now() + Duration::from_secs(30)));
+        self.reviews.pending_action =
+            Some((id, ticket, view, Instant::now() + Duration::from_secs(30)));
         Ok(())
     }
 }
@@ -1836,13 +929,16 @@ pub async fn try_sample(
     }
     let (id, rev) = {
         let mut s = lock_session(&state);
-        if !s.current(expected_turn) || s.capture.is_some() || s.selected_window.is_some() {
+        if !s.current(expected_turn)
+            || s.target.capture.is_some()
+            || s.target.selected_window.is_some()
+        {
             return Err("Clear the current target and try again.");
         }
         let id = s.begin_turn()?;
-        s.revision += 1;
+        s.execution.revision += 1;
         s.arm_launch(id, launcher::REPORTS_REQUEST.to_string())?;
-        (id, s.revision)
+        (id, s.execution.revision)
     };
     execute_launch(&app, &state, id).await?;
     let rt = Arc::clone(&state);
@@ -1886,10 +982,10 @@ pub async fn try_sample(
         return Err("Sample cancelled.");
     }
     s.history.clear();
-    s.undo = None;
-    s.selected_window = Some(Scope::from(&obs.window));
-    s.last_window_bounds = Some(obs.window.bounds);
-    s.last_observation = Some(obs);
+    s.reviews.undo = None;
+    s.target.selected_window = Some(Scope::from(&obs.window));
+    s.target.last_window_bounds = Some(obs.window.bounds);
+    s.target.last_observation = Some(obs);
     Ok(s.status())
 }
 
@@ -1904,7 +1000,7 @@ pub async fn apply_proposal(
     if smoke_requested() {
         return Err("Effects are disabled during smoke tests.");
     }
-    if lock_session(&state).blank.is_some() {
+    if lock_session(&state).reviews.blank.is_some() {
         return document::create_blank(Arc::clone(&state), id).await;
     }
     execute_launch(&app, &state, id).await
@@ -1919,12 +1015,12 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
         let before=Desktop.windows();
         let (permit,view)={
             let mut s=lock_session(&rt);
-            if s.issuing || !s.current(id){return Err("Launch cancelled or superseded.")}
-            let Some((issued,ticket,view,expires))=s.pending_action.take() else{return Err("Proposal expired.")};
+            if s.execution.issuing || !s.current(id){return Err("Launch cancelled or superseded.")}
+            let Some((issued,ticket,view,expires))=s.reviews.pending_action.take() else{return Err("Proposal expired.")};
             if issued!=id || Instant::now()>=expires{s.controller.cancel_through(id);return Err("Proposal expired. Ask again.");}
-            let current=View{revision:s.revision,..view};
+            let current=View{revision:s.execution.revision,..view};
             let permit=s.controller.authorize(ticket,current).map_err(|d|d.as_str())?;
-            s.issuing=true;
+            s.execution.issuing=true;
             (permit,view)
         };
         let _guard=IssuingGuard{rt:rt.clone()};
@@ -1936,8 +1032,8 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
             Err(_) => (Some(0),None),
         };
         let mut s=lock_session(&rt);
-        s.revision+=1;
-        let after=View{revision:s.revision,..view};
+        s.execution.revision+=1;
+        let after=View{revision:s.execution.revision,..view};
         let outcome=s.controller.observe(id,after,evidence);
         s.settle_launch_task(id,outcome,observed_target);
         let result=if let Err(reason)=requested {Err(reason)} else if outcome == Decision::Verified {
@@ -1964,7 +1060,7 @@ fn emit_stop(app: &AppHandle, reason: StopReason) {
 pub(crate) fn panel_stop(app: &AppHandle, rt: &Runtime) {
     let live = {
         let mut s = lock_session(rt);
-        let live = s.live.is_some();
+        let live = s.voice.live.is_some();
         s.stop_all();
         live
     };
@@ -1986,10 +1082,10 @@ pub(crate) fn mute_handsfree(app: &AppHandle, rt: &Runtime) {
 pub(crate) fn toggle_handsfree(app: &AppHandle, rt: &Runtime, expected: Option<u64>) -> Answer<()> {
     let (turn, active) = {
         let s = lock_session(rt);
-        if expected.is_some_and(|id| id != s.active_id) {
+        if expected.is_some_and(|id| id != s.execution.active_id) {
             return Err("Request changed. Try again.");
         }
-        (s.active_id, s.handsfree.is_some())
+        (s.execution.active_id, s.voice.handsfree.is_some())
     };
     if active {
         mute_handsfree(app, rt);
@@ -2002,20 +1098,20 @@ pub(crate) fn toggle_handsfree(app: &AppHandle, rt: &Runtime, expected: Option<u
 }
 
 pub(crate) fn current_turn(rt: &Runtime) -> u64 {
-    lock_session(rt).active_id
+    lock_session(rt).execution.active_id
 }
 
 pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     let mut s = lock_session(rt);
     let copy_waiting = s.copy_waiting();
-    if let Some(live) = s.live.as_ref() {
+    if let Some(live) = s.voice.live.as_ref() {
         return if live.capturing() {
             (2, "Sharing", "Gemini · mic + window")
         } else {
             (1, "Connecting", "Gemini Live")
         };
     }
-    if let Some(h) = s.handsfree.as_ref() {
+    if let Some(h) = s.voice.handsfree.as_ref() {
         if !h.listening() {
             return (1, "Starting microphone", "On device");
         }
@@ -2023,9 +1119,9 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
             "Transcribing locally"
         } else if let Some(card) = s.visible_voice() {
             card.hint()
-        } else if s.pending_action.is_some() {
+        } else if s.reviews.pending_action.is_some() {
             "On device · Review"
-        } else if s.assist.is_some() || s.issuing {
+        } else if s.execution.assist.is_some() || s.execution.issuing {
             "On device · Working"
         } else {
             "On device"
@@ -2035,24 +1131,24 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     if s.private {
         return (1, "Private", "Sharing paused");
     }
-    if s.playback.is_some() {
+    if s.voice.playback.is_some() {
         return (2, "Speaking", "Local mic on");
     }
-    if s.issuing {
+    if s.execution.issuing {
         return (1, "Checking", "Local action");
     }
-    if s.assist.is_some() {
+    if s.execution.assist.is_some() {
         return (1, "Assisting", "Selected window");
     }
-    if s.in_flight.is_some() {
+    if s.execution.in_flight.is_some() {
         return (1, "Thinking", "Planner request");
     }
-    if s.blank.is_some()
+    if s.reviews.blank.is_some()
         || copy_waiting
-        || s.pending_action.is_some()
-        || s.control_review.is_some()
-        || s.suggestion.is_some()
-        || s.pending_tool.is_some()
+        || s.reviews.pending_action.is_some()
+        || s.reviews.control_review.is_some()
+        || s.target.suggestion.is_some()
+        || s.reviews.pending_tool.is_some()
         || s.continuation_window().is_some()
     {
         return (3, "Review request", "Click to review");
@@ -2060,10 +1156,10 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     if s.controller_status().1.is_some() {
         return (3, "Check outcome", "Click to inspect");
     }
-    if !s.active_marks.is_empty() {
+    if !s.target.active_marks.is_empty() {
         return (1, "Guiding", "Selected window");
     }
-    if let Some((when, ok)) = s.feedback {
+    if let Some((when, ok)) = s.execution.feedback {
         if when.elapsed() < Duration::from_secs(4) {
             return (4, if ok { "Done" } else { "Paused" }, "Click for details");
         }
@@ -2091,7 +1187,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
             if esc.update(Desktop.escape_down(), Instant::now()) {
                 let live = {
                     let mut s = lock_session(&srt);
-                    let live = s.live.is_some();
+                    let live = s.voice.live.is_some();
                     s.stop_all();
                     live
                 };
@@ -2112,19 +1208,20 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
             let data = {
                 let s = lock_session(&rt);
                 s.scope()
-                    .zip(s.last_observation.as_ref())
-                    .filter(|_| !s.active_marks.is_empty())
+                    .zip(s.target.last_observation.as_ref())
+                    .filter(|_| !s.target.active_marks.is_empty())
                     .map(|(scope, obs)| {
                         (
                             scope,
-                            s.active_id,
+                            s.execution.active_id,
                             obs.window.clone(),
-                            s.active_marks.clone(),
-                            s.guided.clone(),
+                            s.target.active_marks.clone(),
+                            s.target.guided.clone(),
+                            s.target.region.clone(),
                         )
                     })
             };
-            let Some((scope, id, expected, mut marks, guide)) = data else {
+            let Some((scope, id, expected, mut marks, guide, region)) = data else {
                 if shown.take().is_some() {
                     overlay::hide(&app)
                 }
@@ -2136,6 +1233,13 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                     return Ok(None);
                 }
                 focus::check_identity(&expected, &win)?;
+                if let Some(region) = region {
+                    let valid = region.valid(&win);
+                    if Desktop.resolve_window(scope)? != win {
+                        return Ok(None);
+                    }
+                    return Ok(Some((win.bounds, marks, valid)));
+                }
                 if let Some(reference) = guide {
                     let ok = match marks.as_mut_slice() {
                         [mark] => reference.track(&win, mark, native::tracked_row).is_ok(),
@@ -2191,9 +1295,9 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                         continue;
                     }
                     s.stop_all();
-                    s.undo = None;
-                    s.selected_window = None;
-                    s.last_observation = None;
+                    s.reviews.undo = None;
+                    s.target.selected_window = None;
+                    s.target.last_observation = None;
                     s.history.clear();
                     drop(s);
                     shown = None;
@@ -2207,17 +1311,17 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                     continue;
                 }
                 if !ok {
-                    s.control_review = None;
-                    if let Some(row) = s.guided.as_mut() {
+                    s.reviews.control_review = None;
+                    if let Some(row) = s.target.guided.as_mut() {
                         row.invalidate();
                     }
-                    s.active_marks.clear();
+                    s.target.active_marks.clear();
                     drop(s);
                     shown = None;
                     overlay::hide(&app);
                     continue;
                 }
-                s.active_marks = marks.clone();
+                s.target.active_marks = marks.clone();
             }
             let frame = (id, bounds, marks);
             if shown.as_ref() != Some(&frame) {
@@ -2303,7 +1407,7 @@ mod tests {
         let mut s = Session::new();
         let previous = s.begin_turn().unwrap();
         s.stop_all();
-        let stopped = s.active_id;
+        let stopped = s.execution.active_id;
         assert!(s.begin_assist_turn(previous).is_err());
         assert!(s.current(stopped));
         let fresh = s.begin_assist_turn(stopped).unwrap();
@@ -2329,7 +1433,7 @@ mod tests {
                 let id = s.begin_turn().unwrap();
                 assert!(s.controller.arm(id, Mode::Act, view, 1));
                 assert_eq!(s.controller.dispatch(id, view), Decision::Permit);
-                s.issuing = true;
+                s.execution.issuing = true;
                 id
             };
             let guard = IssuingGuard {
@@ -2392,14 +1496,14 @@ mod tests {
     #[test]
     fn issuing_guard_clears_lock_on_drop() {
         let rt = build_runtime();
-        lock_session(&rt).issuing = true;
+        lock_session(&rt).execution.issuing = true;
         {
             let _guard = IssuingGuard {
                 rt: Arc::clone(&rt),
             };
-            assert!(lock_session(&rt).issuing);
+            assert!(lock_session(&rt).execution.issuing);
         }
-        assert!(!lock_session(&rt).issuing);
+        assert!(!lock_session(&rt).execution.issuing);
     }
 
     #[test]
@@ -2434,8 +1538,8 @@ mod tests {
             let handle = tokio::spawn(async {
                 tokio::time::sleep(Duration::from_secs(60)).await;
             });
-            s.in_flight = Some((id, handle.abort_handle()));
-            s.active_marks.push(OverlayMark {
+            s.execution.in_flight = Some((id, handle.abort_handle()));
+            s.target.active_marks.push(OverlayMark {
                 revision: 1,
                 window_id: 9,
                 element_id: Some("ax:0.1".into()),
@@ -2451,9 +1555,9 @@ mod tests {
                 badge: None,
             });
             s.stop_all();
-            assert!(s.in_flight.is_none());
-            assert!(s.active_marks.is_empty());
-            assert!(s.pending_action.is_none());
+            assert!(s.execution.in_flight.is_none());
+            assert!(s.target.active_marks.is_empty());
+            assert!(s.reviews.pending_action.is_none());
             let err = handle.await.unwrap_err();
             assert!(err.is_cancelled());
         });

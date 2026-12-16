@@ -2,6 +2,7 @@
 export const journeys = Object.freeze({
   "skill":"loading a Skill restores only the request and never submits it",
   "privacy":"private handoff revokes the selected scope until explicit resume",
+  "visualGrant":"one visual grant attaches only to the next typed request in the selected window",
   "excerpt": "review page text locally before one read-only request",
   "follow": "ending a walkthrough rejects late ink updates",
   "piResume": "resume one Pi conversation on a fresh native turn after verification",

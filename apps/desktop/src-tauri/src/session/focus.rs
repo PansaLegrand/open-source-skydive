@@ -143,25 +143,25 @@ pub struct WindowHint {
 
 impl Session {
     fn available_candidate(&self) -> Option<&Candidate> {
-        let candidate = self.candidate.as_ref()?;
+        let candidate = self.target.candidate.as_ref()?;
         let w = candidate.window();
         if self.scope().is_some()
-            || self.last_observation.is_some()
-            || self.issuing
-            || self.live.is_some()
-            || self.assist.is_some()
-            || (self.handsfree.is_some()
+            || self.target.last_observation.is_some()
+            || self.execution.issuing
+            || self.voice.live.is_some()
+            || self.execution.assist.is_some()
+            || (self.voice.handsfree.is_some()
                 && !self
                     .visible_voice()
                     .is_some_and(|card| card.route == super::goal::Route::Ask))
-            || self.in_flight.is_some()
-            || self.pending_action.is_some()
-            || self.pending_tool.is_some()
-            || self.capture.is_some()
-            || self.copy.is_some()
-            || self.image_answer.is_some()
-            || self.window_task.is_some()
-            || self.launch_task.is_some()
+            || self.execution.in_flight.is_some()
+            || self.reviews.pending_action.is_some()
+            || self.reviews.pending_tool.is_some()
+            || self.target.capture.is_some()
+            || self.reviews.copy.is_some()
+            || self.reviews.image_answer.is_some()
+            || self.execution.window_task.is_some()
+            || self.execution.launch_task.is_some()
             || self.controller_status().0 != "idle"
             || w.title.trim().is_empty()
             || candidate.captured.elapsed() >= LIFETIME
@@ -186,14 +186,15 @@ impl Session {
 
     pub(super) fn spoken_candidate(&self, turn: u64, token: u64) -> Answer<Candidate> {
         self.available_candidate()
-            .filter(|c| self.handsfree.is_some() && self.current(turn) && c.token == token)
+            .filter(|c| self.voice.handsfree.is_some() && self.current(turn) && c.token == token)
             .cloned()
             .ok_or(EXPIRED)
     }
 
     // Focus loss clears the candidate even if an old planner reply is still pending.
     pub(super) fn check_spoken_target(&self, turn: u64, token: u64) -> Answer<()> {
-        self.candidate
+        self.target
+            .candidate
             .as_ref()
             .filter(|c| {
                 self.current(turn)
@@ -207,7 +208,7 @@ impl Session {
 
     fn hinted(&self, turn: u64, token: u64) -> Answer<&Candidate> {
         self.available_candidate()
-            .filter(|c| self.handsfree.is_none() && self.current(turn) && c.token == token)
+            .filter(|c| self.voice.handsfree.is_none() && self.current(turn) && c.token == token)
             .ok_or(EXPIRED)
     }
 
@@ -219,12 +220,12 @@ impl Session {
         }
         self.begin_turn()?;
         self.history.clear();
-        self.undo = None;
-        self.revision = obs.revision;
-        self.selected_window = Some(candidate.scope());
-        self.last_window_bounds = Some(obs.window.bounds);
-        self.last_observation = Some(obs);
-        self.candidate = Some(candidate);
+        self.reviews.undo = None;
+        self.execution.revision = obs.revision;
+        self.target.selected_window = Some(candidate.scope());
+        self.target.last_window_bounds = Some(obs.window.bounds);
+        self.target.last_observation = Some(obs);
+        self.target.candidate = Some(candidate);
         Ok(())
     }
 }
@@ -237,7 +238,7 @@ pub(super) async fn select_previous(
 ) -> Answer<super::SessionStatus> {
     let (candidate, revision) = {
         let s = lock_session(rt);
-        (s.hinted(turn, token)?.clone(), s.revision + 1)
+        (s.hinted(turn, token)?.clone(), s.execution.revision + 1)
     };
     let observation = inspect_previous(window, candidate, revision).await?;
     let mut s = lock_session(rt);
@@ -285,7 +286,7 @@ pub(super) struct Suggestion {
 
 impl Session {
     fn matches_selection(&self, candidate: &Candidate) -> bool {
-        match (self.scope(), self.last_observation.as_ref()) {
+        match (self.scope(), self.target.last_observation.as_ref()) {
             (None, None) => true,
             (Some(scope), Some(obs)) => {
                 scope == candidate.scope()
@@ -297,25 +298,25 @@ impl Session {
         }
     }
     pub(super) fn clear_suggestion(&mut self) {
-        self.candidate = None;
+        self.target.candidate = None;
         // A focus loss must also revoke the reviewed action. Never silently
         // switch an approved return to a manual focus wait.
-        if self.suggestion.take().is_some() {
-            self.pending_tool = None;
-            self.control_review = None;
-            self.guided = None;
+        if self.target.suggestion.take().is_some() {
+            self.reviews.pending_tool = None;
+            self.reviews.control_review = None;
+            self.target.guided = None;
         }
     }
 
     #[cfg(test)]
     pub(super) fn suggest(&mut self, command: super::agent::WindowTool) -> Answer<(u64, String)> {
-        let candidate = self.candidate.take().ok_or(CHANGED)?;
+        let candidate = self.target.candidate.take().ok_or(CHANGED)?;
         if candidate.captured.elapsed() >= LIFETIME {
             return Err(EXPIRED);
         }
         let name = candidate.window().app_name.clone();
         let id = self.begin_turn()?;
-        self.suggestion = Some(Suggestion { candidate, command });
+        self.target.suggestion = Some(Suggestion { candidate, command });
         Ok((id, name))
     }
 
@@ -328,7 +329,7 @@ impl Session {
             return None;
         }
         let name = candidate.window().app_name.clone();
-        self.suggestion = Some(Suggestion { candidate, command });
+        self.target.suggestion = Some(Suggestion { candidate, command });
         Some(name)
     }
 
@@ -340,7 +341,7 @@ impl Session {
         if !self.current(turn) {
             return Err(CHANGED);
         }
-        let suggestion = self.suggestion.take().ok_or(CHANGED)?;
+        let suggestion = self.target.suggestion.take().ok_or(CHANGED)?;
         if &suggestion.command != command
             || !self.matches_selection(&suggestion.candidate)
             || suggestion.candidate.captured.elapsed() >= LIFETIME
@@ -360,15 +361,15 @@ pub(crate) fn forget(rt: &Runtime) {
 pub(crate) fn remember(rt: &Runtime, turn: u64) {
     let available = |s: &Session| {
         s.current(turn)
-            && s.pending_tool.is_none()
-            && s.assist.is_none()
-            && s.live.is_none()
-            && s.handsfree.is_none()
-            && s.capture.is_none()
-            && s.pending_action.is_none()
-            && s.in_flight.is_none()
-            && s.suggestion.is_none()
-            && !s.issuing
+            && s.reviews.pending_tool.is_none()
+            && s.execution.assist.is_none()
+            && s.voice.live.is_none()
+            && s.voice.handsfree.is_none()
+            && s.target.capture.is_none()
+            && s.reviews.pending_action.is_none()
+            && s.execution.in_flight.is_none()
+            && s.target.suggestion.is_none()
+            && !s.execution.issuing
     };
     if smoke_requested() || !available(&lock_session(rt)) {
         return;
@@ -382,8 +383,8 @@ pub(crate) fn remember(rt: &Runtime, turn: u64) {
     let candidate = Candidate::capture(&native::list_windows(), std::process::id(), then);
     let mut s = lock_session(rt);
     if available(&s) {
-        s.candidate = candidate.filter(|c| s.matches_selection(c));
-        s.feedback = None;
+        s.target.candidate = candidate.filter(|c| s.matches_selection(c));
+        s.execution.feedback = None;
     }
 }
 
@@ -464,15 +465,16 @@ impl ReturnCheck {
 }
 
 fn can_monitor(s: &Session) -> bool {
-    s.handsfree
+    s.voice
+        .handsfree
         .as_ref()
         .is_some_and(|h| h.listening() && h.current())
         && s.scope().is_none()
-        && s.last_observation.is_none()
-        && s.capture.is_none()
-        && s.assist.is_none()
-        && s.live.is_none()
-        && !s.issuing
+        && s.target.last_observation.is_none()
+        && s.target.capture.is_none()
+        && s.execution.assist.is_none()
+        && s.voice.live.is_none()
+        && !s.execution.issuing
 }
 
 fn platform_ready() -> bool {
@@ -491,7 +493,9 @@ pub(super) fn watch_utterance(rt: &Runtime) {
         if !can_monitor(&s) {
             return;
         }
-        let Some(run) = &s.handsfree else { return };
+        let Some(run) = &s.voice.handsfree else {
+            return;
+        };
         let tracked = if run.awaiting_speech() {
             if run
                 .foreground
@@ -502,12 +506,12 @@ pub(super) fn watch_utterance(rt: &Runtime) {
             }
             None
         } else {
-            let Some(candidate) = s.candidate.as_ref().filter(|c| c.speech.is_some()) else {
+            let Some(candidate) = s.target.candidate.as_ref().filter(|c| c.speech.is_some()) else {
                 return;
             };
             Some(candidate.clone())
         };
-        (s.active_id, tracked)
+        (s.execution.active_id, tracked)
     };
     if let Some(candidate) = tracked {
         if let Some(proof) = &candidate.speech {
@@ -529,7 +533,12 @@ pub(super) fn watch_utterance(rt: &Runtime) {
     };
     let mut s = lock_session(rt);
     if s.current(turn) && can_monitor(&s) {
-        if let Some(run) = s.handsfree.as_mut().filter(|run| run.awaiting_speech()) {
+        if let Some(run) = s
+            .voice
+            .handsfree
+            .as_mut()
+            .filter(|run| run.awaiting_speech())
+        {
             run.foreground = prior;
         }
     }
@@ -539,7 +548,7 @@ pub(super) fn remember_utterance(rt: &Runtime, turn: u64, onset: Instant) {
     let eligible = |s: &Session| {
         s.current(turn)
             && can_monitor(s)
-            && s.handsfree.as_ref().and_then(|h| h.onset()) == Some(onset)
+            && s.voice.handsfree.as_ref().and_then(|h| h.onset()) == Some(onset)
     };
     let (hint, prior) = {
         let mut s = lock_session(rt);
@@ -547,8 +556,11 @@ pub(super) fn remember_utterance(rt: &Runtime, turn: u64, onset: Instant) {
             return;
         }
         (
-            s.candidate.clone(),
-            s.handsfree.as_mut().and_then(|run| run.foreground.take()),
+            s.target.candidate.clone(),
+            s.voice
+                .handsfree
+                .as_mut()
+                .and_then(|run| run.foreground.take()),
         )
     };
     if smoke_requested() || !platform_ready() {
@@ -575,7 +587,7 @@ pub(super) fn remember_utterance(rt: &Runtime, turn: u64, onset: Instant) {
     }
     let mut s = lock_session(rt);
     if eligible(&s) {
-        s.candidate = Some(candidate);
+        s.target.candidate = Some(candidate);
     }
 }
 
@@ -842,9 +854,9 @@ mod tests {
         let mut s = Session::new();
         let w = window(2, 10, true);
         let turn = s.begin_turn().unwrap();
-        s.candidate = Candidate::capture(std::slice::from_ref(&w), OWN, Instant::now());
+        s.target.candidate = Candidate::capture(std::slice::from_ref(&w), OWN, Instant::now());
         let hint = s.window_hint().unwrap();
-        assert!(s.scope().is_none() && s.history.is_empty() && s.in_flight.is_none());
+        assert!(s.scope().is_none() && s.history.is_empty() && s.execution.in_flight.is_none());
         let obs = native::WindowObservation {
             window: w.clone(),
             revision: 3,
@@ -857,7 +869,7 @@ mod tests {
         s.adopt_hint(turn, hint.token, obs.clone()).unwrap();
         assert_eq!(s.scope(), Some(Scope::from(&w)));
         assert!(s.window_hint().is_none() && s.history.is_empty());
-        assert!(s.candidate.is_some());
+        assert!(s.target.candidate.is_some());
         assert!(s.adopt_hint(turn, hint.token, obs).is_err());
     }
 
@@ -868,18 +880,18 @@ mod tests {
         for mode in 0..9 {
             let mut s = Session::new();
             let id = s.begin_turn().unwrap();
-            s.candidate = candidate();
+            s.target.candidate = candidate();
             let token = s.window_hint().unwrap().token;
             let mut result = w.clone();
             match mode {
                 0 => s.stop_all(),
                 1 => s.clear_suggestion(),
-                2 => s.candidate = candidate(),
+                2 => s.target.candidate = candidate(),
                 3 => result.title.push('!'),
                 4 => result.bounds.x += 1.,
                 5 => result.pid += 1,
-                6 => s.candidate.as_mut().unwrap().captured -= LIFETIME,
-                7 => s.issuing = true,
+                6 => s.target.candidate.as_mut().unwrap().captured -= LIFETIME,
+                7 => s.execution.issuing = true,
                 _ => result.id += 1,
             }
             let obs = native::WindowObservation {
@@ -891,7 +903,7 @@ mod tests {
                 cursor: None,
             };
             assert!(s.adopt_hint(id, token, obs).is_err());
-            assert!(s.last_observation.is_none() && s.scope().is_none());
+            assert!(s.target.last_observation.is_none() && s.scope().is_none());
         }
     }
 
@@ -903,7 +915,7 @@ mod tests {
             || Candidate::capture(std::slice::from_ref(&original), OWN, Instant::now()).unwrap();
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
-        s.selected_window = Some(Scope::from(&original));
+        s.target.selected_window = Some(Scope::from(&original));
         let mut fresh = original.clone();
         fresh.is_focused = false;
         let observe = |window| native::WindowObservation {
@@ -914,7 +926,7 @@ mod tests {
             semantic_available: true,
             cursor: None,
         };
-        s.last_observation = Some(observe(fresh.clone()));
+        s.target.last_observation = Some(observe(fresh.clone()));
         assert!(s
             .suggest_with_candidate(candidate(), WindowTool::Wider)
             .is_some());
@@ -930,20 +942,20 @@ mod tests {
                 _ => changed.bounds.x += 5.,
             }
             assert_eq!(check_identity(&original, &changed).is_ok(), field == 4);
-            s.last_observation = Some(observe(changed));
+            s.target.last_observation = Some(observe(changed));
             assert!(s
                 .suggest_with_candidate(candidate(), WindowTool::Wider)
                 .is_none());
         }
-        s.last_observation = Some(observe(fresh));
+        s.target.last_observation = Some(observe(fresh));
         s.suggest_with_candidate(candidate(), WindowTool::Wider)
             .unwrap();
-        s.pending_tool = Some(super::super::assist::PendingTool {
+        s.reviews.pending_tool = Some(super::super::assist::PendingTool {
             tool: WindowTool::Wider,
             expires: Instant::now() + LIFETIME,
         });
         s.clear_suggestion();
-        assert!(s.pending_tool.is_none());
+        assert!(s.reviews.pending_tool.is_none());
         assert!(s.accept_suggestion(id, &WindowTool::Wider).is_err());
     }
 
@@ -951,10 +963,10 @@ mod tests {
     fn a_suggestion_is_one_use_local_and_bound_to_the_request() {
         let mut s = Session::new();
         for mode in 0..5 {
-            s.candidate = Candidate::capture(&[window(2, 10, true)], OWN, Instant::now());
+            s.target.candidate = Candidate::capture(&[window(2, 10, true)], OWN, Instant::now());
             let (id, label) = s.suggest(crate::agent::WindowTool::Wider).unwrap();
             assert_eq!(label, "Editor");
-            assert!(s.scope().is_none() && s.last_observation.is_none());
+            assert!(s.scope().is_none() && s.target.last_observation.is_none());
             match mode {
                 0 => s.stop_all(),
                 1 => s.clear_suggestion(),
@@ -980,7 +992,7 @@ mod tests {
             assert!(s
                 .accept_suggestion(id, &crate::agent::WindowTool::Wider)
                 .is_err());
-            assert!(s.scope().is_none() && s.last_observation.is_none());
+            assert!(s.scope().is_none() && s.target.last_observation.is_none());
         }
     }
 

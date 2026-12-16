@@ -22,6 +22,10 @@ fn normalized(frame: Rect, rect: Rect) -> [u16; 4] {
     ]
 }
 
+pub fn needed(obs: &WindowObservation) -> bool {
+    !badges(obs).is_empty()
+}
+
 pub fn badges(obs: &WindowObservation) -> Vec<Badge> {
     let frame = obs.window.bounds;
     if !frame.is_valid() {

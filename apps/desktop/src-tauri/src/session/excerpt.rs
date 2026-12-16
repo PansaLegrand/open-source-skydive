@@ -26,17 +26,17 @@ impl Preview {
 }
 
 pub(super) fn take(s: &mut Session, id: u64, task: &str) -> Answer<Preview> {
-    if !s.current(id) || s.capture.is_some() || s.in_flight.is_some() {
+    if !s.current(id) || s.target.capture.is_some() || s.execution.in_flight.is_some() {
         return Err(CHANGED);
     }
-    let preview = s.excerpt.take().ok_or(CHANGED)?;
+    let preview = s.target.excerpt.take().ok_or(CHANGED)?;
     if s.scope() != preview.window.as_ref().map(Scope::from)
         || preview.task != task
         || preview.prompt(task).chars().count() > 4096
     {
         return Err(CHANGED);
     }
-    preview.check(s.last_observation.as_ref().map(|obs| &obs.window))?;
+    preview.check(s.target.last_observation.as_ref().map(|obs| &obs.window))?;
     Ok(preview)
 }
 
@@ -47,10 +47,10 @@ pub struct Reply {
 }
 
 pub(super) fn external(s: &mut Session, id: u64, task: String, text: String) -> Answer<Reply> {
-    if !s.current(id) || s.scope().is_some() || s.last_observation.is_some() {
+    if !s.current(id) || s.scope().is_some() || s.target.last_observation.is_some() {
         return Err(CHANGED);
     }
-    s.excerpt = Some(Preview {
+    s.target.excerpt = Some(Preview {
         window: None,
         until: Instant::now() + Duration::from_secs(60),
         task,
@@ -69,12 +69,18 @@ pub async fn preview_text(
     check_main(&window)?;
     let (id, target) = {
         let mut s = lock_session(&state);
-        let target = s.last_observation.as_ref().ok_or(CHANGED)?.window.clone();
+        let target = s
+            .target
+            .last_observation
+            .as_ref()
+            .ok_or(CHANGED)?
+            .window
+            .clone();
         if !s.current(expected_turn)
             || s.scope() != Some(Scope::from(&target))
-            || s.in_flight.is_some()
-            || s.capture.is_some()
-            || s.handsfree.is_some()
+            || s.execution.in_flight.is_some()
+            || s.target.capture.is_some()
+            || s.voice.handsfree.is_some()
             || task.trim().is_empty()
             || task.len() > 900
             || smoke_requested()
@@ -96,7 +102,7 @@ pub async fn preview_text(
         return Err(CHANGED);
     }
     let text: String = text.chars().take(2600).collect();
-    s.excerpt = Some(Preview {
+    s.target.excerpt = Some(Preview {
         window: Some(window),
         until: Instant::now() + Duration::from_secs(60),
         task,
@@ -110,8 +116,8 @@ pub async fn preview_text(
 fn sharing_cannot_reuse_replace_or_upgrade_a_preview() {
     let mut s = Session::new();
     let w = assist::tests::target();
-    s.selected_window = Some(Scope::from(&w));
-    s.last_observation = Some(WindowObservation {
+    s.target.selected_window = Some(Scope::from(&w));
+    s.target.last_observation = Some(WindowObservation {
         window: w.clone(),
         revision: 1,
         captured_at_ms: 0,
@@ -121,7 +127,7 @@ fn sharing_cannot_reuse_replace_or_upgrade_a_preview() {
     });
     for mode in 0..5 {
         let id = s.begin_turn().unwrap();
-        s.excerpt = Some(Preview {
+        s.target.excerpt = Some(Preview {
             window: Some(w.clone()),
             until: Instant::now() + Duration::from_secs(30),
             task: "summarize".into(),
@@ -130,8 +136,17 @@ fn sharing_cannot_reuse_replace_or_upgrade_a_preview() {
         match mode {
             0 => assert!(take(&mut s, id, "delete").is_err()),
             1 => s.stop_all(),
-            2 => s.excerpt.as_mut().unwrap().until = Instant::now(),
-            3 => s.excerpt.as_mut().unwrap().window.as_mut().unwrap().pid += 1,
+            2 => s.target.excerpt.as_mut().unwrap().until = Instant::now(),
+            3 => {
+                s.target
+                    .excerpt
+                    .as_mut()
+                    .unwrap()
+                    .window
+                    .as_mut()
+                    .unwrap()
+                    .pid += 1
+            }
             _ => assert!(take(&mut s, id, "summarize").is_ok()),
         }
         assert!(take(&mut s, id, "summarize").is_err());

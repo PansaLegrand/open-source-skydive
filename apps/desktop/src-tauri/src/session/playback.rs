@@ -17,17 +17,17 @@ impl Drop for Monitor {
 impl Session {
     fn may_listen(&self, turn: u64) -> bool {
         self.current(turn)
-            && self.reply_turn == Some(turn)
-            && !self.issuing
-            && self.live.is_none()
-            && self.handsfree.is_none()
-            && self.assist.is_none()
-            && self.in_flight.is_none()
-            && self.playback.is_none()
+            && self.voice.reply_turn == Some(turn)
+            && !self.execution.issuing
+            && self.voice.live.is_none()
+            && self.voice.handsfree.is_none()
+            && self.execution.assist.is_none()
+            && self.execution.in_flight.is_none()
+            && self.voice.playback.is_none()
             && self.controller.state() == ControllerState::Idle
-            && self.pending_tool.is_none()
-            && self.copy.is_none()
-            && self.window_task.is_none()
+            && self.reviews.pending_tool.is_none()
+            && self.reviews.copy.is_none()
+            && self.execution.window_task.is_none()
     }
 }
 
@@ -44,16 +44,16 @@ pub async fn monitor_reply(
     {
         let mut s = lock_session(&state);
         if !enable {
-            if s.playback.as_ref().is_some_and(|m| m.id == turn) {
-                s.playback = None;
+            if s.voice.playback.as_ref().is_some_and(|m| m.id == turn) {
+                s.voice.playback = None;
             }
             return Ok(false);
         }
         if smoke_requested() || !s.may_listen(turn) {
             return Err("Reply expired.");
         }
-        s.reply_turn = None;
-        s.playback = Some(Monitor {
+        s.voice.reply_turn = None;
+        s.voice.playback = Some(Monitor {
             id: turn,
             alive: alive.clone(),
         });
@@ -76,8 +76,8 @@ pub async fn monitor_reply(
         let _ = app.emit_to("main", "reply:quiet", turn);
         drop(mic);
         let mut s = lock_session(&rt);
-        if s.playback.as_ref().is_some_and(|m| m.id == turn) {
-            s.playback = None;
+        if s.voice.playback.as_ref().is_some_and(|m| m.id == turn) {
+            s.voice.playback = None;
         }
     });
     started.await.map_err(|_| "Reply audio stopped.")
@@ -89,18 +89,18 @@ fn one_playback_grant_cannot_survive_stop_edit_or_an_action() {
     let mut s = Session::new();
     let id = s.begin_turn().unwrap();
     assert!(!s.may_listen(id));
-    s.reply_turn = Some(id);
+    s.voice.reply_turn = Some(id);
     assert!(s.may_listen(id));
-    s.issuing = true;
+    s.execution.issuing = true;
     assert!(!s.may_listen(id));
-    s.issuing = false;
+    s.execution.issuing = false;
     let alive = Arc::new(AtomicBool::new(true));
-    s.playback = Some(Monitor {
+    s.voice.playback = Some(Monitor {
         id,
         alive: alive.clone(),
     });
     s.stop_all();
     assert!(!alive.load(Ordering::Acquire));
     assert!(!s.may_listen(id));
-    assert!(s.reply_turn.is_none());
+    assert!(s.voice.reply_turn.is_none());
 }

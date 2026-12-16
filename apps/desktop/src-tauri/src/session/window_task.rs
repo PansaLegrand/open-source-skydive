@@ -69,9 +69,9 @@ impl Task {
         let mut session = Session::new();
         let window = self.window.clone();
         let goal = self.goal.clone();
-        session.selected_window = Some(Scope::from(&window));
+        session.target.selected_window = Some(Scope::from(&window));
         let id = session.begin_turn().unwrap();
-        session.window_task = Some(Progress::Pending {
+        session.execution.window_task = Some(Progress::Pending {
             turn: id,
             task: self,
             tool: WindowTool::Wider,
@@ -174,7 +174,7 @@ impl Session {
             turn: expected,
             task,
             tool: reviewed,
-        }) = self.window_task.take()
+        }) = self.execution.window_task.take()
         else {
             return Err(STALE);
         };
@@ -199,11 +199,11 @@ impl Session {
             && self.current(turn)
             && self.scope() == Some(Scope::from(&task.window))
             && self.controller.state() == ControllerState::Idle
-            && self.window_task.is_none()
+            && self.execution.window_task.is_none()
         {
             task.last_effect = Some(Instant::now());
             task.verified.push((tool, message.to_owned()));
-            self.window_task = Some(Progress::Ready {
+            self.execution.window_task = Some(Progress::Ready {
                 turn,
                 task,
                 until: Instant::now() + Duration::from_secs(30),
@@ -212,18 +212,18 @@ impl Session {
     }
 
     pub(super) fn next_ready(&self) -> bool {
-        let Some(Progress::Ready { turn, task, until }) = &self.window_task else {
+        let Some(Progress::Ready { turn, task, until }) = &self.execution.window_task else {
             return false;
         };
         self.current(*turn)
             && Instant::now() < *until
             && self.scope() == Some(Scope::from(&task.window))
-            && !self.issuing
-            && self.assist.is_none()
-            && self.handsfree.is_none()
-            && self.capture.is_none()
-            && self.in_flight.is_none()
-            && self.live.is_none()
+            && !self.execution.issuing
+            && self.execution.assist.is_none()
+            && self.voice.handsfree.is_none()
+            && self.target.capture.is_none()
+            && self.execution.in_flight.is_none()
+            && self.voice.live.is_none()
             && self.controller.state() == ControllerState::Idle
     }
 
@@ -231,7 +231,7 @@ impl Session {
         if !self.current(turn) || !self.next_ready() {
             return Err(STALE);
         }
-        let Some(Progress::Ready { task, .. }) = self.window_task.take() else {
+        let Some(Progress::Ready { task, .. }) = self.execution.window_task.take() else {
             return Err(STALE);
         };
         if task.goal != goal {
@@ -249,8 +249,8 @@ mod tests {
         let mut s = Session::new();
         let w = assist::tests::target();
         let turn = s.begin_turn().unwrap();
-        s.selected_window = Some(Scope::from(&w));
-        s.window_task = Some(Progress::Pending {
+        s.target.selected_window = Some(Scope::from(&w));
+        s.execution.window_task = Some(Progress::Pending {
             turn,
             task: Task::new(GOAL, &w, None).unwrap(),
             tool: WindowTool::Wider,
@@ -341,7 +341,7 @@ mod tests {
             };
             match mode {
                 3 => s.stop_all(),
-                4 => s.selected_window = None,
+                4 => s.target.selected_window = None,
                 5 => {
                     s.begin_turn().unwrap();
                 }
@@ -352,7 +352,7 @@ mod tests {
                 6 => s.stop_all(),
                 7 => assert!(s.take_next(turn, "Actually stop").is_err()),
                 8 => {
-                    if let Some(Progress::Ready { until, .. }) = &mut s.window_task {
+                    if let Some(Progress::Ready { until, .. }) = &mut s.execution.window_task {
                         *until = Instant::now();
                     }
                 }

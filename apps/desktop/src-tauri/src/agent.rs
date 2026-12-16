@@ -884,12 +884,31 @@ pub async fn plan(
         history,
         context,
         observation,
-        image,
+        image.map(Image::Uploaded),
         Menu::reference(profile),
         false,
         on_preview,
     )
     .await
+}
+
+#[derive(Clone, Copy)]
+pub enum Image<'a> {
+    Uploaded(&'a str),
+    Scoped(&'a str, &'a [crate::native::grounding::Badge]),
+}
+impl<'a> Image<'a> {
+    fn data(self) -> &'a str {
+        match self {
+            Self::Uploaded(data) | Self::Scoped(data, _) => data,
+        }
+    }
+    fn badges(self) -> &'a [crate::native::grounding::Badge] {
+        match self {
+            Self::Uploaded(_) => &[],
+            Self::Scoped(_, badges) => badges,
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -899,7 +918,7 @@ pub async fn plan_with_menu(
     history: &[Turn],
     context: &DesktopContext,
     observation: Option<&WindowObservation>,
-    image: Option<&str>,
+    visual: Option<Image<'_>>,
     menu: Menu,
     native_tools: bool,
     mut on_preview: impl FnMut(&Plan) + Send,
@@ -908,6 +927,7 @@ pub async fn plan_with_menu(
         return Err("Enter a shorter, specific task.");
     }
     let url = s.protocol.endpoint(&s.base)?;
+    let image = visual.map(Image::data);
 
     let mut sections = Vec::new();
     if let Some(ctx_block) = format_context(context) {
@@ -916,8 +936,14 @@ pub async fn plan_with_menu(
     if let Some(obs) = observation {
         obs.check_disclosure()?;
         sections.push(format_observation(obs));
-        if image.is_some() {
-            let badges = crate::native::grounding::badges(obs);
+        if let Some(visual) = visual {
+            let badges = visual.badges();
+            if badges
+                .iter()
+                .any(|b| b.element.is_some_and(|i| i >= obs.elements.len()))
+            {
+                return Err("Image scope mismatch.");
+            }
             if !badges.is_empty() {
                 let marks:Vec<_>=badges.iter().map(|b|json!({"number":b.number,"rect":b.rect,"id":b.element.map(|i|&obs.elements[i].id)})).collect();
                 sections.push(format!("Image reference badges (0..1000): {}. Prefer exact semantic IDs. A null ID is a reference tile only. Locate the precise object inside it for guide_region. Never treat a badge itself as a control.",json!(marks)));
@@ -2198,4 +2224,17 @@ pub(super) mod tests {
         println!("Validated image response with center {x},{y}");
         assert!((785..=980).contains(&x) && (75..=205).contains(&y));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn uploaded_jpegs_never_inherit_observation_badges() {
+    let marks = [crate::native::grounding::Badge {
+        number: 1,
+        rect: [0, 0, 10, 10],
+        element: Some(0),
+    }];
+    let bytes = "data:image/jpeg;base64,AAAA";
+    assert!(Image::Uploaded(bytes).badges().is_empty());
+    assert_eq!(Image::Scoped(bytes, &marks).badges(), marks);
 }

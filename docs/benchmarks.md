@@ -702,3 +702,9 @@ Reproduce with `npm run bench:languages`, `npm run bench:offline-voice`, `npm ru
 ## Core tool stream checks
 
 The two local `npm run bench:pi:tools` paths send SSE function events through the real desktop worker. The Responses decoder matches the final call to the observed identity and argument fragments. Chat requires a single tool index, a tool finish reason and the terminal marker. The tests reject conflicting completions, truncation, multiple calls and effect previews. The [real desktop scorer](../benchmarks/core/README.md) accepts one provider per run, inferred or explicitly required. These checks supply no physical trial rows.
+
+## Scoped visual fallback
+
+The host separates uploaded JPEGs from locally annotated frames. A one-use window grant can add a read-only vision pass for an unresolved semantic answer or clarification on a sparse or ambiguous window. Native tests reject stale image hashes, changed PIDs, expired marks and automatic fallback on a proposed window step. Each image-derived action still needs a separate explicit request and independent native target evidence.
+
+The first live Kie.ai Sol run after restoring SSE passed six synthetic decisions with eight tool requests and eight heartbeats in 69.878 seconds. This tests planner behavior only. Actual tap, menu, spoken interruption, live mark placement and hardware latency remain open.

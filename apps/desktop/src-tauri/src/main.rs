@@ -289,7 +289,7 @@ fn main() {
             session::copies::review_answer_draft,
             session::copies::prepare_document_copy,
             session::copies::save_document_copy,
-            session::propose,
+            session::proposal::propose,
             session::apply_proposal,
             expand_launcher,
             symbol::shell_ready,

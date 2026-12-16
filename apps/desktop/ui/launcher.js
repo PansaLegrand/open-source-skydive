@@ -63,6 +63,15 @@ let session = {
 let windowsList = [];
 let pixels = null;
 let image = null;
+let visualGrant = null;
+function clearVisualGrant() {
+  visualGrant=null;
+  $("visual-window").checked=false;
+}
+$("visual-window").onchange=()=>{
+  visualGrant=$("visual-window").checked?speechWindowOf(session):null;
+  renderStatus();
+};
 const speaker=localSpeaker(window.speechSynthesis,window.SpeechSynthesisUtterance,
   (turn,enable)=>invoke("monitor_reply",{turn,enable}),text=>{
     $("speaking").textContent=text;
@@ -1217,6 +1226,10 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = session.private || !session.planner_connected || (hasVoice() && !planning);
+  const canGround = !!speechWindowOf(session) && session.planner_connected &&
+    session.capabilities.screen_capture && !image && !session.private && !hasVoice();
+  $("visual-option").hidden=!canGround;
+  if (!canGround || (visualGrant && !sameSpeechWindow(visualGrant,session))) clearVisualGrant();
   const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps" : "";
   $("sharing").textContent = speechPlan
     ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch && !win
@@ -1226,7 +1239,7 @@ function renderStatus() {
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
     : "Routine actions run automatically. Stop anytime. Planner input · " +
-    ["request", "local date", "recent turns", "installed apps and default browser", included, image ? "image" : ""]
+    ["request", "local date", "recent turns", "installed apps and default browser", included, image ? "image" : visualGrant ? "one window image if needed" : ""]
       .filter(Boolean)
       .join(", ");
 
@@ -1441,6 +1454,7 @@ async function stopAll(
 }
 
 function clearImage() {
+  clearVisualGrant();
   pixels = null;
   image = null;
   $("photo").removeAttribute("src");
@@ -1754,11 +1768,11 @@ function showProposal(reply) {
   const body = $("body");
   const details = $("details");
 
-  if (plan.kind === "guide_element") {
+  if (plan.kind === "guide_element" || (plan.kind==="guide_region" && !image && overlay_shown)) {
     heading.textContent = plan.label;
     body.textContent = plan.instruction;
     details.textContent = overlay_shown
-      ? "Return to the selected window to see the mark."
+      ? (plan.kind==="guide_region" ? "Live visual estimate. The mark expires if this view changes." : "Return to the selected window to see the mark.")
       : "Overlay unavailable. Use the instruction above.";
     if (reply.can_follow) {
       details.textContent += " Follow steps shares updated labels, layout, title and cursor with " +
@@ -1989,9 +2003,13 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
   );
   try {
     previewId = generation;
+    const visualWindow = !image && !excerptTurn && !continueTurn && !taskTurn &&
+      visualGrant && sameSpeechWindow(visualGrant,session) ? visualGrant : null;
+    clearVisualGrant();
     const reply = await invoke("propose", {
       task,
       image,
+      ...(visualWindow ? { visualWindow } : {}),
       continueTurn, taskTurn, ...(excerptTurn === null ? {} : { excerptTurn }), expectedTurn: session.turn_id,
       previewId: generation,
     });

@@ -11,7 +11,7 @@ use std::ops::ControlFlow::{self, Break, Continue};
 pub(super) fn arm_offer(s: &mut Session, id: u64, app: String) -> Answer<()> {
     // The production creation matrix has not qualified a native platform yet.
     // Only this initial absence of an adapter can offer a smaller operation.
-    if !s.current(id) || s.issuing || s.pending_action.is_some() {
+    if !s.current(id) || s.execution.issuing || s.reviews.pending_action.is_some() {
         return Err("The document request is no longer current.");
     }
     let mut task = Task::new(id, None);
@@ -298,7 +298,10 @@ impl Owner {
         }
         let permit = {
             let mut s = super::lock_session(&self.rt);
-            if !s.current(self.turn) || !s.issuing || view.revision != s.revision {
+            if !s.current(self.turn)
+                || !s.execution.issuing
+                || view.revision != s.execution.revision
+            {
                 return Err(STALE);
             }
             let id = s.alloc_id();
@@ -316,9 +319,9 @@ impl Owner {
             Err(_) => Some(0),
         };
         let mut s = super::lock_session(&self.rt);
-        s.revision += 1;
+        s.execution.revision += 1;
         let after = View {
-            revision: s.revision,
+            revision: s.execution.revision,
             ..view
         };
         let decision = s.controller.observe(id, after, evidence);
@@ -329,7 +332,7 @@ impl Owner {
         }
     }
     fn revision(&self) -> u64 {
-        super::lock_session(&self.rt).revision
+        super::lock_session(&self.rt).execution.revision
     }
     fn run(&self, job: Job) -> Answer<String> {
         use crate::native::editor::{Empty, Insert, Open, Ready, Shortcut};
@@ -361,14 +364,14 @@ pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<String
     tauri::async_runtime::spawn_blocking(move || {
         let job = {
             let mut s = super::lock_session(&rt);
-            if !s.current(turn) || s.issuing {
+            if !s.current(turn) || s.execution.issuing {
                 return Err(STALE);
             }
-            let job = s.blank.take().ok_or(STALE)?;
+            let job = s.reviews.blank.take().ok_or(STALE)?;
             if job.turn != turn || super::Instant::now() >= job.until {
                 return Err(STALE);
             }
-            s.issuing = true;
+            s.execution.issuing = true;
             job
         };
         let _guard = super::IssuingGuard { rt: rt.clone() };

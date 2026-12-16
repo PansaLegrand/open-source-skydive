@@ -33,7 +33,7 @@ async function fixture(t, permission=true, previous=null) {
   page.setDefaultTimeout(3500);
   const errors=[], plans=[], starts=[], permissions=[], effects=[];
   const state={turn_id:1, selected_window:permission && !previous ? win : null, previous_window:previous, model:"Offline test planner", planner_connected:true,
-    capabilities:{platform:"macos",accessibility:permission,global_stop:permission,overlay:true,window_listing:true},
+    capabilities:{platform:"macos",accessibility:permission,global_stop:permission,screen_capture:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
   const edits=[];
@@ -905,4 +905,19 @@ test(journeys.privacy,async t=>{
   await f.button("Pause for private work").waitFor();
   assert.equal(f.state.selected_window,null);
   assert.equal(f.plans.length,0);
+});
+
+test(journeys.visualGrant,async t=>{
+  const f=await fixture(t);
+  await f.button("More options").click();
+  await f.page.locator("#visual-window").check();
+  await f.button("More options").click();
+  await f.submit("Show the export control");
+  assert.deepEqual(f.plans[0].args.visualWindow,win);
+  await f.deliver(0,{plan:{kind:"guide_region",rect:[100,100,200,200],label:"File",instruction:"Open the menu"},can_follow:true,overlay_shown:true});
+  await f.button("Follow steps").waitFor();
+  await f.submit("Where is Print?");
+  assert.equal(f.plans[1].args.visualWindow,undefined);
+  await f.deliver(1,{plan:{kind:"answer",text:"Review this window."}});
+  assert.equal(f.starts.length,0);
 });
