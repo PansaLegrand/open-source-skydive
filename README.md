@@ -31,14 +31,14 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
 
-**Mac window controls.** On a supported Mac, say “wider” from a disposable window. Check the app name and click **Use** on the symbol. When a question needs an optional planner, **Share text only** stops listening and sends just the reviewed question. [See the checks and limitations](docs/benchmarks.md#07-compact-desktop-entry).
+**Watch a live hint.** On a supported window with access already granted, say “Show me the Save button, please” while the button is visible. During a longer phrase, a provisional transcript can highlight a unique accessible control. The preview cannot click. For a spoken question, **Share text only** sends just the reviewed words. **Guide with labels** adds context only from an explicitly selected window. [What the tests establish](docs/benchmarks.md#voice-and-screen-review).
 
-**Developer preview · 0.7.2-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
 3. On a Mac with Pages installed, type `open a new doc in pages`. The preview offers **Open Pages only** or **Cancel**. Cancel keeps your draft. Creating an unsaved document inside Pages is still in development.
-4. With window access granted, focus a disposable, resizable window and ask for `wider`. Check the suggested app before choosing **Use**. Once the width changes, ask for `undo resize` from the same window. Automatic focus return is experimental. If it fails, see [window setup](docs/local-assist.md#try-the-previous-window).
+4. In a disposable, resizable window, try saying “make it wider”. With continuous evidence of the same foreground window and no input since speech began, the host can proceed after a 750 ms preview. Move the pointer or speak again to interrupt. Uncertain targets still require review. Try “undo resize” in the same window. [Limits and manual tests](docs/local-assist.md#try-the-previous-window).
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.
 

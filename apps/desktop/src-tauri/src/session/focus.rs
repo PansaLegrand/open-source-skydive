@@ -4,6 +4,7 @@
 
 use super::{lock_session, native, smoke_requested, Answer, Runtime, Session};
 use crate::native::{Scope, WindowInfo};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::WebviewWindow;
 
@@ -11,12 +12,22 @@ const LIFETIME: Duration = Duration::from_secs(30);
 const CHANGED: &str = "The original window changed. Confirm the target again.";
 const PAUSED: &str = "You took over. No action was sent.";
 const EXPIRED: &str = "The window suggestion expired. Choose the target again.";
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(120);
+const MAX_GAP: Duration = Duration::from_millis(300);
+
+// Shared by the listening worker and the handoff to Assist. An observed
+// mismatch permanently retires this phrase, even if the window returns.
+struct Tracking {
+    onset: Instant,
+    last: Mutex<Option<Instant>>,
+}
 
 #[derive(Clone)]
 pub(crate) struct Candidate {
     original: WindowInfo,
     own_pid: u32,
     captured: Instant,
+    speech: Option<Arc<Tracking>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +57,7 @@ impl Candidate {
             original: target.clone(),
             own_pid,
             captured: now,
+            speech: None,
         })
     }
 
@@ -110,6 +122,19 @@ pub(super) struct Suggestion {
 }
 
 impl Session {
+    pub(super) fn bound_suggestion(&self, turn: u64, text: &str, onset: Instant) -> bool {
+        self.current(turn)
+            && can_monitor(self)
+            && self.handsfree.as_ref().and_then(|run| run.onset()) == Some(onset)
+            && self.suggestion.as_ref().is_some_and(|s| {
+                s.command == text
+                    && s.candidate
+                        .speech
+                        .as_ref()
+                        .is_some_and(|proof| proof.onset == onset)
+            })
+    }
+
     pub(super) fn clear_suggestion(&mut self) {
         self.candidate = None;
         self.suggestion = None;
@@ -254,32 +279,191 @@ impl ReturnCheck {
     }
 }
 
-// Reacquire only a hint for a later phrase. It needs a new, named Use
-// decision and can never replace an explicitly selected window.
-pub(super) fn remember_utterance(rt: &Runtime, turn: u64) {
-    let eligible = |s: &Session| {
-        s.current(turn)
-            && s.handsfree.is_some()
-            && s.scope().is_none()
-            && s.candidate.is_none()
-            && !s.issuing
-    };
-    if !eligible(&lock_session(rt)) || smoke_requested() {
-        return;
-    }
+fn can_monitor(s: &Session) -> bool {
+    s.handsfree
+        .as_ref()
+        .is_some_and(|h| h.listening() && h.current())
+        && s.scope().is_none()
+        && s.last_observation.is_none()
+        && s.capture.is_none()
+        && s.assist.is_none()
+        && s.live.is_none()
+        && !s.issuing
+}
+
+fn platform_ready() -> bool {
     let caps = native::capabilities();
-    if !caps.accessibility || !caps.global_stop {
+    caps.window_listing
+        && caps.global_stop
+        && caps.overlay
+        && (caps.platform == "windows" || (caps.platform == "macos" && caps.accessibility))
+}
+
+// One foreground identity only. Never query control trees or bring a window
+// forward. A snapshot begun while idle cannot be installed after a new onset.
+pub(super) fn watch_utterance(rt: &Runtime) {
+    let (turn, tracked) = {
+        let s = lock_session(rt);
+        if !can_monitor(&s) {
+            return;
+        }
+        let Some(run) = &s.handsfree else { return };
+        let tracked = if run.awaiting_speech() {
+            if run
+                .foreground
+                .as_ref()
+                .is_some_and(|c| c.captured.elapsed() < SAMPLE_INTERVAL)
+            {
+                return;
+            }
+            None
+        } else {
+            let Some(candidate) = s.candidate.as_ref().filter(|c| c.speech.is_some()) else {
+                return;
+            };
+            Some(candidate.clone())
+        };
+        (s.active_id, tracked)
+    };
+    if let Some(candidate) = tracked {
+        if let Some(proof) = &candidate.speech {
+            let due = proof
+                .last
+                .lock()
+                .is_ok_and(|last| last.is_some_and(|t| t.elapsed() >= SAMPLE_INTERVAL));
+            if due {
+                let _ = candidate.check_direct(proof.onset);
+            }
+        }
         return;
     }
     let then = Instant::now();
-    let candidate = Candidate::capture(&native::list_windows(), std::process::id(), then);
+    let prior = if platform_ready() {
+        Candidate::capture(&native::list_windows(), std::process::id(), then)
+    } else {
+        None
+    };
+    let mut s = lock_session(rt);
+    if s.current(turn) && can_monitor(&s) {
+        if let Some(run) = s.handsfree.as_mut().filter(|run| run.awaiting_speech()) {
+            run.foreground = prior;
+        }
+    }
+}
+
+pub(super) fn remember_utterance(rt: &Runtime, turn: u64, onset: Instant) {
+    let eligible = |s: &Session| {
+        s.current(turn)
+            && can_monitor(s)
+            && s.handsfree.as_ref().and_then(|h| h.onset()) == Some(onset)
+    };
+    let (hint, prior) = {
+        let mut s = lock_session(rt);
+        if !eligible(&s) {
+            return;
+        }
+        (
+            s.candidate.clone(),
+            s.handsfree.as_mut().and_then(|run| run.foreground.take()),
+        )
+    };
+    if smoke_requested() || !platform_ready() {
+        return;
+    }
+    let then = Instant::now();
+    let windows = native::list_windows();
+    // A first observation made after onset can support a named Use prompt,
+    // never an automatic action. Keep any original invocation hint intact.
+    let Some(mut candidate) = hint
+        .or_else(|| prior.clone())
+        .or_else(|| Candidate::capture(&windows, std::process::id(), then))
+    else {
+        return;
+    };
+    if let Some(prior) = prior {
+        candidate.bind(
+            &prior,
+            onset,
+            &windows,
+            native::physical_input_age_ms(),
+            Instant::now(),
+        );
+    }
     let mut s = lock_session(rt);
     if eligible(&s) {
-        s.candidate = candidate;
+        s.candidate = Some(candidate);
     }
 }
 
 impl Candidate {
+    fn bind(
+        &mut self,
+        prior: &Candidate,
+        onset: Instant,
+        windows: &[WindowInfo],
+        age: Option<u64>,
+        now: Instant,
+    ) {
+        // A redacted title cannot prove that the same document remains
+        // active inside a reused window. Keep the named Use path available.
+        if self.original != prior.original
+            || self.original.title.trim().is_empty()
+            || self.original.app_name == "Unknown application"
+            || prior.captured > onset
+            || now < onset
+        {
+            return;
+        }
+        self.speech = Some(Arc::new(Tracking {
+            onset,
+            last: Mutex::new(Some(prior.captured)),
+        }));
+        let _ = self.observe_direct(onset, windows, age, now);
+    }
+
+    fn observe_direct(
+        &self,
+        onset: Instant,
+        windows: &[WindowInfo],
+        age: Option<u64>,
+        now: Instant,
+    ) -> Answer<()> {
+        let tracking = self
+            .speech
+            .as_ref()
+            .filter(|s| s.onset == onset)
+            .ok_or(CHANGED)?;
+        let mut last = tracking.last.lock().map_err(|_| CHANGED)?;
+        let prior = last.take().ok_or(CHANGED)?;
+        if !now
+            .checked_duration_since(prior)
+            .is_some_and(|gap| gap <= MAX_GAP)
+        {
+            return Err(EXPIRED);
+        }
+        let elapsed = now.checked_duration_since(onset).ok_or(CHANGED)?;
+        let takeover = age.is_none_or(|age| u128::from(age) <= elapsed.as_millis() + 10);
+        if self.revalidate(windows, false, takeover, now)? != Focus::Target {
+            return Err(CHANGED);
+        }
+        *last = Some(now);
+        Ok(())
+    }
+
+    pub(super) fn check_direct(&self, onset: Instant) -> Answer<()> {
+        let windows = if platform_ready() {
+            native::list_windows()
+        } else {
+            Vec::new()
+        };
+        self.observe_direct(
+            onset,
+            &windows,
+            native::physical_input_age_ms(),
+            Instant::now(),
+        )
+    }
+
     pub(super) fn confirm_foreground(&self) -> Answer<Instant> {
         let since = Instant::now();
         let windows = native::list_windows();
@@ -346,6 +530,79 @@ mod tests {
                 height: 420.,
             },
             is_focused,
+        }
+    }
+
+    #[test]
+    fn only_a_recent_pre_onset_match_can_start_tracking() {
+        let t = Instant::now();
+        let onset = t + Duration::from_millis(100);
+        let target = [window(2, 10, true)];
+        let prior = Candidate::capture(&target, OWN, t).unwrap();
+        let mut bound = prior.clone();
+        bound.bind(&prior, onset, &target, Some(1000), onset);
+        let check = |c: &Candidate| c.observe_direct(onset, &target, Some(1000), onset);
+        assert_eq!(check(&bound), Ok(()));
+        // An ordinary Use hint and a proof for a different utterance never work.
+        assert_eq!(check(&prior), Err(CHANGED));
+        let mut hidden = window(2, 10, true);
+        hidden.title.clear();
+        let hidden = [hidden];
+        let redacted = Candidate::capture(&hidden, OWN, t).unwrap();
+        let mut c = redacted.clone();
+        c.bind(&redacted, onset, &hidden, Some(1000), onset);
+        assert!(c.speech.is_none());
+        assert_eq!(
+            bound.observe_direct(t, &target, Some(1000), onset),
+            Err(CHANGED)
+        );
+        for wrong in [
+            Candidate::capture(&target, OWN, onset + Duration::from_millis(1)).unwrap(),
+            Candidate::capture(&[window(3, 11, true)], OWN, t).unwrap(),
+        ] {
+            let mut c = prior.clone();
+            c.bind(&wrong, onset, &target, Some(1000), onset);
+            assert_eq!(check(&c), Err(CHANGED));
+        }
+        let mut delayed = prior.clone();
+        delayed.bind(&prior, onset, &target, Some(1000), onset + MAX_GAP);
+        assert!(check(&delayed).is_err());
+    }
+
+    #[test]
+    fn direct_tracking_latches_bystanders_title_motion_input_and_sample_loss() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let w = window(2, 10, true);
+        let target = std::slice::from_ref(&w);
+        let mut moved = w.clone();
+        moved.bounds.x += 1.;
+        let mut help = w.clone();
+        help.title = "Help".into();
+        let prior = Candidate::capture(target, OWN, t).unwrap();
+        for (windows, age, when) in [
+            (
+                vec![window(2, 10, false), window(3, 11, true)],
+                Some(1000),
+                200,
+            ),
+            (vec![window(2, 11, true)], Some(1000), 200),
+            (vec![help], Some(1000), 200),
+            (vec![moved], Some(1000), 200),
+            (vec![w.clone(), w.clone()], Some(1000), 200),
+            (vec![w.clone()], None, 200),
+            (vec![w.clone()], Some(99), 200),
+            (vec![w.clone()], Some(1000), 401),
+        ] {
+            let mut active = prior.clone();
+            active.bind(&prior, at(100), target, Some(1000), at(100));
+            let handoff = active.clone();
+            assert!(active
+                .observe_direct(at(100), &windows, age, at(when))
+                .is_err());
+            assert!(handoff
+                .observe_direct(at(100), target, Some(1000), at(when + 1))
+                .is_err());
         }
     }
 

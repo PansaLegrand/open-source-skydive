@@ -18,6 +18,7 @@ const MISSING: &str =
     "The local speech model is missing. Install Skydive with voice support or type your request.";
 const INVALID: &str =
     "The local speech model failed verification. Reinstall Skydive or type your request.";
+pub(super) const STOPPED: &str = "Stopped.";
 
 fn location(exe: &Path, mac: bool, development: Option<PathBuf>) -> Option<PathBuf> {
     let dir = exe.parent()?;
@@ -52,11 +53,16 @@ pub fn available() -> bool {
     path().is_some_and(|p| candidate(&p, SIZE))
 }
 
-pub(crate) fn read() -> Result<Vec<u8>, &'static str> {
-    verified(&path().ok_or(MISSING)?, SIZE, SHA256)
+pub(super) fn read(current: &impl Fn() -> bool) -> Result<Vec<u8>, &'static str> {
+    verified(&path().ok_or(MISSING)?, SIZE, SHA256, current)
 }
 
-fn verified(path: &Path, size: usize, digest: [u8; 32]) -> Result<Vec<u8>, &'static str> {
+fn verified(
+    path: &Path,
+    size: usize,
+    digest: [u8; 32],
+    current: &impl Fn() -> bool,
+) -> Result<Vec<u8>, &'static str> {
     if !candidate(path, size) {
         return Err(MISSING);
     }
@@ -67,9 +73,19 @@ fn verified(path: &Path, size: usize, digest: [u8; 32]) -> Result<Vec<u8>, &'sta
     bytes
         .try_reserve_exact(size)
         .map_err(|_| "Not enough memory for local voice. Type your request.")?;
-    bytes.resize(size, 0);
-    file.read_exact(&mut bytes).map_err(|_| INVALID)?;
-    let actual: [u8; 32] = Sha256::digest(&bytes).into();
+    // Check cancellation between chunks, including during slow debug-mode
+    // hashing. No partial buffer can reach the native model loader.
+    let mut hash = Sha256::new();
+    while bytes.len() < size {
+        if !current() {
+            return Err(STOPPED);
+        }
+        let start = bytes.len();
+        bytes.resize(size.min(start + 1024 * 1024), 0);
+        file.read_exact(&mut bytes[start..]).map_err(|_| INVALID)?;
+        hash.update(&bytes[start..]);
+    }
+    let actual: [u8; 32] = hash.finalize().into();
     if file.read(&mut [0]).map_err(|_| INVALID)? != 0 || actual != digest {
         return Err(INVALID);
     }
@@ -108,18 +124,31 @@ mod tests {
         assert!(!candidate(&file, 3));
         for wrong in ["ab", "abcd"] {
             fs::write(&file, wrong).unwrap();
-            assert!(verified(&file, 3, expected).is_err());
+            assert!(verified(&file, 3, expected, &|| true).is_err());
         }
         fs::write(&file, "bad").unwrap();
         assert!(candidate(&file, 3));
-        assert_eq!(verified(&file, 3, expected), Err(INVALID));
+        assert_eq!(verified(&file, 3, expected, &|| true), Err(INVALID));
         fs::write(&file, "abc").unwrap();
-        assert_eq!(verified(&file, 3, expected).unwrap(), b"abc");
+        assert_eq!(verified(&file, 3, expected, &|| true).unwrap(), b"abc");
         #[cfg(unix)]
         {
             let link = dir.path().join("alias");
             std::os::unix::fs::symlink(&file, &link).unwrap();
             assert!(!candidate(&link, 3));
         }
+    }
+
+    #[test]
+    fn cancelled_read_stops_before_hashing_the_next_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILENAME);
+        let size = 1024 * 1024 + 1;
+        File::create(&file).unwrap().set_len(size as u64).unwrap();
+        let first = std::cell::Cell::new(true);
+        assert!(matches!(
+            verified(&file, size, [0; 32], &|| first.replace(false)),
+            Err(STOPPED)
+        ));
     }
 }

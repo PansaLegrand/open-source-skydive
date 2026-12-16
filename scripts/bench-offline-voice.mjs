@@ -15,6 +15,7 @@ const phrases = {
   pages: "open a new doc in pages",
   "long-pages": "open a new document in pages",
   stop: "Stop.",
+  preview: "Show me the Save button please while I am editing the current presentation.",
   wider: "Make it wider.",
   replace: "Replace Draft with Final in my presentation.",
 };
@@ -76,17 +77,19 @@ function generate(directory) {
     });
     for (const [name, pcm] of samples)
       writeFileSync(join(directory, name + ".pcm"), pcm, { flag: "wx", mode: 0o600 });
-    console.log("Generated six synthetic voice fixtures with Samantha at 170 words per minute.");
+    console.log("Generated six command fixtures and one paced preview fixture with Samantha at 170 words per minute.");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-function run(directory) {
+function run(directory, vocabulary) {
+  const test = vocabulary ? "whisper::tests::vocabulary_trial" : benchmark;
+  const manifest = vocabulary ? "apps/desktop/src-tauri/asr/Cargo.toml" : "apps/desktop/src-tauri/Cargo.toml";
   const model = resolve(process.env.SKY_WHISPER_MODEL_PATH || join(root, "models/ggml-base.bin"));
   const result = spawnSync("cargo", [
-    "test", "--locked", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml",
-    "--", "--ignored", "--exact", benchmark, "--nocapture",
+    "test", "--locked", "--manifest-path", manifest,
+    "--", "--ignored", "--exact", test, "--nocapture",
   ], {
     cwd: root,
     env: {
@@ -100,13 +103,14 @@ function run(directory) {
   });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.status !== 0) throw Error("Offline benchmark failed. Check local dependencies and Whisper Base.");
-  if (!result.stdout.includes(benchmark) || !result.stdout.includes("test result: ok. 1 passed"))
+  if (!result.stdout.includes(test) || !result.stdout.includes("test result: ok. 1 passed"))
     throw Error("The offline benchmark did not run.");
 }
 
 function main(args) {
   if (process.platform !== "darwin") throw Error("Fixture synthesis requires macOS.");
-  if (args.length) {
+  const vocabulary = args.length === 1 && args[0] === "--vocabulary";
+  if (args.length && !vocabulary) {
     if (args.length !== 2 || args[0] !== "--fixtures-only" || !isAbsolute(args[1]))
       throw Error("Use --fixtures-only with an absolute path to an empty directory.");
     const directory = resolve(args[1]);
@@ -120,7 +124,7 @@ function main(args) {
   const directory = mkdtempSync(join(tmpdir(), "skydive-speech-"));
   try {
     generate(directory);
-    run(directory);
+    run(directory, vocabulary);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

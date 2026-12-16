@@ -330,6 +330,7 @@ async fn run(
     let mut pointer = None;
     let mut revision = 0u64;
     let mut next_capture = Instant::now();
+    let mut video = live::VideoSchedule::default();
     let mut ink_until = None::<Instant>;
     let mut capturing = false;
     let (tx, mut frames) = tokio::sync::mpsc::channel(1);
@@ -347,9 +348,10 @@ async fn run(
                 let now=Instant::now();
                 let onset=speech_onset_ms.swap(0,Ordering::AcqRel);
                 if onset!=0 {
-                    let mut tl=grant.timeline.lock().unwrap_or_else(|e|e.into_inner());
+                    // push_audio already requested the onset keyframe. A fresh
+                    // capture may even have arrived before this timer tick.
+                    let tl=grant.timeline.lock().unwrap_or_else(|e|e.into_inner());
                     pointer=pointer_at(&tl,onset-1);
-                    tl.request_keyframe();
                     drop(tl);
                     next_capture=now;
                     ink_until=None;
@@ -420,7 +422,7 @@ async fn run(
                     let mut tl=grant.timeline.lock().unwrap_or_else(|e|e.into_inner());
                     if generation!=grant.gate.generation()||
                         !tl.offer_frame(Frame{at_ms,revision,jpeg:captured.jpeg,changed}){continue}
-                    tl.sample(now_ms(),grant.alive.load(Ordering::Acquire)).map(|f|f.jpeg.clone())
+                    video.sample(&mut tl,now_ms(),grant.alive.load(Ordering::Acquire))
                 };
                 if let Some(jpeg)=jpeg {
                     let data_url=native::encode_jpeg_data_url(&jpeg);

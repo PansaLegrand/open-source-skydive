@@ -140,7 +140,7 @@ body:is([data-live], [data-assist], [data-setup]) header #mode {
   padding-inline: 8px;
 }
 body:is([data-live], [data-assist], [data-setup]) #stop { grid-area: 1 / 2; }
-#result, #sharing, #context, #preview, #heard {
+#result, #sharing, #context, #preview, #heard, #interim {
   display: block;
   padding: 2px 10px;
   margin: 8px 0 0;
@@ -150,14 +150,22 @@ body:is([data-live], [data-assist], [data-setup]) #stop { grid-area: 1 / 2; }
   color: var(--accent);
   font-weight: 550;
 }
-#heard {
+#heard, #interim-text {
   max-height: 5.8em;
   overflow: auto;
   color: var(--ink);
   user-select: text;
   white-space: pre-wrap;
 }
-#heard strong { color: var(--muted); margin-right: 4px; }
+#heard strong, #interim strong { color: var(--muted); margin-right: 4px; }
+#interim {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 3px;
+  border-radius: 10px;
+  background: var(--wash);
+  padding-block: 6px;
+}
 #result[data-error="true"] { color: var(--danger); }
 #preview {
   border-left: 3px solid #38887b;

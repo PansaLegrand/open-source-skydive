@@ -1,10 +1,10 @@
 # Open Source Skydive roadmap
 
-**In development · 0.7 · One place to ask.** Open Skydive, see one small symbol at the top of the desktop and ask for something in ordinary language. Skydive should keep the working app in view, ask only when it needs a decision and show exactly what it accomplished.
+**In development · 0.7.3 · See, speak and interrupt.** Keep the working application visible. A useful result is a correct mark during speech or an independently verified change in the intended app.
 
 ![Proposed symbol, composer, listening and checking states](docs/assets/compact-session.svg)
 
-**Current build · 0.7.2 preview.** [Local voice builds](docs/offline-voice.md) include Whisper Base. The spoken-document replay uses synthetic audio and a simulated folder choice. Live hardware acceptance remains open. You can [create a saved Word document or change text in a Word or PowerPoint copy](docs/document-copies.md). The document benchmark checks the edited file independently and verifies that the original stayed intact. The native symbol and compact request field replace the default 0.6 panel. [B10](docs/first-task.md) now offers an explicit launch-only fallback. Creating and independently verifying the document remain open. The [manual guide](docs/local-assist.md) covers the paired sample.
+**Current build · 0.7.3 preview.** Whisper reuses verified weights and produces read-only interim transcripts. A stable spoken width change can proceed through the normal preview and single-use controller. The [evidence log](docs/benchmarks.md#voice-and-screen-review) distinguishes synthetic tests from device acceptance. Real unsaved Pages creation remains open. The [saved-file utility](docs/document-copies.md) remains available separately and earns no live application credit.
 
 ## Delivery order
 
@@ -13,8 +13,9 @@
 | Checkpoint | What the person can do | Evidence required before promoting it |
 |---|---|---|
 | **0.7 · Ask** | Invoke one compact control. Type or use available speech without choosing Launcher, Guide, Assist or Live. | The exact sentence reaches a create-document goal. If creation is unavailable, offer **Open Pages only** or **Cancel**. No guessed app launch, lost draft or silent upload. Typed use works without an account. |
-| **0.8 · Complete** | Ask once and get a blank Pages document, with previous work untouched. | The [B10 desktop trial](docs/first-task.md) finds exactly one new editable blank document. A launch receipt, template chooser or already open document cannot count. Interrupt and retry tests produce zero duplicates. |
-| **0.9 · Correct** | Say “Wait”, change the target or ask for help, then continue in the same conversation. | The app follows the corrected target, guides with live ink and verifies each authorized action. Repeat the [Finder and TextEdit test](#m1--one-spoken-task-across-a-real-desktop) with real speech, physical takeover and Undo. **M1 stays open** until all its gates pass. |
+| **0.7.3 · Voice and screen** | See interim words, locate a control while speaking, interrupt a reversible width change. | Repeat the paced replay on real hardware. Measure speech onset, first visible correct ink, stable target, last permitted action, verification and recovery. |
+| **0.8 · Live application control** | Ask once and get a blank Pages document without disturbing prior work. | Bind the existing task runner to qualified Mac accessibility actions for New and Blank. Pass the [B10 desktop matrix](docs/first-task.md). Expand reusable AX and Windows UIA controls, selection and Windows capture behind corresponding safety tests. |
+| **0.9 · Model-driven correction** | Describe the goal naturally, say “Wait”, redirect the target and continue without switching modes. | Ground typed proposals in fresh observations, run only permitted actions and verify each one before replanning. Pass the [Finder and TextEdit trial](#m1--one-spoken-task-across-a-real-desktop) with real speech, physical takeover and Undo. **M1 stays open** until all gates pass. |
 | **M2 · Generalize** | Repeat the experience in unrelated apps and on Windows. | Same session and safety tests with an independent Windows editor and File Explorer, including mixed DPI and permission failures. Start the multi-app billing sandbox only after the core interaction is reusable. |
 | **M3 · Evaluate** | Rely on predictable recovery, timing and costs. | Matched device and model trials, real interruptions, pinned OSWorld evaluation and separate B09 safety evidence. |
 | **M4 · Distribute** | Install one app and complete a real task unaided. | Signed, recoverable builds, verified offline assets, measured first use and explicit approval before any real billing pilot. |
@@ -34,6 +35,8 @@ Measure completion against the original request. For “update the deck”, coun
 
 ## Next commits in order
 
+**Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Keep the local grammar for deterministic commands, cancellation and safe offline behavior. Expand language coverage through typed model proposals and fresh control observations. The host owns permission, scope, execution and readback.
+
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.
 
 | Order | Change | Done when |
@@ -47,19 +50,19 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Priority rule.** Commit a verified step and continue the next deterministic test. Defer only the part that needs a person, unavailable device or external access. Record it in the TODOs below. While M1 is open, prioritize this sequence over more launcher aliases, additional practice screens, speculative billing simulations or provider expansion. Keep the current billing tests running. Independent work on later milestones is welcome when it removes a concrete blocker or fixes a regression.
 
-**Step 4 is under test.** The symbol now takes a one-time foreground hint for local window actions. A named confirmation can dismiss the composer. The native host must verify that the OS returned focus to the same window before acting. Manual selection and its timed switch remain available under **…**. See [focus evidence](docs/benchmarks.md#07-compact-desktop-entry). The Mac handoff now hides the confirmed window on the AppKit thread and verifies foreground identity during a bounded return. Leave the checkbox open until the normal path works on both hosts.
+**Step 4 is under test.** For a simple spoken width change, check the same identifiable window before speech, at onset and through the preview and dispatch. Keep the named confirmation when evidence is incomplete. A lost target or physical takeover blocks automatic action. Typed commands keep the reviewed handoff. Repeat on both hosts before closing this step.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.
 
 **0.7 review follow-up.** Guide questions, action labels and explicit commands now have separate routing tests. Mac voice checks the available English regions and holds the chosen locale for the session. Test a working region other than US English and the no-local-model case before promoting voice.
 
-**Native speech routing.** Final transcripts now enter the Rust router directly. The Mac symbol can confirm a suggested window without opening the field. A spoken question needs a separate **Share text only** click before it goes to a configured planner. Keep step 6 open for real speech, correction timing and end-to-end testing.
+**Native speech routing.** Rust owns the final, including when the field is hidden. Use a configured planner only after a specific disclosure choice. A spoken question can request text alone or a read-only semantic guide with a selected window. A provisional transcript never goes to the planner. The full multi-step model loop remains a 0.9 task.
 
 **Step 5 is in progress.** The native document runner now models each launch, focus change, New request and blank-template choice separately. Nine deterministic runner tests use the real controller with synthetic observations. The [Mac inventory](docs/first-task.md#read-only-mac-inventory) has inspected a disposable editor. No production editor yet supplies a qualified document identity, safe template choice and independent readback. Keep **Open Pages only** as the explicit fallback.
 
 **Document copies · 0.7.1.** A person can choose an input file and review the requested edit before publishing one new copy. This exercises real document handling while the Pages-specific identity and template checks remain open. It earns no credit for unsaved Pages creation.
 
-**Step 6 · Offline voice.** The detector and ASR library have separate headless jobs. Host integration and the audio-to-document replay remain independent checks. Capture, speech activity detection, transcription, intent routing and document writing now have independently runnable checks. One offline synthetic replay produced five of six expected outcomes. “Doc” was misheard as “dock”. Keep the spoken B10 gate open. Do not treat a synthetic voice or a file write with simulated consent as a completed human trial.
+**Step 6 · Offline voice.** The cached decoder and detector have separate jobs. The real-time replay uses a synthetic control and paced speech. The final-only replay still misses “doc” as “dock”. Do not bias commands toward a vocabulary that also produces false captions on noise. Keep real-device qualification open.
 
 ## TODOs for human and hardware review
 
@@ -67,7 +70,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 | TODO | What needs a person or device | Evidence to collect |
 |---|---|---|
-| [ ] 0.7.2 · Voice devices | Start the packaged model on a Mac without Apple speech assets and on a Windows computer with a real input device. Include denied permission, unplugging, an interruption during decoding and a second speaker. | Record microphone start and physical shutdown, recognition errors, user corrections and time to a verified document. Repeat each voice trial with a fresh profile. |
+| [ ] 0.7.3 · Live trial | Test speaking while a unique control is visible. Repeat with duplicate controls, a bystander, slow accessibility, speech correction, Mute, pointer movement and double Escape. Repeat a Gemini guide after idle with an approved account and a synthetic window. | Measure first visible ink, false marks and last dispatch. Distinguish cold and warm microphone start from decoder startup. Require zero unexpected effects. |
+| [ ] 0.7.2 · Voice devices | Start the packaged model on a Mac without Apple speech assets and on Windows with real microphones. Test the Apple fallback separately, including empty input followed by another phrase. | Check recognition, device loss, speech interruption, denied access and shutdown. |
 | [ ] 0.7.1 · Document compatibility | Try the native Windows pickers and independently inspect editable copies in Microsoft Office and Pages or Keynote. Include longer replacements, tables, split formatting, cloud folders, and Stop in an open dialog. | Count source changes, unexpected edits, layout regressions, duplicate saves and any unresolved results. |
 | [ ] 0.7 · First use | Give ten new testers a goal without explaining any modes. Test microphone off, permission denial, local-only use and an unfamiliar app. | Proposed pilot targets are 9/10 finding how to ask within ten seconds, 10/10 locating Stop within two seconds of a cue and 10/10 identifying what is shared. |
 | [ ] 0.7 · Focus return | With access granted, use `wider` and `undo resize` in a disposable editor on Mac and Windows. Try a second display, a trackpad release, a small pointer drift, a key press, changed title, denied access, app switch and a late Stop. | Record automatic returns, wrong-window effects, manual selections and permission prompts. Test a fresh build with the OS speech asset missing. |
@@ -157,8 +161,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 ## M2 · Windows and unrelated applications
 
 - [x] **Saved document copies.** Make an exact replacement in a chosen .pptx or .docx and verify both copies and originals across an independent reader. See [evidence](docs/benchmarks.md#local-document-copies).
-- [ ] **Presentation editing.** Target a specific slide, change its title and insert one requested slide in a new editable deck. Verify slide order, theme, text layout, media, speaker notes and source preservation independently. Pause on ambiguous targets or clipped output.
-- [ ] **Organize a folder.** Start with a synthetic desktop in a user-selected test folder. Inventory only that scope, preview groups and exact moves, resolve collisions without overwriting and require approval. Record and verify each move. Interrupt midway and undo only changes still attributable to that task. Never infer permission over a real Desktop from a read-only grant.
+- [ ] **After M1 · Live presentation editing.** Use the active editor and its unsaved state. Target one slide, review a title change and verify the result and unrelated slide contents. An exported file cannot prove live control.
+- [ ] **After M1 · Live folder organization.** Exercise the general controller in Finder and Explorer on a synthetic folder. Obtain scoped approval, verify every move and collision, interrupt midway and safely reverse attributed changes. No standalone organizer wizard.
 
 - [x] **B09 PDF benchmark.** Generate two synthetic certificates on Mac. Read selectable text with page and line references, compare both file orders and reject conflicting or incomplete evidence. [Results](docs/benchmarks.md#synthetic-certificate-evidence).
 - [x] **B09 scan benchmark.** Reproduce a high-confidence O/0 collision on a synthetic scanned ID. Preserve page and line bounds, block promotion of OCR values and track [human review](#todos-for-human-and-hardware-review).

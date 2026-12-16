@@ -1,0 +1,10 @@
+[package]
+name = "skydive-office-copies"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+quick-xml = "0.42.0"
+zip = { version = "=6.0.0", default-features = false, features = ["deflate"] }

@@ -318,7 +318,11 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                     platform::update(state.0, state.1, state.2);
                 }
                 #[cfg(not(target_os = "macos"))]
-                platform::update(state.0, state.1, state.2);
+                if let Some((0, title, detail)) = &next.1 {
+                    platform::update(2, title, detail);
+                } else {
+                    platform::update(state.0, state.1, state.2);
+                }
                 previous = Some(next);
             }
             tokio::time::sleep(Duration::from_millis(45)).await;

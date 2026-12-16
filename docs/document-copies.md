@@ -1,5 +1,7 @@
 # Create a Word file or update a document copy
 
+**Optional saved-file utility.** The isolated [Office library](../apps/desktop/src-tauri/office/src/lib.rs) works with files on disk. It cannot change the open editor or include unsaved edits. No result from this path counts toward live computer use.
+
 Open the small symbol and type one request. These operations use the saved file and the words you supply. They need no Office installation, API key, model, microphone, desktop control or screen capture permission. You choose the original and destination yourself.
 
 ## Change a deck

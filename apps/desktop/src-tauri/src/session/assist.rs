@@ -142,6 +142,16 @@ pub(super) fn accepts(text: &str) -> bool {
     matches!(parse(text), Ok(intent) if !matches!(intent, Intent::Stop|Intent::Wait))
 }
 
+// Only a complete, explicit width command can skip the named Use decision.
+// In particular, bare Undo could refer to a previously verified toggle.
+fn direct_resize(text: &str) -> bool {
+    !text.contains('?')
+        && matches!(
+            parse(text),
+            Ok(Intent::Wider | Intent::Narrower | Intent::UndoResize)
+        )
+}
+
 fn parse(text: &str) -> Answer<Intent> {
     if text.len() > 192 || text.chars().any(char::is_control) {
         return Err(NO_MATCH);
@@ -432,6 +442,7 @@ struct Host {
     token: u64,
     target: WindowInfo,
     handoff: Option<(focus::Candidate, Option<WebviewWindow>)>,
+    direct: Option<Instant>,
     spoken: Option<String>,
     review: Option<ControlReview>,
     guard: Guard,
@@ -445,6 +456,16 @@ fn tell(app: &AppHandle, token: u64, phase: &str, message: &str) {
     );
 }
 impl Host {
+    fn check_direct(&self) -> Answer<()> {
+        if let Some(onset) = self.direct {
+            let Some((candidate, None)) = &self.handoff else {
+                return Err(CHANGED);
+            };
+            candidate.check_direct(onset)?;
+        }
+        Ok(())
+    }
+
     fn tell(&self, phase: &str, message: &str) {
         if self.guard.active() {
             tell(&self.app, self.token, phase, message)
@@ -458,6 +479,11 @@ impl Host {
             .ok_or(CHANGED)
     }
     fn wait_focus(&self, g: u64) -> Answer<WindowInfo> {
+        if self.direct.is_some() {
+            // A spoken resize cannot wait for a lost window to return.
+            self.check_direct()?;
+            return Ok(self.target.clone());
+        }
         if let Some((candidate, composer)) = &self.handoff {
             if !self.guard.valid(g) {
                 return Err(STOPPED);
@@ -530,7 +556,13 @@ impl Host {
         let start = onset.unwrap_or_else(Instant::now);
         let safe = || {
             self.guard.valid(g)
-                && voice_lease.as_ref().is_none_or(handsfree::Lease::current)
+                && if self.direct.is_some() {
+                    voice_lease
+                        .as_ref()
+                        .is_some_and(handsfree::Lease::listening)
+                } else {
+                    voice_lease.as_ref().is_none_or(handsfree::Lease::current)
+                }
                 && self.review.as_ref().is_none_or(|r| r.fresh(Instant::now()))
                 && (intent != Intent::SelectGuided
                     || previous
@@ -688,6 +720,9 @@ impl Host {
             }
             Intent::Wider | Intent::Narrower | Intent::UndoResize => {
                 let width = resize_target(&w, &intent, lock_session(&self.rt).undo.as_ref())?;
+                if self.direct.is_some() && (f64::from(width) - w.bounds.width).abs() != 80.0 {
+                    return Err(CHANGED);
+                }
                 if !matches!(intent, Intent::UndoResize) {
                     undo_after = Some(Inverse::Resize {
                         before: w.clone(),
@@ -750,7 +785,10 @@ impl Host {
                 if !safe() {
                     return Err(STOPPED);
                 }
-                if preview && Instant::now() >= refresh {
+                if self.direct.is_some() && Instant::now() >= refresh {
+                    self.check_direct()?;
+                    refresh = Instant::now() + Duration::from_millis(60);
+                } else if preview && Instant::now() >= refresh {
                     let fresh = self.window()?;
                     if !fresh.is_focused || fresh.bounds != w.bounds {
                         return Err(CHANGED);
@@ -784,6 +822,7 @@ impl Host {
                     "Showing {caption}. Say or type “select it” within 30 seconds."
                 ));
             }
+            self.check_direct()?;
             let fresh = self.window()?;
             if !safe() || !fresh.is_focused || fresh.bounds != w.bounds {
                 return Err(CHANGED);
@@ -854,8 +893,10 @@ impl Host {
                 rt: self.rt.clone(),
             };
             trace("permitted", self.token);
-            let readback =
-                SemanticDriver(|| safe() && self.guard.gate.can_dispatch(g)).execute(permit);
+            let readback = SemanticDriver(|| {
+                self.check_direct().is_ok() && safe() && self.guard.gate.can_dispatch(g)
+            })
+            .execute(permit);
             let mut s = lock_session(&self.rt);
             s.revision += 1;
             let after = View {
@@ -998,7 +1039,7 @@ impl Host {
     }
     fn run(self, typed: Option<Intent>) {
         let result = if let Some(intent) = typed {
-            self.command(intent, self.guard.gate.generation(), None)
+            self.command(intent, self.guard.gate.generation(), self.direct)
         } else {
             self.speech().map(|()| "Local speech stopped.".to_string())
         };
@@ -1082,6 +1123,47 @@ pub(super) fn start_local(
     expected_turn: u64,
     review_turn: Option<u64>,
 ) -> Answer<u64> {
+    start(
+        app,
+        state,
+        window,
+        command,
+        expected_turn,
+        review_turn,
+        None,
+    )
+}
+
+pub(super) fn try_direct(
+    app: &AppHandle,
+    rt: &Runtime,
+    turn: u64,
+    text: &str,
+    onset: Instant,
+) -> Option<Answer<u64>> {
+    if !direct_resize(text) || !lock_session(rt).bound_suggestion(turn, text, onset) {
+        return None;
+    }
+    Some(start(
+        app,
+        rt,
+        None,
+        Some(text.to_owned()),
+        turn,
+        None,
+        Some(onset),
+    ))
+}
+
+fn start(
+    app: &AppHandle,
+    state: &Runtime,
+    window: Option<WebviewWindow>,
+    command: Option<String>,
+    expected_turn: u64,
+    review_turn: Option<u64>,
+    direct: Option<Instant>,
+) -> Answer<u64> {
     if smoke_requested() {
         return Err("Assist is disabled during smoke checks.");
     }
@@ -1094,6 +1176,16 @@ pub(super) fn start_local(
     }
     if !s.current(expected_turn) {
         return Err(STOPPED);
+    }
+    if let Some(onset) = direct {
+        let text = command.as_deref().ok_or(STOPPED)?;
+        if !native_voice
+            || review_turn.is_some()
+            || !direct_resize(text)
+            || !s.bound_suggestion(expected_turn, text, onset)
+        {
+            return Err(STOPPED);
+        }
     }
     let review = s.take_control_review(review_turn, command.as_deref())?;
     if !matches!(&typed, Ok(Some(Intent::SelectGuided))) {
@@ -1130,6 +1222,7 @@ pub(super) fn start_local(
         token,
         target,
         handoff,
+        direct,
         spoken: if native_voice { command } else { None },
         review,
         guard: guard.clone(),
@@ -1178,6 +1271,34 @@ pub(super) mod tests {
             started: Instant::now(),
             voice: true,
         }
+    }
+    #[test]
+    fn direct_speech_is_limited_to_unambiguous_width_changes_and_their_inverse() {
+        assert_eq!(PREVIEW, Duration::from_millis(750));
+        for text in [
+            "Wider.",
+            "Please make it narrower",
+            "Widen the window",
+            "Undo resize.",
+        ] {
+            assert!(direct_resize(text), "{text}");
+        }
+        for text in [
+            "Undo",
+            "Undo that",
+            "Wider?",
+            "Make it wider and select it",
+            "Don't make it wider",
+            "Wait, narrower",
+            "Open Pages",
+            "Select it",
+            "Show me the second report",
+            "Toggle Show details",
+            "Switch to Compact",
+        ] {
+            assert!(!direct_resize(text), "{text}");
+        }
+        assert!(resize_target(&target(), &Intent::UndoResize, None).is_err());
     }
     #[test]
     fn windows_assist_accepts_only_explicit_resize_with_stop() {

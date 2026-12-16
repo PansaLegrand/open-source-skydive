@@ -1,12 +1,19 @@
-//! In-memory edits for reviewed copies. No extraction to disk, filesystem paths,
-//! providers or mutation of the source. Reject packages outside this subset.
+//! Parse local document requests and prepare Word or PowerPoint copies in memory.
+//! The host owns file selection, user review, write authority and publication.
+//! This library accepts text and bytes. It never opens a file or a network connection.
+#![forbid(unsafe_code)]
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Cursor, Read, Write},
 };
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+mod create;
+mod request;
 mod xml;
+pub use create::docx;
+pub use request::{parse, safe_name as safe_file_name, Request};
+
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "This is not a supported Word or PowerPoint package.";
 const PROTECTED: &str = "Encrypted, signed or active-content documents are unsupported.";
@@ -17,7 +24,8 @@ const TOTAL: usize = 64 * 1024 * 1024;
 const XML: usize = 8 * 1024 * 1024;
 const MATCHES: usize = 10_000;
 
-pub(super) struct Edit {
+/// Verified replacement output and the counts shown at review.
+pub struct Edit {
     pub bytes: Vec<u8>,
     pub count: usize,
     pub affected: usize,
@@ -155,7 +163,8 @@ fn unpack(data: &[u8]) -> Result<Parts> {
     Ok(parts)
 }
 
-pub(super) fn replace(input: &[u8], ext: &str, from: &str, to: &str) -> Result<Edit> {
+/// Replace literal text in the Word body or listed slides, then verify the new package.
+pub fn replace(input: &[u8], ext: &str, from: &str, to: &str) -> Result<Edit> {
     if !matches!(ext, "docx" | "pptx") {
         return Err(INVALID);
     }

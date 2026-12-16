@@ -59,19 +59,34 @@ enum EnglishSpeech {
 }
 
 final class TranscriptSlot {
+  // Poll protocol shared with local.rs. Zero means pending, positive values
+  // count UTF-8 bytes. Only a discard can continue to another utterance.
+  static let failure: Int32 = -1
+  static let discarded: Int32 = -2
   private let lock = NSLock()
   private var finished = false
   private var pending: (String, Bool)?
-  private var failed = false
+  private var status: Int32 = 0
 
-  func publish(_ text: String?, final: Bool, error: Bool) {
+  func publish(_ text: String?, final: Bool, error: Error? = nil) {
     lock.lock()
     defer { lock.unlock() }
     guard !finished else { return }
+    pending = nil
+    if let error = error as NSError? {
+      // Apple documents 1110 in this domain as "Failed to recognize any speech".
+      // Permission, service, asset and cancellation errors remain fatal.
+      status = error.domain == "kAFAssistantErrorDomain" && error.code == 1110
+        ? Self.discarded : Self.failure
+      finished = true
+      return
+    }
     let words = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if error || words.utf8.count > 2048 || (final && words.isEmpty) {
-      pending = nil
-      failed = true
+    if words.utf8.count > 2048 {
+      status = Self.failure
+      finished = true
+    } else if final && words.isEmpty {
+      status = Self.discarded
       finished = true
     } else if !words.isEmpty {
       pending = (words, final)
@@ -82,11 +97,20 @@ final class TranscriptSlot {
   func poll(_ output: UnsafeMutablePointer<UInt8>, _ capacity: Int, _ final: UnsafeMutablePointer<UInt8>) -> Int32 {
     lock.lock()
     defer { lock.unlock() }
-    guard !failed else { return -1 }
+    final.pointee = 0
+    if status != 0 {
+      let result = status
+      if result == Self.discarded { status = 0 }
+      return result
+    }
     guard let (text, isFinal) = pending else { return 0 }
     pending = nil
     let bytes = Array(text.utf8)
-    guard bytes.count <= capacity else { return -1 }
+    guard bytes.count <= capacity else {
+      status = Self.failure
+      finished = true
+      return status
+    }
     bytes.withUnsafeBufferPointer {
       if let source = $0.baseAddress { output.update(from: source, count: $0.count) }
     }
@@ -126,7 +150,7 @@ private final class LocalRecognizer {
     request = bufferRequest
     task = recognizer.recognitionTask(with: bufferRequest) { result, error in
       inbox.publish(result?.bestTranscription.formattedString, final: result?.isFinal ?? false,
-                    error: error != nil)
+                    error: error)
     }
     return true
   }

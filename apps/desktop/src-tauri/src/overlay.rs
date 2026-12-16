@@ -77,6 +77,33 @@ pub fn show(app: &AppHandle, window_bounds: Rect, marks: Vec<OverlayMark>) -> Re
         hide(app);
         return Ok(());
     }
+    show_while(app, window_bounds, marks, || true).map(drop)
+}
+
+/// A provisional speaker hint is the only owner allowed to retire its own
+/// frame. A later Assist preview or planner overlay has a different sequence.
+pub fn retire(app: &AppHandle, owner: u64) {
+    let next = {
+        let mut cache = FRAME.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.0 != owner {
+            return;
+        }
+        cache.0 += 1;
+        cache.1 = None;
+        cache.0
+    };
+    clear(app, next);
+}
+
+pub fn show_while(
+    app: &AppHandle,
+    window_bounds: Rect,
+    marks: Vec<OverlayMark>,
+    valid: impl Fn() -> bool,
+) -> Result<u64, String> {
+    if !valid() || marks.is_empty() {
+        return Err("Guide expired.".into());
+    }
     if !window_bounds.is_valid()
         || marks.len() > 4
         || marks
@@ -112,6 +139,9 @@ pub fn show(app: &AppHandle, window_bounds: Rect, marks: Vec<OverlayMark>) -> Re
         win.set_focusable(false)?;
         win.set_content_protected(true)?;
         let scale = position(&win, frame)?;
+        if !valid() {
+            return Ok(());
+        }
         let payload = OverlayPayload {
             sequence,
             origin_x: frame.x,
@@ -134,15 +164,22 @@ pub fn show(app: &AppHandle, window_bounds: Rect, marks: Vec<OverlayMark>) -> Re
         }
         Ok(())
     };
-    paint().map_err(|_| {
-        hide(app);
-        "Guide overlay unavailable. Check the written instruction.".to_string()
-    })
+    if paint().is_err() || !valid() {
+        retire(app, sequence);
+        return Err("Guide overlay unavailable or expired.".into());
+    }
+    Ok(sequence)
 }
 
 pub fn hide(app: &AppHandle) {
-    let sequence = invalidate();
+    clear(app, invalidate());
+}
+
+fn clear(app: &AppHandle, sequence: u64) {
     if let Some(win) = app.get_webview_window(LABEL) {
+        if FRAME.lock().unwrap_or_else(|e| e.into_inner()).0 != sequence {
+            return;
+        }
         let _ = win.hide();
         let _ = win.emit_to(
             LABEL,

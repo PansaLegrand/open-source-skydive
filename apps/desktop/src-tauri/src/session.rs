@@ -9,7 +9,8 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
-mod office;
+mod preview;
+mod voice_ink;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -76,6 +77,7 @@ pub struct SessionStatus {
     pub starting_voice: bool,
     pub voice_engine: Option<&'static str>,
     pub speech_card: Option<handsfree::Card>,
+    pub speech_partial: Option<String>,
     pub capabilities: CapabilityReport,
 }
 
@@ -325,6 +327,11 @@ impl Session {
             voice_engine: crate::voice::LocalSpeech::engine(),
             starting_voice: self.handsfree.as_ref().is_some_and(|v| !v.listening()),
             speech_card: self.visible_voice().cloned(),
+            speech_partial: self
+                .handsfree
+                .as_ref()
+                .and_then(|h| h.partial(self.active_id))
+                .map(|(_, s)| s.to_owned()),
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
             model: if self.settings.ready() {
@@ -637,6 +644,41 @@ pub fn reconcile_ack(
     Ok(s.status())
 }
 
+/// Independent consent to disclose semantic context. The renderer can only
+/// echo a selection already held by the host, never introduce a target.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechWindow {
+    id: u64,
+    pid: u32,
+    app_name: String,
+    title: String,
+}
+
+impl SpeechWindow {
+    fn check(&self, obs: Option<&WindowObservation>) -> Answer<Scope> {
+        let stale = "The selected window changed. No guidance can be attached to it.";
+        let w = &obs.ok_or(stale)?.window;
+        if self.title.trim().is_empty()
+            || self.app_name.trim().is_empty()
+            || w.id != self.id
+            || w.pid != self.pid
+            || w.title != self.title
+            || w.app_name != self.app_name
+        {
+            return Err(stale);
+        }
+        Ok(Scope::from(w))
+    }
+}
+
+fn voice_response_allowed(plan: &Plan, approved: Option<&SpeechWindow>) -> bool {
+    matches!(plan, Plan::Answer { .. })
+        || (approved.is_some() && matches!(plan, Plan::GuideElement { .. }))
+}
+
+// Each argument is a separate, versioned Tauri IPC field.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn propose(
     app: AppHandle,
@@ -646,6 +688,7 @@ pub async fn propose(
     image: Option<String>,
     preview_id: Option<u64>,
     speech_turn: Option<u64>,
+    speech_window: Option<SpeechWindow>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
     overlay::hide(&app);
@@ -656,6 +699,11 @@ pub async fn propose(
     let voice_only = speech_turn.is_some();
     let (id, cfg, history, selected_window, rev) = {
         let mut s = lock_session(&state);
+        if let Some(grant) = &speech_window {
+            if !voice_only || Some(grant.check(s.last_observation.as_ref())?) != s.scope() {
+                return Err("Review the named window and question first.");
+            }
+        }
         if let Some(turn) = speech_turn {
             s.accept_spoken_question(turn, &task, image.is_some() || preview_id.is_some())?;
         } else if s.handsfree.is_some() {
@@ -682,7 +730,11 @@ pub async fn propose(
             } else {
                 s.history.clone()
             },
-            if voice_only { None } else { s.selected_window },
+            if voice_only && speech_window.is_none() {
+                None
+            } else {
+                s.selected_window
+            },
             s.revision,
         )
     };
@@ -711,6 +763,9 @@ pub async fn propose(
             if !lock_session(&result_rt).current(id) {
                 return Err("Request superseded.");
             }
+            if let Some(grant) = &speech_window {
+                grant.check(obs.as_ref())?;
+            }
             let plan = if smoke_requested() && input.trim() == "smoke guide" {
                 Plan::Answer {
                     text: "Smoke planner verified.".into(),
@@ -721,7 +776,12 @@ pub async fn propose(
                         "Connect a planner in Settings to guide windows or interpret tasks.",
                     );
                 }
-                agent::plan(&cfg,&input,&history,obs.as_ref(),image.as_deref(),|preview| {
+                let prompt=match (voice_only,speech_window.is_some()) {
+                    (true,true)=>format!("Read-only voice guidance. Return guide_element for one clearly matching observed control or answer for clarification. The user's words are: {input}"),
+                    (true,false)=>format!("Return answer only. Clarify unclear speech without proposing an action. The user's words are: {input}"),
+                    _=>input,
+                };
+                agent::plan(&cfg,&prompt,&history,obs.as_ref(),image.as_deref(),|preview| {
                     if let Some(correlation)=preview_id {
                         if lock_session(&result_rt).current(id) && !matches!(preview,Plan::OpenApp{..}|Plan::CreateDocument{..}){
                             let _=event_app.emit_to("main","session:preview",serde_json::json!({"id":correlation,"text":summarize_plan(preview)}));
@@ -729,8 +789,31 @@ pub async fn propose(
                     }
                 }).await?
             };
-            if voice_only && !matches!(plan, Plan::Answer { .. }) {
-                return Err("This question allows a text answer only. No action was taken.");
+            if voice_only && !voice_response_allowed(&plan, speech_window.as_ref()) {
+                return Err("The reply exceeded the approved guidance. No action was taken.");
+            }
+            if let (Some(grant), Plan::GuideElement { element_id, .. }) = (&speech_window, &plan) {
+                let scope = grant.check(obs.as_ref())?;
+                if !lock_session(&result_rt).current(id) {
+                    return Err("Request superseded.");
+                }
+                let current =
+                    tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
+                        .await
+                        .map_err(|_| "Window inspection interrupted.")??;
+                grant.check(Some(&current))?;
+                let unique = |observation: &WindowObservation| {
+                    let mut hits = observation.elements.iter().filter(|e| e.id == *element_id);
+                    let el = hits.next()?;
+                    (hits.next().is_none()
+                        && el.enabled
+                        && el.bounds.intersects(observation.window.bounds))
+                    .then(|| el.clone())
+                };
+                let prior = obs.as_ref().and_then(unique);
+                if prior.is_none() || prior != unique(&current) {
+                    return Err("That control moved or changed. Ask for a new guide.");
+                }
             }
             if selected_window.is_some()
                 && matches!(plan, Plan::OpenApp { .. } | Plan::CreateDocument { .. })
@@ -741,7 +824,8 @@ pub async fn propose(
             }
             // A provider never supplies action parameters. Only a final text
             // proposal is eligible for a read-only check on a blocking worker.
-            let review = if !has_image
+            let review = if !voice_only
+                && !has_image
                 && cfg!(target_os = "macos")
                 && matches!(plan, Plan::GuideElement { .. })
                 && lock_session(&result_rt).current(id)
@@ -1181,6 +1265,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
     if smoke_requested() {
         return;
     }
+    voice_ink::track(app.clone(), rt.clone());
     // Keep the priority path separate from accessibility calls and slow windows.
     let (sapp, srt) = (app.clone(), rt.clone());
     tauri::async_runtime::spawn(async move {
@@ -1315,6 +1400,51 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spoken_window_scope_is_explicit_and_cannot_authorize_an_action() {
+        let w = assist::tests::target();
+        let mut approval = SpeechWindow {
+            id: w.id,
+            pid: w.pid,
+            title: w.title.clone(),
+            app_name: w.app_name.clone(),
+        };
+        let obs = WindowObservation {
+            window: w.clone(),
+            revision: 1,
+            captured_at_ms: 0,
+            elements: vec![],
+            semantic_available: true,
+            cursor: None,
+        };
+        assert_eq!(approval.check(Some(&obs)), Ok(Scope::from(&w)));
+        assert!(approval.check(None).is_err());
+        let guide = Plan::GuideElement {
+            element_id: "control".into(),
+            instruction: "Here".into(),
+            label: "Save".into(),
+        };
+        assert!(!voice_response_allowed(&guide, None));
+        assert!(voice_response_allowed(&guide, Some(&approval)));
+        for plan in [
+            Plan::OpenApp {
+                app: "Pages".into(),
+            },
+            Plan::CreateDocument {
+                app: "Pages".into(),
+            },
+        ] {
+            assert!(!voice_response_allowed(&plan, Some(&approval)));
+        }
+        approval.pid += 1;
+        assert!(approval.check(Some(&obs)).is_err());
+        approval.pid -= 1;
+        approval.title.clear();
+        assert!(approval.check(Some(&obs)).is_err());
+        approval.title = "another".into();
+        assert!(approval.check(Some(&obs)).is_err());
+    }
 
     #[test]
     fn assist_cannot_restart_from_an_ipc_request_superseded_by_stop_or_a_new_turn() {

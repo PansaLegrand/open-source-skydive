@@ -3,6 +3,7 @@
 //! No provider message reaches a mutation API.
 use futures_util::{SinkExt, StreamExt};
 use skydive_realtime_session::gemini::{self, LiveEvent};
+use skydive_realtime_session::MediaTimeline;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -260,6 +261,34 @@ async fn setup(mut ws: Socket, model: &str) -> Result<Socket> {
     }
 }
 
+// Gemini cannot identify which of several delivered images a tool call used.
+// Keep pre-speech captures local so they neither spend the one-image budget
+// nor become a second possible source for the first spoken request.
+#[derive(Default)]
+pub(crate) struct VideoSchedule {
+    sampled_generation: u64,
+}
+
+impl VideoSchedule {
+    pub(crate) fn sample(
+        &mut self,
+        timeline: &mut MediaTimeline,
+        now: u64,
+        active: bool,
+    ) -> Option<Vec<u8>> {
+        let generation = timeline.gate.generation();
+        // This session's timeline starts at zero and only speech advances it.
+        // A short command can end before its first capture completes. Keep
+        // that keyframe eligible, then defer idle updates until the next onset.
+        if generation == 0 || (generation == self.sampled_generation && !timeline.speaking()) {
+            return None;
+        }
+        let frame = timeline.sample(now, active)?;
+        self.sampled_generation = generation;
+        Some(frame.jpeg.clone())
+    }
+}
+
 #[derive(Default)]
 struct Turn {
     heard: String,
@@ -422,6 +451,108 @@ mod tests {
             at_ms: 0,
         }
     }
+    // Virtual capture and successful writes. No socket, microphone or window.
+    fn capture(
+        timeline: &mut MediaTimeline,
+        schedule: &mut VideoSchedule,
+        turn: &mut Turn,
+        at_ms: u64,
+        revision: u64,
+    ) -> Stamp {
+        let stamp = Stamp {
+            generation: timeline.gate.generation(),
+            revision,
+            at_ms,
+        };
+        assert!(timeline.offer_frame(skydive_realtime_session::Frame {
+            at_ms,
+            revision,
+            jpeg: vec![0xff, 0xd8, 0xff, 0xd9],
+            changed: true,
+        }));
+        if schedule.sample(timeline, at_ms, true).is_some() {
+            turn.delivered(stamp);
+        }
+        stamp
+    }
+
+    #[test]
+    fn first_spoken_guide_after_idle_has_one_fresh_source() {
+        let mut timeline = MediaTimeline::new(1);
+        let mut schedule = VideoSchedule::default();
+        let mut turn = Turn::default();
+        capture(&mut timeline, &mut schedule, &mut turn, 0, 1);
+        timeline.push_audio_with_vad(1_300, [900; 320], true);
+        let current = capture(&mut timeline, &mut schedule, &mut turn, 1_320, 2);
+        let source = turn.source(1_450);
+        assert_eq!(source, Some(current));
+        let guide = LiveEvent::Guide {
+            id: "first".into(),
+            label: "Format".into(),
+            instruction: "Choose Format".into(),
+            rect: [10, 20, 50, 70],
+        };
+        let mut marks = Vec::new();
+        let reply = turn.handle(guide, source, &mut |event| {
+            if let Event::Guide {
+                rect: Some((_, stamp)),
+                ..
+            } = event
+            {
+                marks.push(stamp);
+            }
+        });
+        assert_eq!(reply, Some(gemini::reply("first", true)));
+        assert_eq!(marks, [current]);
+        assert_eq!(turn.source(1_451), None);
+    }
+
+    #[test]
+    fn idle_changes_keep_the_budget_for_short_commands_and_later_turns() {
+        let mut timeline = MediaTimeline::new(1);
+        let mut schedule = VideoSchedule::default();
+        let mut turn = Turn::default();
+        for (revision, at_ms) in [(1, 0), (2, 500), (3, 1_000)] {
+            capture(&mut timeline, &mut schedule, &mut turn, at_ms, revision);
+            assert!(turn.sent.is_none());
+        }
+        timeline.push_audio_with_vad(1_020, [900; 320], true);
+        for block in 1..=12 {
+            timeline.push_audio_with_vad(1_020 + 20 * block, [0; 320], false);
+        }
+        assert!(!timeline.speaking());
+        let first = capture(&mut timeline, &mut schedule, &mut turn, 1_280, 4);
+        assert_eq!(turn.source(1_300), Some(first));
+        turn.handle(LiveEvent::TurnComplete, None, &mut |_| {});
+        capture(&mut timeline, &mut schedule, &mut turn, 2_400, 5);
+        assert!(turn.sent.is_none());
+
+        timeline.push_audio_with_vad(2_420, [900; 320], true);
+        let next = capture(&mut timeline, &mut schedule, &mut turn, 2_440, 6);
+        assert_eq!(turn.source(2_450), Some(next));
+        assert_eq!(turn.source(2_439), None);
+        assert_eq!(turn.source(5_440), None);
+    }
+
+    #[test]
+    fn local_onset_does_not_clear_an_unfinished_providers_ambiguity() {
+        let mut timeline = MediaTimeline::new(1);
+        let mut schedule = VideoSchedule::default();
+        let mut turn = Turn::default();
+        timeline.push_audio_with_vad(20, [900; 320], true);
+        let first = capture(&mut timeline, &mut schedule, &mut turn, 40, 1);
+        // Rate limiting still applies even when the user starts correcting.
+        timeline.push_audio_with_vad(540, [900; 320], true);
+        capture(&mut timeline, &mut schedule, &mut turn, 560, 2);
+        assert_eq!(turn.sent, Some(first));
+        let second = capture(&mut timeline, &mut schedule, &mut turn, 1_060, 3);
+        assert_ne!(first.generation, second.generation);
+        assert_eq!(turn.sent, Some(second));
+        assert_eq!(turn.source(1_080), None);
+        turn.handle(LiveEvent::Cancel(vec!["stale".into()]), None, &mut |_| {});
+        assert_eq!(turn.source(1_090), None);
+    }
+
     #[test]
     fn marks_require_a_single_written_frame_in_this_turn() {
         let mut turn = Turn::default();

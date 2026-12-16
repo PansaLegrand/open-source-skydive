@@ -66,6 +66,7 @@
 
       <span id="context" hidden></span>
       <p id="sharing" hidden></p>
+      <p id="interim" role="status" aria-atomic="true" hidden><strong>Still listening</strong> <span id="interim-text"></span></p>
       <p id="heard" hidden><strong>Heard</strong> <span id="transcript"></span></p>
       <p role="status" id="result"></p>
       <p id="preview" hidden></p>
@@ -91,13 +92,17 @@
         <details id="help">
           <summary>Help &amp; examples</summary>
           <p id="voice-help"></p>
-          <p>Try “Open Calculator”. Stop ends the task. Collapse hides this field and keeps the task running.</p>
-          <p>To create a Word file, try <em>Create a document titled Meeting Notes with text Review the July metrics.</em></p>
-          <p>To edit a copy, type <em>Replace "Draft" with "Final" in my presentation</em>.</p>
+          <p id="guide-help"></p>
+          <p>Stop ends the task. Collapse hides this field and keeps the task running.</p>
           <div class="row">
             <button id="sample" title="Open a separate window with invented reports" hidden>Try a task</button>
             <button id="practice" title="Use the built-in sample editor">Practice ↗</button>
           </div>
+          <details id="file-help">
+            <summary>New Word files and saved copies</summary>
+            <p>Try “Create a blank Word document”.</p>
+            <p>To edit a saved copy, type <em>Replace "Draft" with "Final" in my presentation</em>. Unsaved changes in an open window stay out of the copy.</p>
+          </details>
         </details>
         <details id="diagnostics">
           <summary>Ink &amp; diagnostics</summary>
@@ -310,8 +315,8 @@
       <section id="review" hidden>
         <h2 id="heading"></h2>
         <div id="body"></div>
-        <div id="actions" class="row"></div>
         <p id="details"></p>
+        <div id="actions" class="row"></div>
       </section>
     </main>
   </body>

@@ -104,6 +104,12 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
+    pub(super) fn listening(&self) -> bool {
+        self.current()
+            && self.signal.active()
+            && self.signal.ready.load(Ordering::Acquire)
+            && !self.signal.muted.load(Ordering::Acquire)
+    }
     pub(crate) fn current(&self) -> bool {
         // Explicit mute can leave an already accepted operation running.
         // A pending Stop, dropped audio or a newer onset always wins.
@@ -117,6 +123,9 @@ pub(crate) struct Run {
     lease: Lease,
     // A final is consumable only once and only for the turn born at its onset.
     pending: Option<u64>,
+    onset: Option<Instant>,
+    pub(super) foreground: Option<focus::Candidate>,
+    partial: Option<(Instant, String)>,
     transcribing: bool,
     last_final: Option<(u64, u64)>,
 }
@@ -129,9 +138,27 @@ impl Run {
                 generation: 0,
             },
             pending: None,
+            onset: None,
+            foreground: None,
+            partial: None,
             transcribing: false,
             last_final: None,
         }
+    }
+    pub(super) fn awaiting_speech(&self) -> bool {
+        self.pending.is_none()
+    }
+    pub(super) fn onset(&self) -> Option<Instant> {
+        self.onset
+    }
+    pub(super) fn partial(&self, turn: u64) -> Option<(Instant, &str)> {
+        let (at, text) = self.partial.as_ref()?;
+        (self.current()
+            && self.listening()
+            && self.pending == Some(turn)
+            && !self.transcribing
+            && at.elapsed() < Duration::from_millis(1000))
+        .then_some((*at, text.as_str()))
     }
     pub(super) fn transcribing(&self) -> bool {
         self.transcribing
@@ -232,7 +259,7 @@ impl Session {
                 .reviewed_voice(turn)
                 .is_some_and(|c| c.route == goal::Route::Ask && c.text == text)
         {
-            return Err("Review the current question and choose Share text only.");
+            return Err("Review the current question and choose what to share.");
         }
         // Retire the exact generation before leaving the local session. A
         // stopped mic cannot be restarted by a late renderer acknowledgment.
@@ -267,6 +294,16 @@ impl Session {
 
 pub(crate) fn panel_target(rt: &Runtime) -> Option<(u64, String, String)> {
     let s = lock_session(rt);
+    if let Some((_, text)) = s.handsfree.as_ref()?.partial(s.active_id) {
+        let preview: String = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(70)
+            .collect();
+        return Some((0, "Listening · Preview".into(), preview));
+    }
     let (app, text) = s.native_target(s.active_id)?;
     Some((s.active_id, format!("Listening · {app}"), text.to_owned()))
 }
@@ -311,6 +348,7 @@ pub(crate) fn approve(app: &AppHandle, rt: &Runtime, turn: u64) {
 // and the generation checks remain with the same native session as typed input.
 async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant) {
     let Update { turn, text, .. } = update;
+    let onset = lock_session(&rt).handsfree.as_ref().and_then(Run::onset);
     let route = goal::route(&rt, text.clone(), turn, Some(arrived)).await;
     match route {
         Ok(goal::Route::Launch { app: name }) => {
@@ -345,12 +383,21 @@ async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant)
                 result(&app, &rt, turn, text, Err(reason));
             }
         }
+        Ok(route @ goal::Route::Target { id, .. }) => {
+            if let Some(start) = onset {
+                if let Some(attempt) = assist::try_direct(&app, &rt, id, &text, start) {
+                    if let Err(reason) = attempt {
+                        result(&app, &rt, id, text, Err(reason));
+                    }
+                    return;
+                }
+            }
+            present(&app, &rt, id, text, route);
+        }
         Ok(goal::Route::Stop) => {} // Stop is latched synchronously at the speech callback.
         Ok(route) => {
             let id = match &route {
-                goal::Route::Target { id, .. }
-                | goal::Route::Offer { id, .. }
-                | goal::Route::Document { id, .. } => *id,
+                goal::Route::Offer { id, .. } | goal::Route::Document { id, .. } => *id,
                 _ => turn,
             };
             present(&app, &rt, id, text, route);
@@ -404,6 +451,8 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         session.guided = guided;
         run.lease.generation = packet.generation;
         run.pending = Some(session.active_id);
+        run.onset = Some(packet.arrived);
+        run.partial = None;
         run.transcribing = false;
         run.last_final = None;
         session.handsfree = Some(run);
@@ -418,6 +467,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
     if session.active_id != turn || packet.generation != run.lease.generation {
         return None;
     }
+    run.partial = None;
     let (phase, text) = match packet.event {
         CommandEvent::Transcribing => {
             run.transcribing = true;
@@ -432,7 +482,16 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
                 "I couldn’t make out a complete command. Please repeat.".into(),
             )
         }
-        CommandEvent::Partial(text) => ("partial", text),
+        CommandEvent::Partial(text) => {
+            if run.transcribing || packet.arrived.elapsed() > Duration::from_millis(500) {
+                return None;
+            }
+            if !text.trim().is_empty() && text.len() <= 1024 && !text.chars().any(char::is_control)
+            {
+                run.partial = Some((packet.arrived, text.clone()));
+            }
+            ("partial", text)
+        }
         CommandEvent::Final(text) => {
             run.pending = None;
             run.transcribing = false;
@@ -489,6 +548,7 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             }
             check = Instant::now();
         }
+        focus::watch_utterance(rt);
         let packet = match rx.recv_timeout(Duration::from_millis(60)) {
             Ok(p) => p,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -508,7 +568,7 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             }
             if update.phase == "onset" {
                 overlay::hide(app);
-                focus::remember_utterance(rt, update.turn);
+                focus::remember_utterance(rt, update.turn, arrived);
             }
             let _ = notify(app, update);
         }

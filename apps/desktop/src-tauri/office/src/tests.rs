@@ -185,3 +185,23 @@ fn reject_expansion_before_allocating_a_result() {
     )));
     assert!(matches!(replace(&data, "docx", "m", "n"), Err(LIMIT)));
 }
+
+#[test]
+fn new_word_documents_have_only_the_expected_parts_and_literal_text() {
+    for title in [None, Some("Notes & plans")] {
+        let body = if title.is_some() { "Budget < 400" } else { "" };
+        let bytes = docx(title, body).unwrap();
+        let parts = unpack(&bytes).unwrap();
+        assert_eq!(parts.len(), 3);
+        assert!(parts.contains_key("[Content_Types].xml"));
+        assert!(parts.contains_key("_rels/.rels"));
+        let xml = std::str::from_utf8(&parts[MAIN]).unwrap();
+        if title.is_some() {
+            assert!(xml.contains("Notes &amp; plans"));
+            assert!(xml.contains("Budget &lt; 400"));
+        } else {
+            assert!(xml.contains("<w:p/>"));
+            assert!(!xml.contains("<w:t"));
+        }
+    }
+}

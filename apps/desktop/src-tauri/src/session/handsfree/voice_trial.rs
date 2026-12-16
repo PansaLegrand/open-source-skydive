@@ -85,7 +85,7 @@ pub(super) fn run() {
         ("stop", "stop"),
     ] {
         let pcm = fs::read(directory.join(format!("{name}.pcm"))).unwrap();
-        assert!(pcm.len() <= 640000 && pcm.len() % 640 == 0);
+        assert!(pcm.len() <= 640000 && pcm.len().is_multiple_of(640));
         let signal = Signal::new();
         let rt = build_runtime();
         lock_session(&rt).handsfree = Some(Run::new(signal.clone()));
@@ -98,7 +98,7 @@ pub(super) fn run() {
             Arc::new(move |event| sender.receive(&tx, event)),
         )
         .unwrap();
-        let load = start.elapsed().as_millis();
+        let load_us = start.elapsed().as_micros();
         signal.ready.store(true, Ordering::Release);
         let input = pipeline.input();
         for frame in pcm.as_chunks::<640>().0 {
@@ -148,13 +148,110 @@ pub(super) fn run() {
         let matched = final_text.is_some_and(|s| normalized(&s) == reference);
         exact += usize::from(matched);
         passed += usize::from(routed);
-        println!("fixture={name} load_ms={load} after_feed_ms={} onsets={onsets} words_match={matched} result={routed}",start.elapsed().as_millis());
+        println!("fixture={name} load_us={load_us} after_feed_ms={} onsets={onsets} words_match={matched} result={routed}",start.elapsed().as_millis());
         assert!(lock_session(&rt).in_flight.is_none());
         drop(pipeline);
     }
+    preview_trial(&directory);
     println!("Offline synthetic replay: {exact}/6 word matches, {passed}/6 expected outcomes. Document verified={saved}, Stop latched={stopped}.");
     assert!(
         saved && stopped && passed >= 4,
         "Report recognition failures separately from running the harness."
+    );
+}
+
+// Speak in real time for this separate test. The observation is synthetic.
+// Measure when a provisional mark is ready, never claim a rendered frame.
+fn preview_trial(directory: &Path) {
+    let pcm = fs::read(directory.join("preview.pcm")).unwrap();
+    assert!(pcm.len() <= 640000 && pcm.len().is_multiple_of(640));
+    let signal = Signal::new();
+    let mut session = Session::new();
+    let sender = signal.clone();
+    let (tx, rx) = mpsc::sync_channel(24);
+    let pipeline = Pipeline::start(
+        signal.accepting.clone(),
+        signal.deadline,
+        Arc::new(move |event| sender.receive(&tx, event)),
+    )
+    .unwrap();
+    let input = pipeline.input();
+    let window = assist::tests::target();
+    let mut bounds = window.bounds;
+    bounds.width = 70.;
+    bounds.height = 30.;
+    let mut obs = WindowObservation {
+        window: window.clone(),
+        captured_at_ms: 0,
+        revision: 0,
+        cursor: None,
+        semantic_available: true,
+        elements: vec![native::UiElement {
+            id: "demo".into(),
+            label: "Save".into(),
+            role: "AXButton".into(),
+            bounds,
+            value: None,
+            enabled: true,
+        }],
+    };
+    session.selected_window = Some(Scope::from(&window));
+    session.last_observation = Some(obs.clone());
+    session.handsfree = Some(Run::new(signal.clone()));
+    signal.ready.store(true, Ordering::Release);
+    let audio = pcm.as_chunks::<640>().0;
+    let speech_end = audio
+        .iter()
+        .rposition(|frame| frame.iter().any(|&b| b != 0))
+        .unwrap()
+        * 20;
+    let start = Instant::now();
+    let mut first = None;
+    let mut interim = 0;
+    let mut final_seen = false;
+    for (index, frame) in audio.iter().enumerate() {
+        std::thread::sleep(
+            (start + Duration::from_millis(index as u64 * 20))
+                .saturating_duration_since(Instant::now()),
+        );
+        input.push(&std::array::from_fn(|i| {
+            i16::from_le_bytes([frame[2 * i], frame[2 * i + 1]])
+        }));
+        while let Ok(packet) = rx.try_recv() {
+            if let Some(update) = apply(&mut session, &signal, packet) {
+                if update.phase == "final" {
+                    final_seen = true;
+                }
+                if update.phase != "partial" {
+                    continue;
+                }
+                interim += 1;
+                if let Some(q) = voice_ink::Query::from_session(&session) {
+                    obs.revision = update.turn;
+                    obs.captured_at_ms = native::now_ms();
+                    if let Some(mark) = q.mark(&obs) {
+                        assert_eq!(mark.bounds, bounds);
+                        first.get_or_insert(start.elapsed().as_millis());
+                    }
+                }
+                assert!(
+                    session.speech_card.is_none()
+                        && session.pending_action.is_none()
+                        && session.in_flight.is_none()
+                        && session.control_review.is_none()
+                        && session.controller.state() == ControllerState::Idle
+                );
+            }
+        }
+    }
+    while !final_seen {
+        let packet = rx.recv_timeout(Duration::from_secs(8)).unwrap();
+        final_seen = apply(&mut session, &signal, packet).is_some_and(|u| u.phase == "final");
+    }
+    assert!(voice_ink::Query::from_session(&session).is_none());
+    println!("Synthetic preview: partials={interim} first_semantic_mark_ms={first:?} last_nonzero_audio_ms={speech_end} actions=0");
+    assert!(
+        first.is_some_and(|t| t < speech_end as u128),
+        "No useful match during the utterance"
     );
 }

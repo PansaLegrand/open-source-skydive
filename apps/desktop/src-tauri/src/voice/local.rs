@@ -255,8 +255,98 @@ pub(crate) mod events {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod apple {
+    use super::{events::Gate, CommandEvent};
+
+    pub(super) const FAILED: &str =
+        "On-device recognition failed. Check local English speech support and try again.";
+
+    // Keep this protocol in sync with TranscriptSlot.poll in LocalSpeech.swift.
+    // A negative status is never a byte count. Unknown statuses fail closed.
+    fn decode(n: i32, last: u8, buf: &[u8]) -> Result<Option<CommandEvent>, &'static str> {
+        match (n, last) {
+            (-2, 0) => return Ok(Some(CommandEvent::Discarded)),
+            (0, 0) => return Ok(None),
+            (1..=2048, 0 | 1) => {}
+            _ => return Err(FAILED),
+        }
+        let len = usize::try_from(n).map_err(|_| FAILED)?;
+        let bytes = buf.get(..len).ok_or(FAILED)?;
+        let text = std::str::from_utf8(bytes).map_err(|_| FAILED)?.trim();
+        Ok(match (last, text.is_empty()) {
+            (0, true) => None,
+            (0, false) => Some(CommandEvent::Partial(text.to_owned())),
+            (_, true) => Some(CommandEvent::Discarded),
+            (_, false) => Some(CommandEvent::Final(text.to_owned())),
+        })
+    }
+
+    // A recognizer may finish before the local quiet window. Hold its final
+    // until End, and retire it on noise, a correction or a terminal status.
+    #[derive(Default)]
+    pub(super) struct Utterance {
+        pub(super) generation: u64,
+        pub(super) draining: bool,
+        held: Option<String>,
+    }
+
+    impl Utterance {
+        pub(super) fn begin(&mut self, gate: &Gate, id: u64) -> bool {
+            if id <= self.generation || !gate.current(id) {
+                return false;
+            }
+            *self = Self {
+                generation: id,
+                ..Self::default()
+            };
+            true
+        }
+
+        pub(super) fn has_final(&self) -> bool {
+            self.held.is_some()
+        }
+
+        pub(super) fn continued(&mut self, gate: &Gate, voiced: bool) -> bool {
+            if voiced && self.held.take().is_some() {
+                gate.emit(self.generation, CommandEvent::Discarded);
+                return true;
+            }
+            false
+        }
+
+        pub(super) fn receive(&mut self, gate: &Gate, n: i32, last: u8, buf: &[u8]) {
+            let id = self.generation;
+            if !gate.current(id) {
+                return;
+            }
+            match decode(n, last, buf) {
+                Ok(Some(CommandEvent::Final(text))) => self.held = Some(text),
+                Ok(Some(CommandEvent::Discarded)) => {
+                    self.held = None;
+                    gate.emit(id, CommandEvent::Discarded);
+                    return;
+                }
+                Ok(Some(event)) => gate.emit(id, event),
+                Ok(None) => {}
+                Err(reason) => {
+                    self.held = None;
+                    gate.emit(id, CommandEvent::Error(reason));
+                    return;
+                }
+            }
+            if self.draining {
+                if let Some(text) = self.held.take() {
+                    gate.emit(id, CommandEvent::Final(text));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
+    use super::apple::{Utterance, FAILED};
     use super::{events::*, *};
     use std::{
         collections::VecDeque,
@@ -267,8 +357,6 @@ mod mac {
     };
     type Pcm = [i16; 320];
     type Block = (u64, Kind, bool, Pcm);
-    const FAILED: &str =
-        "On-device recognition failed. Check local English speech support and try again.";
 
     unsafe extern "C" {
         fn skydive_speech_prepare(raw: *mut *mut c_void, locale: *mut u8, capacity: usize) -> i32;
@@ -328,30 +416,19 @@ mod mac {
                 Err(FAILED)
             }
         }
-        fn poll(&self) -> Result<Option<CommandEvent>, &'static str> {
+        fn poll(&self, utterance: &mut Utterance, gate: &Gate) {
             let mut buf = [0u8; 2048];
             let mut last = 0;
             // SAFETY: Swift writes no more than capacity and does not retain these buffers.
             let n = unsafe {
                 skydive_speech_poll(self.0.as_ptr(), buf.as_mut_ptr(), buf.len(), &mut last)
             };
-            if n == 0 {
-                return Ok(None);
-            }
-            let text = std::str::from_utf8(buf.get(..n as usize).ok_or(FAILED)?)
-                .map_err(|_| FAILED)?
-                .to_owned();
-            Ok(Some(if last == 0 {
-                CommandEvent::Partial(text)
-            } else {
-                CommandEvent::Final(text)
-            }))
+            utterance.receive(gate, n, last, &buf);
         }
         fn listen(self, rx: mpsc::Receiver<Block>, gate: &Gate) -> Result<(), &'static str> {
             let mut lead: VecDeque<Pcm> = VecDeque::with_capacity(10);
             let mut active = None;
-            let mut final_text = None;
-            let mut draining = false;
+            let mut utterance = Utterance::default();
             while gate.accepting.load(Ordering::Acquire) {
                 let (generation, kind, is_voiced, pcm) = match rx
                     .recv_timeout(Duration::from_secs(2))
@@ -363,8 +440,9 @@ mod mac {
                     Ok(input) => input,
                 };
                 if kind == Kind::Begin {
-                    final_text = None;
-                    draining = false;
+                    if !utterance.begin(gate, generation) {
+                        continue;
+                    }
                     active = Some(Instant::now());
                     // SAFETY: Owned recognizer, separate mailbox for each Begin.
                     if !unsafe { skydive_speech_begin(self.0.as_ptr()) } {
@@ -374,6 +452,9 @@ mod mac {
                         self.append(&frame)?
                     }
                 }
+                if generation != utterance.generation {
+                    continue;
+                }
                 if kind == Kind::Idle {
                     if lead.len() == 10 {
                         lead.pop_front();
@@ -381,32 +462,30 @@ mod mac {
                     lead.push_back(pcm);
                 }
                 let Some(start) = active else { continue };
+                if !gate.current(generation) {
+                    active = None;
+                    continue;
+                }
                 if start.elapsed() > Duration::from_secs(16) {
                     return Err("Command timed out. Try a shorter phrase.");
                 }
                 // Apple can close an utterance before the local quiet window.
                 // A later voiced block could negate it: never emit a stale prefix.
-                if final_text.is_some() && is_voiced {
-                    return Err("Speech continued after recognition ended. Repeat the command.");
+                if utterance.continued(gate, is_voiced) {
+                    active = None;
+                    continue;
                 }
-                if kind != Kind::Idle && final_text.is_none() {
+                if kind != Kind::Idle && !utterance.has_final() {
                     self.append(&pcm)?
                 }
                 if kind == Kind::End {
-                    draining = true;
+                    utterance.draining = true;
                     // SAFETY: Called once for a live task from the sole worker.
                     unsafe { skydive_speech_end(self.0.as_ptr()) }
                 }
-                match self.poll()? {
-                    Some(CommandEvent::Final(words)) => final_text = Some(words),
-                    Some(partial) => gate.emit(generation, partial),
-                    None => {}
-                }
-                if draining {
-                    if let Some(words) = final_text.take() {
-                        active = None;
-                        gate.emit(generation, CommandEvent::Final(words));
-                    }
+                self.poll(&mut utterance, gate);
+                if !gate.current(generation) {
+                    active = None;
                 }
             }
             Ok(())
@@ -574,6 +653,93 @@ mod tests {
                 CommandEvent::Final("Third".into())
             ]
         );
+    }
+
+    #[test]
+    fn apple_no_speech_rearms_and_only_the_next_live_command_can_finish() {
+        use CommandEvent::*;
+        let (gate, rx) = fixture();
+        let mut task = apple::Utterance::default();
+        let first = gate.begin();
+        assert!(task.begin(&gate, first));
+        task.receive(&gate, 0, 0, &[]);
+        task.receive(&gate, 4, 0, b"open");
+        task.draining = true;
+        task.receive(&gate, -2, 0, &[]);
+        assert!(!gate.current(first));
+        assert!(gate.accepting.load(Ordering::Acquire));
+        task.receive(&gate, 4, 1, b"open");
+        task.receive(&gate, -1, 0, &[]);
+        assert!(!task.begin(&gate, first + 1));
+
+        let next = gate.begin();
+        assert!(task.begin(&gate, next));
+        assert!(!task.begin(&gate, first));
+        assert!(!task.begin(&gate, next + 1));
+        gate.emit(first, Discarded);
+        gate.emit(next + 1, Error("future"));
+        task.receive(&gate, 8, 1, b"narrower");
+        assert!(task.has_final() && gate.current(next));
+        assert!(!task.continued(&gate, false));
+        task.draining = true;
+        task.receive(&gate, 0, 0, &[]);
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [
+                Onset,
+                Partial("open".into()),
+                Discarded,
+                Onset,
+                Final("narrower".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn apple_noisy_or_superseded_prefix_never_dispatches() {
+        use CommandEvent::*;
+        let (gate, rx) = fixture();
+        let mut task = apple::Utterance::default();
+        assert!(task.begin(&gate, gate.begin()));
+        task.receive(&gate, 3, 1, b" \t\n");
+        assert!(task.begin(&gate, gate.begin()));
+        task.receive(&gate, 5, 1, b"wider");
+        assert!(task.continued(&gate, true));
+        assert!(!task.has_final());
+        assert!(task.begin(&gate, gate.begin()));
+        let corrected = gate.begin();
+        task.receive(&gate, -1, 0, &[]);
+        assert!(task.begin(&gate, corrected));
+        task.draining = true;
+        task.receive(&gate, 4, 1, b"Stop");
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [
+                Onset,
+                Discarded,
+                Onset,
+                Discarded,
+                Onset,
+                Onset,
+                Final("Stop".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn apple_real_failures_and_malformed_packets_stop_the_session() {
+        for (count, last) in [(-1, 0), (-9, 0), (-2, 1), (0, 1), (2, 1), (1, 2), (1, 1)] {
+            let (gate, rx) = fixture();
+            let mut task = apple::Utterance::default();
+            assert!(task.begin(&gate, gate.begin()));
+            task.receive(&gate, count, last, &[0xff]);
+            assert!(!gate.accepting.load(Ordering::Acquire));
+            assert!(!task.begin(&gate, gate.begin()));
+            assert_eq!(
+                rx.try_iter().collect::<Vec<_>>(),
+                [CommandEvent::Onset, CommandEvent::Error(apple::FAILED),]
+            );
+        }
     }
 
     #[test]

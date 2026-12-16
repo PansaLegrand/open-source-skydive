@@ -2,6 +2,18 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
+## Voice and screen · 0.7.3 preview
+
+[Whisper](../apps/desktop/src-tauri/asr/src/whisper.rs) verifies and loads one immutable set of weights per process on first use. A cancelled or failed load does not populate the cache. Native access is serialized with cancellation checks. Each call creates an isolated state, pins English and omits prompt history. Static vocabulary bias is restricted to a [negative-control experiment](benchmarks.md#voice-and-screen-review).
+
+[Offline recognition](../apps/desktop/src-tauri/src/voice/offline.rs) pulls snapshots from the bounded utterance ring only when the final queue is idle. Finishing the utterance preempts provisional inference. Only the complete transcript enters the intent router. [Provisional ink](../apps/desktop/src-tauri/src/session/voice_ink.rs) matches a single eligible, visible control by label and role in a fresh observation. A new utterance, stale observation or changed focus retires the frame. The overlay sequence prevents cleanup of a preview from cancelling a newer action overlay. This path has no planner call or action permit.
+
+A [spoken resize](../apps/desktop/src-tauri/src/session/assist.rs) of the inferred window can skip the Use button only for an unambiguous width command, including an explicit resize inverse. The host verifies window identity before and at onset, checks input age, rechecks through the ink preview and checks again at dispatch. The automatic path requires an unmuted session and an exact 80-unit change. Other operations on inferred targets keep the named Use decision. Consequential actions remain unavailable.
+
+A separate consent choice lets a model interpret a final question using an explicitly selected window’s accessible controls. The host verifies the window before disclosure, excludes history and media, accepts only a text answer or one observed element, then checks the same window and control again before using a mark. No action review can be derived from this voice guide.
+
+The [Live schedule](../apps/desktop/src-tauri/src/live.rs) holds idle images locally until speech. If multiple images are actually delivered before the provider turn ends, a rectangle without an attributable source is still rejected. Apple Speech treats an empty final and the documented [no-speech error](https://developer.apple.com/documentation/speech/sfspeechrecognitiontask/error) as a discarded utterance. Operational failures end capture.
+
 ## Local speech · 0.7.2 preview
 
 [Activity detection](../crates/realtime-session/src/utterance.rs), [model integrity](../apps/desktop/src-tauri/asr/src/model.rs), [recognition](../apps/desktop/src-tauri/asr/src/whisper.rs) and the [bounded audio worker](../apps/desktop/src-tauri/src/voice/offline.rs) have separate tests. The native Mac tap and Windows WASAPI device supply mono signed 16 kHz blocks. The device owner can release capture independently of a slow window inspection. Capture never waits for model inference.
@@ -12,7 +24,7 @@ The local gate assigns a generation on onset. That generation follows a complete
 
 The [copy workflow](../apps/desktop/src-tauri/src/session/copies.rs) accepts explicit local requests from the shared router. A model proposal cannot construct this goal. The main window passes a turn ID to either of two native commands. Only the native file and folder dialogs supply paths. A replacement first yields a read-only review of the match count, affected parts and source name. The pending operation is single-use and expires. Every write is bound to the requested content and destination through the same controller used for desktop work.
 
-The [Office reader](../apps/desktop/src-tauri/src/session/office.rs) limits input, expanded parts, XML and match counts. It validates relationships and resolves the body or listed slides before projecting the eligible text runs. After replacement it parses the result again, compares logical text and checks package parts. A separate [storage adapter](../apps/desktop/src-tauri/src/session/copies/storage.rs) rechecks the original digest before writing, stages the data in the chosen folder and rechecks cancellation before publishing without replacement. A verified result requires reading the published bytes and checking the input again. A missing readback blocks further work until reconciliation.
+The [Office reader](../apps/desktop/src-tauri/office/src/lib.rs) limits input, expanded parts, XML and match counts. It validates relationships and resolves the body or listed slides before projecting the eligible text runs. After replacement it parses the result again, compares logical text and checks package parts. A separate [storage adapter](../apps/desktop/src-tauri/src/session/copies/storage.rs) rechecks the original digest before writing, stages the data in the chosen folder and rechecks cancellation before publishing without replacement. A verified result requires reading the published bytes and checking the input again. A missing readback blocks further work until reconciliation.
 
 ## Compact desktop entry · 0.7 preview
 

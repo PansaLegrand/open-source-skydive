@@ -2,6 +2,24 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Voice and screen review
+
+**16 December 2026 · 0.7.3 preview · Apple Silicon · CPU.** Run `npm run bench:offline-voice` after `npm run voice:setup`. The original six-case replay still produced five expected outcomes. The new paced case played synthetic PCM through the same activity detector, Whisper worker and native session with a synthetic accessibility observation. Four provisional transcripts arrived. The first matching Save button mark was ready at 1,484 ms. The last nonzero audio block began at 3,940 ms. Zero actions were issued. The result measures semantic mark preparation, excluding device input, real AX/UIA lookup and display latency.
+
+The first pipeline initialization in that run took 923 ms. The following five initializations took 17–25 microseconds each in the same process. These are decoder and worker setup times excluding microphone access. They cannot establish a sub-20 ms hardware startup guarantee.
+
+**Vocabulary experiment.** Run `npm run bench:vocabulary` separately. The isolated recognizer uses the same six synthetic commands and five non-speech signals. Each decode has fresh state. No live provider or microphone is involved.
+
+| English decoding | Normalized matches | False captions on noise |
+|---|---|---|
+| No prompt, shipped | 5/6 | 0/5 |
+| Proposed vocabulary | 6/6 | 2/5 |
+| Short noun list | 6/6 | 1/5 |
+
+Both prompts resolved the synthetic “doc” confusion but produced words on modulated tones. Keep them out of the application. Include an intentional “dock” and naturally spoken corrections in the next human trial.
+
+The Live regression previously rejected the first speech frame after 1.3 seconds of silence. The revised synthetic schedule accepts that frame, covers a short phrase and still rejects conflicting sources. The Mac fallback tests distinguish empty speech from recognition and authorization failures. Simulated focus tests with the normal controller cover stale identity, a bystander, input, title and geometry changes, and a monitoring gap. The WebView replay covers read-only labels versus text-only consent. These are not a hosted model test or a physical takeover trial.
+
 ## Offline voice replay
 
 **16 December 2026 · Apple M1 Pro · CPU · development build · 0.7.2.** The Mac had no local English speech asset from Apple. The [synthetic replay](../scripts/bench-offline-voice.mjs) used the system Samantha voice at 170 words per minute. It bypassed the microphone and passed 20 ms PCM blocks to the actual activity detector, verified Whisper Base model, native worker and command parser. The document trial also used the actual native route and file writer. A test helper stood in for the Save click and folder selection. No audio, images or text went to a provider.

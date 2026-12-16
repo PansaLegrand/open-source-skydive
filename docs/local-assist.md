@@ -8,9 +8,9 @@ In a [voice build](offline-voice.md), click the microphone in the field. On a Ma
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
-With the field collapsed, say `wider` from a disposable window on a supported Mac. For a suggested window the symbol displays the request and the app. Click **Use** to confirm that one step or **Stop** to cancel. This button stays outside the typing field. Only the previously selected or confirmed window can receive a supported change.
+With the field collapsed and permissions granted, focus an ordinary disposable editor. Let the window settle before speaking. Say “make it wider”, “narrower” or “undo resize”. A stable, unambiguous foreground target may proceed after the preview without clicking Use. A change of focus, a new utterance or physical input interrupts the pending step. A missing title, an unverified target or a typed request can still require **Use**. A file save always has a separate review.
 
-For a question like “Why is format unavailable?”, click the symbol to inspect the words. If a planner is connected, **Share text only** ends local listening and sends that one question for a text answer. Cancel sends nothing. The separate **Voice & screen sharing** feature requires its own review.
+For a question like “Why is format unavailable?”, click the symbol to review the words. **Share text only** asks the configured planner for a text answer. To request a visual guide, first select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. No image or audio is sent by either button. Cancel sends nothing.
 
 ## Try the previous window
 

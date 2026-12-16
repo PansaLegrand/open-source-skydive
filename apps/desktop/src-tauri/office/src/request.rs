@@ -1,6 +1,6 @@
 //! Only explicit creation or replacement requests can start a file review.
 //! Literal content never becomes a path, an app command, or a planner prompt.
-use super::Answer;
+use super::Result;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -20,7 +20,8 @@ const CREATE: &str =
     "Try Create a document titled “Meeting notes” with text “Review the July metrics.”";
 const NAME: &str = "Choose a short document title without a path or reserved file characters.";
 
-pub(super) fn safe_name(name: &str) -> bool {
+/// Check a single filename component against the same restrictions on both platforms.
+pub fn safe_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -79,7 +80,7 @@ fn literal(s: &str) -> Option<(&str, &str)> {
     .then_some((word, &s[word.len()..]))
 }
 
-fn kind(s: &str) -> Answer<Option<&'static str>> {
+fn kind(s: &str) -> Result<Option<&'static str>> {
     if s.is_empty() {
         return Ok(None);
     }
@@ -104,7 +105,7 @@ fn kind(s: &str) -> Answer<Option<&'static str>> {
     }
 }
 
-fn replace(s: &str) -> Answer<Request> {
+fn replace(s: &str) -> Result<Request> {
     let (from, rest) = literal(s.trim()).ok_or(REPLACE)?;
     let rest = remove(rest.trim_start(), "with ").ok_or(REPLACE)?;
     let (to, ending) = literal(rest.trim_start()).ok_or(REPLACE)?;
@@ -124,7 +125,7 @@ fn replace(s: &str) -> Answer<Request> {
     })
 }
 
-fn authored(s: &str) -> Answer<Request> {
+fn authored(s: &str) -> Result<Request> {
     let (title, body) = if let Some((title, rest)) = quoted(s.trim()) {
         let content = remove(rest.trim_start(), "with text ").ok_or(CREATE)?;
         let (body, end) = quoted(content.trim_start()).ok_or(CREATE)?;
@@ -171,7 +172,9 @@ fn authored(s: &str) -> Answer<Request> {
     })
 }
 
-pub(in crate::session) fn parse(raw: &str) -> Option<Answer<Request>> {
+/// Return `None` for unrelated requests and `Some(Err(_))` for a recognized
+/// but invalid file request, so the host can keep its contents local.
+pub fn parse(raw: &str) -> Option<Result<Request>> {
     let s = raw.trim().trim_end_matches(['.', '!']).trim_end();
     let s = remove(s, "please ").unwrap_or(s).trim_start();
     let s = ["can you ", "could you ", "would you "]

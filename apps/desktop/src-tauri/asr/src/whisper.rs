@@ -1,9 +1,14 @@
 //! Offline English command recognition. The model loader authenticates the exact
 //! byte slice. Only the weights persist between utterances, never prompt history.
+use super::model::STOPPED;
 use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, LazyLock, Mutex, MutexGuard, TryLockError,
+    },
+    time::Duration,
 };
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -14,24 +19,67 @@ const RATE: usize = 16_000;
 const FRAME: usize = RATE / 50;
 const TOKEN_LIMIT: i32 = 120;
 
-pub struct Decoder(WhisperContext);
+// The cache lock serializes initialization only. A new microphone session can
+// open while a cancelled utterance is still unwinding under the native lock.
+type Cache<T> = Mutex<Option<Arc<T>>>;
+static WEIGHTS: Cache<Mutex<WhisperContext>> = Mutex::new(None);
+
+// whisper-rs 0.16 stores the language as a raw C string. Pin it once and
+// clone only the immutable defaults, before attaching a per-call callback.
+static ENGLISH: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some("en"));
+    params
+});
+
+fn acquire<T>(
+    lock: &Mutex<T>,
+    current: impl Fn() -> bool,
+) -> Result<Option<MutexGuard<'_, T>>, &'static str> {
+    while current() {
+        match lock.try_lock() {
+            Ok(guard) => return Ok(current().then_some(guard)),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
+            Err(TryLockError::Poisoned(_)) => return Err(FAILED),
+        }
+    }
+    Ok(None)
+}
+
+fn cached<T>(
+    cache: &Cache<T>,
+    current: &impl Fn() -> bool,
+    load: impl FnOnce() -> Result<T, &'static str>,
+) -> Result<Arc<T>, &'static str> {
+    let mut slot = acquire(cache, current)?.ok_or(STOPPED)?;
+    if let Some(value) = slot.as_ref() {
+        return Ok(Arc::clone(value));
+    }
+    let value = Arc::new(load()?);
+    if !current() {
+        return Err(STOPPED);
+    }
+    *slot = Some(Arc::clone(&value));
+    Ok(value)
+}
+
+pub struct Decoder(Arc<Mutex<WhisperContext>>);
 
 impl Decoder {
     /// Check cancellation before reading, after integrity verification and
     /// again before giving the caller an initialized model.
     pub fn open(current: impl Fn() -> bool) -> Result<Self, &'static str> {
-        if !current() {
-            return Err("Stopped.");
-        }
-        let bytes = super::model::read()?;
-        if !current() {
-            return Err("Stopped.");
-        }
-        let decoder = Self::load(&bytes)?;
-        current().then_some(decoder).ok_or("Stopped.")
+        cached(&WEIGHTS, &current, || {
+            let bytes = super::model::read(&current)?;
+            if !current() {
+                return Err(STOPPED);
+            }
+            Self::load(&bytes).map(Mutex::new)
+        })
+        .map(Self)
     }
 
-    fn load(bytes: &[u8]) -> Result<Self, &'static str> {
+    fn load(bytes: &[u8]) -> Result<WhisperContext, &'static str> {
         if bytes.len() != super::model::SIZE || !bytes.starts_with(b"lmgg") {
             return Err(LOAD);
         }
@@ -44,13 +92,22 @@ impl Decoder {
         if !context.is_multilingual() {
             return Err(LOAD);
         }
-        Ok(Self(context))
+        Ok(context)
     }
 
     pub fn transcribe(
         &mut self,
         pcm: &[i16],
         current: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<Option<String>, &'static str> {
+        self.decode(pcm, current, ENGLISH.clone())
+    }
+
+    fn decode(
+        &mut self,
+        pcm: &[i16],
+        current: impl Fn() -> bool + Send + Sync + 'static,
+        mut params: FullParams<'static, 'static>,
     ) -> Result<Option<String>, &'static str> {
         let guard = Guard {
             current: &current,
@@ -65,11 +122,13 @@ impl Decoder {
         if !varied_signal(pcm) {
             return Ok(None);
         }
+        let Some(context) = acquire(&self.0, || !guard.cancelled())? else {
+            return Ok(None);
+        };
+        // Keep the exclusive guard until the new utterance state, token views
+        // and native callbacks are all gone. No session owns the next state.
         let samples: Vec<_> = pcm.iter().map(|&x| f32::from(x) / 32768.0).collect();
-        let mut state = self.0.create_state().map_err(|_| FAILED)?;
-        // whisper.cpp 1.8.3 defaults to English. No detection, translation,
-        // supplied prompt, previous utterance, or stochastic fallback.
-        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        let mut state = context.create_state().map_err(|_| FAILED)?;
         params.set_translate(false);
         params.set_detect_language(false);
         params.set_no_context(true);
@@ -116,7 +175,7 @@ impl Decoder {
         let mut count = 0;
         for i in 0..segment.n_tokens() {
             let token = segment.get_token(i).ok_or(FAILED)?;
-            if (0..self.0.token_eot()).contains(&token.token_id()) {
+            if (0..context.token_eot()).contains(&token.token_id()) {
                 total += token.token_probability().ln();
                 count += 1;
             }
@@ -196,6 +255,51 @@ fn plausible(text: &str, silence: f32, mean_log_p: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::Cell, sync::Barrier, time::Instant};
+
+    #[test]
+    fn failed_and_cancelled_loads_never_publish_a_model() {
+        let cache = Mutex::new(None);
+        let live = Cell::new(true);
+        let current = || live.get();
+        assert_eq!(cached(&cache, &current, || Err(LOAD)), Err(LOAD));
+        assert_eq!(
+            cached(&cache, &current, || {
+                live.set(false);
+                Ok(1)
+            }),
+            Err(STOPPED)
+        );
+        live.set(true);
+        let first = cached(&cache, &current, || Ok(2)).unwrap();
+        assert_eq!(*first, 2);
+        let warm = cached(&cache, &current, || panic!("reloaded")).unwrap();
+        assert!(Arc::ptr_eq(&first, &warm));
+        live.set(false);
+        assert_eq!(
+            cached(&cache, &current, || panic!("cancelled")),
+            Err(STOPPED)
+        );
+    }
+
+    #[test]
+    fn racing_opens_share_one_context_and_busy_inference_can_be_cancelled() {
+        let cache = Mutex::new(None);
+        let ready = Barrier::new(2);
+        let open = || {
+            ready.wait();
+            cached(&cache, &|| true, || Ok(Mutex::new(()))).unwrap()
+        };
+        std::thread::scope(|threads| {
+            let other = threads.spawn(open);
+            let a = open();
+            let b = other.join().unwrap();
+            assert!(Arc::ptr_eq(&a, &b));
+            let _held = a.lock().unwrap();
+            let live = Cell::new(true);
+            assert!(acquire(&b, || live.replace(false)).unwrap().is_none());
+        });
+    }
 
     #[test]
     fn bad_model_never_reaches_native_loader() {
@@ -260,5 +364,105 @@ mod tests {
             assert!(abort(data));
         }
         assert!(guard.cancelled());
+    }
+
+    fn noise_controls() -> Vec<Vec<i16>> {
+        let mut seed = 17u32;
+        (0..5)
+            .map(|kind| {
+                (0..4 * RATE)
+                    .map(|i| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let wave =
+                            |hz: f32| (std::f32::consts::TAU * i as f32 * hz / RATE as f32).sin();
+                        let ramp = (wave(2.) + 1.) / 2.;
+                        let white = (seed >> 16) as i16 as f32 / 32768.;
+                        let sample = match kind {
+                            0 => white,
+                            1 => wave(440.),
+                            2 => wave(50.) * ramp,
+                            3 => wave(440.) * ramp,
+                            _ => white * ramp,
+                        };
+                        (sample * 4000.) as i16
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    // Supply SKY_WHISPER_MODEL_PATH and SKY_VOICE_FIXTURES_DIR from
+    // scripts/bench-offline-voice.mjs --fixtures-only. No microphone, VAD,
+    // transmission or output of transcripts. All prompts are test-only.
+    #[test]
+    #[ignore = "Requires verified weights and six synthetic PCM fixtures"]
+    fn vocabulary_trial() {
+        let dir = std::path::PathBuf::from(std::env::var_os("SKY_VOICE_FIXTURES_DIR").unwrap());
+        let inputs = [
+            (
+                "notes",
+                "create a document titled meeting notes with text review the july metrics",
+            ),
+            ("pages", "open a new doc in pages"),
+            ("long-pages", "open a new document in pages"),
+            ("wider", "make it wider"),
+            ("replace", "replace draft with final in my presentation"),
+            ("stop", "stop"),
+        ]
+        .map(|(name, reference)| {
+            let bytes = std::fs::read(dir.join(format!("{name}.pcm"))).unwrap();
+            assert!(bytes.len() <= 40 * RATE && bytes.len() % 2 == 0);
+            let samples: Vec<_> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(i16::from_le_bytes)
+                .collect();
+            (samples, reference)
+        });
+        let noise = noise_controls();
+        let start = Instant::now();
+        let mut a = Decoder::open(|| true).unwrap();
+        let cold = start.elapsed();
+        let start = Instant::now();
+        let mut b = Decoder::open(|| true).unwrap();
+        println!("cold {cold:?}, cached {:?}", start.elapsed());
+        assert!(Arc::ptr_eq(&a.0, &b.0));
+        let first = a.transcribe(&inputs[0].0, || true).unwrap();
+        assert!(first.is_some());
+        // Cancel during native work and then exercise the second handle.
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        assert!(a
+            .transcribe(&inputs[0].0, move || checks.fetch_add(1, Ordering::Relaxed)
+                < 5)
+            .unwrap()
+            .is_none());
+        for (name, prompt) in [
+            ("English", ""),
+            ("Glossary", "Pages, Finder, TextEdit, Word, PowerPoint, document, doc, presentation, wider, narrower, undo, select, toggle."),
+            ("Nouns", "Pages, Finder, TextEdit, Word, PowerPoint, document, doc, presentation."),
+        ] {
+            let mut params = ENGLISH.clone();
+            if !prompt.is_empty() {
+                params.set_initial_prompt(prompt);
+            }
+            let mut recognize = |pcm: &[i16]| b.decode(pcm, || true, params.clone()).unwrap();
+            let start = Instant::now();
+            let mut exact = 0;
+            for (pcm, expected) in &inputs {
+                let text = recognize(pcm).unwrap_or_default();
+                let words = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+                    .map(str::to_ascii_lowercase).collect::<Vec<_>>().join(" ");
+                exact += usize::from(words == *expected);
+            }
+            let elapsed = start.elapsed();
+            let false_text = noise.iter().filter(|pcm| recognize(pcm).is_some()).count();
+            println!("{name}: {exact}/6 normalized matches in {elapsed:?}, {false_text}/5 false captions");
+            if prompt.is_empty() {
+                assert_eq!(false_text, 0);
+            }
+        }
+        assert!(b.transcribe(&inputs[0].0, || true).unwrap() == first);
     }
 }

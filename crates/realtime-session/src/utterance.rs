@@ -34,7 +34,7 @@ enum Phase {
 }
 
 /// Feed consecutive blocks from a single device and session. The ring is
-/// allocated up front. Only a completed utterance allocates an output buffer.
+/// allocated up front. Preview snapshots are pulled by the decoder worker.
 pub struct UtteranceStream {
     vad: AdaptiveVad,
     frames: VecDeque<Pcm16>,
@@ -64,6 +64,35 @@ impl UtteranceStream {
         self.frames
             .drain(..self.frames.len().saturating_sub(PRE_ROLL));
         self.phase = Phase::Idle;
+    }
+
+    /// A preview is a read-only snapshot. Do not infer an end of utterance or
+    /// consume audio from this ring. Poll from the decoder worker, never the tap.
+    pub fn preview(&self, previous: usize) -> Option<(usize, Vec<i16>)> {
+        let Phase::Recording {
+            elapsed,
+            quiet,
+            sustained: true,
+            ..
+        } = self.phase
+        else {
+            return None;
+        };
+        // First look at 1s, then at most one every 700ms. Avoid speculative
+        // work near the final silence boundary. Keep at most the newest 6s.
+        if elapsed < 50 || elapsed.saturating_sub(previous) < 35 || quiet > 8 {
+            return None;
+        }
+        let n = self.frames.len().min(300);
+        let mut out = Vec::with_capacity(n * SAMPLES_PER_CHUNK);
+        for frame in self.frames.range(self.frames.len() - n..) {
+            out.extend_from_slice(frame);
+        }
+        Some((elapsed, out))
+    }
+
+    pub fn recording(&self) -> bool {
+        matches!(self.phase, Phase::Recording { .. })
     }
 
     pub fn push(&mut self, pcm: &Pcm16) -> UtteranceEvent {

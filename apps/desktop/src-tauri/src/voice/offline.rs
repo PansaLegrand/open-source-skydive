@@ -1,4 +1,4 @@
-//! End-of-utterance recognition. The audio delivery worker never waits for
+//! Incremental read-only previews and a separate final recognition pass. Audio delivery never waits for
 //! inference. A new onset revokes both the decoder and the command it replaces.
 use super::{
     local::events::{Gate, Output},
@@ -18,6 +18,7 @@ type Answer<T> = Result<T, &'static str>;
 const BUSY: &str = "The speech queue filled up. Listening stopped. Please try again.";
 const LOST: &str = "Microphone input stopped. Check your input device and try again.";
 const MAX_DECODE: Duration = Duration::from_secs(6);
+const MAX_PREVIEW: Duration = Duration::from_millis(650);
 const MAX_GAP: Duration = Duration::from_secs(3);
 
 pub(super) fn unavailable() -> Option<&'static str> {
@@ -51,6 +52,7 @@ struct Capture {
     frames: UtteranceStream,
     id: u64,
     last: Option<Instant>,
+    preview_at: usize,
 }
 
 pub(crate) struct Input {
@@ -80,6 +82,20 @@ impl Input {
         Some((capture, now))
     }
 
+    fn preview(&self) -> Option<Job> {
+        let (mut c, now) = self.active_capture()?;
+        if !self.gate.current(c.id) || now.duration_since(c.last?) > Duration::from_millis(200) {
+            return None;
+        }
+        let (elapsed, pcm) = c.frames.preview(c.preview_at)?;
+        c.preview_at = elapsed;
+        Some(Job {
+            id: c.id,
+            pcm,
+            end: now,
+        })
+    }
+
     pub(crate) fn push(&self, frame: &[i16; 320]) {
         let Some((mut c, now)) = self.active_capture() else {
             return;
@@ -87,7 +103,10 @@ impl Input {
         c.last = Some(now);
         match c.frames.push(frame) {
             UtteranceEvent::None => {}
-            UtteranceEvent::Onset => c.id = self.gate.begin(),
+            UtteranceEvent::Onset => {
+                c.preview_at = 0;
+                c.id = self.gate.begin();
+            }
             UtteranceEvent::Discarded => self.gate.emit(c.id, CommandEvent::Discarded),
             UtteranceEvent::Complete(pcm) => {
                 self.gate.emit(c.id, CommandEvent::Transcribing);
@@ -143,6 +162,7 @@ impl Pipeline {
                 frames: UtteranceStream::default(),
                 id: 0,
                 last: None,
+                preview_at: 0,
             }),
             gate: Gate::new(accepting.clone(), send),
             tx,
@@ -155,33 +175,56 @@ impl Pipeline {
                 // Never hold the capture lock across inference. Polling the same
                 // watchdog while idle also covers a delayed session listener.
                 while accepting.load(Ordering::Acquire) && Instant::now() < deadline {
-                    let next = rx.recv_timeout(Duration::from_millis(80));
+                    let next = rx.recv_timeout(Duration::from_millis(40));
                     let Some(input) = source.upgrade() else {
                         return;
                     };
                     if input.active_capture().is_none() {
                         return;
                     }
-                    let job = match next {
-                        Ok(job) => job,
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    // Finals own the queue. A preview only pulls current audio
+                    // when the queue is idle and never occupies a pending slot.
+                    let (job, preview) = match next {
+                        Ok(job) => (job, false),
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let Some(job) = input.preview() else {
+                                continue;
+                            };
+                            (job, true)
+                        }
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     };
+                    let limit = if preview { MAX_PREVIEW } else { MAX_DECODE };
                     let Job { id, pcm, end } = job;
                     if !input.gate.current(id) {
                         continue;
                     }
                     let cancel = source.clone();
                     let current: Current = Box::new(move || {
-                        end.elapsed() < MAX_DECODE
+                        end.elapsed() < limit
                             && cancel.upgrade().is_some_and(|input| {
-                                input.active_capture().is_some() && input.gate.current(id)
+                                input.active_capture().is_some_and(|(capture, _)| {
+                                    (!preview || capture.frames.recording())
+                                        && input.gate.current(id)
+                                })
                             })
                     });
                     let outcome = recognize(&pcm, current);
-                    let Some((_capture, now)) = input.active_capture() else {
+                    let Some((capture, now)) = input.active_capture() else {
                         return;
                     };
+                    if preview {
+                        // A delayed prefix (including a native error) must
+                        // never supersede the final or terminate a newer turn.
+                        if capture.frames.recording() && now.duration_since(end) < limit {
+                            if let Ok(Some(text)) = outcome {
+                                if !text.trim().is_empty() {
+                                    input.gate.emit(id, CommandEvent::Partial(text));
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let event = match outcome {
                         Ok(Some(text))
                             if now.duration_since(end) < MAX_DECODE && !text.trim().is_empty() =>
@@ -234,6 +277,85 @@ impl Drop for Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn speak_long(input: &Input) {
+        for i in 0..65 {
+            input.push(&[if i % 2 == 0 { 2800 } else { 1300 }; 320]);
+        }
+    }
+
+    #[test]
+    fn preview_arrives_during_speech_and_only_final_gets_the_complete_audio() {
+        let (tx, rx) = mpsc::channel();
+        let mut calls = 0;
+        let run = Pipeline::spawn(
+            Arc::new(AtomicBool::new(true)),
+            Instant::now() + Duration::from_secs(10),
+            Arc::new(move |e| tx.send(e).unwrap()),
+            move |pcm, _| {
+                calls += 1;
+                if calls == 1 {
+                    assert!(pcm.len() <= 65 * 320);
+                    Ok(Some("show me".into()))
+                } else {
+                    assert_eq!(pcm.len(), 90 * 320);
+                    Ok(Some("show me the menu".into()))
+                }
+            },
+        )
+        .unwrap();
+        let input = run.input();
+        speak_long(&input);
+        let receive = || rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(receive(), CommandEvent::Onset);
+        assert_eq!(receive(), CommandEvent::Partial("show me".into()));
+        for _ in 0..25 {
+            input.push(&[0; 320]);
+        }
+        assert_eq!(receive(), CommandEvent::Transcribing);
+        assert_eq!(receive(), CommandEvent::Final("show me the menu".into()));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn final_preempts_an_in_flight_partial_without_losing_its_slot() {
+        let (tx, rx) = mpsc::channel();
+        let (entered, wait) = mpsc::channel();
+        let (resume, stall) = mpsc::channel();
+        let mut first = true;
+        let run = Pipeline::spawn(
+            Arc::new(AtomicBool::new(true)),
+            Instant::now() + Duration::from_secs(10),
+            Arc::new(move |e| tx.send(e).unwrap()),
+            move |_, current| {
+                if first {
+                    first = false;
+                    entered.send(()).unwrap();
+                    stall.recv_timeout(Duration::from_secs(2)).unwrap();
+                    assert!(!current());
+                    return Ok(Some("open something".into()));
+                }
+                assert!(current());
+                Ok(Some("do not open".into()))
+            },
+        )
+        .unwrap();
+        let input = run.input();
+        speak_long(&input);
+        wait.recv_timeout(Duration::from_secs(2)).unwrap();
+        for _ in 0..25 {
+            input.push(&[0; 320]);
+        }
+        resume.send(()).unwrap();
+        for expected in [
+            CommandEvent::Onset,
+            CommandEvent::Transcribing,
+            CommandEvent::Final("do not open".into()),
+        ] {
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), expected);
+        }
+        assert!(rx.try_recv().is_err());
+    }
 
     fn say(input: &Input) {
         for _ in 0..18 {

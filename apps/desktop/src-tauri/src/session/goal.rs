@@ -388,6 +388,9 @@ impl Session {
             Goal::Compound => Ok(reply(
                 "Ask for one step at a time. Nothing was sent or changed."
             )),
+            // A final ambiguous request may be interpreted by the configured
+            // planner after the ordinary disclosure choice. Never auto-upload.
+            Goal::NeedApp if self.settings.ready() => Ok(Route::Ask),
             Goal::NeedApp => Ok(reply(
                 "Please repeat the request with the word “document” and the app name. For a saved file, try “Create a blank Word document”."
             )),
@@ -640,6 +643,25 @@ mod tests {
         ] {
             assert_eq!(Goal::from_final(input), Ok(Goal::Stop), "{input}");
         }
+    }
+
+    #[test]
+    fn ambiguous_speech_needs_interpretation_and_never_arms_a_launch() {
+        let mut s = Session::new();
+        s.settings = Arc::new(Settings::default());
+        let g = Goal::from_final("Open a new dock in Pages.").unwrap();
+        assert!(matches!(
+            s.decide(g.clone(), true, 0),
+            Ok(Route::Reply { .. })
+        ));
+        s.settings = Arc::new(Settings {
+            model: "test".into(),
+            base: "http://localhost:9876/v1".into(),
+            ..Settings::default()
+        });
+        assert_eq!(s.decide(g, true, 0), Ok(Route::Ask));
+        assert!(s.pending_action.is_none() && s.in_flight.is_none());
+        assert_eq!(s.controller.state(), ControllerState::Idle);
     }
 
     #[test]

@@ -21,7 +21,7 @@ const invoke = nativeInvoke && ((command, args) => {
         replay.shared = args;
         const id = replay.snapshot.turn_id + 1;
         replay.snapshot = { ...replay.snapshot, turn_id: id, listening: false, speech_card: null };
-        return Promise.resolve({ id, plan: replay.answer, marks: [] });
+        return Promise.resolve({ id, plan: replay.answer, marks: [], ...replay.replyFields });
       }
       replay.unexpected.push(command);
       return Promise.reject("Unexpected IPC during speech replay.");
@@ -61,6 +61,8 @@ let planning = false;
 let issuing = false;
 let proposalId = null;
 let documentReview = null;
+let speechReview = null;
+let speechGuideEpoch = -1;
 let busy = false;
 let previewId = null;
 let live = { supported: false, configured: false, active: false };
@@ -85,6 +87,7 @@ let speechRevision = 0;
 let typedDraft = false;
 let takingOver = null;
 let voiceDraft = "";
+let interimTimer;
 let lastSize = "";
 const hasVoice = () => session.listening || session.starting_voice;
 const voiceEngine = () => session.voice_engine?.trim() || "";
@@ -115,6 +118,7 @@ async function shell(action, expectedTurn = session.turn_id) {
     const requested = action === "collapse" && hasLocalDraft() ? "collapse_protected" : action;
     await invoke("shell_action", { action: requested, expectedTurn });
     if (action === "collapse") hiddenComposer = true;
+    if (action === "collapse" || action === "mute") clearInterim();
     return true;
   } catch (err) {
     if (action === "voice") voiceError(err);
@@ -133,14 +137,15 @@ async function showComposer(kind) {
   if (hiddenComposer || revision !== speechRevision || generation !== epoch) return;
   if (current && current.turn_id >= session.turn_id) {
     session = current;
-    renderSpeechCard();
+    clearInterim();
+    if (!renderSpeechCard()) showInterim();
     renderStatus();
     controls();
   }
   if (kind === "settings" && !busy && !assisting && !hasVoice() && livePhase === "idle") {
     menu(false);
     toggleSettings(true);
-  } else if (!voiceDraft && $("result").dataset.error !== "true" &&
+  } else if (!voiceDraft && $("interim").hidden && $("result").dataset.error !== "true" &&
       livePhase === "idle" && $("assist-panel").hidden && $("config").hidden) {
     $("request").focus();
   }
@@ -170,6 +175,69 @@ function hasLocalDraft() {
     !$("config").hidden || !$("assist-panel").hidden || !$("sample-setup").hidden;
 }
 
+function beginSpokenTurn(turn) {
+  if (turn <= lastVoiceOnset) return;
+  lastVoiceOnset = turn;
+  ++epoch;
+  ++assistTicket;
+  assisting = planning = inlineAction = false;
+  assistToken = null;
+  cleanReview();
+  if (voiceDraft && !typedDraft && $("request").value === voiceDraft) $("request").value = "";
+  voiceDraft = "";
+}
+
+function clearInterim() {
+  clearTimeout(interimTimer);
+  $("interim").hidden = true;
+  $("interim-text").textContent = "";
+}
+
+// The native snapshot binds a short-lived preview to the open utterance.
+// Interim words never enter the editable request, final transcript or review.
+function showInterim() {
+  const { speech_partial: words, turn_id: turn } = session;
+  if (hiddenComposer || !session.listening || !acceptsSpeech("partial", turn) ||
+      typeof words !== "string" || !words.trim() || session.speech_card ||
+      hasLocalDraft() || planning || issuing || busy || assisting) return;
+  beginSpokenTurn(turn);
+  clearTimeout(interimTimer);
+  status("");
+  $("interim-text").textContent = words;
+  $("interim").hidden = false;
+  $("interim-text").scrollTop = $("interim-text").scrollHeight;
+  interimTimer = setTimeout(clearInterim, 1000);
+}
+
+function speechWindowOf(snapshot) {
+  const { id, pid, title, app_name } = snapshot?.selected_window || {};
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(pid) || pid <= 0 ||
+      typeof title !== "string" || !title.trim() || typeof app_name !== "string" || !app_name.trim())
+    return null;
+  // Copy only the identity shown at consent. Never pass a live WindowInfo
+  // object (including bounds and focus state) back as the approved scope.
+  return { id, pid, title, app_name };
+}
+
+function sameSpeechWindow(target, snapshot) {
+  const current = speechWindowOf(snapshot);
+  return !!current && current.id === target.id && current.pid === target.pid &&
+    current.title === target.title && current.app_name === target.app_name;
+}
+
+function validSpeechReply(reply, target) {
+  const { plan, marks, overlay_shown, assist_hint } = reply;
+  if (!plan || assist_hint != null || !Array.isArray(marks)) return false;
+  if (plan.kind === "answer")
+    return typeof plan.text === "string" && !!plan.text.trim() && !marks.length && !overlay_shown;
+  if (!target || plan.kind !== "guide_element" || marks.length !== 1 ||
+      ![plan.element_id, plan.label, plan.instruction].every(s => typeof s === "string" && s.trim()))
+    return false;
+  const mark = marks[0];
+  return mark?.window_id === target.id && mark.element_id === plan.element_id &&
+    mark.label === plan.label && mark.instruction === plan.instruction;
+}
+
 function renderSpeechCard() {
   const card = currentSpeechCard(session);
   if (!card || hasLocalDraft() || planning || issuing || busy || assisting ||
@@ -195,35 +263,51 @@ function renderSpeechCard() {
     case "reply":
       status(route.message);
       break;
-    case "ask":
+    case "ask": {
       if (!session.planner_connected) {
         status("I can’t answer that locally. Your words stayed on this device.");
         break;
       }
       proposalId = turn;
+      const target = speechWindowOf(session);
+      const review = { card, model: session.model, target };
+      speechReview = review;
       $("review").hidden = false;
-      $("heading").textContent = "Share this text with " + session.model + "?";
+      $("heading").textContent = target
+        ? "What can " + review.model + " use?"
+        : "Share this text with " + review.model + "?";
       $("body").textContent = "“" + text + "”";
-      $("details").textContent = "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
-      choice("Share text only", () => shareSpeech(card), true);
+      $("details").textContent = target
+        ? "“Share text only” sends this transcript. Guide adds the app name “" + target.app_name +
+          "”, window title “" + target.title + "”, window size and position, cursor position " +
+          "and available control labels, IDs, roles, locations and enabled states. " +
+          "Both choices stop listening. Audio, images and conversation history stay private."
+        : "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
+      choice("Share text only", () => shareSpeech(review), true);
+      if (target) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
       break;
+    }
     default:
       status("This voice result is unavailable. Try again.", true);
   }
   return true;
 }
 
-async function shareSpeech(card) {
+async function shareSpeech(review, withLabels = false) {
+  const { card, model } = review;
   const { turn, text } = card;
-  if (hiddenComposer || issuing || busy || assisting || planning || hasLocalDraft() ||
+  const target = withLabels ? review.target : null;
+  if (speechReview !== review || session.model !== model || !session.planner_connected ||
+      (withLabels && (!target || !sameSpeechWindow(target, session))) ||
+      hiddenComposer || !$("interim").hidden || issuing || busy || assisting || planning || hasLocalDraft() ||
       proposalId !== turn || session.turn_id !== turn || voiceDraft !== text ||
       $("request").value !== text || card.route.kind !== "ask") return;
   const generation = ++epoch;
   const revision = speechRevision;
-  const model = session.model;
   cleanReview();
+  if (target) speechGuideEpoch = generation;
   planning = true;
   controls();
   resize();
@@ -233,32 +317,37 @@ async function shareSpeech(card) {
     const current = currentSpeechCard(fresh);
     if (revision !== speechRevision || hiddenComposer || hasLocalDraft() ||
         current?.turn !== turn || current.text !== text || current.route.kind !== "ask" ||
+        (target && !sameSpeechWindow(target, fresh)) ||
         !fresh.planner_connected || fresh.model !== model || voiceDraft !== text ||
         $("request").value !== text) {
-      status("This voice request changed. Nothing was sent.");
+      status(target ? "The window or request changed. Nothing was sent." :
+        "This voice request changed. Nothing was sent.");
       return;
     }
-    status("Stopping listening and asking for a text reply…");
+    status(target ? "Stopping listening and asking for guidance…" :
+      "Stopping listening and asking for a text reply…");
     renderStatus();
-    // The host checks the exact text and turn, ends listening and omits
-    // history, window observations, screenshots and action capabilities.
+    // Only explicit label consent carries a window. The host checks the
+    // identity again. Neither path shares images, audio or prior turns.
     const reply = await invoke("propose", {
       task: text, image: null, previewId: null, speechTurn: turn,
+      ...(target ? { speechWindow: target } : {}),
     });
     if (generation !== epoch) return;
     const next = await invoke("session_status");
     if (generation !== epoch || next.turn_id < session.turn_id) return;
     session = next;
     if (reply.id !== next.turn_id || voiceDraft !== text || $("request").value !== text) return;
-    if (reply.plan?.kind !== "answer" || typeof reply.plan.text !== "string" ||
-        reply.assist_hint || reply.marks?.length || reply.overlay_shown)
+    if ((target && (!sameSpeechWindow(target, next) || !next.planner_connected || next.model !== model)) ||
+        !validSpeechReply(reply, target))
       throw Error("Unexpected planner action");
     showProposal(reply);
   } catch {
     const next = await invoke("session_status").catch(() => null);
     if (generation !== epoch) return;
     if (next && next.turn_id >= session.turn_id) session = next;
-    status("I couldn’t get a text reply. Nothing was run.", true);
+    status(target ? "I couldn’t verify guidance for this window. Nothing was run." :
+      "I couldn’t get a text reply. Nothing was run.", true);
   } finally {
     if (generation === epoch) {
       planning = false;
@@ -272,7 +361,8 @@ async function shareSpeech(card) {
 async function speechUpdate({ payload }) {
   if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
   const { phase, turn, text } = payload;
-  const incoming = ["onset", "partial", "final"].includes(phase);
+  const incoming = ["onset", "partial", "transcribing", "final"].includes(phase);
+  if (phase !== "partial" || turn !== session.turn_id) clearInterim();
   // Seal the transcript before awaiting a snapshot. Native Rust has already
   // routed the turn, so even a duplicate final must remain display-only.
   if (phase === "final" || phase === "resolved") lastVoiceFinal = turn;
@@ -280,17 +370,8 @@ async function speechUpdate({ payload }) {
   const next = await invoke("session_status").catch(() => null);
   if (revision !== speechRevision || !next || next.turn_id !== turn ||
       next.turn_id < session.turn_id || (incoming && !next.listening)) return;
-  if (phase === "transcribing") {
-    // Decoding a buffered command grants no authority. A newer onset, final,
-    // error or typed draft always wins over this progress message.
-    if (!next.listening || hasLocalDraft() || planning || busy || issuing) return;
-    session = next;
-    status(text || "Transcribing on this device…");
-    renderStatus();
-    controls();
-    resize();
-    return;
-  }
+  if (phase === "partial" && (!text || next.speech_partial !== text || next.speech_card)) return;
+  if (phase === "transcribing" && (hasLocalDraft() || planning || busy || issuing)) return;
   session = next;
   if (hasLocalDraft()) {
     controls();
@@ -298,18 +379,13 @@ async function speechUpdate({ payload }) {
       status("Keep your draft. Clear it before starting voice.");
     return;
   }
-  if ((incoming || phase === "resolved") && turn > lastVoiceOnset) {
-    lastVoiceOnset = turn;
-    ++epoch;
-    ++assistTicket;
-    assisting = planning = inlineAction = false;
-    assistToken = null;
-    cleanReview();
-  }
+  if (incoming || phase === "resolved") beginSpokenTurn(turn);
   if (phase === "onset") {
     status("Listening…");
   } else if (phase === "partial") {
-    status(text);
+    showInterim();
+  } else if (phase === "transcribing") {
+    status(text || "Transcribing on this device…");
   } else if (phase === "final") {
     voiceDraft = text;
     $("request").value = text;
@@ -320,6 +396,9 @@ async function speechUpdate({ payload }) {
     cleanReview();
     voiceError(text);
   } else {
+    // The host returns to Listening on a discarded or paused utterance.
+    // Late partials and finals for that same turn can no longer replace it.
+    if ((phase === "listening" || phase === "discarded") && turn === lastVoiceOnset) lastVoiceFinal = turn;
     if (voiceDraft && !currentSpeechCard(session) && !planning) cleanReview();
     status(text || "Listening on this device. Say Stop to finish.");
   }
@@ -964,12 +1043,15 @@ function renderStatus() {
     ? "Window capture unavailable. Check OS permissions or attach a static image."
     : "Preview the selected window before sending";
   $("context").textContent = win ? "Using " + windowTitle(win) : "";
-  const textOnly = planning && !!voiceDraft;
-  $("context").hidden = textOnly || !win || !$("assist-panel").hidden || livePhase !== "idle";
+  const speechPlan = planning && !!voiceDraft;
+  $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
+    !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = !session.planner_connected || (!image && !planning);
   const included = win ? "window title, control text, cursor" : "";
-  $("sharing").textContent = textOnly
-    ? "Planner input · current transcript only"
+  $("sharing").textContent = speechPlan
+    ? (speechGuideEpoch === epoch
+      ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
+      : "Planner input · current transcript only")
     : "Planner input · " +
     ["request", "recent turns", included, image ? "image" : ""]
       .filter(Boolean)
@@ -1033,8 +1115,11 @@ function controls() {
   $("mic").title = micLabel;
   $("mic").setAttribute("aria-label", micLabel);
   $("voice-help").textContent = engine
-    ? "Use the microphone to speak with " + engine + " on this device. Say Stop to finish."
+    ? "Click the microphone, wait for Listening and say “Open Calculator”. Say “Stop” to finish."
     : noVoice();
+  $("guide-help").textContent = session.capabilities.platform === "windows"
+    ? "Choose a window and try “wider”, then “undo resize”."
+    : "In Finder’s list view, choose a window with reports. Try “Find the second report”, then “Wait, the blue one”.";
   if (hasVoice()) $("mode").textContent = (session.listening ? "Listening" : "Starting microphone") +
     " · " + (engine || "On device");
   else if (activeWork && livePhase === "idle" && $("assist-panel").hidden)
@@ -1058,13 +1143,15 @@ function controls() {
     ? "Live microphone guidance requires macOS."
     : "Review what is shared before starting.";
   for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
-  const uneditedSpeech = !!voiceDraft && !planning;
+  const listening = !!hasVoice() && !typedDraft && !planning;
+  const uneditedSpeech = listening || (!!voiceDraft && !planning);
   $("submit").disabled = locked || uneditedSpeech || !!documentReview;
   $("disconnect").disabled = busy || issuing;
   $("connect").disabled = busy || issuing;
   $("submit").textContent = planning ? "Stop" : "↑";
   $("submit").setAttribute("aria-label", planning ? "Stop" : "Send request");
-  $("submit").title = uneditedSpeech ? "Edit the transcript to start a new request" : planning ? "Stop" : "Send request";
+  $("submit").title = listening && !voiceDraft ? "Listening for a complete request" :
+    uneditedSpeech ? "Edit the transcript to start a new request" : planning ? "Stop" : "Send request";
   $("mic").hidden = !engine && !hasVoice();
   $("mic").disabled = $("mic").hidden || (planning && !!voiceDraft) ||
     (!hasVoice() && (locked || planning || !!image || !!documentReview));
@@ -1092,6 +1179,7 @@ function controls() {
 
 function cleanReview() {
   documentReview = null;
+  speechReview = null;
   clearPreview();
   $("review").hidden = true;
   $("ring").hidden = true;
@@ -1106,6 +1194,7 @@ async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
 ) {
   ++speechRevision;
+  clearInterim();
   if (inlineAction || !$("assist-panel").hidden) {
     inlineAction = false;
     if (assisting)
@@ -1312,6 +1401,7 @@ function showDocumentReview(route, source = null) {
   proposalId = id;
   const review = { request: $("request").value, spoken: !!voiceDraft && !source };
   documentReview = review;
+  $("context").hidden = true;
   $("review").hidden = false;
   const change = "Replace “" + from + "” with “" + to + "”";
   let action;
@@ -1326,9 +1416,9 @@ function showDocumentReview(route, source = null) {
     $("details").textContent = "If that name is already in use, the existing file will stay unchanged.";
     action = "Save blank .docx…";
   } else if (chooseSource) {
-    $("heading").textContent = "Replace text in a copy?";
-    $("body").textContent = change + " in a Word (.docx) or PowerPoint (.pptx) file.";
-    $("details").textContent = "You’ll see the match count before choosing a folder for the copy.";
+    $("heading").textContent = "Make a copy of a saved file?";
+    $("body").textContent = change + " in a new Word (.docx) or PowerPoint (.pptx) copy.";
+    $("details").textContent = "Skydive reads the last saved version. Unsaved edits won’t be included. The open document and original file stay unchanged.";
     action = "Choose file…";
   } else {
     const { name, count, affected, kind } = source;
@@ -1341,8 +1431,9 @@ function showDocumentReview(route, source = null) {
     $("details").textContent = "Choose a folder for the new copy. Skydive adds “-edited” to the name and never replaces an existing file.";
     action = "Save a copy…";
   }
-  status(hasVoice() ? "Opening the picker stops listening. Skydive processes the file locally."
-    : source ? "The original will stay unchanged." : "Skydive processes the file on this device.");
+  status((hasVoice() ? "Opening the picker stops listening. " : "") +
+    (chooseSource ? "Review the matches before saving a copy." :
+      source ? "The original will stay unchanged." : "Skydive creates the file on this device."));
   const current = () => documentReview === review && proposalId === id &&
     session.turn_id === id && $("request").value === review.request && !hiddenComposer &&
     !issuing && !busy && !planning && !image && !assisting && livePhase === "idle";
@@ -1493,7 +1584,7 @@ function showProposal(reply) {
 }
 
 async function submit(plannerOnly = false) {
-  if (assisting || documentReview || !$("assist-panel").hidden) return;
+  if (assisting || documentReview || !$("interim").hidden || !$("assist-panel").hidden) return;
   if (
     issuing ||
     busy ||
@@ -1673,6 +1764,7 @@ $("command").onsubmit = async (e) => {
 $("request").oninput = () => {
   if (voiceDraft && $("request").value.trim() === voiceDraft.trim()) return;
   ++speechRevision;
+  clearInterim();
   typedDraft = !!$("request").value;
   voiceDraft = "";
   controls();
@@ -1976,8 +2068,10 @@ async function smokeDocumentReviews() {
   $("request").value = edit;
   await submit();
   const choose = primary();
-  if (calls.length || choose?.textContent !== "Choose file…")
-    throw Error("Document replacement skipped source consent.");
+  if (calls.length || choose?.textContent !== "Choose file…" || !$("context").hidden ||
+      !$("heading").textContent.includes("saved file") || !$("details").textContent.includes("Unsaved edits") ||
+      !$("details").textContent.includes("open document") || $("file-help").open)
+    throw Error("The saved-copy review skipped consent or implied it edits an open window.");
   await Promise.all([choose.onclick(), choose.onclick()]);
   await choose.onclick();
   const save = primary();
@@ -2083,6 +2177,7 @@ async function init() {
     await listen("session:preview", showPreview);
     await listen("session:stopped", async (event) => {
       ++speechRevision;
+      clearInterim();
       const reason = event.payload?.reason;
       if (inlineAction || !$("assist-panel").hidden) {
         inlineAction = false;
@@ -2225,7 +2320,55 @@ async function init() {
       await speech("listening", "Listening on this device · en-GB");
       if (!$("result").textContent.includes("en-GB") || !$("mode").textContent.includes("Apple Speech"))
         throw Error("The on-device speech engine or locale was lost.");
-      replay.snapshot = { ...replay.snapshot, turn_id: ++turn, voice_engine: "Whisper Base",
+      card("Where is the menu?", { kind: "ask" });
+      await speech("resolved");
+      const oldShare = $("actions").firstElementChild;
+      const interim = async (words) => {
+        replay.snapshot = { ...replay.snapshot, speech_partial: words };
+        await speech("partial", words);
+      };
+      const noInterim = () => $("interim").hidden && !$("interim-text").textContent;
+      replay.snapshot = { ...replay.snapshot, turn_id: ++turn, speech_card: null };
+      const phrase = "Find the second <report>";
+      await interim(phrase);
+      if (!hiddenComposer || !noInterim() || !$("review").hidden || voiceDraft)
+        throw Error("Interim words opened the composer or retained an old review.");
+      const focus = document.activeElement;
+      await showComposer("type");
+      if ($("interim").hidden || $("interim-text").textContent !== phrase ||
+          $("interim-text").childElementCount || $("request").value || document.activeElement !== focus ||
+          $("stop").hidden || $("stop").disabled || !$("submit").disabled)
+        throw Error("A reopened voice preview was lost, actionable or took focus.");
+      await oldShare.onclick();
+      await $("command").onsubmit({ preventDefault() {} });
+      await submit(true);
+      await interim("Wait, the blue one");
+      await speech("partial", phrase);
+      if ($("interim-text").textContent !== "Wait, the blue one" || !$("review").hidden ||
+          $("request").value || replay.actions.length || replay.outbound || replay.unexpected.length)
+        throw Error("A stale partial, click or Enter replaced or submitted interim speech.");
+      replay.snapshot = { ...replay.snapshot, turn_id: ++turn, speech_partial: null };
+      await speech("onset");
+      if (!noInterim()) throw Error("New speech retained an earlier partial.");
+      await interim("wider");
+      replay.snapshot = { ...replay.snapshot, speech_partial: null };
+      await speech("listening", "Please repeat.");
+      await speech("final", "wider");
+      if (!noInterim() || voiceDraft || $("request").value || $("result").textContent !== "Please repeat.")
+        throw Error("A discarded utterance resurfaced as a final request.");
+      replay.snapshot = { ...replay.snapshot, turn_id: ++turn };
+      await interim("open Calendar");
+      replay.documents = async (command) => {
+        if (command !== "emergency_stop") throw Error("Unexpected file or routing operation.");
+        replay.snapshot = { ...replay.snapshot, turn_id: ++turn, listening: false, speech_partial: null };
+        return replay.snapshot;
+      };
+      await $("stop").onclick();
+      if (hasVoice() || !noInterim() || $("request").value || replay.outbound || replay.unexpected.length)
+        throw Error("Stop left interim speech or authorized another operation.");
+      delete replay.documents;
+      hiddenComposer = true;
+      replay.snapshot = { ...replay.snapshot, turn_id: ++turn, listening: true, voice_engine: "Whisper Base",
         capabilities: { ...session.capabilities, platform: "windows" } };
       const previous = $("request").value;
       await speech("transcribing", "Transcribing on this device…");
@@ -2269,18 +2412,73 @@ async function init() {
           replay.unexpected.length)
         throw Error("A native card, stale share or unedited transcript requested a second action.");
       const question = "Why is the ruler missing?";
-      card(question, { kind: "ask" });
-      await speech("resolved");
+      const target = { id: 31, pid: 18, title: "Notes <today>", app_name: "Editor <demo>" };
+      const askAbout = async (win) => {
+        replay.snapshot = { ...replay.snapshot, selected_window: win };
+        card(question, { kind: "ask" });
+        await speech("resolved");
+      };
+      const labelsChoice = () => $("actions").children[1];
+      await askAbout({ ...target, title: "  " });
+      if ($("actions").childElementCount !== 2 || labelsChoice()?.textContent !== "Cancel")
+        throw Error("A window with no title was offered for sharing.");
+      // No click can follow a different window, title, app label or process.
+      for (const change of [{id: 32}, {pid: 19}, {title: "Private"}, {app_name: "Other"}]) {
+        await askAbout(target);
+        const guide = labelsChoice();
+        if (guide?.textContent !== "Guide with Editor <demo> labels" || guide.childElementCount ||
+            $("details").childElementCount || !$("context").hidden ||
+            ![target.title, target.app_name, "control labels", "cursor position", "transcript",
+              "Audio", "images", "history"].every(word => $("details").textContent.includes(word)))
+          throw Error("The optional Guide choice lost its target or data disclosure.");
+        replay.snapshot = { ...replay.snapshot, selected_window: { ...target, ...change } };
+        await guide.onclick();
+        if (replay.outbound || replay.actions.length || replay.unexpected.length ||
+            !$("result").textContent.includes("Nothing was sent"))
+          throw Error("A changed window escaped the spoken consent check.");
+      }
+      await askAbout(target);
+      const detached = labelsChoice();
+      await showComposer("type");
+      await detached.onclick();
+      if (replay.outbound || $("review").hidden)
+        throw Error("A stale or automatic review shared a window.");
       replay.answer = { kind: "answer", text: "Text reply" };
       const approve = $("actions").firstElementChild;
       await approve.onclick();
       await approve.onclick();
       if (replay.outbound !== 1 || replay.unexpected.length || replay.actions.length ||
           replay.shared?.task !== question || replay.shared.speechTurn !== turn ||
-          replay.shared.image !== null || replay.shared.previewId !== null ||
+          replay.shared.image !== null || replay.shared.previewId !== null || "speechWindow" in replay.shared ||
           $("body").textContent !== "Text reply" || $("actions").childElementCount !== 1 ||
           $("actions").firstElementChild?.textContent !== "Clear")
         throw Error("Text-only consent did not stay bound to the one reviewed question.");
+      await askAbout({ ...target, bounds: { x: 45 }, is_focused: true });
+      const plan = { kind: "guide_element", element_id: "ruler-7",
+        label: "Ruler <item>", instruction: "Look under View." };
+      const mark = { window_id: target.id, element_id: plan.element_id,
+        label: plan.label, instruction: plan.instruction };
+      const marked = { plan, marks: [mark], overlay_shown: true };
+      if (validSpeechReply(marked, null) ||
+          !validSpeechReply({plan: replay.answer, marks: []}, target) ||
+          [{ plan: {kind: "open_app"} }, { plan: {kind: "clarify"} }, {plan: {kind: "guide_region"}},
+            { assist_hint: {command: "wider"} }, {marks: [{...mark, window_id: 12}]},
+            {marks: [{...mark, label: "Other"}]}, {marks: [{...mark, element_id: "other"}]}]
+            .some(change => validSpeechReply({...marked, ...change}, target)))
+        throw Error("A spoken guide could render a mismatched mark, action or extra hint.");
+      replay.answer = plan;
+      replay.replyFields = { marks: [mark], overlay_shown: true };
+      const grant = labelsChoice();
+      if (replay.outbound !== 1) throw Error("Guide shared labels before consent.");
+      await Promise.all([grant.onclick(), grant.onclick()]);
+      if (replay.outbound !== 2 || replay.actions.length || replay.unexpected.length ||
+          replay.shared.task !== question || replay.shared.speechTurn !== turn ||
+          replay.shared.image !== null || replay.shared.previewId !== null ||
+          JSON.stringify(replay.shared.speechWindow) !== JSON.stringify(target) ||
+          $("heading").textContent !== plan.label || $("heading").childElementCount ||
+          $("body").textContent !== plan.instruction || $("actions").childElementCount !== 1 ||
+          $("actions").firstElementChild?.textContent !== "Clear")
+        throw Error("The reviewed guide lost its single-use scope or exposed action controls.");
       hiddenComposer = true;
       turn = replay.snapshot.turn_id + 1;
       replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: false };
@@ -2386,6 +2584,7 @@ async function init() {
         throw Error("Typed Stop was not handled locally.");
       await invoke("show_practice");
     } catch (err) {
+      replay = null;
       await invoke("complete_smoke", {
         passed: false,
         detail: String(err?.message || err),

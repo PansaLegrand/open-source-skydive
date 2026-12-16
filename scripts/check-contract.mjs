@@ -69,6 +69,9 @@ for (const name of ["controller", "computer-use", "realtime-session"]) {
 const asr = read(app + "/asr/Cargo.toml");
 assert.doesNotMatch(asr, /^(?:tauri|reqwest|cpal|tokio|skydive-controller|skydive-computer-use)\s*=/m,
   "Local recognition must build without a desktop, microphone, client or controller");
+const office = read(app + "/office/Cargo.toml");
+assert.doesNotMatch(office, /^(?:tauri|reqwest|cpal|tokio|skydive-[a-z-]+)\s*=/m,
+  "The saved-file utility cannot access the desktop, planner or controller");
 const plan = read(rust + "/agent.rs");
 assert.doesNotMatch(plan, /reqwest::blocking/);
 assert.doesNotMatch(read(rust + "/session.rs"), /reqwest::blocking|notion::/);

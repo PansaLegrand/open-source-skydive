@@ -67,18 +67,45 @@ struct VoiceReadinessChecks {
     let slot = TranscriptSlot()
     var bytes = [UInt8](repeating: 0, count: 128)
     var final: UInt8 = 0
-    slot.publish("select", final: false, error: false)
+    slot.publish("select", final: false)
     precondition(slot.poll(&bytes, 128, &final) == 6 && final == 0)
-    slot.publish("select Blue Report", final: true, error: false)
-    slot.publish("undo", final: true, error: false)
+    slot.publish("select Blue Report", final: true)
+    slot.publish("undo", final: true)
     let n = slot.poll(&bytes, 128, &final)
     precondition(n > 0 && final == 1)
     precondition(String(decoding: bytes.prefix(Int(n)), as: UTF8.self) == "select Blue Report")
     precondition(slot.poll(&bytes, 128, &final) == 0)
-    let failed = TranscriptSlot()
-    failed.publish("select", final: false, error: false)
-    failed.publish(nil, final: false, error: true)
-    precondition(failed.poll(&bytes, 128, &final) == -1)
-    print("Verified speech preflight and transcript delivery without audio capture.")
+    let speech = "kAFAssistantErrorDomain"
+    for noSpeech in [nil, NSError(domain: speech, code: 1110)] {
+      let old = TranscriptSlot()
+      old.publish("  ", final: false)
+      precondition(old.poll(&bytes, 128, &final) == 0 && final == 0)
+      old.publish("open", final: false)
+      old.publish(noSpeech == nil ? " \t\n " : nil, final: noSpeech == nil, error: noSpeech)
+      precondition(old.poll(&bytes, 128, &final) == -2 && final == 0)
+      let next = TranscriptSlot()
+      next.publish("narrower", final: true)
+      old.publish("open the wrong window", final: true)
+      old.publish(nil, final: false, error: NSError(domain: speech, code: 1700))
+      precondition(old.poll(&bytes, 128, &final) == 0)
+      let count = next.poll(&bytes, 128, &final)
+      precondition(count == 8 && final == 1)
+      precondition(String(decoding: bytes.prefix(Int(count)), as: UTF8.self) == "narrower")
+    }
+    for (domain, code) in [(speech, 1101), (speech, 1107), (speech, 1700),
+                           ("kLSRErrorDomain", 301), ("other", 1110)] {
+      let failed = TranscriptSlot()
+      failed.publish("select", final: false)
+      failed.publish("", final: true, error: NSError(domain: domain, code: code))
+      failed.publish("stale", final: true)
+      precondition(failed.poll(&bytes, 128, &final) == -1 && final == 0)
+    }
+    let oversized = TranscriptSlot()
+    oversized.publish(String(repeating: "é", count: 1025), final: true)
+    precondition(oversized.poll(&bytes, 128, &final) == -1)
+    let short = TranscriptSlot()
+    short.publish("Stop", final: true)
+    precondition(short.poll(&bytes, 2, &final) == -1)
+    print("Verified speech preflight, transcript delivery, no-speech recovery and errors without capture.")
   }
 }

@@ -2,9 +2,8 @@
 //! request a native picker for an existing turn, never send a path or bytes.
 use super::*;
 use std::path::PathBuf;
-mod request;
 mod storage;
-pub(super) use request::{parse, Request};
+pub(super) use skydive_office_copies::{parse, Request};
 use storage::{Outcome, Output, Review, WriteCopy, STOPPED};
 
 const EXPIRES: Duration = Duration::from_secs(300);

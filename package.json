@@ -1,6 +1,6 @@
 {
   "name": "open-source-skydive",
-  "version": "0.7.2-dev.0",
+  "version": "0.7.3-dev.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -23,6 +23,7 @@
     "test:vad": "cargo test --locked -p skydive-realtime-session utterance::",
     "test:asr": "cargo test --locked --manifest-path apps/desktop/src-tauri/asr/Cargo.toml",
     "test:voice-host": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p open-source-skydive voice::",
+    "bench:vocabulary": "node scripts/bench-offline-voice.mjs --vocabulary",
     "bench:offline-voice": "node scripts/bench-offline-voice.mjs",
     "build:voice:mac": "npm run voice:setup && cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && sh scripts/package-mac.sh --apps-only",
     "build:voice:windows": "npm run voice:setup && cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/prepare-voice.mjs --stage apps/desktop/src-tauri/target/debug",
@@ -30,7 +31,7 @@
     "desktop": "cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "test:desktop": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/native-smoke.mjs",
     "bench:replay": "cargo test --locked -p skydive-realtime-session --test assist_replay -- --nocapture",
-    "bench:documents": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::copies -- --nocapture && cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::office && npm run test:desktop",
+    "bench:documents": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::copies -- --nocapture && cargo test --locked --manifest-path apps/desktop/src-tauri/office/Cargo.toml && npm run test:desktop",
     "bench:b10": "cargo test --locked -p skydive-computer-use document::tests && cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::document::tests && npm run test:desktop",
     "bench:m1": "node scripts/m1-fixture/verify.mjs"
   },

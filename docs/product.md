@@ -10,6 +10,10 @@ You keep working in your app. A small symbol at the top of the screen gives you 
 
 **Design for the request “open a new doc in pages”.** The 0.6 panel asks someone to understand application launching, a window picker, several ways to interact, permissions and provider configuration before they know what will happen. In the target experience, the only thing they need to supply is the goal.
 
+## Scope of the current preview
+
+Live assistance is the primary path. Offer local hints as speech develops. Only a stable final command can request a permit. A read-only model guide can use approved labels from one selected window. Saved document copies are a separate opt-in utility. A successful copy never substitutes for an unsaved edit in the working app. The [screen and voice benchmark](benchmarks.md#voice-and-screen-review) records which parts remain simulated.
+
 ## The first minute
 
 1. **Open the app.** One original Skydive symbol appears near the top center of the active display. It does not take focus. On first use only, a dismissible hint says “Click to type · Tap the mic to talk”. Idle means no microphone, capture, provider connection for the task, continuous window inspection or global key sampling by the assistant. An explicitly registered shortcut may wake it.
