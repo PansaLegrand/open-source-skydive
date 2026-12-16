@@ -1,34 +1,58 @@
 # Engineering charter · Open Source Skydive
 
-**Mission.** Build a cross-platform computer-use copilot that listens while it observes and acts in real applications. A person can correct the target mid-task, see the answer as a mark on their screen and take back control immediately. The native host owns authority regardless of which model supplies proposals.
+We’re building an independent, open-source alternative to [ChatGPT’s Skydive](https://openai.com/index/meet-skydive/) for macOS and Windows.
 
-This is the working contract for maintainers and coding agents. Read [the roadmap](ROADMAP.md), [the interaction contract](docs/product.md), [the Pages acceptance test](docs/first-task.md), [model decision](docs/model-selection.md), [reference research](docs/skydive-research.md), and [benchmark design](docs/osworld-and-modularity.md). Use the current implementation table in [README](README.md) for shipped behavior. Research describes possibilities. Only a measured result can close an acceptance gate.
+Build a copilot people can interrupt while they work. Keep the app in view, point to the target, and let the person change their mind. The native host decides what may happen. The app’s observed state tells us what actually happened.
 
-## 1. Admission test for every change
+> **“Find the second report.” → “Wait, the blue one.” → “Select it.”**
+>
+> The first two requests may move the highlight. Only the third permits a selection, and only if the same item can still be identified. The [typed Reports trial](docs/benchmarks.md#correcting-a-moving-list) demonstrates the distinction. The [spoken Finder and TextEdit trial](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop) is still required.
 
-Identify the utterance, what changes in the selected app, how the user can interrupt, and what independent observation will prove success. A change must advance a roadmap milestone, repair a regression, improve safety or make that evidence repeatable. Name the milestone and test in the change description.
+This charter is the working contract for maintainers and coding agents. Start with the [current sequence](ROADMAP.md#next-commits-in-order), [interaction contract](docs/product.md) and [Pages acceptance matrix](docs/first-task.md). Check the [preview capabilities](README.md#what-runs-on-each-platform) against [recorded results](docs/benchmarks.md). Read the [model decision](docs/model-selection.md), [reference research](docs/skydive-research.md) and [benchmark design](docs/osworld-and-modularity.md) for context. Only measured results can close a release gate.
 
-- **M1 release gate** — one compact voice and text session, verified Pages document creation and a separate spoken correction and reversible operation in an external macOS app. Keep Windows compiling and test the shared contract on both systems from day one. A mock proves ordering only.
-- **M2** — generalize to unrelated apps and demonstrate the complete Windows path on hardware.
-- **M3** — compare correctness, latency, cost and reliability under matched workloads. Include real voices and independently scored tasks.
-- **M4** — qualify local inference and an approachable, signed, recoverable installer.
+## 1. Choose the next change
 
-When a test requires a person, a subjective judgment, a permission grant or unavailable hardware, record its exact TODO in ROADMAP.md. Commit completed work and continue the next independently testable outcome. Use a disposable scenario from the benchmark design or B09 when a decision needs evidence. Preserve all release thresholds. Defer new live SaaS connectors, app-specific plan variants, personal memory, recipe marketplaces, cosmetic practice features, unrelated provider integrations, extra platforms and robotics. Existing practice is a regression fixture. Keep application extensions outside the planner and controller even after the freeze. Do not use a connector or a human operator as proof of computer use.
+Follow the first unfinished item in the [roadmap sequence](ROADMAP.md#next-commits-in-order). Every change must advance a milestone, fix a regression, improve safety or make evidence repeatable. Name the milestone and test in the change description.
 
-### Current development priority
+### Start with the person’s request
 
-Follow the [next commits](ROADMAP.md#next-commits-in-order). Reproduce the exact user request `open a new doc in pages` before changing the router. For each change, name the B10 case or spoken correction it advances, what prior work stays untouched, the user-visible result, the refusal path and the independent check. Keep existing regression tests. Record any hardware or human dependency in the roadmap.
+Before changing routing, reproduce `open a new doc in pages` exactly. Run `npm run bench:b10` from the repository root. This exercises the submission path with effects disabled and checks simulated document outcomes. Use a disposable profile for real desktop trials.
 
-- One entry point for speech and text. Keep the microphone off on startup. Do not add a launcher alias for a compound goal, a new mode selector, a default window picker or a mandatory tutorial.
-- One host owns scope and dispatch. Preserve the user's wording across a declined permission or an unavailable capability. An explicit local launch fallback earns no creation credit. Keep unsupported effects disabled.
-- A compact launcher must change the actual native hit area. Stop, a real sharing indicator, keyboard access, target identity and reconciliation must survive the redesign. Test loss of focus during planning and correction before dispatch.
-- Keep B09 and OSWorld in their assigned milestones. Prioritize passing the ordinary desktop journey over additional mock feature coverage. Keep the existing safety suite green.
+| Ask before implementing | Apply it to [B10](docs/first-task.md#acceptance-matrix) |
+|---|---|
+| What did the person ask for? | Keep the complete create-document goal. A request to open Pages, a question about Pages and a request for an existing file each need a different response. |
+| What may change? | Exactly one new blank, editable Pages document. Preserve existing documents and their contents. No save, export, share or change of defaults. |
+| What if the capability is missing? | Keep the draft. Offer **Open Pages only** or **Cancel** when launch is available. A confirmed launch gets launch credit only. |
+| What if focus shifts or the person says “Wait”? | Retire pending work. If New may already have run, inspect the result. Never issue New again to resolve a timeout. |
+| What proves success? | Compare a baseline with a fresh observation of document identity, editability, blank content and prior work. A visible window, chooser or successful OS call is insufficient. |
+
+Apply those questions to each B10 case or spoken correction. Record the user-visible result, what must remain untouched, how to interrupt, when to refuse and how an independent observer will check the outcome. Preserve existing regression tests.
+
+### Keep one conversation
+
+- Send typed requests and stable final speech through the same native session. Partial speech may guide or cancel. Keep the microphone off at startup. No mode selector, default window picker, mandatory tutorial or launcher alias for a compound goal.
+- Preserve wording and confirmed choices across denied access, missing speech assets or model failure. Keep typing available. A failed local lookup grants no permission to upload. Keep unsupported effects disabled.
+- Keep the intended window distinct from permission to observe, share or change it. Recheck focus after the composer closes and immediately before dispatch. Test a bystander window, a correction during planning and a last-moment Stop.
+- Shrink the native hit area with the launcher. Preserve keyboard access, Stop, a truthful sharing indicator, target identity and the ability to resolve uncertain outcomes.
+
+### Protect the release order
+
+| Gate | Evidence required |
+|---|---|
+| **M1 · First release** | Pass typed and spoken B10 **and** the separate spoken Finder correction, TextEdit change, Undo and physical takeover on macOS. Meet the [timing and reliability thresholds](ROADMAP.md#remaining-exit-gates). Keep Windows compiling and test shared contracts on both systems from day one. |
+| **M2 · Generalize** | Repeat the complete flow on Windows hardware and in unrelated apps. Report unsupported capabilities per platform. |
+| **M3 · Measure** | Compare correctness, latency, cost and reliability on matched workloads. Include real voices, independently scored tasks and the pinned OSWorld evaluation. |
+| **M4 · Distribute** | Qualify local inference and signed, recoverable installation on clean machines. |
+
+When a step needs a person, subjective review, a permission grant or unavailable hardware, record the exact [roadmap TODO](ROADMAP.md#todos-for-human-and-hardware-review). Commit verified work and continue the next independently testable outcome. Preserve all thresholds. A mock can prove ordering. Practice, a provider handshake, a connector call or a human completing a step cannot prove desktop capability.
+
+While M1 is open, defer new live SaaS connectors, app-specific plan variants, personal memory, recipe marketplaces, cosmetic practice features, unrelated providers, extra platforms and robotics. Keep app extensions outside the planner and controller even after the freeze. Maintain Practice as a regression fixture. Use disposable benchmark scenarios when a decision needs evidence.
 
 ### Supervised billing work
 
 Use [B09](docs/company-billing.md) as a future integration gate. Today only synthetic data is permitted in the benchmark. Folder access, account selection, screen sharing, submitting external changes and sending documents are separate grants. Never wait for a final Save if earlier keystrokes can autosave. Hand over before opening private payment or authentication views. A submitted support case is not proof of corrected invoices. Run `npm run bench:billing` when changing the contract. The simulated tests alone cannot qualify real use.
 
-## 2. Execution authority
+## 2. Decide whether an action may run
 
 All device effects originate in the trusted Rust host. Keep a single session owner and a separate practice controller. Separate read-only overlays from operations that can change state.
 
@@ -43,14 +67,28 @@ All device effects originate in the trusted Rust host. Keep a single session own
 3. Stop is local. The global stop detector must not wait on network, the planner, the renderer or an accessibility query. Before enabling generalized input, establish physical takeover and speech-onset gating in the same path. Track and release only agent-held inputs. Run delayed-observation and late-completion tests.
 4. Screen and accessibility content are untrusted evidence. An image or observed text never grants authority. Keep image-bearing proposals read-only. Require separately authorized intent for any future effect. A partial JSON fragment cannot authorize anything.
 
-## 3. Architecture boundaries
+## 3. Put each decision in the right place
+
+Trace an operation through these boundaries when reviewing a change. A model can suggest a goal. Only the local controller can authorize a change.
+
+~~~mermaid
+flowchart TD
+    U["User request"] --> S["Native session"]
+    P["Optional planner"] -. Proposal .-> S
+    S -->|Guide| G["Read-only overlay"]
+    S -->|Explicit action in scope| C["Rust controller"]
+    C -->|Single-use permit| D["Native driver"]
+    D -->|Fresh observation or timeout| V["Controller checks the result"]
+    V -->|Verified or mismatch| R["Report the result"]
+    V -->|Unknown| H["Pause for reconciliation"]
+~~~
 
 | Location | Responsibility |
 |---|---|
 | [controller](crates/controller/src/lib.rs) | Instructions, one-shot authority, readback and reconciliation |
 | [computer-use](crates/computer-use/src/lib.rs) | Window identity, coordinates, capture, semantic targets, user priority, driver traits and fake backend. No Tauri or provider dependency. |
 | [realtime-session](crates/realtime-session/src/lib.rs) | Monotonic timeline, bounded audio, cursor history, latest frame, interruption and replaceable model wire protocol |
-| [native host](apps/desktop/src-tauri/src/main.rs) | Session owner, transport, capture lifetime, overlay, launcher and narrow IPC |
+| [Native session](apps/desktop/src-tauri/src/session.rs) · [host](apps/desktop/src-tauri/src/main.rs) | Own the conversation, scope, transport, capture lifetime, overlay, launcher and narrow IPC. [Route goals](apps/desktop/src-tauri/src/session/goal.rs) before choosing an executor. |
 | [desktop UI](apps/desktop/ui/) | Display status, obtain explicit choices and show feedback. Never choose a target for a model-authorized mutation. |
 
 - Use async cancellable inference, bounded channels and explicit backpressure. Drop superseded video frames. Keep the provider frame budget independent of local tracking. One completed Chat Completions response, even over SSE, cannot prove a live voice session.
@@ -60,9 +98,11 @@ All device effects originate in the trusted Rust host. Keep a single session own
 - Apply least privilege to both Tauri `AppManifest` and window capabilities. Check the calling window in Rust. Keep keys native after entry. Secrets typed into a local configuration form briefly transit that form. Clear it, refuse redirects, never carry secrets to a new origin, and scrub inherited provider variables before workers start.
 - Expose actual platform capabilities. A Windows fallback is not native parity. Measure visible output and external state. Report operating system, hardware and provider separately.
 
-## 4. Change and release gates
+## 4. Verify before committing
 
-Run the entire verification list before every milestone commit. Include user-visible capability changes, corresponding README, ROADMAP and affected docs in the same commit. Ensure both lockfiles work with `--locked`. Confirm hosted macOS and Windows results before announcing cross-platform readiness. A queued or cancelled CI job supplies no product evidence.
+Run the full list below from the repository root before **every commit**. See [setup](CONTRIBUTING.md#setup) for prerequisites. Verify both Cargo projects with `--locked`. Include the README, roadmap and affected docs in the same commit as any user-visible capability change.
+
+Keep the README opening clear about our role as an independent, open-source alternative to ChatGPT’s Skydive. Follow it with an interaction someone can try. Explain the benefit before the implementation choice. Label the input method, platform and any sample data. Link claims to the [evidence log](docs/benchmarks.md) and keep proposed interactions clearly labeled. Confirm hosted macOS and Windows results before announcing cross-platform readiness. A queued or cancelled CI job supplies no product evidence.
 
 ~~~sh
 npm test
