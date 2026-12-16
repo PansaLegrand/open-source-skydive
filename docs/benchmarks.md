@@ -478,3 +478,17 @@ On a Mac with existing Accessibility access, `npm run bench:b10:observe` built a
 The first implementation misclassified the editable view as read-only because AppKit omitted AXEnabled. The revised observer records unknown enablement separately even when AXValue is settable. The [release runner](../benchmarks/release/README.md) retains that distinction. A missing character count, ambiguous editor, sheet, tab group or observed focus change cannot establish a candidate.
 
 Two nonempty documents can have different contents. Window identity and the empty flag cannot establish content preservation, origin, a local destination or an unsaved Pages document. No real Pages trial, planner call or creation grant was involved. See the [manual protocol](first-task.md#read-only-mac-inventory).
+
+## Interrupt planning by voice
+
+The microphone used to be unavailable during inference. In the open composer it now stops the pending turn, waits for an idle host response and requests local speech against that exact turn. The replacement is a fresh request. State the target again. Existing transcript sharing settings still apply. Stop cannot recall a request already sent to a provider or reverse an earlier verified step.
+
+The [launcher suite](../benchmarks/interaction/README.md) passed 28 cases in Chrome. Seven new cases covered these outcomes with a simulated native bridge.
+
+- A typed request was replaced by speech. A late automatic resize never ran. Only the newly requested Green row reached the simulated action controller.
+- A spoken plan was interrupted with a second utterance. Cancelling the new review made no further planner call.
+- Escape and a typed edit each won against a delayed Stop response.
+- A missing Stop response and an unresolved action each prevented microphone startup.
+- Microphone denial kept the request available for typing.
+
+Interim words stayed local in the tests. The separate native cancellation test checks that Stop aborts in-flight work. These trials used no live microphone, real OS permission denial or paid inference. The hardware trial must verify that the actual mic opens only for the new turn and the external app receives only the intended action.

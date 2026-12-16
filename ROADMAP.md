@@ -84,6 +84,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 step 5 · Mac editor observation.** Six AppKit scenarios passed on Mac. The blank text area was settable but its enabled state was unknown. [ ] In a disposable Pages profile, establish document identity, local storage, template state and unchanged prior work. Retain **Open Pages only**. [Evidence](docs/benchmarks.md#mac-editor-transitions)
 
+**M1 step 6 · Switch to speech during planning.** The launcher waits for a fresh native Stop result before starting a new utterance. Seven additional Chrome scenarios cover replacement, cancellation and recovery. [ ] Repeat with a real microphone, denied access and a slow planner on Mac and Windows. Measure the handoff and verify the final row independently. [Evidence](docs/benchmarks.md#interrupt-planning-by-voice)
+
 **Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

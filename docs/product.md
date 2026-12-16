@@ -42,6 +42,8 @@ These dimensions are starting points to test in logical points on Mac and device
 
 **While active, Stop wins.** A single click on Stop or the supported global double Escape retires authority locally. Make the Stop target keyboard reachable and screen-reader named. Mute ends microphone capture. Collapse hides the composer while active indicators and Stop stay visible. Neither operation alone ends the task. Quit explicitly stops and tears down the session. Never reopen a previous recording or resume a pending write at startup.
 
+**Replace a pending plan by voice.** During text or speech planning the microphone stops the old request before starting a fresh utterance. A missing Stop response, an unresolved action, typing or Escape during the handoff prevents startup. Keep the composer open for the new transcript and apply the same sharing settings. If access is denied, leave the old text editable. An attached image or an action already being issued is outside this shortcut.
+
 ### Placement and accessibility
 
 - Use the safe area below the menu bar and camera cutout. A person can move the symbol to a top corner or hide it while idle. Preserve a discoverable keyboard and tray fallback. Avoid covering the target, other system controls and full-screen work.

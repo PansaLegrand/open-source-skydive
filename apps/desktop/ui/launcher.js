@@ -92,6 +92,7 @@ let lastVoiceOnset = -1;
 let speechRevision = 0;
 let typedDraft = false;
 let takingOver = null;
+let switchingToVoice = false;
 let voiceDraft = "";
 let interimTimer;
 let lastSize = "";
@@ -420,7 +421,45 @@ async function speechUpdate({ payload }) {
   resize();
 }
 
+// The renderer can still show "listening" while a submitted transcript is
+// waiting on the planner. Only the native Stop receipt can authorize a new
+// microphone start. Never retry it against a newer turn.
+async function interruptForVoice() {
+  if (switchingToVoice || !voiceEngine() || issuing || busy || assisting ||
+      hasLocalDraft() || documentReview || hiddenComposer || document.hidden) return;
+  switchingToVoice = true;
+  const priorTurn = session.turn_id;
+  try {
+    const stopping = stopAll("Planning stopped.");
+    const revision = speechRevision;
+    const generation = epoch;
+    if (!(await stopping) || generation !== epoch || revision !== speechRevision ||
+        hasLocalDraft() || hiddenComposer || document.hidden || planning || issuing || busy ||
+        !Number.isSafeInteger(session.turn_id) || session.turn_id <= priorTurn ||
+        session.controller_state !== "idle" || session.pending_reconciliation_id != null ||
+        session.assisting || hasVoice()) return;
+    if (!voiceEngine()) return voiceError(noVoice());
+    status("Starting microphone…");
+    if (!(await shell("voice", session.turn_id))) return;
+    const fresh = await invoke("session_status").catch(() => null);
+    if (generation !== epoch || revision !== speechRevision) return;
+    if (!fresh || fresh.turn_id < session.turn_id || !(fresh.listening || fresh.starting_voice)) {
+      await stopAll("Couldn’t verify the microphone. You can keep typing.");
+      return;
+    }
+    session = fresh;
+    renderStatus();
+    status(session.listening ? "Listening…" : "Starting microphone…");
+  } finally {
+    switchingToVoice = false;
+    renderStatus();
+    controls();
+    resize();
+  }
+}
+
 $("mic").onclick = async () => {
+  if (planning) return interruptForVoice();
   const muting = !!hasVoice();
   if (!muting && !voiceEngine()) return voiceError(noVoice());
   const revision = ++speechRevision;
@@ -1151,7 +1190,7 @@ function renderTranscript() {
 
 function controls() {
   const activeWork =
-    hasVoice() || issuing || session.controller_state === "issuing" ||
+    switchingToVoice || hasVoice() || issuing || session.controller_state === "issuing" ||
     assisting ||
     busy ||
     planning ||
@@ -1160,8 +1199,8 @@ function controls() {
     ["starting", "active", "stopping"].includes(livePhase);
   $("stop").hidden = !activeWork;
   const engine = voiceEngine();
-  $("mic").setAttribute("aria-pressed", String(!!hasVoice()));
-  const micLabel = (hasVoice() ? "Mute microphone" : "Start hands-free listening") +
+  $("mic").setAttribute("aria-pressed", String(!!hasVoice() && !planning));
+  const micLabel = (planning ? "Stop planning and speak a new request" : hasVoice() ? "Mute microphone" : "Start hands-free listening") +
     " · " + (engine || "Local voice") + " on this device";
   $("mic").title = micLabel;
   $("mic").setAttribute("aria-label", micLabel);
@@ -1171,7 +1210,7 @@ function controls() {
   $("guide-help").textContent = session.capabilities.platform === "windows"
     ? "Choose a window and try “wider”, then “undo resize”."
     : "In Finder’s list view, choose a window with reports. Try “Find the second report”, then “Wait, the blue one”.";
-  if (hasVoice()) $("mode").textContent = (session.listening ? "Listening" : "Starting microphone") +
+  if (hasVoice() && !planning) $("mode").textContent = (session.listening ? "Listening" : "Starting microphone") +
     " · " + (engine || "On device");
   else if (activeWork && livePhase === "idle" && $("assist-panel").hidden)
     $("mode").textContent = issuing ? "Checking…" : proposalId ? "Review" : "Working…";
@@ -1201,7 +1240,7 @@ function controls() {
   for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
   const listening = !!hasVoice() && !typedDraft && !planning;
   const uneditedSpeech = listening || (!!voiceDraft && !planning);
-  $("submit").disabled = locked || uneditedSpeech || !!documentReview;
+  $("submit").disabled = switchingToVoice || locked || uneditedSpeech || !!documentReview;
   $("disconnect").disabled = busy || issuing;
   $("connect").disabled = busy || issuing;
   $("submit").textContent = planning ? "Stop" : "↑";
@@ -1209,8 +1248,9 @@ function controls() {
   $("submit").title = listening && !voiceDraft ? "Listening for a complete request" :
     uneditedSpeech ? "Edit the transcript to start a new request" : planning ? "Stop" : "Send request";
   $("mic").hidden = !engine && !hasVoice();
-  $("mic").disabled = $("mic").hidden || (planning && !!voiceDraft) ||
-    (!hasVoice() && (locked || planning || !!image || !!documentReview));
+  $("mic").disabled = $("mic").hidden || switchingToVoice ||
+    ((planning || !hasVoice()) && (locked || !!image || !!documentReview)) ||
+    (planning && (assisting || hasLocalDraft()));
   $("collapse").disabled = planning || issuing || session.controller_state === "issuing";
   $("collapse").hidden = !hasSymbol;
   $("more").disabled = hasVoice() || planning || locked || assisting || !!documentReview;
@@ -1287,9 +1327,12 @@ async function stopAll(
     try {
       const next = await invoke("emergency_stop");
       if (id !== epoch) return;
+      if (!Number.isSafeInteger(next?.turn_id) || next.turn_id < session.turn_id)
+        throw Error("Missing Stop receipt");
       session = next;
     } catch {
-      return status("Could not confirm that the native session stopped.", true);
+      if (id === epoch) status("Could not confirm that the native session stopped.", true);
+      return false;
     }
   }
   renderStatus();
@@ -1712,7 +1755,7 @@ function showProposal(reply) {
 }
 
 async function submit() {
-  if (assisting || documentReview || !$("interim").hidden || !$("assist-panel").hidden) return;
+  if (switchingToVoice || assisting || documentReview || !$("interim").hidden || !$("assist-panel").hidden) return;
   if (
     issuing ||
     busy ||
@@ -1816,7 +1859,7 @@ $("request").oninput = () => {
   typedDraft = !!$("request").value;
   voiceDraft = "";
   controls();
-  if (!takingOver && (hasVoice() || assisting || planning || proposalId || !$("review").hidden)) {
+  if (!takingOver && (switchingToVoice || hasVoice() || assisting || planning || proposalId || !$("review").hidden)) {
     takingOver = stopAll("Previous request cleared.").finally(() => { takingOver = null; });
   }
 };

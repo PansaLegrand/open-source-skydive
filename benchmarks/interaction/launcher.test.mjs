@@ -36,6 +36,7 @@ async function fixture(t, permission=true, previous=null) {
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
+  const audio={starts:[], denied:false, stopDelay:null};
   function retire(){
     state.turn_id++;
     state.next_step_ready=false;
@@ -78,6 +79,11 @@ async function fixture(t, permission=true, previous=null) {
       }
       case "shell_action":
         if (!["voice","mute"].includes(args.action)) errors.push("Unexpected shell action");
+        if (args.action==="voice") {
+          if (state.turn_id!==args.expectedTurn || state.listening) errors.push("Unexpected microphone start");
+          audio.starts.push(args.expectedTurn);
+          if (audio.denied) throw "Microphone access denied.";
+        }
         state.listening=args.action==="voice";
         return;
       case "propose": {
@@ -91,6 +97,12 @@ async function fixture(t, permission=true, previous=null) {
       case "emergency_stop":
         ++stops;
         retire();
+        if (audio.missingStop) return null;
+        if (audio.stopDelay && stops===1) {
+          const stopped={...state};
+          await audio.stopDelay;
+          return stopped;
+        }
         return {...state};
       case "request_assist_permission":
         permissions.push(args.permission);
@@ -161,13 +173,14 @@ async function fixture(t, permission=true, previous=null) {
     await notify("assist:update",{token,phase,message:phase==="done"?"Verified.":"Unverified."});
   }
   async function speak(text) {
+    const prior=plans.length;
     const turn=++state.turn_id;
     state.speech_card=null;
     await notify("handsfree:update",{phase:"onset",turn});
     state.speech_partial=text.slice(0,9);
     await notify("handsfree:update",{phase:"partial",turn,text:state.speech_partial});
-    assert.equal(await page.locator("#interim-text").innerText(),state.speech_partial.trim());
-    assert.equal(plans.length,0);
+    assert.equal(await page.locator("#interim-text").textContent(),state.speech_partial);
+    assert.equal(plans.length,prior);
     state.speech_partial=null;
     await notify("handsfree:update",{phase:"final",turn,text});
     state.speech_card={turn,text,route:{kind:"ask"}};
@@ -175,7 +188,7 @@ async function fixture(t, permission=true, previous=null) {
     await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,notify,input,button,submit,deliver,request,complete,retire,speak,
+  return {state,page,plans,starts,permissions,effects,audio,notify,input,button,submit,deliver,request,complete,retire,speak,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
@@ -463,4 +476,117 @@ test(journeys.contextAccess,async t=>{
   await f.stopped();
   assert.equal(await f.input.inputValue(),"Make this window wider");
   assert.equal(f.permissions.length+f.starts.length,0);
+});
+
+test(journeys.micInterrupt,async t=>{
+  const f=await fixture(t);
+  await f.submit(goal);
+  const interrupted=f.state.turn_id;
+  await f.page.getByRole("button",{name:/Stop planning and speak/}).click();
+  await f.stopped();
+  await eventually(()=>f.state.listening);
+  assert.deepEqual(f.audio.starts,[interrupted+1]);
+  const turn=await f.speak(revised);
+  await f.deliver(0,first);
+  assert.equal(f.starts.length,0);
+  assert.equal(f.plans.length,1);
+  await f.button("Plan in Reports").click();
+  await eventually(()=>f.plans.length===2);
+  const sent=f.plans[1].args;
+  assert.equal(sent.task,revised);
+  assert.equal(sent.speechTurn,turn);
+  assert.equal(sent.speechWindow.id,win.id);
+  await f.deliver(1,select("Green"));
+  await eventually(()=>f.starts.length===1);
+  assert.equal(f.starts[0].args.expectedTurn,f.plans[1].id);
+});
+
+test(journeys.micRestart,async t=>{
+  const f=await fixture(t);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  await f.speak(goal);
+  await f.button("Plan in Reports").click();
+  await eventually(()=>f.plans.length===1);
+  await f.page.locator("#mic").click();
+  await f.stopped();
+  await eventually(()=>f.state.listening);
+  await f.speak("Wait, just tell me about Green.");
+  await f.deliver(0,first);
+  await f.button("Cancel").click();
+  assert.equal(f.audio.starts.length,2);
+  assert.equal(f.plans.length,1);
+  assert.equal(f.starts.length,0);
+});
+
+test(journeys.micStop,async t=>{
+  const f=await fixture(t);
+  const gate=Promise.withResolvers();
+  f.audio.stopDelay=gate.promise;
+  await f.submit(goal);
+  await f.page.locator("#mic").click();
+  await f.stopped();
+  const firstStop=f.state.turn_id;
+  await f.page.keyboard.press("Escape");
+  await eventually(()=>f.state.turn_id>firstStop);
+  gate.resolve();
+  await f.deliver(0,first);
+  assert.deepEqual(f.audio.starts,[]);
+  assert.equal(f.starts.length,0);
+  assert.equal(await f.input.inputValue(),goal);
+});
+
+test(journeys.micDenied,async t=>{
+  const f=await fixture(t);
+  f.audio.denied=true;
+  await f.submit(goal);
+  await f.page.locator("#mic").click();
+  await f.page.getByText(/Microphone access denied/).waitFor();
+  await f.deliver(0,first);
+  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(f.state.listening,false);
+  assert.equal(f.starts.length,0);
+  await f.submit(revised);
+  assert.equal(f.plans[1].args.task,revised);
+});
+
+test(journeys.micUnknown,async t=>{
+  const f=await fixture(t);
+  await f.submit(goal);
+  f.state.pending_reconciliation_id=17;
+  f.state.controller_state="pending_reconciliation";
+  await f.page.locator("#mic").click();
+  await f.page.locator("#reconcile").waitFor();
+  await f.deliver(0,first);
+  assert.deepEqual(f.audio.starts,[]);
+  assert.equal(f.starts.length,0);
+  assert.equal(await f.input.isDisabled(),true);
+});
+
+test(journeys.micMissing,async t=>{
+  const f=await fixture(t);
+  f.audio.missingStop=true;
+  await f.submit(goal);
+  await f.page.locator("#mic").click();
+  await f.page.getByText(/Could not confirm that the native session stopped/).waitFor();
+  await f.deliver(0,first);
+  assert.equal(await f.input.inputValue(),goal);
+  assert.deepEqual(f.audio.starts,[]);
+  assert.equal(f.starts.length,0);
+});
+
+test(journeys.micEdit,async t=>{
+  const f=await fixture(t);
+  const gate=Promise.withResolvers();
+  f.audio.stopDelay=gate.promise;
+  await f.submit(goal);
+  await f.page.locator("#mic").click();
+  await f.stopped();
+  await f.input.fill(revised);
+  gate.resolve();
+  await f.deliver(0,first);
+  assert.deepEqual(f.audio.starts,[]);
+  assert.equal(await f.input.inputValue(),revised);
+  assert.equal(f.plans.length,1);
+  assert.equal(f.starts.length,0);
 });
