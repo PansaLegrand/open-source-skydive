@@ -137,6 +137,7 @@ pub(in crate::session) async fn once(rt: &Runtime, app: &AppHandle, id: u64) -> 
         return Ok(());
     }
     let (mut old, mut pi) = (Duration::ZERO, Duration::ZERO);
+    let mut cold = Duration::ZERO;
     for case in [
         Case::Unmet,
         Case::Done,
@@ -151,14 +152,32 @@ pub(in crate::session) async fn once(rt: &Runtime, app: &AppHandle, id: u64) -> 
         old += start.elapsed();
         let start = Instant::now();
         let observed = trial(case, Some(Bridge::new(rt, app, id))).await;
-        pi += start.elapsed();
+        let elapsed = start.elapsed();
+        if case == Case::Unmet {
+            cold = elapsed;
+        }
+        pi += elapsed;
         if observed != baseline
             || observed.result.is_ok() != matches!(case, Case::Unmet | Case::Done | Case::Change)
         {
             return Err(FAILED);
         }
     }
+    // Re-run the identical first case after the WebView has warmed up.
+    // This uses the local script even in the opt-in live benchmark.
+    let start = Instant::now();
+    let warm = trial(Case::Unmet, Some(Bridge::new(rt, app, id))).await;
+    let warm_time = start.elapsed();
+    if warm != trial(Case::Unmet, None).await {
+        return Err(FAILED);
+    }
+    println!(
+        "pi_first_us={} repeat_us={}",
+        cold.as_micros(),
+        warm_time.as_micros()
+    );
     resume_trial(rt, app, id).await?;
+    super::trial::run(rt, app, id).await?;
     println!("pi_resume=verified");
     println!(
         "pi_comparison=7/7 rust_us={} worker_us={}",

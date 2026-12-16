@@ -10,7 +10,8 @@ use serde_json::Value;
 const MAX_WIRE: usize = 1_048_576;
 const MAX_CONTENT: usize = 65_536;
 const INVALID: &str = "The planner did not return a supported proposal.";
-const INTERRUPTED: &str = "The planner stream stopped before completing. No action authorized.";
+pub(super) const INTERRUPTED: &str =
+    "The planner stream stopped before completing. No action authorized.";
 
 fn proposal(
     raw: &str,
@@ -136,6 +137,8 @@ impl Stream<'_> {
                 self.append(msg["delta"].as_str().ok_or(INVALID)?, obs, image, preview)?
             }
             "response.completed" => {
+                #[cfg(debug_assertions)]
+                crate::session::pi::trial::usage(&msg["response"]);
                 let text = output_text(&msg["response"])?;
                 if !self.content.is_empty() && text != self.content {
                     return Err(INTERRUPTED);
@@ -239,6 +242,8 @@ pub(super) async fn read(
     image: bool,
     mut preview: impl FnMut(&Plan),
 ) -> Answer<Plan> {
+    #[cfg(debug_assertions)]
+    crate::session::pi::trial::http(response.status().as_u16());
     if !response.status().is_success() {
         return Err(match response.status().as_u16() {
             401 | 403 => "Provider denied access. Check credentials and permissions.",
@@ -285,6 +290,8 @@ pub(super) async fn read(
     // without issuing a duplicate request or exposing any provider payload.
     let reply: Value = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
     if protocol == Protocol::Responses {
+        #[cfg(debug_assertions)]
+        crate::session::pi::trial::usage(&reply);
         return proposal(output_text(&reply)?, obs, context, image);
     }
     let message = &choice(&reply)?["message"];

@@ -155,7 +155,12 @@ fn cancel_step(
 }
 
 pub(crate) fn smoke_requested() -> bool {
-    std::env::args().any(|arg| arg == "--smoke-test")
+    std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--smoke-test" | "--pi-trial-local" | "--pi-trial-live"
+        )
+    })
 }
 
 #[tauri::command]
@@ -191,8 +196,22 @@ fn main() {
         return;
     }
     // Read env config once before creating WebViews, launching apps, or starting threads.
+    #[cfg(debug_assertions)]
+    if let Some(kind) = std::env::args()
+        .nth(1)
+        .filter(|a| matches!(a.as_str(), "--pi-trial-local" | "--pi-trial-live"))
+    {
+        if std::env::args().count() != 2
+            || session::pi::trial::prepare(kind == "--pi-trial-live").is_err()
+        {
+            eprintln!("Invalid Pi trial settings.");
+            std::process::exit(1);
+        }
+    }
     let runtime = session::build_runtime();
     for name in [
+        "SKY_TEST_JPEG",
+        "SKY_PI_TRIAL_LIMIT",
         "SKY_LLM_BASE",
         "SKY_LLM_PROTOCOL",
         "SKY_LIVE_URL",

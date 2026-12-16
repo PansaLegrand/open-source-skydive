@@ -19,6 +19,8 @@ use std::{path::PathBuf, sync::OnceLock, time::Duration};
 mod catalog;
 pub use catalog::{Menu, Profile};
 mod chat;
+#[cfg(debug_assertions)]
+pub(crate) const STREAM_INTERRUPTED: &str = chat::INTERRUPTED;
 mod reasoning;
 #[cfg(any(test, debug_assertions))]
 pub use reasoning::reason;

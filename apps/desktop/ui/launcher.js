@@ -1,4 +1,4 @@
-import { connectPi, runPi } from "./pi-bridge.js";
+import { connectPi } from "./pi-bridge.js";
 import { alignHint } from "./align.js";
 
 // Only the native session can mark a completed, bound task as routine.
@@ -2361,16 +2361,6 @@ async function init() {
   if (await invoke("is_smoke")) {
     smokeMode = true;
     try {
-      const piTrace = [];
-      const sample = { task: "Check the sample", canInspect: true };
-      await runPi(sample, async call => {
-        piTrace.push(call.op);
-        if (call.op === "inspect" && call.element_id === "example") return { kind: "state", on: true };
-        if (call.op === "infer" && !call.checks.length) return { kind: "inspect_control", element_id: "example" };
-        if (call.op === "infer" && call.checks.length === 1 && call.checks[0].on === true) return { kind: "proposed", decision:"answer" };
-        if (call.op !== "finish") throw Error("Invalid Pi read");
-      }, AbortSignal.timeout(5000));
-      if (piTrace.join() !== "infer,inspect,infer,finish") throw Error("Incomplete Pi worker turn");
       const rejected = await invoke("start_assist", {
         shortcut: "wider",
         expectedTurn: session.turn_id,

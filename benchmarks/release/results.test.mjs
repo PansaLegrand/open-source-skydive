@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { journeys } from "../interaction/cases.mjs";
-import { compare, editor, interactions, javascript, rust, voice, markdown, webview } from "./results.mjs";
+import { compare, editor, interactions, javascript, rust, voice, markdown, webview, piTransport } from "./results.mjs";
 
 test("a Pi comparison needs one complete receipt and a successful desktop smoke", () => {
   const smoke = "Verified window isolation, dry-run launch routing";
@@ -65,4 +65,17 @@ test("editor evidence preserves unknown enablement and rejects false positives",
     proof.replace("populated", "blank"), proof.replace("PriorSurfaceChanged", "NoNewWindow")]) {
     assert.equal(editor(bad).ok, false);
   }
+});
+
+test("Pi transport rejects incomplete, duplicate, mismatched or billable receipts",()=>{
+  const report={ok:true,live:false,model:"loopback",attempts:8,
+    cases:["pages","find","correct","select","controls","vision"].map(name=>({name,ok:true,calls:name==="controls"?3:1})),
+    firstUs:80,repeatUs:60,hostPeakBytes:null,workerBytes:1000,binaryBytes:2000};
+  const lines=r=>JSON.stringify(r)+"\npi_transport=6/6 requests=8\n";
+  assert.equal(piTransport(lines(report)).ok,true);
+  for (const changed of [{live:true},{attempts:7},{cases:report.cases.slice(1)},
+    {firstUs:0},{cases:report.cases.toReversed()},{ok:false}])
+    assert.equal(piTransport(lines({...report,...changed})).ok,false);
+  assert.equal(piTransport(lines(report).repeat(2)).ok,false);
+  assert.equal(piTransport(JSON.stringify(report)).ok,false);
 });

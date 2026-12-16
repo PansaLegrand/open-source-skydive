@@ -136,6 +136,8 @@ Pi narrows the model’s choices to the current task. **Share text only** offers
 
 **When a results page changes**, Pi asks the host to check the guide against the same window and can try once with the new controls. A second change, a lost target or Stop ends that request. [Evidence](docs/benchmarks.md#pi-launch-recovery)
 
+**Try the agent benchmark.** Run `npm run bench:pi` with a graphical desktop. The bundled Pi worker exercises the Responses adapter with sample data and a local server. The first hosted run passed two of six cases. A separate correction and selection diagnostic passed both cases. [Evidence](docs/benchmarks.md#pi-provider-benchmark)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

@@ -550,3 +550,40 @@ At `42e5cc3`, the general system instructions used 7,408 UTF-8 bytes even for a 
 The production launch path now uses a single Pi conversation. `reobserve_window` has no target arguments. It asks Rust to compare the already approved window against a fresh observation. A different app, process, title, geometry or access level cannot trigger a second disclosure. The native host withholds a final result until the last observation is stable. The earlier Rust retry loop runs only in standalone test builds.
 
 The JavaScript trial covers stable results, a changed first view, repeated drift, a missing read and cancellation. The Chrome interaction case runs the bundled worker against a simulated changing window. Its first guide was discarded, the refreshed answer was checked and no action was dispatched. The Rust tests separately verify window identity and reject ambiguous or disabled marks. These checks use synthetic observations.
+
+## Pi provider benchmark
+
+The [trial](../benchmarks/pi/README.md) uses the bundled Pi worker, a debug desktop host with effects disabled and the normal Responses transport. Six cases cover the exact Pages request, ordinal guidance, correction, a selection proposal with fresh row IDs, a conditional change with two reads, and a synthetic screenshot. No test grants an action. The benchmark runs separately from the interactive session.
+
+### Offline results on Mac
+
+Each of three fresh processes completed 6/6 loopback cases in eight HTTP requests, matched the pre-Pi inspection reference on 7/7 scripted paths and resumed a synthetic verified resize. The loopback server checked request order, history, decision menus, image isolation and both returned control readings. These are repeat runs of the same fixtures.
+
+| Median across three runs | Result |
+|---|---:|
+| First Pi worker trial in a fresh WebView | 16.47 ms |
+| Same scripted trial in the warmed WebView | 11.05 ms |
+| Seven scripted cases through Pi including worker creation and IPC | 87.68 ms |
+| Identical decisions and reads directly in Rust | 0.30 ms |
+| Mac debug host peak resident memory | 113.5 MiB |
+| Debug executable, including the worker | 42,377,312 bytes |
+| Standalone generated worker | 82,642 bytes |
+
+The first and repeat measurements both use a new worker with one inspection. They exclude WebView startup, real inference and physical input. Memory comes from macOS time for the host process and excludes separate WebKit processes. Executable size excludes the voice model. These figures describe the trial build, not an installer or incremental Pi memory use.
+
+**Decision.** Keep Pi as the reusable loop for tool scheduling, scope selection and recovery. It matched the deterministic reference and held a conversation through a verified step. The direct Rust reference is faster. Keep Stop, readback and the permission boundary in Rust. The measurements do not establish improved model reasoning, live reliability or Windows parity.
+
+### Hosted results on Mac
+
+The Kie Responses trial used `gpt-6-sol` and synthetic inputs only. The initial run took 97.6 seconds, attempted six requests and passed two of six cases. The conditional case ended before its two expected follow-up calls. There were no automatic retries.
+
+| Case | First run | Separate diagnostic |
+|---|---|---|
+| Pages create goal | Passed in 32.09 s | — |
+| Find second report | Passed in 15.33 s | — |
+| Correct to Blue | No usable proposal | Passed in 2.57 s |
+| Select the guided item | No usable proposal | Passed in 25.14 s |
+| Check Comfortable and Show details | No usable proposal | — |
+| Locate Export PDF | No usable proposal | — |
+
+The original runner did not isolate the cause of the four failures. HTTP status and failure categories were added before the diagnostic. Both diagnostic requests returned HTTP 200. Each used a known prior guide, so this does not establish a successful three-turn conversation. The eight attempts yielded usage counts for four responses only, totaling 18,920 reported tokens. Total billing and the unmetered usage are unknown. Both hosted runs used a development checkout based on `2389eb4` with the benchmark in progress. The regular release suite includes only the loopback path.

@@ -5,6 +5,8 @@ use tokio::sync::oneshot;
 #[cfg(debug_assertions)]
 mod comparison;
 #[cfg(debug_assertions)]
+pub(crate) mod trial;
+#[cfg(debug_assertions)]
 pub(super) use comparison::once as compare_smoke;
 
 const STALE: &str = "The planning request expired or changed. No action was issued.";

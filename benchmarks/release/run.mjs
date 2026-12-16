@@ -6,7 +6,7 @@ import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile, testBinary } from "./planner.mjs";
-import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview } from "./results.mjs";
+import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview, piTransport } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
@@ -80,6 +80,7 @@ run("core", "offline", "cargo", ["test","--locked"], output => rust(output, requ
 run("desktop", "offline", "cargo", ["test","--locked", ...manifest], output => rust(output, required.desktop));
 run("webview", "effects disabled", process.execPath, [process.env.npm_execpath,"run","test:desktop"],
   webview);
+run("pi", "WebView, loopback Responses", process.execPath, ["benchmarks/pi/run.mjs"], piTransport);
 function skip(id, kind, reason) {
   report.suites.push({ id, kind, status: "not run", reason });
 }

@@ -40,6 +40,7 @@
     "demo:brain": "node benchmarks/brain/demo.mjs",
     "test:interaction": "npm run build:pi && node --test --test-reporter=tap benchmarks/interaction/launcher.test.mjs",
     "build:pi": "node scripts/build-pi.mjs",
+    "bench:pi": "node benchmarks/pi/run.mjs",
     "test:pi": "npm run build:pi && node --test benchmarks/pi.test.mjs"
   },
   "devDependencies": {

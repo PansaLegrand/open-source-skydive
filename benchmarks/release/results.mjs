@@ -80,6 +80,25 @@ export function webview(output) {
   return {ok:true, piMatched:7, piResumed:true, referenceUs:Number(pair[1]), workerUs:Number(pair[2])};
 }
 
+export function piTransport(output) {
+  const lines = output.split(/\r?\n/);
+  const receipts = lines.filter(line => line.startsWith("pi_transport="));
+  const reports = lines.filter(line => line.startsWith("{"));
+  if (reports.length !== 1 || receipts.length !== 1 || receipts[0] !== "pi_transport=6/6 requests=8")
+    return {ok:false};
+  let report;
+  try { report = JSON.parse(reports[0]); } catch { return {ok:false}; }
+  const cases = ["pages","find","correct","select","controls","vision"];
+  if (!report?.ok || report.live !== false || report.model !== "loopback" || report.attempts !== 8 ||
+      !Array.isArray(report.cases) || report.cases.length !== cases.length ||
+      !cases.every((name,i) => report.cases[i]?.ok === true && report.cases[i].name === name &&
+        report.cases[i].calls === (name === "controls" ? 3 : 1))) return {ok:false};
+  const { firstUs, repeatUs, hostPeakBytes, workerBytes, binaryBytes } = report;
+  if (![firstUs, repeatUs, workerBytes, binaryBytes].every(n => Number.isSafeInteger(n) && n > 0) ||
+      !(hostPeakBytes === null || Number.isSafeInteger(hostPeakBytes) && hostPeakBytes > 0)) return {ok:false};
+  return { ok:true, passed:cases.length, cases, firstUs, repeatUs, hostPeakBytes, workerBytes, binaryBytes };
+}
+
 export function interactions(output) {
   const cases = [...output.matchAll(/^ok [0-9]+ - (.+)$/gm)].map(m => m[1].trim());
   const names = Object.values(journeys);

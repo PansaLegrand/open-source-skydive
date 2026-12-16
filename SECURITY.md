@@ -14,6 +14,8 @@ A submitted voice task can run supported routine actions without another click. 
 
 A disposable launcher worker runs Pi Agent Core. It receives the current task, a tool availability flag, requested control IDs, returned binary states and a receipt ID for a verified window step. A worker can wait for the result of an intermediate change. Only the controller can authorize it and confirm it happened. The main launcher alone can relay `pi_exchange`. The host checks the active turn, worker ticket and one-use sequence, compares every returned observation to native evidence, and accepts reads only for the precise control requested by the model. The worker cannot supply credentials, request a different endpoint, submit an action payload or authorize dispatch. Stop revokes the outstanding exchange and aborts the native task. Sending already completed cannot be undone.
 
+The debug [Pi trial](benchmarks/pi/README.md) has isolated local and hosted modes. The default runs a local Responses server with no credentials. The paid option requires a complete Kie profile, explicit opt-in and a pinned synthetic image. Trial settings stay outside the interactive session and are cleared from the environment before any WebView starts. Reports contain timings, decision names, usage counts and status codes. The runner does not archive raw responses or credentials.
+
 ## What leaves the device
 
 Task calendar context includes the current and previous local dates. It omits the timezone identifier, UTC offset and time of day. Text-only speech questions and read-only speech guides omit the dates.
