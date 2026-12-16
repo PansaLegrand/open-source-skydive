@@ -205,9 +205,65 @@ async function assistUpdate({ payload }) {
   status(payload.message, payload.phase === "error");
 }
 
+function sampleSetup(caps) {
+  const show = !!caps;
+  $("sample-setup").hidden = !show;
+  if (show) {
+    document.body.dataset.setup = "open";
+    for (const [id, granted, title] of [
+      ["grant-accessibility", caps.accessibility, "Accessibility"],
+      ["grant-input", caps.global_stop, "Input Monitoring"],
+    ]) {
+      $(id).disabled = granted;
+      $(id).textContent = granted ? "Allowed ✓" : "Request " + title;
+    }
+    $("mode").textContent = "Sample setup";
+  } else {
+    delete document.body.dataset.setup;
+  }
+  controls();
+  resize();
+}
+
+for (const permission of ["accessibility", "input"]) {
+  $("grant-" + permission).onclick = async () => {
+    const button = $("grant-" + permission);
+    button.disabled = true;
+    const name = permission === "accessibility" ? "Accessibility" : "Input Monitoring";
+    $("sample-advice").textContent =
+      "If no prompt appears, go to Privacy & Security → " + name + " in System Settings.";
+    try {
+      await invoke("request_assist_permission", { permission });
+    } catch {
+      $("sample-advice").textContent = "Use System Settings → Privacy & Security → " + name + ".";
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+$("sample-back").onclick = () => {
+  sampleSetup(null);
+  renderStatus();
+  idleMessage();
+};
+$("sample-practice").onclick = () => {
+  $("sample-back").click();
+  $("practice").click();
+};
+$("sample-recheck").onclick = () => {
+  $("sample-back").click();
+  $("sample").click();
+};
+
 $("sample").onclick = async () => {
   if (busy || issuing || planning || assisting || livePhase !== "idle" || image || session.selected_window) return;
   if (!(await stopAll(""))) return;
+  if (!session.capabilities.accessibility || !session.capabilities.global_stop) {
+    $("config").hidden = true;
+    $("credentials").reset();
+    sampleSetup(session.capabilities);
+    return;
+  }
   const ticket = ++epoch;
   busy = true;
   controls();
@@ -481,6 +537,7 @@ function status(text, error = false) {
 
 function resize() {
   const expanded =
+    !$("sample-setup").hidden ||
     !$("assist-panel").hidden ||
     !$("config").hidden ||
     !$("review").hidden ||
@@ -636,6 +693,7 @@ function controls() {
   $("stop").hidden = !activeWork;
   $("stop").disabled = livePhase === "stopping";
   const locked =
+    !$("sample-setup").hidden ||
     !$("assist-panel").hidden ||
     issuing ||
     busy ||
@@ -1350,6 +1408,12 @@ async function init() {
         typeof $("undo-resize").onclick !== "function" ||
         typeof $("undo-change").onclick !== "function"
       ) throw Error("Undo commands must match their labels.");
+      sampleSetup({ accessibility: true, global_stop: false });
+      if ($("sample-setup").hidden || !$("grant-accessibility").disabled ||
+        $("grant-input").disabled || !$("sample").hidden)
+        throw Error("Sample access setup did not isolate the missing permission.");
+      sampleSetup(null);
+      renderStatus();
       const voiceReason = await invoke("local_voice_status");
       voiceAvailability(voiceReason);
       if ($("listen-local").disabled !== (voiceReason !== null))

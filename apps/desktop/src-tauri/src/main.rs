@@ -214,6 +214,7 @@ fn main() {
             expand_launcher,
             session::launch_application,
             session::try_sample,
+            session::request_assist_permission,
             overlay::overlay_ready,
             listening::live_status,
             listening::start_live,

@@ -58,6 +58,8 @@ Keep a check open until it has an observation, date, device, build and failure c
 - [x] Bind a final text Guide to one reviewable native control and require a separate Run once. Test Show details, Undo and display density in the verified companion. Reject sharing, unsupported owners, changed state, incomplete scans and ambiguous identity. [Results](docs/benchmarks.md#06-control-and-media-checks).
 - [ ] Qualify additional low-risk controls in unrelated applications using independent evidence of their effects. A binary state or role alone is insufficient. Verify delayed and detached controls on hardware before expanding the allowlist.
 
+- [x] Check local permissions before launching the Mac sample. Offer a private Practice path without permissions. Test the setup view with a missing grant and keep OS decisions under user control.
+
 ### Remaining exit gates
 
 - [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.

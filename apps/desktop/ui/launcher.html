@@ -92,6 +92,30 @@
       <p role="status" id="result"></p>
       <p id="preview" hidden></p>
 
+      <section id="sample-setup" hidden aria-label="Set up the Mac sample">
+        <h2>Try a real window change</h2>
+        <p>macOS needs two permissions for this copy of Open Source Skydive. You control both in System Settings → Privacy &amp; Security.</p>
+        <div class="permission">
+          <div><b>Accessibility</b><p>Inspect and change the selected control.</p></div>
+          <button id="grant-accessibility">Request Accessibility</button>
+        </div>
+        <div class="permission">
+          <div><b>Input Monitoring</b><p>Detect double Escape and when you take over.</p></div>
+          <button id="grant-input">Request Input Monitoring</button>
+        </div>
+        <p>Enable Open Source Skydive in both lists. If macOS asks you to quit, reopen the app and choose Try sample again.</p>
+        <p id="sample-advice" role="status">No microphone, screen recording or API key is needed.</p>
+        <div class="row">
+          <button class="primary" id="sample-recheck">Check again</button>
+          <button id="sample-back">Back</button>
+        </div>
+        <div class="practice-tip">
+          <b>Prefer to try it without permissions?</b>
+          <p>Practice uses a private sample editor inside the app.</p>
+          <button id="sample-practice">Open Practice ↗</button>
+        </div>
+      </section>
+
       <section id="assist-panel" hidden aria-label="Local Assist">
         <h2 id="assist-target"></h2>
         <p id="assist-scope">

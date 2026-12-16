@@ -824,6 +824,33 @@ pub async fn launch_application(
     execute_launch(&app, &state, id).await
 }
 
+#[tauri::command]
+pub fn request_assist_permission(window: WebviewWindow, permission: String) -> Answer<()> {
+    check_main(&window)?;
+    if smoke_requested() {
+        return Err("No permission requests during a smoke test.");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let accessibility = match permission.as_str() {
+            "accessibility" => true,
+            "input" => false,
+            _ => return Err("Unknown permission."),
+        };
+        native::request_assist_permission(accessibility);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = permission;
+        Err("This setup is only available on macOS.")
+    }
+}
+
+fn sample_ready(caps: &CapabilityReport) -> bool {
+    caps.platform == "macos" && caps.accessibility && caps.global_stop
+}
+
 /// Move only our launcher, and only when the sample has room beside it.
 /// Keep the desktop arrangement unchanged for regular window selection.
 fn place_beside_sample(window: &WebviewWindow, target: Rect) {
@@ -866,6 +893,9 @@ pub async fn try_sample(
     check_main(&window)?;
     if smoke_requested() || !cfg!(target_os = "macos") {
         return Err("The sample needs both packaged Mac apps.");
+    }
+    if !sample_ready(&native::capabilities()) {
+        return Err("Enable Accessibility and Input Monitoring before opening the sample.");
     }
     let (id, rev) = {
         let mut s = lock_session(&state);
@@ -1228,6 +1258,26 @@ mod tests {
             assert!(lock_session(&rt).issuing);
         }
         assert!(!lock_session(&rt).issuing);
+    }
+
+    #[test]
+    fn sample_requires_both_grants_but_no_screen_capture() {
+        for accessibility in [true, false] {
+            for global_stop in [true, false] {
+                let mut caps = CapabilityReport {
+                    platform: "macos",
+                    window_listing: true,
+                    accessibility,
+                    screen_capture: false,
+                    overlay: true,
+                    global_stop,
+                    input_post_allowed: false,
+                };
+                assert_eq!(sample_ready(&caps), accessibility && global_stop);
+                caps.platform = "windows";
+                assert!(!sample_ready(&caps));
+            }
+        }
     }
 
     #[test]

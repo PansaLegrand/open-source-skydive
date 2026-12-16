@@ -388,6 +388,37 @@ body[data-live] #assist-panel {
   max-height: 44px;
   overflow: auto;
 }
+body[data-setup] :is(#tools, #command, #sharing, #settings, #practice, #scope-bar, #result) {
+  display: none;
+}
+#sample-setup .permission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 0;
+  border-bottom: 1px solid #e2e7e4;
+}
+#sample-setup .permission p {
+  margin: 4px 0 0;
+}
+#sample-setup .permission button, #sample-practice {
+  background: #e2f2ed;
+  color: #15564a;
+  flex: none;
+  padding: 9px;
+}
+#sample-setup .permission button:disabled {
+  opacity: 1;
+}
+#sample-advice {
+  color: #17584a;
+}
+.practice-tip {
+  border-top: 1px solid #d4dbd3;
+  padding-top: 14px;
+  margin-top: 18px;
+}
 #sample {
   background: #d9eee6;
   color: #135d50;

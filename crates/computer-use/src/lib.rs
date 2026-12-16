@@ -338,6 +338,15 @@ pub fn encode_base64(input: &[u8]) -> String {
 
 /// Independent, local-only readback of a focused application by bundle identity.
 #[cfg(target_os = "macos")]
+pub fn request_assist_permission(accessibility: bool) {
+    unsafe extern "C" {
+        fn skydive_request_assist_permission(accessibility: bool);
+    }
+    // SAFETY: the bridge takes a single scalar and requests only one OS prompt.
+    unsafe { skydive_request_assist_permission(accessibility) }
+}
+
+#[cfg(target_os = "macos")]
 pub fn reports_bundle() -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     unsafe extern "C" {

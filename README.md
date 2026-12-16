@@ -6,7 +6,7 @@
 
 ## 0.6.0-dev.0 · Developer preview
 
-**On a Mac, open Open Source Skydive and click Try sample.** Keep the matching Skydive Reports app beside it. The sample opens in a separate window and Assist prepares `Toggle Show details`. Click **Run once**, switch to Reports and hold still. Check the bottom line for “Row 1 of 4”. Try **Undo toggle or resize** the same way. [Manual test guide](docs/local-assist.md). No account or API key is needed.
+**On a Mac, open Open Source Skydive and click Try sample.** Keep the matching Skydive Reports app beside it. On first use you may see **Sample setup**. Choose **Open Practice** to try the private editor without permissions, or review the two Mac access requests and click **Check again**. With both permissions, the sample opens in a separate window and Assist prepares `Toggle Show details`. Click **Run once**, switch to Reports and hold still. Check the bottom line for “Row 1 of 4”. Try **Undo toggle or resize** the same way. [Manual test guide](docs/local-assist.md). No account or API key is needed.
 
 On either platform, choose an ordinary disposable window, click **Assist**, choose **Wider +80** and return to that window. After it changes, try **Undo resize**. Use **Stop** to interrupt pending work.
 

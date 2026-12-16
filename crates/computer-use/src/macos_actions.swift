@@ -1,8 +1,21 @@
 // Restrict row selection to Finder's content list and the external M1 fixture.
 // Resolve the actual owner locally, regardless of the user's display language.
 import AppKit
+import ApplicationServices
 import CryptoKit
 import Security
+
+// Called only after the person chooses one specific permission in setup.
+// The OS owns the decision. Neither call requests screen or microphone access.
+@_cdecl("skydive_request_assist_permission")
+public func requestAssistPermission(_ accessibility: Bool) {
+    if accessibility {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    } else if !CGPreflightListenEventAccess() {
+        _ = CGRequestListenEventAccess()
+    }
+}
 
 // AX roles and bundle identifiers can be copied by unrelated apps. Allow a
 // press only in the companion whose exact executable the host package pins.
