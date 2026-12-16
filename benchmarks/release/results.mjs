@@ -12,6 +12,8 @@ export const required = {
   desktop: [
     "session::document::tests::stop_blocks_dispatch_and_pending_receipts_do_not_replay",
     "session::focus::tests::selected_return_needs_the_exact_invocation_and_current_review",
+    "session::continuation::tests::changed_controls_discard_the_first_guide_and_replan_once",
+    "session::continuation::tests::stop_scope_loss_missing_results_and_repeated_drift_never_continue",
     "session::continuation::tests::only_verified_launch_and_one_exact_review_can_continue",
     "session::continuation::tests::changed_request_expiry_stop_and_late_completion_retire_continuation",
     "session::assist::tests::cancellation_precedes_a_delayed_worker_for_100_trials",

@@ -925,6 +925,27 @@ pub async fn propose(
             let mut inspection = None;
             let mut plan = if smoke_requested() {
                 agent::smoke_proposal(&input)?
+            } else if continuing {
+                let first = obs.take().ok_or("The launched window is unavailable.")?;
+                let prompt = continuation::prompt(&input);
+                let (result, verified) = continuation::stable_guidance(
+                    first,
+                    || lock_session(&result_rt).current(id),
+                    |frame| {
+                        let (cfg, prompt, context) = (&cfg, &prompt, &context);
+                        async move {
+                            agent::plan(cfg, prompt, &[], context, Some(&frame), None, |_| {}).await
+                        }
+                    },
+                    |scope| async move {
+                        tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
+                            .await
+                            .map_err(|_| "Window inspection interrupted.")?
+                    },
+                )
+                .await?;
+                obs = Some(verified);
+                result
             } else {
                 if !cfg.ready() {
                     return Err(
@@ -934,7 +955,6 @@ pub async fn propose(
                 let prompt=match (voice_only && !voice_task,speech_window.is_some()) {
                     (true,true)=>format!("Read-only voice guidance. Return guide_element for one clearly matching observed control or answer for clarification. The user's words are: {input}"),
                     (true,false)=>format!("Return answer only. Clarify unclear speech without proposing an action. The user's words are: {input}"),
-                    _ if continuing=>continuation::prompt(&input),
                     _=>input,
                 };
                 let preview = |preview: &Plan| {
@@ -962,9 +982,6 @@ pub async fn propose(
                     preview,
                 )
                 .await?;
-                if continuing {
-                    continuation::check(&first)?;
-                }
                 if let Plan::InspectControl { element_id } = first {
                     if (voice_only && !voice_task)
                         || has_image
@@ -1023,21 +1040,6 @@ pub async fn propose(
                         }
                     }
                     _ => {}
-                }
-            }
-            if continuing {
-                continuation::check(&plan)?;
-                let before = obs.as_ref().ok_or("The launched window is unavailable.")?;
-                let scope = Scope::from(&before.window);
-                let current =
-                    tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
-                        .await
-                        .map_err(|_| "Window inspection interrupted.")??;
-                focus::check_identity(&before.window, &current.window)?;
-                if current.elements != before.elements {
-                    return Err(
-                        "The window changed while planning. Select it again for fresh guidance.",
-                    );
                 }
             }
             if let (Some(grant), Plan::GuideElement { element_id, .. }) =

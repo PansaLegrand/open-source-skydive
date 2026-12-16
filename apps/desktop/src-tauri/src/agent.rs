@@ -1573,7 +1573,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Two Kie planning calls with a synthetic browser. Never launches an app."]
+    #[ignore = "Three Kie planning calls with a changing synthetic browser. Never launches an app."]
     fn live_sales_launch() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1606,23 +1606,27 @@ mod tests {
         browser.window.title = "Reports".into();
         browser.elements[0].label = "Sales report · December 15, 2026".into();
         browser.elements[1].label = "Sales report · December 16, 2026".into();
-        let next = rt
-            .block_on(plan(
-                &cfg,
-                &crate::session::continuation::prompt(request),
-                &[],
-                &DesktopContext {
-                    request_date: ctx.request_date,
-                    ..Default::default()
-                },
-                Some(&browser),
-                None,
-                |_| {},
-            ))
-            .unwrap();
-        crate::session::continuation::check(&next).unwrap();
+        let mut updated = browser.clone();
+        updated.elements[0].label = "Sales report · December 16, 2026".into();
+        updated.elements[1].label = "Sales report · December 15, 2026".into();
+        updated.captured_at_ms += 1;
+        let prompt = crate::session::continuation::prompt(request);
+        let followup = DesktopContext {
+            request_date: ctx.request_date,
+            ..Default::default()
+        };
+        let mut calls = 0;
+        let (next,_)=rt.block_on(crate::session::continuation::stable_guidance(
+            browser,||true,|frame|{
+                calls+=1;
+                let (cfg,prompt,followup)=(&cfg,&prompt,&followup);
+                async move {plan(cfg,prompt,&[],followup,Some(&frame),None,|_|{}).await}
+            },
+            |_|std::future::ready(Ok(updated.clone())),
+        )).unwrap();
+        assert_eq!(calls, 2);
         assert!(
-            matches!(&next,Plan::GuideElement{element_id,..} if element_id=="ax:0.1"),
+            matches!(&next,Plan::GuideElement{element_id,..} if element_id=="ax:0.2"),
             "{next:?}"
         );
     }

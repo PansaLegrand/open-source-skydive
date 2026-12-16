@@ -64,6 +64,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 target continuity · Chrome recovery trial.** A scoped browser adapter now connects re-observation, a single reviewed navigation, visual analysis and Word readback in the isolated benchmark. Run it on release tags and manual CI. [ ] Validate hosted Chrome availability on both platforms and qualify safe navigation in ordinary desktop sessions separately. [Evidence](docs/benchmarks.md#isolated-browser-recovery)
 
+**M1 step 4 · Bounded read-only recovery.** Verify the follow-up after every completed model turn. Allow one replan with refreshed labels under the disclosed grant. [ ] Repeat with a real browser whose results reorder, a different tab, a mid-request Stop and missing access on both hosts. [Evidence](docs/benchmarks.md#bounded-guide-recovery)
+
 **Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

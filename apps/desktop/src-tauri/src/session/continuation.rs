@@ -84,9 +84,183 @@ pub(crate) fn check(plan: &Plan) -> Answer<()> {
     }
 }
 
+// Only completed, read-only planning is repeatable. A missing response or a
+// changed window ends the turn. Do not carry an ID or a preview to the next view.
+pub(crate) async fn stable_guidance<P, Observe>(
+    mut before: WindowObservation,
+    current: impl Fn() -> bool,
+    mut plan: impl FnMut(WindowObservation) -> P,
+    mut observe: impl FnMut(Scope) -> Observe,
+) -> Answer<(Plan, WindowObservation)>
+where
+    P: std::future::Future<Output = Answer<Plan>>,
+    Observe: std::future::Future<Output = Answer<WindowObservation>>,
+{
+    const CHANGED: &str = "The window kept changing. Check it and ask for a fresh guide.";
+    let scope = Scope::from(&before.window);
+    for _ in 0..2 {
+        if !current() {
+            return Err(EXPIRED);
+        }
+        let proposal = plan(before.clone()).await?;
+        check(&proposal)?;
+        if !current() {
+            return Err(EXPIRED);
+        }
+        let after = observe(scope).await?;
+        if !current() {
+            return Err(EXPIRED);
+        }
+        focus::check_identity(&before.window, &after.window)?;
+        if before.window.bounds != after.window.bounds
+            || before.semantic_available != after.semantic_available
+            || after.captured_at_ms < before.captured_at_ms
+        {
+            return Err(CHANGED);
+        }
+        if before.elements != after.elements {
+            before = after;
+            continue;
+        }
+        let unique = |id: &str| {
+            let mut hits = after.elements.iter().filter(|e| e.id == id);
+            after.semantic_available
+                && hits.next().is_some_and(|e| {
+                    e.enabled && e.bounds.is_valid() && e.bounds.intersects(after.window.bounds)
+                })
+                && hits.next().is_none()
+        };
+        match &proposal {
+            Plan::GuideElement { element_id, .. } if !unique(element_id) => return Err(CHANGED),
+            Plan::Clarify { candidates, .. } if !candidates.iter().all(|id| unique(id)) => {
+                return Err(CHANGED)
+            }
+            _ => return Ok((proposal, after)),
+        }
+    }
+    Err(CHANGED)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::future::ready;
+
+    fn frame(n: u64) -> WindowObservation {
+        let w = assist::tests::target();
+        WindowObservation {
+            revision: n,
+            captured_at_ms: n,
+            semantic_available: true,
+            cursor: None,
+            elements: vec![native::UiElement {
+                id: format!("report-{n}"),
+                label: "Daily report".into(),
+                role: "AXLink".into(),
+                bounds: w.bounds,
+                enabled: true,
+                value: None,
+            }],
+            window: w,
+        }
+    }
+    fn guide(o: WindowObservation) -> Plan {
+        Plan::GuideElement {
+            element_id: o.elements[0].id.clone(),
+            label: "Report".into(),
+            instruction: "Look here".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn changed_controls_discard_the_first_guide_and_replan_once() {
+        let mut ids = vec![];
+        let (proposal, after) = stable_guidance(
+            frame(1),
+            || true,
+            |o| {
+                ids.push(o.elements[0].id.clone());
+                ready(Ok(guide(o)))
+            },
+            |_| ready(Ok(frame(2))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids, ["report-1", "report-2"]);
+        assert_eq!(proposal, guide(frame(2)));
+        assert_eq!(after, frame(2));
+    }
+
+    #[tokio::test]
+    async fn stop_scope_loss_missing_results_and_repeated_drift_never_continue() {
+        for mode in 0..9 {
+            let current = Cell::new(true);
+            let calls = Cell::new(0);
+            let reads = Cell::new(0);
+            let result = stable_guidance(
+                frame(1),
+                || current.get(),
+                |o| {
+                    calls.set(calls.get() + 1);
+                    if mode == 0 {
+                        current.set(false);
+                    }
+                    ready(match mode {
+                        1 => Err("no provider result"),
+                        2 => Ok(Plan::OpenApp {
+                            app: "Browser".into(),
+                        }),
+                        _ => Ok(guide(o)),
+                    })
+                },
+                |_| {
+                    reads.set(reads.get() + 1);
+                    let mut after = frame(1 + reads.get());
+                    match mode {
+                        3 => after.window.title.push('x'),
+                        4 => after.window.pid += 1,
+                        5 => current.set(false),
+                        6 => return ready(Err("no observation")),
+                        7 => after.semantic_available = false,
+                        _ => {}
+                    }
+                    ready(Ok(after))
+                },
+            )
+            .await;
+            assert!(result.is_err());
+            assert_eq!(calls.get(), if mode == 8 { 2 } else { 1 });
+            if mode < 3 {
+                assert_eq!(reads.get(), 0);
+            }
+        }
+    }
+    #[tokio::test]
+    async fn stable_turn_has_one_call_and_no_disabled_or_ambiguous_mark() {
+        for mode in 0..3 {
+            let mut o = frame(1);
+            match mode {
+                1 => o.elements[0].enabled = false,
+                2 => o.elements.push(o.elements[0].clone()),
+                _ => {}
+            }
+            let mut calls = 0;
+            let result = stable_guidance(
+                o.clone(),
+                || true,
+                |v| {
+                    calls += 1;
+                    ready(Ok(guide(v)))
+                },
+                |_| ready(Ok(o.clone())),
+            )
+            .await;
+            assert_eq!(calls, 1);
+            assert_eq!(result.is_ok(), mode == 0);
+        }
+    }
+
     const TASK: &str = "Open my browser, find yesterday’s sales report and summarize it in Word.";
     fn launch() -> (Session, u64) {
         let mut s = Session::new();

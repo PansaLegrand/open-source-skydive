@@ -1306,7 +1306,7 @@ function showContinuation(id, draft) {
   $("heading").textContent = "Continue in " + windowTitle(win) + "?";
   $("body").textContent = draft;
   $("details").textContent = "Share the original request, task date, app, title, layout, cursor and accessible control labels and states with " +
-    session.model + ". This selects the window for follow-up. No screenshot or prior messages. Review expires after 60 seconds.";
+    session.model + ". If the controls change, share updated labels once for a fresh guide. This selects the window. No screenshot or prior messages. Review expires after 60 seconds.";
   choice("Continue with labels", () => {
     if (id !== proposalId || session.turn_id !== id || draft !== $("request").value ||
         hasVoice() || image || planning || issuing || busy) return;
