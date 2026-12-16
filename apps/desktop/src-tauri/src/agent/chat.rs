@@ -150,6 +150,12 @@ impl Stream<'_> {
                     return Err(INVALID);
                 }
             }
+            // Kie may send keepalives before response.created or between deltas.
+            // They never advance the parser or extend the request deadline.
+            "response.heartbeat" => {
+                #[cfg(debug_assertions)]
+                crate::session::pi::trial::heartbeat();
+            }
             "response.relay_ready"
             | "response.metadata"
             | "response.created"
@@ -334,6 +340,43 @@ mod tests {
     fn completed(text: &str) -> Value {
         json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}})
     }
+    #[test]
+    fn heartbeats_are_not_completion_or_authority() {
+        let mut stream = responses();
+        let ping = json!({"type":"response.heartbeat"});
+        for part in [
+            ping.clone(),
+            json!({"type":"response.output_text.delta","delta":GUIDE}),
+            ping.clone(),
+        ] {
+            assert!(stream
+                .responses_event(&part, None, true, &mut |_| {})
+                .unwrap()
+                .is_none());
+        }
+        assert!(matches!(
+            stream.responses_event(&completed(GUIDE), None, true, &mut |_| {}),
+            Ok(Some(Plan::GuideRegion { .. }))
+        ));
+        for event in [
+            json!({"type":"response.heartbeat","error":{"code":401}}),
+            json!({"type":"response.unknown"}),
+            json!({"type":"response.failed"}),
+        ] {
+            assert!(responses()
+                .responses_event(&event, None, false, &mut |_| panic!())
+                .is_err());
+        }
+        let mut only = responses();
+        assert!(only
+            .responses_event(&ping, None, false, &mut |_| panic!())
+            .unwrap()
+            .is_none());
+        assert!(only
+            .feed(b"data: [DONE]\n\n", None, false, &mut |_| panic!())
+            .is_err());
+    }
+
     #[test]
     fn responses_fragments_require_matching_completed_message() {
         let mut stream = responses();

@@ -50,6 +50,8 @@ Measure completion against the original request. For “update the deck”, coun
 
 **M1 · Validate the Pi choice.** Keep Pi for orchestration. Three Mac loopback runs passed six cases each. The first Kie run passed two of six, followed by two successful independent diagnostic calls. [ ] Investigate failures with the new diagnostics before qualifying Kie. Repeat on Windows and verify the real spoken Finder workflow. [Evidence](docs/benchmarks.md#pi-provider-benchmark)
 
+**Pi model comparison.** Both tested Kie models sent keepalives. [ ] Repeat the complete comparison after the decoder change. Retain Sol as configured until matched successful runs establish reliability and speed. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
+
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.
 
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.

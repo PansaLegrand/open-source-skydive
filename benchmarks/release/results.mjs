@@ -12,6 +12,7 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "agent::chat::tests::heartbeats_are_not_completion_or_authority",
     "agent::catalog::tests::pi_can_narrow_the_offered_decisions_but_cannot_expand_the_grant",
     "agent::catalog::tests::pi_follows_current_evidence_and_receipts_before_calling_the_model",
     "session::pi::tests::pi_requests_are_one_shot_and_stop_retires_the_waiter",

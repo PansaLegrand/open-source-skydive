@@ -587,3 +587,16 @@ The Kie Responses trial used `gpt-6-sol` and synthetic inputs only. The initial 
 | Locate Export PDF | No usable proposal | — |
 
 The original runner did not isolate the cause of the four failures. HTTP status and failure categories were added before the diagnostic. Both diagnostic requests returned HTTP 200. Each used a known prior guide, so this does not establish a successful three-turn conversation. The eight attempts yielded usage counts for four responses only, totaling 18,920 reported tokens. Total billing and the unmetered usage are unknown. Both hosted runs used a development checkout based on `2389eb4` with the benchmark in progress. The regular release suite includes only the loopback path.
+
+## Kie heartbeat comparison
+
+On Mac, the same build (`8c7f1ce`) requested six synthetic scenarios from each Kie model through the Pi worker. Each attempted six requests. Neither completed the conditional sequence. HTTP 200 alone did not produce a valid result.
+
+| Model | Initial pass count | Incomplete streams | Other failure | Post-fix single Pages check |
+|---|---:|---:|---|---|
+| gpt-6-sol | 1/6 | 4 | Selection after a failed correction | Incomplete stream after 2.62 s, no heartbeat |
+| gpt-6-1-terra | 0/6 | 6 | — | Correct create goal after 7.86 s, one heartbeat |
+
+Two separate synthetic diagnostics, one per model, both observed `response.heartbeat` before a complete response. The old parser reproduced the failure on that event. It now treats the event as telemetry. The native test still rejects error-bearing heartbeats, missing completion, unknown events and interrupted streams. The loopback provider includes a heartbeat on every request. These diagnostics cannot retrospectively identify every failed stream.
+
+Sixteen requests were attempted across the initial comparison, diagnostics and focused reruns. Only one post-fix Pages result was valid. Keep the existing configuration. Failure latency cannot establish a speed advantage. The result measures planning only. No app was launched by a proposal.

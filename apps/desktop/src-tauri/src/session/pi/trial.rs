@@ -8,6 +8,12 @@ use std::sync::{
     OnceLock,
 };
 
+static HEARTBEATS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn heartbeat() {
+    if TRIAL.get().is_some() {
+        HEARTBEATS.fetch_add(1, Ordering::Relaxed);
+    }
+}
 static STATUS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn http(status: u16) {
     if TRIAL.get().is_some() {
@@ -44,6 +50,7 @@ pub(crate) fn prepare(live: bool) -> Answer<()> {
     let limit = match std::env::var("SKY_PI_TRIAL_LIMIT").as_deref() {
         Ok("8") => 8,
         Ok("2") => 2,
+        Ok("1") => 1,
         _ => return Err(FAILED),
     };
     let settings = Settings::from_env();
@@ -323,7 +330,9 @@ pub(super) async fn run(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
             content: "Guided observed Red Report. The same item now has ID row3.".into(),
         });
     }
-    let cases = if pair {
+    let cases = if trial.limit == 1 {
+        &[Case::Pages][..]
+    } else if pair {
         &[Case::Correct, Case::Select][..]
     } else {
         &[
@@ -358,6 +367,7 @@ pub(super) async fn run(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
                 .await,
         );
     }
+    println!("pi_heartbeats={}", HEARTBEATS.load(Ordering::Relaxed));
     println!(
         "pi_trial={passed}/{} calls={} metered={} tokens={}",
         cases.len(),

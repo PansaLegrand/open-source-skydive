@@ -8,6 +8,8 @@ The six scored cases require the correct Pages creation goal, two guides, select
 
 Only with explicit approval for charges, run `npm run bench:pi -- --live` for up to eight Kie Responses requests, or `npm run bench:pi -- --live --pair` for up to two. Each invocation has a separate budget. The runner builds before loading the complete SKY_LLM process profile or the private checkout .env.local. Hosted mode is disabled in CI. It sends fixed synthetic inputs including the [test image](../fixtures/export.jpg) in the full trial. It never runs a proposed desktop operation. A failed or interrupted request may incur charges.
 
+For one Pages decision, use `npm run bench:pi -- --pages`. With separate approval add `--live --model gpt-6-1-terra` or another Kie model ID for a single request. The model override applies only to that benchmark process. Reports count heartbeats separately from completed replies.
+
 ## Interpretation
 
 Reports go to separate folders in `local-results/pi`. Compare the same machine and build configuration. The comparison uses seven scripted scenarios, separate from the six transport cases. First and repeat times use the same scripted condition in the same WebView with fresh workers. Host peak memory is available on Mac for the local run. It excludes separate WebKit processes. The reported token count covers only responses that supplied usage. No failure results in an automatic retry or provider change.

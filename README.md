@@ -138,6 +138,8 @@ Pi narrows the model’s choices to the current task. **Share text only** offers
 
 **Try the agent benchmark.** Run `npm run bench:pi` with a graphical desktop. The bundled Pi worker exercises the Responses adapter with sample data and a local server. The first hosted run passed two of six cases. A separate correction and selection diagnostic passed both cases. [Evidence](docs/benchmarks.md#pi-provider-benchmark)
 
+The planner accepts Kie stream heartbeats while it waits for a validated final response. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

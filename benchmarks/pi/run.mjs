@@ -11,9 +11,19 @@ import { plannerProfile } from "../release/planner.mjs";
 
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const {
-  values: { live = false, pair = false },
-} = parseArgs({ options: { live: { type: "boolean" }, pair: { type: "boolean" } } });
-const limit = pair ? 2 : 8;
+  values: { live = false, pair = false, pages = false, model },
+} = parseArgs({
+  options: {
+    live: { type: "boolean" },
+    pair: { type: "boolean" },
+    pages: { type: "boolean" },
+    model: { type: "string" },
+  },
+});
+if (pages && pair) throw Error("Choose just one test scope.");
+if (model !== undefined && (!live || !/^[a-z0-9.-]{1,64}$/i.test(model)))
+  throw Error("A model override requires --live and one valid model ID.");
+const limit = pages ? 1 : pair ? 2 : 8;
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -107,6 +117,7 @@ const server = createServer(async (req, res) => {
     };
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const event of [
+      { type: "response.heartbeat" },
       { type: "response.output_text.delta", delta: text },
       { type: "response.completed", response: data },
     ])
@@ -121,6 +132,7 @@ const server = createServer(async (req, res) => {
 let profile;
 if (live) {
   profile = plannerProfile();
+  if (model) profile.SKY_LLM_MODEL = model;
   let u;
   try {
     u = new URL(profile.SKY_LLM_BASE);
@@ -181,7 +193,8 @@ const cases = [
   status: Number(status),
   reason,
 }));
-const totals = output.match(/^pi_trial=(\d+)\/[26] calls=(\d+) metered=(\d+) tokens=(\d+)\r?$/m);
+const heartbeats = Number(output.match(/^pi_heartbeats=(\d+)\r?$/m)?.[1]);
+const totals = output.match(/^pi_trial=(\d+)\/[126] calls=(\d+) metered=(\d+) tokens=(\d+)\r?$/m);
 const comparison = output.match(/^pi_comparison=7\/7 rust_us=(\d+) worker_us=(\d+)\r?$/m);
 const times = output.match(/^pi_first_us=(\d+) repeat_us=(\d+)\r?$/m);
 const peak = stats.match(/(\d+)\s+maximum resident set size/);
@@ -191,18 +204,20 @@ const ok =
   !!comparison &&
   output.includes("pi_resume=verified") &&
   output.includes("practice smoke passed=true") &&
-  totals?.[1] === (pair ? "2" : "6") &&
+  totals?.[1] === (pages ? "1" : pair ? "2" : "6") &&
   totals[2] === String(limit) &&
   cases.every((c) => c.ok) &&
   cases.map((c) => c.name).join() ===
-    (pair ? "correct,select" : "pages,find,correct,select,controls,vision") &&
-  cases.map((c) => c.calls).join() === (pair ? "1,1" : "1,1,1,1,3,1") &&
-  (live || (count === limit && !invalid));
+    (pages ? "pages" : pair ? "correct,select" : "pages,find,correct,select,controls,vision") &&
+  cases.map((c) => c.calls).join() === (pages ? "1" : pair ? "1,1" : "1,1,1,1,3,1") &&
+  (live || (count === limit && heartbeats === limit && !invalid));
 const report = {
   commit,
   modified,
   live,
   pair,
+  pages,
+  heartbeats,
   platform: process.platform,
   arch: process.arch,
   model: profile.SKY_LLM_MODEL,
@@ -230,4 +245,4 @@ writeFileSync(path, JSON.stringify(report, null, 2) + "\n");
 console.log("Pi trial · " + path);
 console.log(JSON.stringify(report));
 if (!ok) process.exitCode = 1;
-else if (!live && !pair) console.log("pi_transport=6/6 requests=8");
+else if (!live && !pair && !pages) console.log("pi_transport=6/6 requests=8");
