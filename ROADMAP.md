@@ -40,7 +40,7 @@ Measure completion against the original request. For “update the deck”, coun
 **Pi integration · M1 steps 4 and 6.** Use Pi for the general loop and keep the device controller native. [Architecture decision](docs/architecture.md#adr-01--own-the-controller-reuse-agent-loops)
 
 1. [x] Bundle Pi Agent Core with a scoped tool and verify its turn sequence inside the launcher WebView. [Evidence](docs/benchmarks.md#embedded-pi-worker)
-2. [ ] Route real desktop requests through Pi with the existing private provider adapter. Compare tool decisions, invalid reads, Stop and stale results against the Rust reference.
+2. [x] Route desktop proposals through the Pi worker and the native provider adapter. [Seven scripted comparisons](docs/benchmarks.md#pi-desktop-comparison) matched on Mac. Test Stop, stale replies and forged tool results separately. Live provider and Windows checks remain open.
 3. [ ] Move the next-step decision after verified desktop effects into Pi. Keep the controller’s receipt, takeover and capability checks. Remove duplicate production loops only after matching behavior.
 4. [ ] Measure cold and warm latency, peak memory, provider usage and package size on Mac and Windows. Qualify the active Kie path and the spoken Finder correction independently.
 

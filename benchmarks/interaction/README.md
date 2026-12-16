@@ -9,6 +9,7 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Select and remove the previous window | Retain the draft with no planner call or dispatch. |
 | Reuse a stale window hint | Reject the changed window without transferring the draft. |
 | Request a window action without access | Explain the relevant grant and allow cancellation without a prompt. |
+| Retire a Pi worker during a control read | Ignore the old result. A new worker can finish a separate task. |
 | Press Escape during planning | Keep the request editable. A delayed answer cannot open a review. |
 | Decline Accessibility | Keep the draft. No planner or sample launch. |
 | Decline a different fallback goal | No action or follow-up. |

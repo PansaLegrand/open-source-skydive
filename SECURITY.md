@@ -10,6 +10,10 @@ The 0.7 desktop symbol opens the local composer. Hovering does not start audio. 
 
 A submitted voice task can run supported routine actions without another click. **Plan task with app list** sends the final transcript, local date, platform, installed application names and default browser. Settings can enable this for final speech in the visible composer for one session. Changing connections clears that choice. This app-list option excludes audio, window titles, control labels and conversation history.
 
+## Local Pi worker
+
+A disposable launcher worker runs Pi Agent Core. It receives the current task, a tool availability flag, requested control IDs and returned binary states. The main launcher alone can relay `pi_exchange`. The host checks the active turn, worker ticket and one-use sequence, compares every returned observation to native evidence, and accepts reads only for the precise control requested by the model. The worker cannot supply credentials, request a different endpoint, submit an action payload or authorize dispatch. Stop revokes the outstanding exchange and aborts the native task. Sending already completed cannot be undone.
+
 ## What leaves the device
 
 Task calendar context includes the current and previous local dates. It omits the timezone identifier, UTC offset and time of day. Text-only speech questions and read-only speech guides omit the dates.

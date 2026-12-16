@@ -1,4 +1,4 @@
-import { runPi } from "./pi-bridge.js";
+import { connectPi, runPi } from "./pi-bridge.js";
 import { alignHint } from "./align.js";
 
 // Only the native session can mark a completed, bound task as routine.
@@ -2299,6 +2299,7 @@ async function init() {
       status(payload, true);
       resize();
     });
+    await connectPi(listen, nativeInvoke);
     await listen("handsfree:update", speechUpdate);
     await listen("assist:update", assistUpdate);
     await listen("live:update", liveUpdate);

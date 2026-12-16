@@ -6,7 +6,7 @@ import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile, testBinary } from "./planner.mjs";
-import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice } from "./results.mjs";
+import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
@@ -79,7 +79,7 @@ run("javascript", "offline", process.execPath, [process.env.npm_execpath,"test"]
 run("core", "offline", "cargo", ["test","--locked"], output => rust(output, required.core));
 run("desktop", "offline", "cargo", ["test","--locked", ...manifest], output => rust(output, required.desktop));
 run("webview", "effects disabled", process.execPath, [process.env.npm_execpath,"run","test:desktop"],
-  output => ({ok: output.includes("Verified window isolation, dry-run launch routing")}));
+  webview);
 function skip(id, kind, reason) {
   report.suites.push({ id, kind, status: "not run", reason });
 }

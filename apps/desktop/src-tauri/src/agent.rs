@@ -18,7 +18,9 @@ use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 mod chat;
 mod reasoning;
-pub use reasoning::{reason, Evidence, Inspection};
+#[cfg(any(test, debug_assertions))]
+pub use reasoning::reason;
+pub use reasoning::{Evidence, Fact, Inspection};
 mod responses;
 
 #[derive(Default, Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

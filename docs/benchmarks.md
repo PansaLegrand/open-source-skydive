@@ -520,3 +520,11 @@ Two attempts to extend the Mac tracking test failed during the second observatio
 The pinned Pi Agent Core 1.10.0 worker built to 71,910 bytes on Mac with esbuild 0.25.12, including license notices. The real launcher WebView completed a scripted model request, one binary control read, a second model request with the returned state and a final proposal acknowledgement. No Node process is required on the end user’s desktop.
 
 `npm run test:pi` checks ordered multi-read feedback, a tool-free request, missing or disallowed reads and cancellation during a delayed provider or tool reply. The [original interruption trial](#b01--sequential-interruption) remains separate. The worker test does not contact a live provider, grant access or act on the desktop.
+
+## Pi desktop comparison
+
+On a Mac, the effects-disabled WebView and the pre-migration Rust reference received the same scripted provider outputs and binary observations. All seven cases matched on model requests, ordered sensor reads, final proposal and evidence or refusal. The cases cover an unmet condition, an already correct state, one eligible change, a changed condition, missing evidence, repeated inspection and target substitution. The debug smoke test rejects mismatches. The reference cannot take over a real request.
+
+The first matched run took 93,014 microseconds for the seven Pi worker requests combined and 252 microseconds for the in-process reference. The worker includes startup and bridge overhead. These local timings exclude inference and desktop operations and do not measure real response latency. The release report records new results independently.
+
+A separate Chrome case retired the actual worker while an observation was delayed. Only a new ticket could finish. Rust tests rejected a replay, forged results, a missing observation, a premature finish and an attempt to substitute action arguments. The B10 smoke still requires the launch-only offer for the unsupported in-app creation task. Real Kie calls through Pi, Windows, physical interruptions and the spoken Finder workflow remain open.

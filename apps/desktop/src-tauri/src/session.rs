@@ -10,6 +10,7 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
+pub(crate) mod pi;
 mod routine;
 pub(crate) mod window_task;
 use crate::{
@@ -139,6 +140,7 @@ pub struct Session {
     window_task: Option<window_task::Progress>,
     pending_action: Option<(u64, Armed<String>, View, Instant)>,
     in_flight: Option<(u64, AbortHandle)>,
+    pi: Option<pi::Waiting>,
     history: Vec<Turn>,
     history_turn: Option<u64>,
     ink_color: String,
@@ -204,6 +206,7 @@ impl Session {
             window_task: None,
             pending_action: None,
             in_flight: None,
+            pi: None,
             history: Vec::new(),
             history_turn: None,
             ink_color: DEFAULT_INK.to_owned(),
@@ -216,6 +219,7 @@ impl Session {
     }
 
     fn abort_in_flight(&mut self) {
+        self.pi = None;
         if let Some((_, handle)) = self.in_flight.take() {
             handle.abort();
         }
@@ -1043,10 +1047,12 @@ pub async fn propose(
             if let Some(grant) = &speech_window {
                 grant.check(obs.as_ref())?;
             }
+            #[cfg(debug_assertions)]
+            if smoke_requested() {
+                pi::compare_smoke(&result_rt, &event_app, id).await?;
+            }
             let mut evidence = agent::Evidence::default();
-            let mut plan = if smoke_requested() {
-                agent::smoke_proposal(&input)?
-            } else if continuing {
+            let mut plan = if continuing {
                 let first = obs.take().ok_or("The launched window is unavailable.")?;
                 let prompt = continuation::prompt(&input);
                 let (result, verified) = continuation::stable_guidance(
@@ -1054,8 +1060,30 @@ pub async fn propose(
                     || lock_session(&result_rt).current(id),
                     |frame| {
                         let (cfg, prompt, context) = (&cfg, &prompt, &context);
+                        let bridge = pi::Bridge::new(&result_rt, &event_app, id);
                         async move {
-                            agent::plan(cfg, prompt, &[], context, Some(&frame), None, |_| {}).await
+                            let frame = &frame;
+                            bridge
+                                .run(
+                                    prompt,
+                                    false,
+                                    |query| async move {
+                                        agent::plan(
+                                            cfg,
+                                            &query,
+                                            &[],
+                                            context,
+                                            Some(frame),
+                                            None,
+                                            |_| {},
+                                        )
+                                        .await
+                                    },
+                                    pi::no_read,
+                                    |_| {},
+                                )
+                                .await
+                                .map(|(plan, _)| plan)
                         }
                     },
                     |scope| async move {
@@ -1068,7 +1096,7 @@ pub async fn propose(
                 obs = Some(verified);
                 result
             } else {
-                if !cfg.ready() {
+                if !cfg.ready() && !smoke_requested() {
                     return Err(
                         "Connect a planner in Settings to guide windows or interpret tasks.",
                     );
@@ -1094,71 +1122,46 @@ pub async fn propose(
                         }
                     }
                 };
-                let first = agent::plan(
-                    &cfg,
-                    &prompt,
-                    &history,
-                    &context,
-                    obs.as_ref(),
-                    image.as_deref(),
-                    preview,
-                )
-                .await?;
-                if matches!(first, Plan::InspectControl { .. }) {
-                    if (voice_only && !voice_task) || has_image {
-                        return Err("No approval to inspect this control.");
+                let snapshot = obs.as_ref();
+                let can_inspect =
+                    contextual && !has_image && snapshot.is_some_and(|o| o.semantic_available);
+                let inspect = |element_id: String| async move {
+                    let frame = snapshot
+                        .ok_or("Choose a window before inspecting a control.")?
+                        .clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        agent::Inspection::read(&frame, &element_id, native::review_control)
+                    })
+                    .await
+                    .map_err(|_| "Inspection interrupted.")?
+                };
+                let infer = |query: String| {
+                    let (cfg, history, context, image, rt) =
+                        (&cfg, &history, &context, image.as_deref(), &result_rt);
+                    async move {
+                        if smoke_requested() {
+                            return agent::smoke_proposal(&query);
+                        }
+                        if let Some(token) = speech_previous {
+                            lock_session(rt).check_spoken_target(id, token)?;
+                        }
+                        agent::plan(cfg, &query, history, context, snapshot, image, preview).await
                     }
-                    let snapshot = obs
-                        .as_ref()
-                        .ok_or("Choose a window before inspecting a control.")?;
-                    let inspect = |element_id: String| {
-                        let snapshot = snapshot.clone();
-                        async move {
-                            tauri::async_runtime::spawn_blocking(move || {
-                                agent::Inspection::read(
-                                    &snapshot,
-                                    &element_id,
-                                    native::review_control,
-                                )
-                            })
-                            .await
-                            .map_err(|_| "Inspection interrupted.")?
-                        }
-                    };
-                    let follow_up = |query: String| {
-                        let (cfg, history, context) = (&cfg, &history, &context);
-                        let runtime = &result_rt;
-                        async move {
-                            if let Some(token) = speech_previous {
-                                lock_session(runtime).check_spoken_target(id, token)?;
-                            }
-                            agent::plan(cfg, &query, history, context, Some(snapshot), None, |_| {})
-                                .await
-                        }
-                    };
-                    let progress = |checks: &[String]| {
-                        if let Some(correlation) = preview_id.filter(|_| !advancing) {
-                            let message = serde_json::json!({
-                                "id": correlation,
-                                "text": format!("Checked {}", checks.join(" · "))
-                            });
-                            let _ = event_app.emit_to("main", "session:preview", message);
-                        }
-                    };
-                    let (result, checks) = agent::reason(
-                        first,
-                        &prompt,
-                        || lock_session(&result_rt).current(id),
-                        inspect,
-                        follow_up,
-                        progress,
-                    )
+                };
+                let progress = |checks: &[String]| {
+                    if let Some(correlation) = preview_id.filter(|_| !advancing) {
+                        let message = serde_json::json!({
+                            "id": correlation,
+                            "text": format!("Checked {}", checks.join(" · "))
+                        });
+                        let _ = event_app.emit_to("main", "session:preview", message);
+                    }
+                };
+                let (result, checks) = pi::Bridge::new(&result_rt, &event_app, id)
+                    .run(&prompt, can_inspect, infer, inspect, progress)
                     .await?;
-                    evidence = checks;
-                    result
-                } else {
-                    first
-                }
+                evidence = checks;
+                result
             };
             if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
@@ -1314,6 +1317,7 @@ pub async fn propose(
             let mut s = lock_session(&state);
             if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
                 s.in_flight = None;
+                s.pi = None;
                 s.candidate = None;
             }
             return Err(e);

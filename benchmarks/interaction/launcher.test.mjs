@@ -37,6 +37,7 @@ async function fixture(t, permission=true, previous=null) {
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
   const edits=[];
+  const pi={calls:[],respond:null};
   const audio={starts:[], denied:false, stopDelay:null};
   function retire(){
     state.turn_id++;
@@ -87,6 +88,9 @@ async function fixture(t, permission=true, previous=null) {
         }
         state.listening=args.action==="voice";
         return;
+      case "pi_exchange":
+        pi.calls.push(args);
+        return pi.respond(args);
       case "propose": {
         if (args.expectedTurn!==state.turn_id) errors.push("Stale planner request");
         if (args.speechPrevious != null) {
@@ -200,7 +204,7 @@ async function fixture(t, permission=true, previous=null) {
     await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,audio,edits,notify,input,button,submit,deliver,request,complete,retire,speak,
+  return {state,page,plans,starts,permissions,effects,audio,edits,pi,notify,input,button,submit,deliver,request,complete,retire,speak,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
@@ -684,4 +688,32 @@ test(journeys.rowConversation,async t=>{
   await f.deliver(2,select("Blue"));
   await eventually(()=>f.starts.length===1);
   assert.equal(f.starts[0].args.expectedTurn,f.plans[2].id);
+});
+
+test(journeys.piStop,{timeout:10000},async t=>{
+  const f=await fixture(t);
+  const start={turn:1,ticket:15,task:"Check the sample.",canInspect:true};
+  const gate=Promise.withResolvers();
+  f.pi.calls=[];
+  f.pi.respond=async ({seq,call})=>{
+    if(seq===0 && call.op==="infer") return {kind:"inspect_control",element_id:"view"};
+    if(seq===1 && call.op==="inspect") return gate.promise;
+    throw Error("Unexpected follow-up");
+  };
+  await f.notify("pi:start",start);
+  await eventually(()=>f.pi.calls.length===2);
+  await f.notify("pi:retire",15);
+  gate.resolve({kind:"state",on:true});
+  await f.notify("pi:start",start);
+  const next=Promise.withResolvers();
+  f.pi.respond=async ({call})=>{
+    if(call.op==="finish") next.resolve();
+    return {kind:"proposed"};
+  };
+  await f.notify("pi:start",{...start,turn:2,ticket:16,canInspect:false});
+  await next.promise;
+  assert.deepEqual(f.pi.calls.map(c=>[c.ticket,c.seq,c.call.op]),[
+    [15,0,"infer"],[15,1,"inspect"],[16,0,"infer"],[16,1,"finish"]
+  ]);
+  assert.equal(f.starts.length+f.effects.length,0);
 });

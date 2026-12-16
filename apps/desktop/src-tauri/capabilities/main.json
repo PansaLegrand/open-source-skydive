@@ -9,6 +9,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-session-status",
+    "allow-pi-exchange",
     "allow-list-desktop-windows",
     "allow-select-window",
     "allow-capture-selected-window",

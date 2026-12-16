@@ -12,6 +12,8 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::pi::tests::pi_requests_are_one_shot_and_stop_retires_the_waiter",
+    "session::pi::tests::pi_cannot_replace_a_model_proposal_or_invent_tool_results",
     "session::window_task::tests::stop_denial_scope_loss_and_unknown_results_never_advance",
     "session::window_task::tests::fresh_permission_and_one_verified_step_allow_only_a_distinct_next_tool",
     "session::window_task::tests::verified_controller_receipt_is_consumed_once_and_keeps_the_entire_goal",
@@ -65,6 +67,14 @@ export function javascript(output) {
   return { ok: passed > 0 && total("fail") === 0 && total("cancelled") === 0 &&
     total("tests") === passed + skipped + todo && guard && control && cases.length === passed,
     passed, todo, skipped, guard, control, cases };
+}
+
+export function webview(output) {
+  const lines = output.split(/\r?\n/).filter(line => line.startsWith("pi_comparison="));
+  const pair = lines[0]?.match(/^pi_comparison=7\/7 rust_us=(\d+) worker_us=(\d+)$/);
+  if (lines.length !== 1 || !pair || !output.includes("Verified window isolation, dry-run launch routing"))
+    return {ok:false};
+  return {ok:true, piMatched:7, referenceUs:Number(pair[1]), workerUs:Number(pair[2])};
 }
 
 export function interactions(output) {
@@ -139,7 +149,7 @@ export function markdown(r) {
   const rows = r.suites.map(s => {
     const delta = r.changes?.find(c => c.id === s.id);
     const detail = s.exact != null ? `${s.exact}/6 exact transcripts` :
-      [s.passed != null && `${s.passed} passed`, s.blankEvidence, s.ignored && `${s.ignored} ignored`,
+      [s.passed != null && `${s.passed} passed`, s.blankEvidence, s.piMatched && `${s.piMatched}/7 Pi matches`, s.ignored && `${s.ignored} ignored`,
        s.todo && `${s.todo} TODO`, s.skipped && `${s.skipped} skipped`, s.reason,
        s.missing?.length && `${s.missing.length} required receipts missing`].filter(Boolean).join(", ");
     return `| ${s.id} | ${s.kind} | ${s.status} | ${detail} | ${s.ms ?? "—"} | ${delta?.deltaMs ?? "—"} |`;

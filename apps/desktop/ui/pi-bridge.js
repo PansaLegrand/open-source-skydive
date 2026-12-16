@@ -33,3 +33,25 @@ export function runPi(start, exchange, signal) {
     worker.postMessage({ start });
   });
 }
+
+export async function connectPi(listen, invoke) {
+  let active, latest = 0;
+  await listen("pi:retire", ({ payload: ticket }) => {
+    if (active?.ticket === ticket) active.controller.abort();
+  });
+  await listen("pi:start", ({ payload }) => {
+    const { turn, ticket, task, canInspect } = payload;
+    if (!Number.isSafeInteger(ticket) || ticket <= latest) return;
+    latest = ticket;
+    active?.controller.abort();
+    const controller = new AbortController();
+    active = { ticket, controller };
+    let seq = 0;
+    const exchange = call => invoke("pi_exchange", { turn, ticket, seq: seq++, call });
+    runPi({ task, canInspect }, exchange, controller.signal)
+      .catch(async () => {
+        if (!controller.signal.aborted) await exchange({op:"abort"}).catch(() => {});
+      })
+      .finally(() => { if (active?.ticket === ticket) active = null; });
+  });
+}

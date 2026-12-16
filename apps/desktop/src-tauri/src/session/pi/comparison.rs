@@ -1,0 +1,164 @@
+//! Effects-disabled differential smoke. The identical scripted provider and
+//! sensor run through the old Rust reference and the actual WebView Pi worker.
+use super::*;
+use agent::{Inspection, WindowTool};
+use std::{
+    future::ready,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const TASK: &str = "Check Comfortable before Show details.";
+const FAILED: &str = "Pi comparison failed.";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Case {
+    Unmet,
+    Done,
+    Change,
+    Drift,
+    Missing,
+    Repeat,
+    WrongTarget,
+}
+
+fn script(case: Case) -> Vec<Plan> {
+    let inspect = |id: &str| Plan::InspectControl {
+        element_id: id.into(),
+    };
+    let stop = Plan::Answer {
+        text: "No change.".into(),
+    };
+    let mut steps = vec![inspect("view")];
+    match case {
+        Case::Unmet | Case::Drift => steps.push(stop),
+        Case::Repeat => steps.push(inspect("view")),
+        Case::Missing => (),
+        _ => {
+            steps.push(inspect("details"));
+            steps.push(if case == Case::Done {
+                stop
+            } else {
+                Plan::WindowAction {
+                    tool: WindowTool::Toggle {
+                        element_id: if case == Case::WrongTarget {
+                            "view"
+                        } else {
+                            "details"
+                        }
+                        .into(),
+                    },
+                }
+            });
+        }
+    }
+    steps
+}
+
+fn read(id: &str, case: Case, index: usize) -> Answer<Inspection> {
+    if case == Case::Missing {
+        return Err("Missing synthetic read.");
+    }
+    let state = match id {
+        "view" => case != Case::Unmet && !(case == Case::Drift && index > 1),
+        "details" => case == Case::Done,
+        _ => return Err(FAILED),
+    };
+    let bounds = Rect {
+        x: 10.,
+        y: 10.,
+        width: 120.,
+        height: 40.,
+    };
+    let w = WindowInfo {
+        id: 1,
+        pid: 1,
+        title: "Sample".into(),
+        app_name: "Reports".into(),
+        bounds,
+        is_focused: true,
+    };
+    let element = native::UiElement {
+        id: id.into(),
+        role: "AXCheckBox".into(),
+        label: id.into(),
+        bounds,
+        enabled: true,
+        value: None,
+    };
+    let obs = WindowObservation {
+        window: w,
+        revision: 1,
+        captured_at_ms: 0,
+        cursor: None,
+        semantic_available: true,
+        elements: vec![element.clone()],
+    };
+    Inspection::read(&obs, id, |_, _| Ok((element, i64::from(state))))
+}
+
+#[derive(PartialEq)]
+struct Trial {
+    queries: Vec<String>,
+    reads: Vec<String>,
+    result: Answer<(Plan, Vec<String>)>,
+}
+
+async fn trial(case: Case, worker: Option<Bridge<'_>>) -> Trial {
+    let mut steps = script(case).into_iter();
+    let mut queries = vec![];
+    let mut reads = vec![];
+    let mut ask = |query: String| {
+        queries.push(query);
+        ready(steps.next().ok_or(FAILED))
+    };
+    let sensor = |id: String| {
+        reads.push(id.clone());
+        ready(read(&id, case, reads.len()))
+    };
+    let result = if let Some(worker) = worker {
+        worker.run(TASK, true, ask, sensor, |_| {}).await
+    } else {
+        let first = ask(TASK.into()).await.expect("fixed initial inspection");
+        agent::reason(first, TASK, || true, sensor, ask, |_| {}).await
+    };
+    Trial {
+        queries,
+        reads,
+        result: result.map(|(p, f)| (p, f.labels())),
+    }
+}
+
+pub(in crate::session) async fn once(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if !smoke_requested() || STARTED.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let (mut old, mut pi) = (Duration::ZERO, Duration::ZERO);
+    for case in [
+        Case::Unmet,
+        Case::Done,
+        Case::Change,
+        Case::Drift,
+        Case::Missing,
+        Case::Repeat,
+        Case::WrongTarget,
+    ] {
+        let start = Instant::now();
+        let baseline = trial(case, None).await;
+        old += start.elapsed();
+        let start = Instant::now();
+        let observed = trial(case, Some(Bridge::new(rt, app, id))).await;
+        pi += start.elapsed();
+        if observed != baseline
+            || observed.result.is_ok() != matches!(case, Case::Unmet | Case::Done | Case::Change)
+        {
+            return Err(FAILED);
+        }
+    }
+    println!(
+        "pi_comparison=7/7 rust_us={} worker_us={}",
+        old.as_micros(),
+        pi.as_micros()
+    );
+    Ok(())
+}

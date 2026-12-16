@@ -233,6 +233,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             session::session_status,
+            session::pi::pi_exchange,
             session::assist::start_assist,
             session::list_desktop_windows,
             session::select_window,

@@ -56,6 +56,13 @@ impl Inspection {
     }
 }
 
+#[derive(Debug, serde::Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Fact {
+    pub element_id: String,
+    pub on: bool,
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct Evidence(Vec<Inspection>);
 impl From<Inspection> for Evidence {
@@ -64,6 +71,51 @@ impl From<Inspection> for Evidence {
     }
 }
 impl Evidence {
+    pub fn matches(&self, checks: &[Fact]) -> bool {
+        self.0.len() == checks.len()
+            && self.0.iter().zip(checks).all(|(observed, claimed)| {
+                observed.unchanged(&claimed.element_id, i64::from(claimed.on))
+            })
+    }
+    pub fn allow(&self, id: &str) -> Answer<()> {
+        if self.0.len() >= MAX_READS || self.0.iter().any(|r| r.element.id == id) {
+            return Err(
+                "I couldn’t resolve the request in three distinct checks. Nothing changed.",
+            );
+        }
+        Ok(())
+    }
+    pub fn record(&mut self, id: &str, result: Inspection) -> Answer<bool> {
+        self.allow(id)?;
+        if result.element.id != id {
+            return Err(CHANGED);
+        }
+        let on = result.state == 1;
+        self.0.push(result);
+        Ok(on)
+    }
+    pub fn check(&self, plan: &Plan) -> Answer<()> {
+        self.0.last().map_or(Ok(()), |last| last.check(plan))
+    }
+    pub async fn verify<R: Future<Output = Answer<Inspection>>>(
+        &self,
+        mut read: impl FnMut(String) -> R,
+        current: impl Fn() -> bool,
+    ) -> Answer<()> {
+        for prior in &self.0 {
+            if !current() {
+                return Err(STOPPED);
+            }
+            if read(prior.element.id.clone()).await? != *prior {
+                return Err(CHANGED);
+            }
+            if !current() {
+                return Err(STOPPED);
+            }
+        }
+        Ok(())
+    }
+
     pub fn labels(&self) -> Vec<String> {
         self.0
             .iter()
@@ -102,8 +154,10 @@ impl Evidence {
     }
 }
 
+/// Pre-Pi reference for matched tests and the isolated comparison smoke trial.
 /// A model may stop early, ask for another distinct state, or propose one
 /// reviewed operation on its last observation. Never retry failed reads.
+#[cfg(any(test, debug_assertions))]
 pub async fn reason<R, P>(
     mut step: Plan,
     task: &str,

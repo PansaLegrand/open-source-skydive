@@ -42,6 +42,7 @@ fn main() {
         "reconcile_ack",
         "select_window",
         "session_status",
+        "pi_exchange",
         "set_ink_color",
         "show_practice",
         "start_assist",
