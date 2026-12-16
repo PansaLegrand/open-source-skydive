@@ -11,6 +11,107 @@ fn frame(ms: u64, changed: bool) -> Frame {
 }
 
 #[test]
+fn adaptive_vad_settles_steady_fan_hum_and_still_detects_speech() {
+    let mut vad = AdaptiveVad::default();
+    // Feed ~2 seconds of steady moderate fan hum (RMS 700).
+    for _ in 0..100 {
+        vad.observe(&[700; SAMPLES_PER_CHUNK]);
+    }
+    assert!(!vad.observe(&[700; SAMPLES_PER_CHUNK]));
+    // Speech clearly above the ambient floor still triggers immediately.
+    assert!(vad.observe(&[2400; SAMPLES_PER_CHUNK]));
+    // Extreme negative sample values never overflow or poison the floor.
+    assert!(vad.observe(&[i16::MIN; SAMPLES_PER_CHUNK]));
+    assert!(!vad.observe(&[700; SAMPLES_PER_CHUNK]));
+}
+
+fn tone(rms: f64) -> Pcm16 {
+    std::array::from_fn(|n| {
+        let phase = std::f64::consts::TAU * 250.0 * n as f64 / 16_000.0;
+        (rms * std::f64::consts::SQRT_2 * phase.sin()).round() as i16
+    })
+}
+
+#[test]
+fn quieter_correction_revokes_the_previous_turn_after_loud_speech() {
+    for loud in [900., 1800., 2400., 3000., 6000.] {
+        let mut timeline = MediaTimeline::new(1);
+        for i in 0..20 {
+            timeline.push_audio(i * 20, tone(loud));
+        }
+        for i in 20..50 {
+            timeline.push_audio(i * 20, [0; 320]);
+        }
+        let turn = timeline.gate.generation();
+        assert!(timeline.gate.resume(turn));
+        assert_eq!(
+            timeline.push_audio(1000, tone(900.)),
+            Some(VoiceEdge::Started)
+        );
+        assert!(!timeline.gate.can_dispatch(turn));
+    }
+}
+
+#[test]
+fn rejected_audio_does_not_change_the_next_valid_onset() {
+    let mut timeline = MediaTimeline::new(1);
+    timeline.push_audio(100, [0; 320]);
+    for _ in 0..100 {
+        for stamp in [100, 90] {
+            assert_eq!(timeline.push_audio(stamp, tone(700.)), None);
+        }
+    }
+    assert_eq!(timeline.pre_roll().count(), 1);
+    assert_eq!(
+        timeline.push_audio(120, tone(900.)),
+        Some(VoiceEdge::Started)
+    );
+}
+
+#[test]
+fn onset_skips_cached_and_in_flight_pre_speech_frames_without_spending_budget() {
+    let mut t = MediaTimeline::new(1);
+    t.offer_frame(frame(0, true));
+    assert!(t.sample(0, true).is_some());
+    t.offer_frame(frame(500, false));
+    assert_eq!(t.push_audio(1000, tone(900.)), Some(VoiceEdge::Started));
+    t.request_keyframe();
+    assert!(t.sample(1000, true).is_none());
+    assert!(!t.offer_frame(frame(999, true)));
+    assert!(t.offer_frame(frame(1001, false)));
+    assert_eq!(t.sample(1001, true).unwrap().at_ms, 1001);
+    t.push_cursor(1001, 4., 1.);
+    t.clear_cursor();
+    assert!(t.cursor_at(1002).is_none());
+}
+
+#[test]
+fn luma_digest_ignores_minor_jitter_and_detects_ui_changes() {
+    let base: FrameDigest = [120; 256];
+    assert!(!frame_digest_changed(&base, &base));
+
+    // Uniform ±2 dither and a subtle single-cell caret blink stay suppressed.
+    let mut jitter = base;
+    for (i, cell) in jitter.iter_mut().enumerate() {
+        *cell = if i % 2 == 0 { 122 } else { 118 };
+    }
+    jitter[42] = 126;
+    assert!(!frame_digest_changed(&base, &jitter));
+
+    // A localized button highlight or toggle changes one cell decisively.
+    let mut highlight = base;
+    highlight[17] = 132;
+    assert!(frame_digest_changed(&base, &highlight));
+
+    // A broader scroll or layout shift changes multiple cells moderately.
+    let mut scroll = base;
+    scroll[0] = 125;
+    scroll[1] = 115;
+    scroll[2] = 125;
+    assert!(frame_digest_changed(&base, &scroll));
+}
+
+#[test]
 fn latest_frame_wins_and_idle_sends_nothing() {
     let mut t = MediaTimeline::new(1);
     t.offer_frame(frame(10, true));

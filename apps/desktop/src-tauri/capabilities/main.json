@@ -22,6 +22,7 @@
     "allow-apply-proposal",
     "allow-expand-launcher",
     "allow-launch-application",
+    "allow-try-sample",
     "allow-show-practice",
     "allow-is-smoke",
     "allow-complete-smoke",

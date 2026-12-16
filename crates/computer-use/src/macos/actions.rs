@@ -1,7 +1,7 @@
 //! Focused, single-window AX attribute operations. No mouse or keyboard synthesis.
 //! Only the local host may provide a permit. No OS write is retried.
 use super::*;
-use crate::{SemanticAction, SemanticOp};
+use crate::{control_kind, has_binary_control_shape, ControlKind, SemanticAction, SemanticOp};
 use skydive_controller::ActionPermit;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -11,11 +11,15 @@ const CHANGED: &str = "Window changed or is no longer focused. Check the selecte
 const LIST: &str = "Choose a Finder list window or the reports fixture with one visible table.";
 const REFRESH: &str = "List changed, ambiguous or unavailable. Select a unique visible row.";
 const BLOCKED: &str = "This AX attribute is read-only or unavailable.";
+const CONTROL_MISSING: &str = "Control changed, ambiguous or unavailable. Refresh and try again.";
+const CONTROL_UNSUPPORTED: &str =
+    "Press is limited to approved display settings in the matching Skydive Reports app.";
 const STOPPED: &str = "Cancelled before dispatch.";
 const MAX_ROWS: usize = 80;
 
 unsafe extern "C" {
     pub(super) fn skydive_list_owner(pid: i32) -> i32;
+    fn skydive_display_controls_owner(pid: i32) -> bool;
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
     fn skydive_finder_identity(raw: *const c_void, output: *mut u64) -> bool;
     fn CFEqual(a: *const c_void, b: *const c_void) -> u8;
@@ -26,6 +30,8 @@ unsafe extern "C" {
         attr: *const c_void,
         value: *const c_void,
     ) -> i32;
+    fn AXUIElementCopyActionNames(el: *const c_void, names: *mut *const c_void) -> i32;
+    fn AXUIElementPerformAction(el: *const c_void, action: *const c_void) -> i32;
     fn CFArrayCreate(
         allocator: *const c_void,
         values: *const *const c_void,
@@ -353,6 +359,278 @@ pub(crate) fn visible_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
     Ok(list.rows.into_iter().map(|r| (r.name, r.bounds)).collect())
 }
 
+fn binary_state(node: &CfOwned, kind: ControlKind) -> Option<i64> {
+    // Only read numeric/boolean toggle or selection flags; never read string values.
+    let from_value = unsafe { ax_attr(node.as_ptr(), "AXValue") }.and_then(|v| {
+        unsafe { cf_to_i64(v.as_ptr()) }
+            .or_else(|| unsafe { cf_to_bool(v.as_ptr()) }.map(i64::from))
+    });
+    let raw = match (kind, from_value) {
+        (_, Some(v)) => Some(v),
+        (ControlKind::Select, None) => unsafe { ax_attr(node.as_ptr(), "AXSelected") }
+            .and_then(|v| unsafe { cf_to_bool(v.as_ptr()) })
+            .map(i64::from),
+        _ => None,
+    }?;
+    matches!(raw, 0 | 1).then_some(raw)
+}
+
+fn supports_action(node: &CfOwned, expected: &str) -> bool {
+    let mut raw: *const c_void = std::ptr::null();
+    // SAFETY: node is a validated AXUIElement; the returned array is owned and released.
+    if unsafe { AXUIElementCopyActionNames(node.as_ptr(), &raw mut raw) } != AX_ERROR_SUCCESS {
+        return false;
+    }
+    let Some(array) = (unsafe { CfOwned::from_create(raw) }) else {
+        return false;
+    };
+    if unsafe { CFGetTypeID(array.as_ptr()) != CFArrayGetTypeID() } {
+        return false;
+    }
+    let count = unsafe { CFArrayGetCount(array.as_ptr()) }.min(64);
+    for i in 0..count {
+        let item = unsafe { CFArrayGetValueAtIndex(array.as_ptr(), i) };
+        if unsafe { cf_to_string(item) }.as_deref() == Some(expected) {
+            return true;
+        }
+    }
+    false
+}
+
+fn expected_after_state(kind: ControlKind, before: i64) -> Result<i64> {
+    match (kind, before) {
+        (ControlKind::Toggle, 0) => Ok(1),
+        (ControlKind::Toggle, 1) => Ok(0),
+        (ControlKind::Select, 0) => Ok(1),
+        (ControlKind::Select, 1) => Err("That control is already selected. No action sent."),
+        _ => Err("This control does not expose a verifiable binary state."),
+    }
+}
+
+// Bind a capability to a known display setting. Roles alone only classify
+// shape. A checkbox in an unrelated app can publish data or change billing.
+fn display_setting(role: &str, title: &str) -> Option<&'static str> {
+    match (role, title) {
+        ("AXCheckBox", "Show details") => Some("skydive.show-details"),
+        ("AXRadioButton", "Compact") => Some("skydive.compact"),
+        ("AXRadioButton", "Comfortable") => Some("skydive.comfortable"),
+        _ => None,
+    }
+}
+
+fn approved_identity(el: &UiElement, identifier: Option<&str>, title: Option<&str>) -> bool {
+    display_setting(&el.role, &el.label)
+        .is_some_and(|expected| identifier == Some(expected) && title == Some(el.label.as_str()))
+}
+
+fn control_root(window: &WindowInfo, focus: bool) -> Result<CfOwned> {
+    if window.pid == 0
+        || window.pid > i32::MAX as u32
+        || !unsafe { skydive_display_controls_owner(window.pid as i32) }
+    {
+        return Err(CONTROL_UNSUPPORTED);
+    }
+    let root = check_scope(window, focus)?;
+    if !identity(&root, window.pid) || text(&root, "AXTitle").as_deref() != Some("Skydive Reports")
+    {
+        return Err(CONTROL_MISSING);
+    }
+    Ok(root)
+}
+
+fn inside(outer: Rect, inner: Rect) -> bool {
+    inner.is_valid()
+        && inner.x >= outer.x
+        && inner.y >= outer.y
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y + inner.height <= outer.y + outer.height
+}
+
+// Read directly from the node at the point of use. Only AXTitle is a
+// command label, even when Guide used a fallback description for a mark.
+fn control_state(
+    window: &WindowInfo,
+    root: &CfOwned,
+    node: &CfOwned,
+    el: &UiElement,
+) -> Result<i64> {
+    let kind = control_kind(&el.role).ok_or(CONTROL_UNSUPPORTED)?;
+    if !has_binary_control_shape(el)
+        || !inside(window.bounds, el.bounds)
+        || !identity(node, window.pid)
+        || !approved_identity(
+            el,
+            text(node, "AXIdentifier").as_deref(),
+            text(node, "AXTitle").as_deref(),
+        )
+        || !supports_action(node, "AXPress")
+        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }
+            .is_some_and(|parent| same_node(root, &parent))
+        || text(node, "AXRole").as_deref() != Some(el.role.as_str())
+        || unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds)
+        || unsafe { ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
+            != Some(true)
+    {
+        return Err(CONTROL_MISSING);
+    }
+    binary_state(node, kind).ok_or(CONTROL_MISSING)
+}
+
+struct Control {
+    node: CfOwned,
+    element: UiElement,
+    state: i64,
+}
+
+fn complete_unique_scan(complete: bool, labels: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    complete
+        && labels
+            .iter()
+            .all(|label| seen.insert(label.to_ascii_lowercase()))
+}
+
+fn scan_controls(window: &WindowInfo, focus: bool) -> Result<Vec<Control>> {
+    let root = control_root(window, focus)?;
+    let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CONTROL_MISSING)?;
+    let mut controls = Vec::new();
+    let mut labels = Vec::new();
+    let complete = walk_elements(window, start, |node, el| {
+        if control_kind(&el.role).is_none() {
+            return;
+        }
+        // Check uniqueness before discarding unsupported or disabled neighbors.
+        labels.push(el.label.clone());
+        let Ok(state) = control_state(window, &root, node, &el) else {
+            return;
+        };
+        if let Some(node) = unsafe { CfOwned::from_retain(node.as_ptr()) } {
+            controls.push(Control {
+                node,
+                element: el,
+                state,
+            });
+        }
+    });
+    if !complete_unique_scan(complete, &labels) || !same_node(&root, &check_scope(window, focus)?) {
+        return Err(CONTROL_MISSING);
+    }
+    Ok(controls)
+}
+
+pub(crate) fn visible_controls(window: &WindowInfo) -> Result<Vec<(UiElement, i64)>> {
+    Ok(scan_controls(window, true)?
+        .into_iter()
+        .map(|c| (c.element, c.state))
+        .collect())
+}
+
+fn find_control(window: &WindowInfo, expected_id: &str, focus: bool) -> Result<Control> {
+    let mut candidates = scan_controls(window, focus)?
+        .into_iter()
+        .filter(|c| c.element.id == expected_id);
+    let first = candidates.next().ok_or(CONTROL_MISSING)?;
+    if candidates.next().is_some() {
+        return Err(CONTROL_MISSING);
+    }
+    Ok(first)
+}
+
+pub(crate) fn review_control(window: &WindowInfo, expected_id: &str) -> Result<(UiElement, i64)> {
+    let c = find_control(window, expected_id, false)?;
+    Ok((c.element, c.state))
+}
+
+pub(crate) fn control_target(window: &WindowInfo, expected_id: &str) -> Result<(UiElement, i64)> {
+    let c = find_control(window, expected_id, true)?;
+    Ok((c.element, c.state))
+}
+
+fn press_readback(
+    expected: i64,
+    deadline: Instant,
+    mut observe: impl FnMut() -> Option<i64>,
+) -> Option<u64> {
+    while Instant::now() < deadline {
+        let state = observe()?;
+        if state == expected && Instant::now() < deadline {
+            return Some(1);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // An AXPress may still complete after this deadline. Do not unlock
+    // a new write by returning a definitive mismatch on timeout.
+    None
+}
+
+fn invoke_element(
+    window: &WindowInfo,
+    expected_id: &str,
+    expected_role: &str,
+    expected_label: &str,
+    expected_bounds: Rect,
+    before_state: i64,
+    current: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    display_setting(expected_role, expected_label).ok_or(CONTROL_UNSUPPORTED)?;
+    let kind = control_kind(expected_role).ok_or(CONTROL_UNSUPPORTED)?;
+    let expected_after = expected_after_state(kind, before_state)?;
+    let found = find_control(window, expected_id, true)?;
+    if found.element.role != expected_role
+        || found.element.label != expected_label
+        || found.element.bounds != expected_bounds
+        || found.state != before_state
+    {
+        return Err(CONTROL_MISSING);
+    }
+    let press = cf_str("AXPress").ok_or(BLOCKED)?;
+    // Traversal can be slow. Check the running app, window and the exact node
+    // again after discovery, including its state just before the last gate.
+    let root = control_root(window, true)?;
+    if control_state(window, &root, &found.node, &found.element)? != before_state {
+        return Err(CONTROL_MISSING);
+    }
+    // Discovery uses short messaging timeouts. AppKit can take longer to
+    // animate a press. The separate stop detector never waits for this call.
+    if unsafe { AXUIElementSetMessagingTimeout(found.node.as_ptr(), 0.35) } != AX_ERROR_SUCCESS {
+        return Err(BLOCKED);
+    }
+    guard(current)?;
+    // SAFETY: the node and action are retained for the entire AX call.
+    let response = unsafe { AXUIElementPerformAction(found.node.as_ptr(), press.as_ptr()) };
+    const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
+    let trace = std::env::var_os("SKY_ASSIST_TRACE").is_some();
+    if trace {
+        eprintln!("display press status {response}");
+    }
+    // A lost reply is inconclusive. Attempt a fresh read only, never a retry.
+    if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {
+        return Ok(None);
+    }
+
+    // Reacquire membership from the live window. A detached node or an
+    // unchanged value after an asynchronous press cannot settle the receipt.
+    let deadline = Instant::now() + Duration::from_millis(450);
+    Ok(press_readback(expected_after, deadline, || {
+        let after = match find_control(window, expected_id, false) {
+            Ok(control) => control,
+            Err(_) => {
+                if trace {
+                    eprintln!("display readback unavailable");
+                }
+                return None;
+            }
+        };
+        if after.element != found.element || !same_node(&after.node, &found.node) {
+            if trace {
+                eprintln!("display readback changed identity");
+            }
+            return None;
+        }
+        Some(after.state)
+    }))
+}
+
 fn allowed_size(before: Rect, width: u32) -> bool {
     before.is_valid()
         && (320..=4096).contains(&width)
@@ -562,6 +840,21 @@ pub(crate) fn execute_semantic(
             binding,
         } => select(&action.window, &name, bounds, binding, &still_current),
         SemanticOp::Resize { width } => resize(&action.window, width, &still_current),
+        SemanticOp::InvokeElement {
+            element_id,
+            role,
+            label,
+            bounds,
+            before_state,
+        } => invoke_element(
+            &action.window,
+            &element_id,
+            &role,
+            &label,
+            bounds,
+            before_state,
+            &still_current,
+        ),
     }
 }
 
@@ -668,5 +961,147 @@ mod tests {
         for invalid in [0, 319, 580, 837, u32::MAX] {
             assert!(!allowed_size(before, invalid))
         }
+    }
+    #[test]
+    fn only_exact_control_identifiers_and_real_titles_authorize_discovery() {
+        let mut el = UiElement {
+            id: "ax:1".into(),
+            role: "AXCheckBox".into(),
+            label: "Show details".into(),
+            bounds: Rect {
+                x: 0.,
+                y: 0.,
+                width: 100.,
+                height: 20.,
+            },
+            enabled: true,
+            value: None,
+        };
+        let id = Some("skydive.show-details");
+        assert!(approved_identity(&el, id, Some("Show details")));
+        assert!(!approved_identity(&el, None, Some("Show details")));
+        assert!(!approved_identity(&el, Some("decoy"), Some("Show details")));
+        assert!(!approved_identity(&el, id, None)); // Help or AXRoleDescription alone.
+        assert!(!approved_identity(&el, id, Some("Show details and share")));
+        el.label = "Share publicly".into();
+        assert!(!approved_identity(&el, id, Some("Share publicly")));
+        assert_eq!(
+            display_setting("AXRadioButton", "Compact"),
+            Some("skydive.compact")
+        );
+        assert_eq!(
+            display_setting("AXRadioButton", "Comfortable"),
+            Some("skydive.comfortable")
+        );
+        assert_eq!(display_setting("AXCheckBox", "Compact"), None);
+        assert_eq!(display_setting("AXButton", "Show details"), None);
+        assert_eq!(display_setting("AXTab", "General"), None);
+    }
+
+    #[test]
+    fn ambiguous_or_incomplete_control_scans_cannot_dispatch() {
+        let labels = [
+            "Show details".into(),
+            "Compact".into(),
+            "SHOW DETAILS".into(),
+        ];
+        assert!(complete_unique_scan(true, &labels[..2]));
+        assert!(!complete_unique_scan(false, &labels[..2]));
+        assert!(!complete_unique_scan(true, &labels));
+        let w = WindowInfo {
+            id: 1,
+            pid: std::process::id(),
+            title: "Skydive Reports".into(),
+            app_name: "Skydive Reports".into(),
+            bounds: Rect {
+                x: 0.,
+                y: 0.,
+                width: 500.,
+                height: 400.,
+            },
+            is_focused: true,
+        };
+        assert_eq!(visible_controls(&w), Err(CONTROL_UNSUPPORTED));
+        assert_eq!(review_control(&w, "ax:1"), Err(CONTROL_UNSUPPORTED));
+    }
+
+    #[test]
+    fn a_late_detached_or_unsettled_control_stays_unknown() {
+        let future = Instant::now() + Duration::from_secs(2);
+        assert_eq!(press_readback(1, future, || Some(1)), Some(1));
+        assert_eq!(press_readback(1, future, || None), None);
+        assert_eq!(press_readback(1, Instant::now(), || Some(1)), None);
+        let mut states = [Some(0), None].into_iter();
+        assert_eq!(press_readback(1, future, || states.next().unwrap()), None);
+    }
+
+    #[test]
+    fn binary_state_transitions_reject_already_selected_and_mixed_states() {
+        assert_eq!(expected_after_state(ControlKind::Toggle, 0), Ok(1));
+        assert_eq!(expected_after_state(ControlKind::Toggle, 1), Ok(0));
+        assert_eq!(expected_after_state(ControlKind::Select, 0), Ok(1));
+        assert!(expected_after_state(ControlKind::Select, 1).is_err());
+        for bad in [-1, 2, 99] {
+            assert!(expected_after_state(ControlKind::Toggle, bad).is_err());
+            assert!(expected_after_state(ControlKind::Select, bad).is_err());
+        }
+    }
+    #[test]
+    fn invoke_element_rejects_cancelled_guard_and_disallowed_roles_before_ax() {
+        use crate::{InputActuator, SemanticDriver};
+        use skydive_controller::{Controller, Mode, View};
+        let window = WindowInfo {
+            id: 55,
+            pid: 99,
+            app_name: "TextEdit".into(),
+            title: "Draft".into(),
+            bounds: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 640.0,
+                height: 480.0,
+            },
+            is_focused: true,
+        };
+        let view = View {
+            window: 55,
+            revision: 1,
+            target: 7,
+        };
+        let mut controller = Controller::default();
+        let ticket = controller
+            .arm_action(
+                1,
+                Mode::Act,
+                view,
+                1,
+                SemanticAction {
+                    window: window.clone(),
+                    op: SemanticOp::InvokeElement {
+                        element_id: "ax:deadbeef".into(),
+                        role: "AXCheckBox".into(),
+                        label: "Wrap".into(),
+                        bounds: window.bounds,
+                        before_state: 0,
+                    },
+                },
+            )
+            .unwrap();
+        let permit = controller.authorize(ticket, view).ok().unwrap();
+        assert_eq!(SemanticDriver(|| false).execute(permit), Err(STOPPED));
+
+        // Disallowed role (e.g. arbitrary AXButton) is rejected even before window lookup.
+        assert_eq!(
+            invoke_element(
+                &window,
+                "ax:deadbeef",
+                "AXButton",
+                "Delete",
+                window.bounds,
+                0,
+                &|| true
+            ),
+            Err(CONTROL_UNSUPPORTED)
+        );
     }
 }

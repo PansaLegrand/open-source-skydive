@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { request } from "./worker.mjs";
 import fixture from "./valid.json" with { type: "json" };
 
@@ -119,7 +119,10 @@ function nativeBatch() {
   return { batch: valid, blocked };
 }
 
-if (import.meta.main) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   const [mode, ...rest] = process.argv.slice(2);
   if ((mode !== undefined && mode !== "--pdfkit") || rest.length) {
     throw Error("Only the optional --pdfkit flag is supported");

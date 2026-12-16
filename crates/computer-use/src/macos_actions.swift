@@ -1,6 +1,72 @@
 // Restrict row selection to Finder's content list and the external M1 fixture.
 // Resolve the actual owner locally, regardless of the user's display language.
 import AppKit
+import CryptoKit
+import Security
+
+// AX roles and bundle identifiers can be copied by unrelated apps. Allow a
+// press only in the companion whose exact executable the host package pins.
+// Recheck the running process, not just a bundle name from the AX tree.
+private func reportsBundle() -> URL? {
+        let host = Bundle.main
+        guard host.bundleIdentifier == "io.github.pansalegrand.opensourceskydive",
+              let pin = host.object(forInfoDictionaryKey: "SkydiveReportsSHA256") as? String,
+              pin.utf8.count == 64 else { return nil }
+
+        let sibling = host.bundleURL.resolvingSymlinksInPath().deletingLastPathComponent()
+            .appendingPathComponent("Skydive Reports.app", isDirectory: true)
+        let binary = sibling.appendingPathComponent("Contents/MacOS/skydive-reports")
+        guard sibling.resolvingSymlinksInPath().path == sibling.path,
+              binary.resolvingSymlinksInPath().path == binary.path,
+              let bundle = Bundle(url: sibling),
+              bundle.bundleIdentifier == "io.github.pansalegrand.opensourceskydive.fixture",
+              bundle.executableURL?.path == binary.path,
+              let info = try? binary.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              info.isRegularFile == true,
+              let size = info.fileSize, (1...4_194_304).contains(size),
+              let data = try? Data(contentsOf: binary), data.count == size,
+              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == pin
+        else { return nil }
+        return sibling
+}
+
+@_cdecl("skydive_reports_available")
+public func reportsAvailable(_ path: UnsafePointer<CChar>) -> Bool {
+    autoreleasepool {
+        guard let sibling = reportsBundle(), let expected = String(validatingUTF8: path),
+              expected == sibling.path else { return false }
+        var code: SecStaticCode?
+        let flags = SecCSFlags(rawValue: 0)
+        guard SecStaticCodeCreateWithPath(sibling as CFURL, flags, &code) == errSecSuccess,
+              let code else { return false }
+        return SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess
+    }
+}
+
+@_cdecl("skydive_display_controls_owner")
+public func displayControlsOwner(_ pid: Int32) -> Bool {
+    autoreleasepool {
+        guard pid > 0, pid != getpid(), let sibling = reportsBundle(),
+              let app = NSRunningApplication(processIdentifier: pid),
+              app.bundleIdentifier == "io.github.pansalegrand.opensourceskydive.fixture",
+              !app.isTerminated,
+              app.bundleURL?.resolvingSymlinksInPath().path == sibling.path,
+              app.executableURL?.resolvingSymlinksInPath().path ==
+                sibling.appendingPathComponent("Contents/MacOS/skydive-reports").path
+        else { return false }
+        var guest: SecCode?
+        var code: SecStaticCode?
+        var path: CFURL?
+        let attributes = [kSecGuestAttributePid as String: NSNumber(value: pid)] as CFDictionary
+        let flags = SecCSFlags(rawValue: 0)
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, flags, &guest) == errSecSuccess,
+              let guest, SecCodeCheckValidity(guest, flags, nil) == errSecSuccess,
+              SecCodeCopyStaticCode(guest, flags, &code) == errSecSuccess, let code,
+              SecCodeCopyPath(code, flags, &path) == errSecSuccess, let path,
+              (path as URL).resolvingSymlinksInPath().path == sibling.path else { return false }
+        return !app.isTerminated
+    }
+}
 
 @_cdecl("skydive_list_owner")
 public func listOwner(_ pid: Int32) -> Int32 {

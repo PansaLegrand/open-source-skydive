@@ -251,15 +251,22 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     }
 }
 
-/// Captures a single scoped JPEG data URL of `window_id` only (never the full
-/// desktop), returning `Err` if Screen Recording permission is absent or capture fails.
-pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
+/// Raw scoped window capture plus an optional pre-encode 16x16 luma digest.
+/// Do not derive Debug or Serialize: media payloads stay out of logs.
+pub struct CapturedFrame {
+    pub jpeg: Vec<u8>,
+    pub digest: Option<[u8; 256]>,
+}
+
+/// Captures raw JPEG bytes and an optional pre-encode 16x16 luma digest for
+/// `window_id` only (never the full desktop).
+pub fn capture_window_frame(window_id: u64) -> Result<CapturedFrame, &'static str> {
     if find_window(window_id).is_none() {
         return Err("Selected window is no longer available.");
     }
     #[cfg(target_os = "macos")]
     {
-        macos::capture_window_jpeg(window_id)
+        macos::capture_window_frame(window_id)
     }
     #[cfg(target_os = "windows")]
     {
@@ -271,6 +278,16 @@ pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
         let _ = window_id;
         Err("Scoped capture is unavailable on this platform.")
     }
+}
+
+/// Captures a single scoped JPEG data URL of `window_id` only (never the full
+/// desktop), returning `Err` if Screen Recording permission is absent or capture fails.
+pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
+    capture_window_frame(window_id).map(|frame| encode_jpeg_data_url(&frame.jpeg))
+}
+
+pub fn encode_jpeg_data_url(jpeg: &[u8]) -> String {
+    format!("data:image/jpeg;base64,{}", encode_base64(jpeg))
 }
 
 pub fn observe_window(window_id: u64, revision: u64) -> Result<WindowObservation, &'static str> {
@@ -287,8 +304,7 @@ pub fn observe_window(window_id: u64, revision: u64) -> Result<WindowObservation
 }
 
 /// Encode bytes as standard base64 without adding an external crate.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn encode_base64(input: &[u8]) -> String {
+pub fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -321,6 +337,41 @@ pub(crate) fn encode_base64(input: &[u8]) -> String {
 }
 
 /// Independent, local-only readback of a focused application by bundle identity.
+#[cfg(target_os = "macos")]
+pub fn reports_bundle() -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn skydive_reports_available(path: *const std::ffi::c_char) -> bool;
+    }
+    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let directory = executable.ancestors().nth(4)?;
+    let path = directory.join("Skydive Reports.app");
+    let raw = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: the bridge only borrows this NUL-terminated path for this call.
+    unsafe { skydive_reports_available(raw.as_ptr()) }.then_some(path)
+}
+
+pub fn is_reports_window(window: &WindowInfo) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn skydive_display_controls_owner(pid: i32) -> bool;
+        }
+        // CoreGraphics may withhold the title without Screen Recording.
+        // The executable and running process must still match the package.
+        (window.title.is_empty() || window.title == "Skydive Reports")
+            && i32::try_from(window.pid).is_ok_and(|pid| {
+                // SAFETY: scalar PID, verified by Security.framework against this package.
+                unsafe { skydive_display_controls_owner(pid) }
+            })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn frontmost_bundle_pid(path: &std::path::Path) -> Option<u32> {
     use std::os::unix::ffi::OsStrExt;

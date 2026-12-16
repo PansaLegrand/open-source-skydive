@@ -46,6 +46,7 @@ let assistTicket = 0;
 let awaitingReceipt = false;
 let localVoiceReady = false;
 let voiceCheck = 0;
+let assistDraft = null;
 
 function voiceAvailability(reason) {
   localVoiceReady = reason === null;
@@ -57,16 +58,35 @@ function voiceAvailability(reason) {
 }
 
 function assistView(open) {
+  if (!open && assistDraft) {
+    assistDraft = null;
+    $("assist-entry").value = "";
+    $("assist-effect").textContent = "";
+  }
+  const reviewing = !!assistDraft;
+  const resizeOnly = session.capabilities.platform === "windows";
+  $("assist-entry").readOnly = reviewing;
+  $("assist-effect").hidden = !reviewing;
+  $("assist-scope").hidden = reviewing;
+  $("assist-actions").hidden = reviewing;
+  $("undo-change").hidden = resizeOnly;
+  for (const id of ["assist-example", "assist-divider", "assist-voice-title", "listen-local"])
+    $(id).hidden = reviewing || resizeOnly;
+  if (reviewing || resizeOnly) {
+    for (const id of ["voice-reason", "voice-ready", "voice-stop-hint"])
+      $(id).hidden = true;
+  }
   $("assist-panel").hidden = !open;
   if (open) document.body.dataset.assist = "open";
   else delete document.body.dataset.assist;
   $("assist-target").textContent = targetLabel();
-  $("assist-back").textContent = assisting ? "End Assist" : "Back";
+  $("assist-back").textContent = assisting ? "End Assist" : reviewing ? "Discard review" : "Back";
   $("assist-entry").disabled = assisting;
   for (const b of $("assist-panel").querySelectorAll(
     "button:not(#assist-back)",
   ))
-    b.disabled = assisting || (b.id === "listen-local" && !localVoiceReady);
+    b.disabled = assisting || (reviewing && b.id !== "assist-run") ||
+      (b.id === "listen-local" && !localVoiceReady);
   $("mode").textContent = open
     ? "Local Assist"
     : session.selected_window
@@ -76,7 +96,7 @@ function assistView(open) {
   resize();
 }
 
-async function enterAssist() {
+async function enterAssist(review = null, sample = false) {
   if (busy || issuing || planning || livePhase !== "idle" || assisting) return;
   if (!session.selected_window)
     return status("Pick a test window first, then choose Assist.");
@@ -91,22 +111,36 @@ async function enterAssist() {
       "Local Assist needs Accessibility and Input Monitoring. Enable both in System Settings.",
       true,
     );
-  if (!(await stopAll(""))) return;
+  if (review) {
+    // Keep the native Guide turn alive until Run once. Explicit Stop and
+    // Discard still retire its one-use review on the native side.
+    if (resizeOnly || image || review.turn !== proposalId || review.turn !== session.turn_id)
+      return status("This review has expired. Request a new guide.", true);
+    cleanReview();
+    assistDraft = review;
+  } else if (!(await stopAll(""))) return;
   $("config").hidden = true;
   $("credentials").reset();
-  $("assist-entry").value = "";
+  $("assist-entry").value = review?.command ?? (sample ? "Toggle Show details" : "");
+  if (review) {
+    ++voiceCheck;
+    $("assist-effect").textContent = review.effect;
+    status("Check the target and change. Run once previews this exact action. Discard to start over.");
+    assistView(true);
+    return;
+  }
   if (resizeOnly) {
     $("assist-scope").textContent =
       "Change the width of one standard window by 80 pixels. Keep the window on one display and exit full screen or maximize mode first.";
     $("assist-entry").placeholder = "Wider, Narrower or Undo resize";
-    for (const id of ["assist-example", "assist-divider", "assist-voice-title", "voice-reason", "listen-local"])
-      $(id).hidden = true;
     status("Local resize only. No clicks, typing or microphone access.");
     assistView(true);
     $("assist-entry").focus();
     return;
   }
-  status("Local only. Select a visible row or resize one window.");
+  status(sample
+    ? "Click Run once, then switch to Reports. Watch the Show details checkbox."
+    : "Local only. No model needed. Enter a command or choose an action.");
   const check = ++voiceCheck;
   voiceAvailability("Checking on-device speech support…");
   assistView(true);
@@ -121,6 +155,8 @@ async function enterAssist() {
 
 async function beginAssist(command) {
   if (assisting || $("assist-panel").hidden || !session.selected_window) return;
+  if (assistDraft && command !== assistDraft.command)
+    return stopAll("Review changed. Request a new guide.");
   if (command === null && !localVoiceReady) return;
   const ticket = ++assistTicket;
   assisting = true;
@@ -135,13 +171,15 @@ async function beginAssist(command) {
     const id = await invoke("start_assist", {
       command,
       expectedTurn: session.turn_id,
+      reviewTurn: assistDraft?.turn ?? null,
     });
     if (ticket === assistTicket) assistToken = id;
   } catch (err) {
     if (ticket !== assistTicket) return;
     assisting = false;
     assistToken = null;
-    assistView(true);
+    if (assistDraft) await stopAll("");
+    else assistView(true);
     status(err, true);
   }
 }
@@ -162,12 +200,38 @@ async function assistUpdate({ payload }) {
     if (ticket !== assistTicket) return;
     session = current;
     renderStatus();
-    assistView(!session.pending_reconciliation_id && !!session.selected_window);
+    assistView(!assistDraft && !session.pending_reconciliation_id && !!session.selected_window);
   }
   status(payload.message, payload.phase === "error");
 }
 
-$("assist").onclick = enterAssist;
+$("sample").onclick = async () => {
+  if (busy || issuing || planning || assisting || livePhase !== "idle" || image || session.selected_window) return;
+  if (!(await stopAll(""))) return;
+  const ticket = ++epoch;
+  busy = true;
+  controls();
+  status("Opening the local sample…");
+  let opened = false;
+  try {
+    const next = await invoke("try_sample", {expectedTurn:session.turn_id});
+    if (ticket !== epoch) return;
+    session = next;
+    opened = true;
+  } catch (err) {
+    if (ticket !== epoch) return;
+    status(err,true);
+    const next = await invoke("session_status").catch(() => null);
+    if (next && ticket === epoch) session = next;
+  } finally {
+    busy = false;
+    renderStatus();
+    controls();
+  }
+  if (opened && ticket === epoch) await enterAssist(null, true);
+};
+
+$("assist").onclick = () => enterAssist();
 $("assist-back").onclick = () => stopAll("Local Assist ended.");
 $("assist-form").onsubmit = (e) => {
   e.preventDefault();
@@ -201,7 +265,11 @@ function clearLiveWords() {
 
 function targetLabel() {
   const win = session.selected_window;
-  return win ? win.app_name + (win.title ? " — " + win.title : "") : "";
+  return win ? windowTitle(win) : "";
+}
+
+function windowTitle(win) {
+  return win.title && win.title !== win.app_name ? win.app_name + " — " + win.title : win.app_name;
 }
 
 function liveBlocker() {
@@ -490,7 +558,7 @@ function renderStatus() {
   ) {
     selected.add(
       new Option(
-        win.app_name + " — " + (win.title || "untitled"),
+        windowTitle(win),
         String(win.id),
       ),
     );
@@ -574,6 +642,9 @@ function controls() {
     session.controller_state === "issuing" ||
     session.pending_reconciliation_id != null ||
     livePhase !== "idle";
+  $("sample").hidden = session.capabilities.platform !== "macos" ||
+    !!session.selected_window || !!image || activeWork || locked;
+  $("sample").disabled = locked || planning || !subscribed;
   $("assist").disabled = locked || planning || !subscribed;
   $("live").disabled = locked || !subscribed;
   $("live").title = !live.supported
@@ -708,7 +779,7 @@ async function refreshWindows() {
     for (const w of windowsList) {
       const opt = document.createElement("option");
       opt.value = String(w.id);
-      const label = w.title ? `${w.app_name} — ${w.title}` : w.app_name;
+      const label = windowTitle(w);
       opt.textContent = label.slice(0, 72);
       select.append(opt);
     }
@@ -771,7 +842,7 @@ async function launchDirect(text) {
 
 function showProposal(reply) {
   cleanReview();
-  const { id, plan, marks, overlay_shown } = reply;
+  const { id, plan, marks, overlay_shown, assist_hint } = reply;
   proposalId = id;
   $("review").hidden = false;
   const heading = $("heading");
@@ -784,6 +855,11 @@ function showProposal(reply) {
     details.textContent = overlay_shown
       ? "Return to the selected window to see the mark."
       : "Overlay unavailable. Use the instruction above.";
+    if (assist_hint) {
+      choice("Review in Assist", () =>
+        enterAssist({ turn: id, command: assist_hint.command, effect: assist_hint.effect }),
+      );
+    }
     status("Guide only. You control the mouse and keyboard.");
   } else if (plan.kind === "guide_region") {
     heading.textContent = plan.label;
@@ -1260,11 +1336,20 @@ async function init() {
       const rejected = await invoke("start_assist", {
         command: "wider",
         expectedTurn: session.turn_id,
+        reviewTurn: null,
       }).then(
         () => false,
         () => true,
       );
       if (!rejected) throw Error("Assist must never start in smoke mode.");
+      if (await invoke("try_sample", {expectedTurn:session.turn_id}).then(() => true, () => false))
+        throw Error("Smoke must never launch the companion.");
+      if (
+        $("undo-resize").dataset.do !== "undo resize" ||
+        $("undo-change").dataset.do !== "undo" ||
+        typeof $("undo-resize").onclick !== "function" ||
+        typeof $("undo-change").onclick !== "function"
+      ) throw Error("Undo commands must match their labels.");
       const voiceReason = await invoke("local_voice_status");
       voiceAvailability(voiceReason);
       if ($("listen-local").disabled !== (voiceReason !== null))

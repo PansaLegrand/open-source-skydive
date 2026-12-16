@@ -388,6 +388,10 @@ body[data-live] #assist-panel {
   max-height: 44px;
   overflow: auto;
 }
+#sample {
+  background: #d9eee6;
+  color: #135d50;
+}
 #tools #assist {
   border-color: #307663;
   color: #17584a;

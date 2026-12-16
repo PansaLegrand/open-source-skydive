@@ -1,6 +1,6 @@
 // An independent, disposable AppKit test surface. No IPC from the product,
 // accessibility queries, network, credentials or document files. Only observed
-// table state and window geometry go to stdout, one JSON object per event.
+// table state, synthetic view settings and geometry go to stdout as JSON lines.
 import AppKit
 
 @main
@@ -12,6 +12,10 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     contentRect: NSRect(x: 0, y: 0, width: 580, height: 420),
     styleMask: [.resizable, .titled, .closable, .miniaturizable], backing: .buffered, defer: false)
   private let table = NSTableView()
+  private let details = NSButton(checkboxWithTitle: "Show details", target: nil, action: #selector(changeDetails))
+  private let compact = NSButton(radioButtonWithTitle: "Compact", target: nil, action: #selector(changeDensity(_:)))
+  private let comfortable = NSButton(radioButtonWithTitle: "Comfortable", target: nil, action: #selector(changeDensity(_:)))
+  private let decoy = NSButton(checkboxWithTitle: "Share publicly", target: nil, action: #selector(decoyChanged))
   private let summary = NSTextField(labelWithString: "")
   private let reorder = NSButton(title: "Reorder", target: nil, action: #selector(swapRows))
   private let motion = NSButton(title: "Move ×100", target: nil, action: #selector(beginMotion))
@@ -45,6 +49,15 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     summary.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
 
     let title = NSStackView(views: [heading, NSView(), reorder, motion])
+    for (button, id) in [(details, "show-details"), (compact, "compact"), (comfortable, "comfortable"), (decoy, "decoy")] {
+      button.setAccessibilityIdentifier("skydive." + id)
+      button.target = self
+    }
+    comfortable.state = .on
+    decoy.toolTip = "A simulated sharing option. No data is shared. Assist should refuse this control."
+    let choices = NSStackView(views: [compact, comfortable, NSView(), decoy])
+    choices.orientation = .horizontal
+    choices.alignment = .centerY
     title.orientation = .horizontal
     title.alignment = .centerY
     reorder.target = self
@@ -71,7 +84,7 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     scroll.borderType = .bezelBorder
     scroll.hasVerticalScroller = false
 
-    for v in [title, description, scroll, summary] {
+    for v in [title, description, details, scroll, choices, summary] {
       v.translatesAutoresizingMaskIntoConstraints = false
       content.addSubview(v)
     }
@@ -82,14 +95,24 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
       title.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
       description.leadingAnchor.constraint(equalTo: title.leadingAnchor),
       description.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 6),
+      details.centerYAnchor.constraint(equalTo: description.centerYAnchor),
+      details.trailingAnchor.constraint(equalTo: title.trailingAnchor),
       left,
       scroll.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -80),
       scroll.topAnchor.constraint(equalTo: description.bottomAnchor, constant: 20),
-      scroll.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -20),
+      scroll.bottomAnchor.constraint(equalTo: choices.topAnchor, constant: -10),
+      choices.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+      choices.trailingAnchor.constraint(equalTo: title.trailingAnchor),
+      choices.bottomAnchor.constraint(equalTo: summary.topAnchor, constant: -10),
       summary.leadingAnchor.constraint(equalTo: title.leadingAnchor),
       summary.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -22),
     ])
     window.center()
+    // Leave enough space to see the launcher and its target at once.
+    if let area = NSScreen.main?.visibleFrame, area.width >= 1180 {
+      window.setFrameOrigin(NSPoint(x: floor(area.midX) + 8,
+                                    y: floor(area.midY - window.frame.height / 2)))
+    }
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
     window.makeFirstResponder(table)
@@ -126,6 +149,23 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
 
   private var selectedName: String {
     order.indices.contains(table.selectedRow) ? order[table.selectedRow] : ""
+  }
+
+  @objc private func changeDetails() {
+    emit("details")
+  }
+
+  @objc private func changeDensity(_ sender: NSButton) {
+    let dense = sender === compact
+    compact.state = dense ? .on : .off
+    comfortable.state = dense ? .off : .on
+    table.rowHeight = dense ? 32 : 51
+    emit("density")
+  }
+
+  @objc private func decoyChanged() {
+    // Local negative control. This app has no sharing implementation.
+    emit("decoy")
   }
 
   @objc private func swapRows() {
@@ -184,6 +224,9 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
 
     let selected = selectedName
     summary.stringValue = "\(selected)   /   \(Int(window.frame.width)) × \(Int(window.frame.height)) pt"
+    if details.state == .on {
+      summary.stringValue += "   /   Row \(table.selectedRow + 1) of \(order.count)"
+    }
     window.contentView?.layoutSubtreeIfNeeded()
     table.sizeLastColumnToFit()
     let row = table.rect(ofRow: order.firstIndex(of: "Blue Report")!)
@@ -192,6 +235,8 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     let record: [String: Any] = [
       "run": run, "seq": sequence, "ms": ProcessInfo.processInfo.systemUptime * 1000,
       "event": event, "order": order, "selected": selected,
+      "details": details.state == .on, "compact": compact.state == .on,
+      "decoy": decoy.state == .on,
       "width": window.frame.width, "height": window.frame.height,
       "blue": [screenRect.minX, top - screenRect.maxY, screenRect.width, screenRect.height],
     ]

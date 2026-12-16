@@ -12,7 +12,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 |---|---|---|
 | [ ] M1 · Voice | On a Mac with local US English available, grant microphone and speech access voluntarily. Try the correction below, interrupt during a change, undo, then repeat with permission denied. | First correct ink, mistaken selection, stop and teardown, 50 attempts including failures. |
 | [ ] M1 · Takeover | Move or reorder a real target and take control using the keyboard, mouse and speech while work is pending. | 100 timed interruptions and 100 target moves. Independently time visible ink and the last dispatch, including slow and missing readback. |
-| [ ] M1 · Experience | Judge whether the mark points to the intended object, stays legible and disappears promptly. Try quiet speech, noise and interruptions. | Record what was confusing and where help was needed. Keep subjective comments separate from timings. |
+| [ ] M1 · Experience | Test the first-run sample and review handoff. Judge whether the mark points to the intended object, stays legible and disappears promptly. Try quiet speech, noise and interruptions. | Record confusing steps and help needed. Keep subjective comments separate from timings. |
 | [ ] M1/M3 · Hosted trials | Use an explicitly authorized voice route and a synthetic window. Review the sharing indication and verify Stop, disconnect and permission loss. | Record model, device, errors, latency and cost. Keep raw media and credentials private. |
 | [ ] M2 · Windows | Repeat the [strict foreground resize trial](docs/benchmarks.md#windows-resize) on an end-user Windows desktop. Test the file and editor workflow on Windows hardware with display scaling, multiple monitors and a protected field. | Compare visible focus, coordinates, control labels, takeover and restored state on that device. |
 | [ ] M3 · Benchmark | Confirm rights to the pinned OSWorld assets and approve a run budget once the agent can use the isolated VM. | Record unsupported tasks, interventions and full denominators. No official score from local lookalikes. |
@@ -52,6 +52,11 @@ Keep a check open until it has an observation, date, device, build and failure c
 - [x] Revoke dispatch on a completed voice Stop even if the host is busy. Drop the previous guided noun when a correction is superseded. Exercise both cases without microphone access.
 
 - [x] Invalidate a Finder target when the folder or underlying file changes despite an identical visible name. Reject an expired reference at the driver boundary. [Identity checks](docs/benchmarks.md#finder-file-identity).
+
+- [x] Gate Live frames on current scope and speech generation, compare pre-encode luminance against delivered frames and align local pointer observations to speech onset. Test quieter corrections, stale timestamps, ambiguous replies and revoked access with synthetic inputs.
+
+- [x] Bind a final text Guide to one reviewable native control and require a separate Run once. Test Show details, Undo and display density in the verified companion. Reject sharing, unsupported owners, changed state, incomplete scans and ambiguous identity. [Results](docs/benchmarks.md#06-control-and-media-checks).
+- [ ] Qualify additional low-risk controls in unrelated applications using independent evidence of their effects. A binary state or role alone is insufficient. Verify delayed and detached controls on hardware before expanding the allowlist.
 
 ### Remaining exit gates
 

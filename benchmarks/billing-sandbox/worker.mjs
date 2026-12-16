@@ -2,7 +2,8 @@
 // No URL, user-supplied document, account, permission or provider transport.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual as equal } from "node:util";
 import fixture from "./valid.json" with { type: "json" };
 
@@ -213,7 +214,10 @@ function step(stage) {
   return task.stage;
 }
 
-if (import.meta.main) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
   const stage = process.argv[2];
   if (
     process.argv.length !== 3 ||

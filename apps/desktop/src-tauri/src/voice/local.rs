@@ -72,10 +72,12 @@ impl Drop for LocalSpeech {
 #[cfg(any(target_os = "macos", test))]
 mod events {
     use super::*;
+    use skydive_realtime_session::AdaptiveVad;
     use std::sync::Mutex;
     pub type Output = Arc<dyn Fn(CommandEvent) + Send + Sync>;
     #[derive(Default)]
     pub struct Segmenter {
+        vad: AdaptiveVad,
         active: bool,
         quiet: usize,
     }
@@ -86,12 +88,13 @@ mod events {
         End,
         Idle,
     }
-    pub fn voiced(pcm: &[i16; 320]) -> bool {
-        pcm.iter().map(|&v| i64::from(v).pow(2)).sum::<i64>() >= 600 * 600 * 320
-    }
     impl Segmenter {
+        #[cfg(target_os = "macos")]
+        pub fn last_voiced(&self) -> bool {
+            self.vad.is_voiced()
+        }
         pub fn push(&mut self, pcm: &[i16; 320]) -> Kind {
-            if voiced(pcm) {
+            if self.vad.observe(pcm) {
                 self.quiet = 0;
                 if !self.active {
                     self.active = true;
@@ -169,7 +172,7 @@ mod mac {
         time::{Duration, Instant},
     };
     type Pcm = [i16; 320];
-    type Block = (u64, Kind, Pcm);
+    type Block = (u64, Kind, bool, Pcm);
     const FAILED: &str =
         "On-device recognition failed. Check English (US) speech support and try again.";
 
@@ -245,7 +248,9 @@ mod mac {
             let mut final_text = None;
             let mut draining = false;
             while gate.accepting.load(Ordering::Acquire) {
-                let (generation, kind, pcm) = match rx.recv_timeout(Duration::from_secs(2)) {
+                let (generation, kind, is_voiced, pcm) = match rx
+                    .recv_timeout(Duration::from_secs(2))
+                {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(_) => {
                         return Err("Microphone input stopped. Check the selected input device.")
@@ -276,7 +281,7 @@ mod mac {
                 }
                 // Apple can close an utterance before the local quiet window.
                 // A later voiced block could negate it: never emit a stale prefix.
-                if final_text.is_some() && voiced(&pcm) {
+                if final_text.is_some() && is_voiced {
                     return Err("Speech continued after recognition ended. Repeat the command.");
                 }
                 if kind != Kind::Idle && final_text.is_none() {
@@ -335,10 +340,11 @@ mod mac {
                 }
                 let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
                 let kind = state.0.push(&pcm);
+                let is_voiced = state.0.last_voiced();
                 if kind == Kind::Begin {
                     state.1 = input_gate.begin()
                 }
-                if tx.try_send((state.1, kind, pcm)).is_err() {
+                if tx.try_send((state.1, kind, is_voiced, pcm)).is_err() {
                     input_gate.emit(
                         0,
                         CommandEvent::Error("Speech input overrun. Restart voice commands."),
@@ -376,6 +382,23 @@ mod tests {
             Arc::new(move |e| tx.send(e).unwrap()),
         );
         (gate, rx)
+    }
+
+    #[test]
+    fn quiet_correction_after_a_loud_command_starts_a_new_segment() {
+        let mut s = Segmenter::default();
+        assert_eq!(s.push(&[2400; 320]), Kind::Begin);
+        for _ in 1..20 {
+            assert_eq!(s.push(&[2400; 320]), Kind::Feed);
+        }
+        for _ in 0..29 {
+            assert_eq!(s.push(&[0; 320]), Kind::Feed);
+        }
+        assert_eq!(s.push(&[0; 320]), Kind::End);
+        assert_eq!(s.push(&[900; 320]), Kind::Begin);
+        for _ in 1..20 {
+            assert_eq!(s.push(&[900; 320]), Kind::Feed);
+        }
     }
 
     #[test]

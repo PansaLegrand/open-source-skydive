@@ -213,6 +213,7 @@ fn main() {
             session::apply_proposal,
             expand_launcher,
             session::launch_application,
+            session::try_sample,
             overlay::overlay_ready,
             listening::live_status,
             listening::start_live,

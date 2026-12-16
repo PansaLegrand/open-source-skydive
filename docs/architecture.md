@@ -2,7 +2,7 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
-## Implemented boundary · 0.5.0-dev.0
+## Implemented boundary · 0.6.0-dev.0
 
 The desktop is a host for three separate windows. The main window chooses a target and requests work. Practice can only use a simulation state. The overlay can listen and fetch the most recent read-only marks. [AppManifest](../apps/desktop/src-tauri/build.rs), [capability lists](../apps/desktop/src-tauri/capabilities/) and native checks work together. Listening does not imply permission to emit or launch. The custom command manifest matters because [Tauri permits registered commands by default](https://v2.tauri.app/security/capabilities/).
 
@@ -35,6 +35,12 @@ Inspect at most 160 nodes through eight levels and expose up to 48 controls. Rea
 ### Windows resize
 
 The [native Windows driver](../crates/computer-use/src/windows/resize.rs) accepts only a width change of 80 physical pixels on an eligible foreground window. It verifies visible bounds, outer bounds, DPI, monitor and the foreground process before dispatch. It checks the input tick and cancellation generation immediately before one asynchronous size request. It never moves, raises or activates the window. Two consistent observations of the requested geometry are needed to verify the change. An uncertain result stays locked pending reconciliation.
+
+### Local control review
+
+The [native review](../apps/desktop/src-tauri/src/session/assist/review.rs) belongs to the current text-only Guide turn. It binds a unique observed element, role, full label, window, bounds, current state and intended result for at most 30 seconds. The renderer receives a read-only description. Only an explicit Run once can consume the review. Neither the label parser nor the planner can substitute a different target. Changed or superseded reviews fail closed.
+
+On macOS, **Try sample** opens the exact paired Reports bundle through the one-use launch controller. It inspects the new window locally and prepares a command. No settings change until the user submits one. A digest in the signed launcher binds the sample executable to this build. Before a press the native adapter checks process identity, signature, window, full AX title, stable identifier and binary state. Incomplete scans and duplicate labels block writes. Only the three local display settings in the sample are supported. A fresh query must find the same live element with the expected new state. A delayed or missing readback keeps the result uncertain.
 
 ### Local Assist
 

@@ -2,6 +2,14 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## 0.6 control and media checks
+
+The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.
+
+The [manual sequence](local-assist.md#mac-first-action) then verified Show details on, refusal of resize-only Undo, general Undo off, Compact and Comfortable. The synthetic Share publicly box stayed off. The four host permit-to-readback samples were 292, 394, 292 and 293 ms on this Mac. Foreground timeouts also occurred and issued no press. These timings exceed the 150 ms target. This is a scoped control test with manual focus and synthetic documents. It does not qualify arbitrary app settings or spoken operation.
+
+The replay suite uses 20 ms blocks of 16 kHz audio. A 250 Hz tone at RMS 900 after 400 ms at RMS 2400 and 600 ms of silence previously missed the next onset. It now interrupts on the first block. Rejected timestamps cannot teach the detector a new noise floor. A frame cached at 500 ms cannot consume the frame budget for speech at 1000 ms. Separate tests exercise cumulative changes, pointer expiry, revoked transport permissions and ambiguous guide rectangles. Real speech quality, echo, physical timing and hosted Live sessions are still outstanding.
+
 ## 0.5 build checks
 
 The [b516790 run](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49628331860) completed on 16 December 2026. Both jobs compiled the desktop app, ran the shared replay and checked the actual WebView. Each reported 25 passing Node tests with one explicit TODO for real supervised billing. Two opt-in provider tests remained outside the default desktop suites.

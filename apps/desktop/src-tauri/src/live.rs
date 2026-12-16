@@ -2,7 +2,6 @@
 //! The endpoint, credentials, media and provider errors stay out of diagnostics.
 //! No provider message reaches a mutation API.
 use futures_util::{SinkExt, StreamExt};
-use serde::Serialize;
 use skydive_realtime_session::gemini::{self, LiveEvent};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -83,16 +82,24 @@ impl Config {
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+// Internal receipt only. No generation, pointer or frame metadata is on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub generation: u64,
+    pub revision: u64,
+    pub at_ms: u64,
+}
+
+#[derive(Clone)]
 pub enum Event {
+    Sent(Stamp),
     Ready,
     Transcript {
         text: String,
     },
     Guide {
         text: String,
-        rect: Option<[u16; 4]>,
+        rect: Option<([u16; 4], Stamp)>,
     },
     Interrupted,
     Closed,
@@ -102,7 +109,22 @@ pub enum Event {
 }
 
 type Audio = (Instant, Vec<u8>);
-type Frame = Option<(Instant, Arc<str>)>;
+type Frame = Option<(Stamp, Arc<str>)>;
+// False discards a superseded frame. Lost consent or scope ends the connection.
+type Validate = dyn Fn(Option<Stamp>) -> Result<bool> + Send + Sync;
+struct Access {
+    ready: Arc<AtomicBool>,
+    validate: Box<Validate>,
+}
+impl Access {
+    fn allows(&self, frame: Option<Stamp>) -> Result<bool> {
+        if !self.ready.load(Ordering::Acquire) {
+            return Err(TRANSPORT_ERROR);
+        }
+        let current = (self.validate)(frame)?;
+        Ok(current && self.ready.load(Ordering::Acquire))
+    }
+}
 
 #[derive(Clone)]
 pub struct Input {
@@ -127,13 +149,11 @@ impl Input {
 
     /// Keep only the newest JPEG. Validate it with the protocol codec just
     /// before transmission, outside the host's capture/selection lock.
-    pub fn frame(&self, jpeg: &str) -> bool {
+    pub fn frame(&self, stamp: Stamp, jpeg: &str) -> bool {
         if !self.ready.load(Ordering::Acquire) || jpeg.is_empty() || jpeg.len() > 4_000_023 {
             return false;
         }
-        self.frames
-            .send(Some((Instant::now(), Arc::from(jpeg))))
-            .is_ok()
+        self.frames.send(Some((stamp, Arc::from(jpeg)))).is_ok()
     }
 }
 
@@ -168,16 +188,23 @@ fn channels() -> (Input, mpsc::Receiver<Audio>, watch::Receiver<Frame>) {
     (input, rx, latest)
 }
 
-pub fn start(cfg: Config, on_event: impl Fn(Event) + Send + 'static) -> Result<Handle> {
+pub fn start(
+    cfg: Config,
+    validate: impl Fn(Option<Stamp>) -> Result<bool> + Send + Sync + 'static,
+    on_event: impl Fn(Event) + Send + 'static,
+) -> Result<Handle> {
     let request = cfg.request()?;
     let (input, rx, latest) = channels();
-    let ready = input.ready.clone();
+    let access = Access {
+        ready: input.ready.clone(),
+        validate: Box::new(validate),
+    };
     let task = tokio::runtime::Handle::try_current()
         .map_err(|_| TRANSPORT_ERROR)?
         .spawn(async move {
             let mut emit = on_event;
-            let result = run(request, cfg.model, rx, latest, &ready, &mut emit).await;
-            ready.store(false, Ordering::Release);
+            let result = run(request, cfg.model, rx, latest, &access, &mut emit).await;
+            access.ready.store(false, Ordering::Release);
             match result {
                 Ok(()) => emit(Event::Closed),
                 Err(message) => emit(Event::Error { message }),
@@ -190,13 +217,14 @@ pub fn start(cfg: Config, on_event: impl Fn(Event) + Send + 'static) -> Result<H
 }
 
 async fn send(ws: &mut Socket, value: serde_json::Value) -> Result<()> {
-    timeout(
-        Duration::from_secs(4),
-        ws.send(Message::text(value.to_string())),
-    )
-    .await
-    .map_err(|_| TRANSPORT_ERROR)?
-    .map_err(|_| TRANSPORT_ERROR)
+    write_packet(ws, Message::text(value.to_string())).await
+}
+
+async fn write_packet(ws: &mut Socket, packet: Message) -> Result<()> {
+    timeout(Duration::from_secs(4), ws.send(packet))
+        .await
+        .map_err(|_| TRANSPORT_ERROR)?
+        .map_err(|_| TRANSPORT_ERROR)
 }
 async fn receive(ws: &mut Socket) -> Result<Vec<LiveEvent>> {
     match ws.next().await {
@@ -237,6 +265,8 @@ struct Turn {
     heard: String,
     answer: String,
     marked: bool,
+    sent: Option<Stamp>,
+    ambiguous: bool,
 }
 fn append(buf: &mut String, delta: &str) -> String {
     if buf.len() + delta.len() > 4096 {
@@ -247,10 +277,24 @@ fn append(buf: &mut String, delta: &str) -> String {
 }
 
 impl Turn {
+    fn delivered(&mut self, stamp: Stamp) {
+        // The provider does not echo the input revision. Multiple frames in
+        // one unfinished turn cannot safely be attributed to one rectangle.
+        if self.sent.replace(stamp).is_some() {
+            self.ambiguous = true;
+        }
+    }
+    fn source(&self, now: u64) -> Option<Stamp> {
+        self.sent.filter(|stamp| {
+            !self.ambiguous
+                && !self.marked
+                && now.checked_sub(stamp.at_ms).is_some_and(|age| age < 3_000)
+        })
+    }
     fn handle(
         &mut self,
         event: LiveEvent,
-        has_frame: bool,
+        source: Option<Stamp>,
         emit: &mut impl FnMut(Event),
     ) -> Option<serde_json::Value> {
         match event {
@@ -267,14 +311,14 @@ impl Turn {
                 instruction,
                 rect,
             } => {
-                if has_frame {
+                if let Some(stamp) = source {
                     self.marked = true;
                     emit(Event::Guide {
                         text: format!("{label} — {instruction}"),
-                        rect: Some(rect),
+                        rect: Some((rect, stamp)),
                     });
                 }
-                return Some(gemini::reply(&id, has_frame));
+                return Some(gemini::reply(&id, source.is_some()));
             }
             LiveEvent::Cancel(_) | LiveEvent::Interrupted => {
                 *self = Self::default();
@@ -292,28 +336,27 @@ async fn run(
     model: String,
     audio: mpsc::Receiver<Audio>,
     frames: watch::Receiver<Frame>,
-    ready: &AtomicBool,
+    access: &Access,
     emit: &mut impl FnMut(Event),
 ) -> Result<()> {
     let ws = timeout(Duration::from_secs(16), connect(request, &model))
         .await
         .map_err(|_| SETUP_ERROR)??;
-    pump(ws, audio, frames, ready, emit).await
+    pump(ws, audio, frames, access, emit).await
 }
 
 async fn pump(
     mut ws: Socket,
     mut audio: mpsc::Receiver<Audio>,
     mut frames: watch::Receiver<Frame>,
-    ready: &AtomicBool,
+    access: &Access,
     emit: &mut impl FnMut(Event),
 ) -> Result<()> {
-    ready.store(true, Ordering::Release);
+    access.ready.store(true, Ordering::Release);
     emit(Event::Ready);
     // The first frame can be sent immediately. Subsequent changes coalesce
     // until the Gemini Live one-image-per-second budget is available again.
     let mut next_frame = Instant::now();
-    let mut last_sent: Option<Instant> = None;
     let mut turn = Turn::default();
     loop {
         tokio::select! {
@@ -322,8 +365,13 @@ async fn pump(
                     if matches!(event, LiveEvent::GoAway) {
                         return Ok(());
                     }
-                    let fresh = last_sent.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
-                    if let Some(reply) = turn.handle(event, fresh, emit) {
+                    let mut source = None;
+                    if matches!(event, LiveEvent::Guide { .. }) {
+                        if let Some(stamp) = turn.source(skydive_realtime_session::now_ms()) {
+                            if access.allows(Some(stamp))? { source=Some(stamp); }
+                        }
+                    }
+                    if let Some(reply) = turn.handle(event, source, emit) {
                         send(&mut ws, reply).await?;
                     }
                 }
@@ -331,7 +379,10 @@ async fn pump(
             next = audio.recv() => {
                 let Some((stamp, pcm)) = next else { return Ok(()) };
                 if stamp.elapsed() < Duration::from_millis(320) {
-                    send(&mut ws, gemini::audio(&pcm)?).await?;
+                    let packet=Message::text(gemini::audio(&pcm)?.to_string());
+                    if access.allows(None)? && stamp.elapsed()<Duration::from_millis(320) {
+                        write_packet(&mut ws, packet).await?;
+                    }
                 }
             },
             changed = async {
@@ -343,9 +394,13 @@ async fn pump(
                 }
                 let frame = frames.borrow_and_update().clone();
                 if let Some((stamp, data)) = frame {
-                    if stamp.elapsed() < Duration::from_secs(2) {
-                        send(&mut ws, gemini::jpeg(&data)?).await?;
-                        last_sent = Some(stamp);
+                    // Prepare the full payload before checking the final media grant.
+                    let packet=Message::text(gemini::jpeg(&data)?.to_string());
+                    if access.allows(Some(stamp))?
+                        && skydive_realtime_session::now_ms().checked_sub(stamp.at_ms).is_some_and(|age| age <= 1_500) {
+                        write_packet(&mut ws, packet).await?;
+                        turn.delivered(stamp);
+                        emit(Event::Sent(stamp));
                         next_frame = Instant::now()+Duration::from_secs(1);
                     }
                 }
@@ -360,6 +415,29 @@ mod tests {
     use serde_json::{json, Value};
     use tokio::net::TcpListener;
 
+    fn stamp(revision: u64) -> Stamp {
+        Stamp {
+            generation: 0,
+            revision,
+            at_ms: 0,
+        }
+    }
+    #[test]
+    fn marks_require_a_single_written_frame_in_this_turn() {
+        let mut turn = Turn::default();
+        assert_eq!(turn.source(0), None);
+        turn.delivered(stamp(1));
+        assert_eq!(turn.source(2_999), Some(stamp(1)));
+        assert_eq!(turn.source(3_000), None);
+        turn.delivered(stamp(2));
+        assert_eq!(turn.source(200), None);
+        turn.handle(LiveEvent::TurnComplete, None, &mut |_| {});
+        assert_eq!(turn.source(200), None);
+        turn.delivered(stamp(3));
+        assert_eq!(turn.source(200), Some(stamp(3)));
+        turn.handle(LiveEvent::Interrupted, None, &mut |_| {});
+        assert_eq!(turn.source(200), None);
+    }
     #[test]
     fn credentials_are_sensitive_headers_only() {
         let mut cfg = Config {
@@ -392,7 +470,7 @@ mod tests {
             .unwrap();
         let (input, mut rx, latest) = channels();
         assert!(!input.audio(&[0, 0]));
-        assert!(!input.frame("before-setup"));
+        assert!(!input.frame(stamp(0), "before-setup"));
         input.ready.store(true, Ordering::Release);
         assert!(!input.audio(&[1]));
         assert!(!input.audio(&[0; 16002]));
@@ -401,8 +479,8 @@ mod tests {
         }
         assert!(!input.audio(&[9, 0]));
         assert_eq!(rx.try_recv().unwrap().1, vec![0, 0]);
-        assert!(input.frame("old"));
-        assert!(input.frame("new"));
+        assert!(input.frame(stamp(1), "old"));
+        assert!(input.frame(stamp(2), "new"));
         assert_eq!(&*latest.borrow().as_ref().unwrap().1, "new");
         let job = runtime.spawn(std::future::pending::<()>());
         let handle = Handle {
@@ -413,7 +491,7 @@ mod tests {
         drop(handle);
         assert!(runtime.block_on(job).unwrap_err().is_cancelled());
         assert!(!copy.audio(&[0, 0]));
-        assert!(!copy.frame("after-stop"));
+        assert!(!copy.frame(stamp(3), "after-stop"));
         assert!(latest.borrow().is_none());
     }
 
@@ -427,23 +505,76 @@ mod tests {
         };
         let mut turn = Turn::default();
         let reply = turn
-            .handle(guide, false, &mut |_| panic!("no frame"))
+            .handle(guide, None, &mut |_| panic!("no frame"))
             .unwrap();
         assert_eq!(
             reply["toolResponse"]["functionResponses"][0]["response"]["accepted"],
             false
         );
-        turn.handle(LiveEvent::Speech("old".into()), false, &mut |_| {});
-        turn.handle(LiveEvent::Interrupted, false, &mut |e| {
+        turn.handle(LiveEvent::Speech("old".into()), None, &mut |_| {});
+        turn.handle(LiveEvent::Interrupted, None, &mut |e| {
             assert!(matches!(e, Event::Interrupted))
         });
-        turn.handle(LiveEvent::Speech("new".into()), false, &mut |e| {
+        turn.handle(LiveEvent::Speech("new".into()), None, &mut |e| {
             assert!(matches!(e,Event::Transcript{text} if text=="new"))
         });
     }
 
     // No TLS exception in production. The local fake peer below starts after
     // a WebSocket upgrade and exercises only the post-upgrade protocol.
+    #[test]
+    fn permission_loss_at_transport_prevents_media_transmission() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                timeout(Duration::from_secs(5), async {
+                    for audio in [true, false] {
+                        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                        let address = listener.local_addr().unwrap();
+                        let peer = tokio::spawn(async move {
+                            let (socket, _) = listener.accept().await.unwrap();
+                            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+                            if let Some(Ok(msg)) = ws.next().await {
+                                assert!(!msg.is_text() && !msg.is_binary(), "unexpected media");
+                            }
+                        });
+                        let raw = MaybeTlsStream::Plain(TcpStream::connect(address).await.unwrap());
+                        let (ws, _) =
+                            tokio_tungstenite::client_async(format!("ws://{address}/"), raw)
+                                .await
+                                .unwrap();
+                        let (input, rx, frames) = channels();
+                        let access = Access {
+                            ready: input.ready.clone(),
+                            validate: Box::new(move |frame| {
+                                assert_eq!(frame.is_none(), audio);
+                                Err("permission revoked")
+                            }),
+                        };
+                        let result = pump(ws, rx, frames, &access, &mut |event| {
+                            assert!(matches!(event, Event::Ready));
+                            if audio {
+                                assert!(input.audio(&[2, 0]));
+                            } else {
+                                let view = Stamp {
+                                    at_ms: skydive_realtime_session::now_ms(),
+                                    ..stamp(9)
+                                };
+                                assert!(input.frame(view, "data:image/jpeg;base64,/9j/2Q=="));
+                            }
+                        })
+                        .await;
+                        assert_eq!(result, Err("permission revoked"));
+                        peer.await.unwrap();
+                    }
+                })
+                .await
+                .expect("local revocation check timed out");
+            });
+    }
+
     #[test]
     fn local_peer_requires_setup_and_receives_only_newest_frame() {
         tokio::runtime::Builder::new_current_thread()
@@ -494,16 +625,33 @@ mod tests {
         let ws = setup(client, "test-live").await.unwrap();
         let (input, rx, frames) = channels();
         let mut marked = false;
-        pump(ws, rx, frames, &input.ready, &mut |e| match e {
+        let access = Access {
+            ready: input.ready.clone(),
+            validate: Box::new(|_| Ok(true)),
+        };
+        let mut acknowledged = false;
+        pump(ws, rx, frames, &access, &mut |e| match e {
             Event::Ready => {
                 assert!(input.audio(&[1, 2]));
-                assert!(input.frame("obsolete"));
-                assert!(input.frame("data:image/jpeg;base64,/9j/2Q=="));
+                assert!(input.frame(stamp(4), "obsolete"));
+                let latest = Stamp {
+                    at_ms: skydive_realtime_session::now_ms(),
+                    ..stamp(5)
+                };
+                assert!(input.frame(latest, "data:image/jpeg;base64,/9j/2Q=="));
+            }
+            Event::Sent(sent) => {
+                assert_eq!(sent.revision, 5);
+                acknowledged = true;
             }
             Event::Guide {
-                rect: Some([20, 30, 80, 90]),
+                rect: Some(([20, 30, 80, 90], sent)),
                 ..
-            } => marked = true,
+            } => {
+                assert!(acknowledged);
+                assert_eq!(sent.revision, 5);
+                marked = true;
+            }
             _ => panic!("unexpected event"),
         })
         .await

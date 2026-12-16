@@ -87,10 +87,104 @@ pub enum VoiceEdge {
 pub const SAMPLES_PER_CHUNK: usize = 320;
 pub type Pcm16 = [i16; SAMPLES_PER_CHUNK];
 
+/// Deterministic adaptive energy voice detector for 20 ms 16 kHz PCM16 frames.
+/// Tracks a bounded ambient noise floor with hysteresis so steady fan hum
+/// settles out instead of causing continuous false speech interruptions.
+#[derive(Clone, Debug)]
+pub struct AdaptiveVad {
+    noise_mean_sq: i64,
+    steady_anchor: i64,
+    steady_count: u8,
+    was_quiet: bool,
+    voiced: bool,
+}
+
+impl Default for AdaptiveVad {
+    fn default() -> Self {
+        Self {
+            noise_mean_sq: 200 * 200,
+            steady_anchor: 0,
+            steady_count: 0,
+            was_quiet: true,
+            voiced: false,
+        }
+    }
+}
+
+impl AdaptiveVad {
+    const MIN_NOISE_SQ: i64 = 100 * 100;
+    // A single command must not become the next interruption threshold.
+    // Only a stable, moderate signal over 800 ms may calibrate a louder floor.
+    const MAX_HUM_SQ: i64 = 1_000 * 1_000;
+    const STEADY_BLOCKS: u8 = 40;
+    const MIN_ONSET_SQ: i64 = 600 * 600;
+    const MIN_HOLD_SQ: i64 = 420 * 420;
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn is_voiced(&self) -> bool {
+        self.voiced
+    }
+
+    pub fn observe(&mut self, pcm: &Pcm16) -> bool {
+        let mean_sq =
+            pcm.iter().map(|&v| i64::from(v).pow(2)).sum::<i64>() / SAMPLES_PER_CHUNK as i64;
+        // Preserve the conservative interruption edge even if the adaptive
+        // floor would suppress the first block of a new, quieter command.
+        let rising = self.was_quiet && mean_sq >= Self::MIN_ONSET_SQ;
+        self.was_quiet = mean_sq < Self::MIN_HOLD_SQ;
+        if (Self::MIN_HOLD_SQ..=Self::MAX_HUM_SQ).contains(&mean_sq) {
+            if (mean_sq - self.steady_anchor).abs() <= self.steady_anchor / 8 {
+                self.steady_count = self.steady_count.saturating_add(1);
+            } else {
+                self.steady_anchor = mean_sq;
+                self.steady_count = 1;
+            }
+        } else {
+            self.steady_count = 0;
+            self.steady_anchor = 0;
+        }
+        if self.steady_count >= Self::STEADY_BLOCKS {
+            self.noise_mean_sq = self.steady_anchor;
+        } else if self.was_quiet {
+            self.noise_mean_sq = (self.noise_mean_sq * 3 + mean_sq.max(Self::MIN_NOISE_SQ)) / 4;
+        }
+        let threshold = if self.voiced {
+            Self::MIN_HOLD_SQ.max(self.noise_mean_sq * 5 / 4)
+        } else {
+            Self::MIN_ONSET_SQ.max(self.noise_mean_sq * 3 / 2)
+        };
+        let active = rising || mean_sq >= threshold;
+        self.voiced = active;
+        active
+    }
+}
+
 /// Do not derive Debug or Serialize: media payloads must stay out of logs.
 pub struct AudioChunk {
     pub at_ms: u64,
     pub pcm: Pcm16,
+}
+
+pub type FrameDigest = [u8; 256];
+
+/// Compare two pre-encode 16x16 luminance digests. Ignores minor dither and a
+/// single blinking caret while detecting localized UI highlights or scrolls.
+pub fn frame_digest_changed(prev: &FrameDigest, next: &FrameDigest) -> bool {
+    let mut max_diff = 0u8;
+    let mut significant_cells = 0usize;
+    for (&a, &b) in prev.iter().zip(next.iter()) {
+        let diff = a.abs_diff(b);
+        if diff > max_diff {
+            max_diff = diff;
+        }
+        if diff >= 5 {
+            significant_cells += 1;
+        }
+    }
+    max_diff >= 12 || significant_cells >= 3
 }
 
 pub struct Frame {
@@ -108,9 +202,11 @@ pub struct MediaTimeline {
     cursors: VecDeque<CursorSample>,
     audio: VecDeque<AudioChunk>,
     latest: Option<Frame>,
+    earliest_frame_ms: u64,
     dirty: bool,
     last_sent: Option<u64>,
     frame_gap_ms: u64,
+    vad: AdaptiveVad,
     speaking: bool,
     quiet_blocks: u8,
 }
@@ -122,9 +218,11 @@ impl MediaTimeline {
             cursors: VecDeque::with_capacity(256),
             audio: VecDeque::with_capacity(25),
             latest: None,
+            earliest_frame_ms: 0,
             dirty: false,
             last_sent: None,
             frame_gap_ms: 1000u64.div_ceil(u64::from(max_fps.clamp(1, 60))),
+            vad: AdaptiveVad::default(),
             speaking: false,
             quiet_blocks: 0,
         }
@@ -135,11 +233,18 @@ impl MediaTimeline {
         self.audio.clear();
         self.cursors.clear();
         self.latest = None;
+        self.earliest_frame_ms = 0;
         self.dirty = false;
+        self.vad.reset();
         self.speaking = false;
         self.quiet_blocks = 0;
         // Maintain the rate limit across windows on the same provider connection.
     }
+    /// Retire a pointer that left the selected window or became unavailable.
+    pub fn clear_cursor(&mut self) {
+        self.cursors.clear();
+    }
+
     pub fn push_cursor(&mut self, at_ms: u64, x: f64, y: f64) -> bool {
         if !x.is_finite() || !y.is_finite() || self.cursors.back().is_some_and(|s| s.at_ms > at_ms)
         {
@@ -168,11 +273,15 @@ impl MediaTimeline {
         self.speaking
     }
 
-    /// Basic energy fallback for fixtures and initial wiring. Prefer a qualified
-    /// local VAD after echo cancellation via push_audio_with_vad for real microphones.
+    /// Adaptive energy fallback for fixtures and local microphones. Prefer a
+    /// qualified echo-cancelled VAD via push_audio_with_vad when available.
     pub fn push_audio(&mut self, at_ms: u64, pcm: Pcm16) -> Option<VoiceEdge> {
-        let energy = pcm.iter().map(|&v| i64::from(v).pow(2)).sum::<i64>();
-        self.push_audio_with_vad(at_ms, pcm, energy >= 600 * 600 * SAMPLES_PER_CHUNK as i64)
+        // A discarded sample must not train the detector or affect hysteresis.
+        if self.audio.back().is_some_and(|s| s.at_ms >= at_ms) {
+            return None;
+        }
+        let voiced = self.vad.observe(&pcm);
+        self.push_audio_with_vad(at_ms, pcm, voiced)
     }
     pub fn push_audio_with_vad(
         &mut self,
@@ -192,6 +301,9 @@ impl MediaTimeline {
             self.quiet_blocks = 0;
             if !self.speaking || gap {
                 self.gate.interrupt(Interrupt::Speech);
+                // A keyframe request cannot spend this turn's budget on an
+                // older cached JPEG, even if a timer runs before capture.
+                self.earliest_frame_ms = at_ms;
                 self.speaking = true;
                 self.dirty = true;
                 return Some(VoiceEdge::Started);
@@ -210,7 +322,8 @@ impl MediaTimeline {
     /// The change detector runs before encoding and sets changed. A newer
     /// unchanged frame must not lose an unsent change during provider backpressure.
     pub fn offer_frame(&mut self, frame: Frame) -> bool {
-        if frame.jpeg.is_empty()
+        if frame.at_ms < self.earliest_frame_ms
+            || frame.jpeg.is_empty()
             || frame.jpeg.len() > 3_000_000
             || self
                 .latest
@@ -238,7 +351,8 @@ impl MediaTimeline {
             return None;
         }
         let frame = self.latest.as_ref()?;
-        if frame.at_ms > at_ms || at_ms - frame.at_ms > 1500 {
+        if frame.at_ms < self.earliest_frame_ms || frame.at_ms > at_ms || at_ms - frame.at_ms > 1500
+        {
             return None;
         }
         self.dirty = false;

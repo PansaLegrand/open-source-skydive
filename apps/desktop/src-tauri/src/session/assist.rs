@@ -2,9 +2,11 @@
 //! surface, generation, permitted verb and action. No text goes to a model.
 use super::*;
 mod reference;
+mod review;
 use crate::voice::{CommandEvent, LocalSpeech};
-use native::{SemanticAction, SemanticDriver, SemanticOp};
+use native::{control_kind, ControlKind, SemanticAction, SemanticDriver, SemanticOp, UiElement};
 pub(super) use reference::Reference;
+pub(super) use review::{ControlReview, ReviewHint};
 use skydive_realtime_session::{Interrupt, InterruptGate};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -13,7 +15,14 @@ use std::sync::{
 
 const CHANGED: &str = "Target changed or lost focus. No further action.";
 const STOPPED: &str = "Stopped before dispatch. Check the target.";
-const NO_MATCH: &str = "Try “select Blue Report”, “make the window wider”, “narrower” or “undo”.";
+const FOCUS_TARGET: &str = "Focus the selected window, then repeat the command.";
+const RECENT_INPUT: &str =
+    "Recent keyboard or mouse input detected. Hold still and repeat the command.";
+const NO_MATCH: &str =
+    "Try “select Blue Report”, “toggle Show details”, “switch to Compact”, “wider” or “undo”.";
+const CONTROL_MISSING: &str =
+    "No approved control with that exact name. Try Show details or Compact in Skydive Reports.";
+const CONTROL_AMBIGUOUS: &str = "Several enabled controls share that label. Action refused.";
 const MAX_LISTEN: Duration = Duration::from_secs(90);
 const WAIT_FOCUS: Duration = Duration::from_secs(20);
 const PREVIEW: Duration = Duration::from_millis(750);
@@ -28,6 +37,20 @@ fn trace(phase: &str, token: u64) {
         );
     }
 }
+fn recoverable_voice_error(msg: &str) -> bool {
+    matches!(
+        msg,
+        NO_MATCH
+            | FOCUS_TARGET
+            | RECENT_INPUT
+            | CONTROL_MISSING
+            | CONTROL_AMBIGUOUS
+            | reference::CLARIFY
+            | reference::EXPIRED
+            | reference::MISSING
+    )
+}
+
 fn untouched(since: Instant, age: Option<u64>) -> bool {
     age.is_some_and(|a| a > since.elapsed().as_millis() as u64 + 10)
 }
@@ -38,9 +61,19 @@ fn still_focused(first: Instant, bounds: Rect, w: &WindowInfo, age: u64) -> bool
 }
 
 #[derive(Clone)]
-pub(super) struct Inverse {
-    before: WindowInfo,
-    width: u32,
+pub(super) enum Inverse {
+    Resize {
+        before: WindowInfo,
+        width: u32,
+    },
+    Toggle {
+        before: WindowInfo,
+        element_id: String,
+        role: String,
+        label: String,
+        bounds: Rect,
+        after_state: i64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,9 +82,12 @@ enum Intent {
     Select(String),
     Correct(String),
     SelectGuided,
+    Toggle(String),
+    SelectTab(String),
     Wider,
     Narrower,
     Undo,
+    UndoResize,
     Wait,
     Stop,
 }
@@ -59,6 +95,43 @@ enum Intent {
 impl Intent {
     fn guides_only(&self) -> bool {
         matches!(self, Self::Show(_) | Self::Correct(_))
+    }
+}
+
+fn valid_target_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.starts_with(char::is_alphanumeric)
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " ._-".contains(c))
+        && !name
+            .split_whitespace()
+            .any(|w| matches!(w, "and" | "then" | "instead" | "or" | "except"))
+}
+
+/// Build a read-only Local Assist command hint from a native reversible control
+/// without ever executing an action from Guide.
+pub(crate) fn hint_for_element(el: &UiElement) -> Option<String> {
+    if !native::has_binary_control_shape(el) {
+        return None;
+    }
+    let prefix = match control_kind(&el.role)? {
+        ControlKind::Toggle => "toggle",
+        ControlKind::Select => "switch to",
+    };
+    let label = &el.label;
+    let candidate = format!("{prefix} {label}");
+    if candidate.len() > 160 {
+        return None;
+    }
+    match (control_kind(&el.role)?, parse(&candidate).ok()?) {
+        (ControlKind::Toggle, Intent::Toggle(name))
+        | (ControlKind::Select, Intent::SelectTab(name))
+            if name.eq_ignore_ascii_case(label) =>
+        {
+            Some(candidate)
+        }
+        _ => None,
     }
 }
 
@@ -124,9 +197,27 @@ fn parse(text: &str) -> Answer<Intent> {
         "make the window narrower" | "make it narrower" | "narrower" | "narrow the window" => {
             Ok(Intent::Narrower)
         }
-        "undo" | "undo that" | "undo resize" => Ok(Intent::Undo),
+        "undo" | "undo that" => Ok(Intent::Undo),
+        "undo resize" => Ok(Intent::UndoResize),
         "select it" | "select that one" => Ok(Intent::SelectGuided),
         _ => {
+            // Control names are literal. Stripping articles or a trailing "tab"
+            // can silently redirect a requested action to another control.
+            if let Some(name) = raw.strip_prefix("toggle ") {
+                if !valid_target_name(name) {
+                    return Err(NO_MATCH);
+                }
+                return Ok(Intent::Toggle(name.into()));
+            }
+            if let Some(name) = raw
+                .strip_prefix("switch to ")
+                .or_else(|| raw.strip_prefix("select tab "))
+            {
+                if !valid_target_name(name) {
+                    return Err(NO_MATCH);
+                }
+                return Ok(Intent::SelectTab(name.into()));
+            }
             let (select, name) = if let Some(name) = raw.strip_prefix("select ") {
                 (true, name)
             } else if let Some(name) = raw
@@ -138,15 +229,7 @@ fn parse(text: &str) -> Answer<Intent> {
                 return Err(NO_MATCH);
             };
             let name = name.strip_prefix("the ").unwrap_or(name);
-            if name.is_empty()
-                || !name.starts_with(char::is_alphanumeric)
-                || !name
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || " ._-".contains(c))
-                || name
-                    .split_whitespace()
-                    .any(|w| matches!(w, "and" | "then" | "instead" | "or" | "except"))
-            {
+            if !valid_target_name(name) {
                 return Err(NO_MATCH);
             }
             Ok(if select {
@@ -170,6 +253,38 @@ fn ordinal(name: &str) -> Option<usize> {
 fn same_target(a: &WindowInfo, b: &WindowInfo) -> bool {
     Scope::from(a) == Scope::from(b) && a.title == b.title && a.app_name == b.app_name
 }
+fn resolve_control(
+    expected_kind: ControlKind,
+    query: &str,
+    w: &WindowInfo,
+    controls: &[(UiElement, i64)],
+) -> Answer<(UiElement, i64)> {
+    if !w.is_focused {
+        return Err(CHANGED);
+    }
+    if query.trim().is_empty() || query.chars().any(char::is_control) {
+        return Err(NO_MATCH);
+    }
+    let mut hits = controls.iter().filter(|(el, _)| {
+        control_kind(&el.role) == Some(expected_kind)
+            && native::has_binary_control_shape(el)
+            && el.label.eq_ignore_ascii_case(query)
+            && el.bounds.intersects(w.bounds)
+    });
+    let first = hits.next().ok_or(CONTROL_MISSING)?;
+    if hits.next().is_some() {
+        return Err(CONTROL_AMBIGUOUS);
+    }
+    if first.0.label.len() > 192
+        || first.0.label.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+    {
+        return Err(CHANGED);
+    }
+    Ok(first.clone())
+}
+
 fn resize_target(w: &WindowInfo, intent: &Intent, undo: Option<&Inverse>) -> Answer<u32> {
     let width = w.bounds.width;
     if !width.is_finite() || width.fract() != 0.0 || !(320.0..=4096.0).contains(&width) {
@@ -178,18 +293,20 @@ fn resize_target(w: &WindowInfo, intent: &Intent, undo: Option<&Inverse>) -> Ans
     let new = match intent {
         Intent::Wider => width as u32 + 80,
         Intent::Narrower => width as u32 - 80,
-        Intent::Undo => {
-            let u = undo.ok_or("No verified resize to undo for this window.")?;
-            if !same_target(w, &u.before)
+        Intent::Undo | Intent::UndoResize => {
+            let Some(Inverse::Resize { before, width }) = undo else {
+                return Err("No verified resize to undo for this window.");
+            };
+            if !same_target(w, before)
                 || w.bounds
                     != (Rect {
-                        width: f64::from(u.width),
-                        ..u.before.bounds
+                        width: f64::from(*width),
+                        ..before.bounds
                     })
             {
                 return Err("The window changed after the resize. Undo refused.");
             }
-            u.before.bounds.width as u32
+            before.bounds.width as u32
         }
         _ => return Err(NO_MATCH),
     };
@@ -285,6 +402,7 @@ struct Host {
     rt: Runtime,
     token: u64,
     target: WindowInfo,
+    review: Option<ControlReview>,
     guard: Guard,
     color: String,
 }
@@ -320,8 +438,15 @@ impl Host {
             if !self.guard.valid(g) {
                 return Err(STOPPED);
             }
+            if self
+                .review
+                .as_ref()
+                .is_some_and(|r| !r.fresh(Instant::now()))
+            {
+                return Err(review::STALE);
+            }
             if Instant::now() >= deadline {
-                return Err("Focus the selected window, then repeat the command.");
+                return Err(FOCUS_TARGET);
             }
             if let Some((when, bounds)) = first_focus {
                 if !still_focused(when, bounds, &w, age) {
@@ -334,7 +459,11 @@ impl Host {
                 return Ok(w);
             }
             if self.guard.voice {
-                return Err("Focus the selected window, then repeat the command.");
+                return Err(if w.is_focused {
+                    RECENT_INPUT
+                } else {
+                    FOCUS_TARGET
+                });
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -351,6 +480,7 @@ impl Host {
         let start = onset.unwrap_or_else(Instant::now);
         let safe = || {
             self.guard.valid(g)
+                && self.review.as_ref().is_none_or(|r| r.fresh(Instant::now()))
                 && (intent != Intent::SelectGuided
                     || previous
                         .as_ref()
@@ -388,10 +518,127 @@ impl Host {
                     name,
                 )
             }
-            Intent::Wider | Intent::Narrower | Intent::Undo => {
+            Intent::Toggle(label) | Intent::SelectTab(label) => {
+                let kind = if matches!(intent, Intent::Toggle(_)) {
+                    ControlKind::Toggle
+                } else {
+                    ControlKind::Select
+                };
+                let controls = native::visible_controls(&w)?;
+                let (el, state) = resolve_control(kind, label, &w, &controls)?;
+                let (latest, latest_state) = native::control_target(&w, &el.id)?;
+                if latest != el || latest_state != state {
+                    return Err(CHANGED);
+                }
+                if kind == ControlKind::Select && state != 0 {
+                    return Err("That control is already selected. No action sent.");
+                }
+                let after_state = match (kind, state) {
+                    (ControlKind::Toggle, 1) => 0,
+                    (_, 0) => 1,
+                    _ => return Err(CHANGED),
+                };
+                if let Some(review) = &self.review {
+                    review.validate(&w, &el, state, after_state, Instant::now())?;
+                }
+                if kind == ControlKind::Toggle {
+                    undo_after = Some(Inverse::Toggle {
+                        before: w.clone(),
+                        element_id: el.id.clone(),
+                        role: el.role.clone(),
+                        label: el.label.clone(),
+                        bounds: el.bounds,
+                        after_state,
+                    });
+                }
+                let caption = format!(
+                    "{} {}",
+                    if kind == ControlKind::Toggle {
+                        if after_state == 1 {
+                            "Turn on"
+                        } else {
+                            "Turn off"
+                        }
+                    } else {
+                        "Switch to"
+                    },
+                    el.label
+                );
+                (
+                    SemanticOp::InvokeElement {
+                        element_id: el.id,
+                        role: el.role,
+                        label: el.label,
+                        bounds: el.bounds,
+                        before_state: state,
+                    },
+                    el.bounds,
+                    caption,
+                )
+            }
+            Intent::Undo => {
+                let saved = lock_session(&self.rt).undo.clone();
+                match saved {
+                    Some(Inverse::Toggle {
+                        before,
+                        element_id,
+                        role,
+                        label,
+                        bounds,
+                        after_state,
+                    }) => {
+                        if !same_target(&w, &before) {
+                            return Err("The window changed after the toggle. Undo refused.");
+                        }
+                        let (latest, latest_state) = native::control_target(&w, &element_id)?;
+                        if latest.role != role
+                            || latest.label != label
+                            || latest.bounds != bounds
+                            || latest_state != after_state
+                        {
+                            return Err("The control changed after the toggle. Undo refused.");
+                        }
+                        let caption = format!("Undo toggle {label}");
+                        (
+                            SemanticOp::InvokeElement {
+                                element_id,
+                                role,
+                                label,
+                                bounds,
+                                before_state: after_state,
+                            },
+                            bounds,
+                            caption,
+                        )
+                    }
+                    other => {
+                        let width = resize_target(&w, &intent, other.as_ref())?;
+                        let bounds = Rect {
+                            x: w.bounds.x + w.bounds.width - 30.,
+                            y: w.bounds.y + w.bounds.height / 2. - 24.,
+                            width: 24.,
+                            height: 48.,
+                        };
+                        (
+                            SemanticOp::Resize { width },
+                            bounds,
+                            format!(
+                                "{} → {width} {}",
+                                w.bounds.width,
+                                if cfg!(target_os = "windows") {
+                                    "px"
+                                } else {
+                                    "pt"
+                                }
+                            ),
+                        )
+                    }
+                }
+            }
+            Intent::Wider | Intent::Narrower | Intent::UndoResize => {
                 let width = resize_target(&w, &intent, lock_session(&self.rt).undo.as_ref())?;
-                if intent != Intent::Undo {
-                    undo_after = Some(Inverse {
+                if !matches!(intent, Intent::UndoResize) {
+                    undo_after = Some(Inverse::Resize {
                         before: w.clone(),
                         width,
                     });
@@ -490,24 +737,43 @@ impl Host {
             if !safe() || !fresh.is_focused || fresh.bounds != w.bounds {
                 return Err(CHANGED);
             }
-            if let SemanticOp::SelectRow { name, binding, .. } = &op {
-                if intent == Intent::SelectGuided {
-                    let rows = native::visible_rows(&fresh)?;
-                    if reference::resolve(
-                        &intent,
-                        &fresh,
-                        &rows,
-                        previous.as_ref(),
-                        Instant::now(),
-                    )?
-                    .1 != bounds
-                    {
-                        return Err(CHANGED);
+            match &op {
+                SemanticOp::SelectRow { name, binding, .. } => {
+                    if intent == Intent::SelectGuided {
+                        let rows = native::visible_rows(&fresh)?;
+                        if reference::resolve(
+                            &intent,
+                            &fresh,
+                            &rows,
+                            previous.as_ref(),
+                            Instant::now(),
+                        )?
+                        .1 != bounds
+                        {
+                            return Err(CHANGED);
+                        }
+                    }
+                    if native::row_target(&fresh, name)? != (bounds, *binding) {
+                        return Err("Row moved. Repeat the command.");
                     }
                 }
-                if native::row_target(&fresh, name)? != (bounds, *binding) {
-                    return Err("Row moved. Repeat the command.");
+                SemanticOp::InvokeElement {
+                    element_id,
+                    role,
+                    label,
+                    before_state,
+                    ..
+                } => {
+                    let (latest, latest_state) = native::control_target(&fresh, element_id)?;
+                    if latest.role != *role
+                        || latest.label != *label
+                        || latest.bounds != bounds
+                        || latest_state != *before_state
+                    {
+                        return Err("Control changed. Repeat the command.");
+                    }
                 }
+                SemanticOp::Resize { .. } => {}
             }
             let (id, view, permit) = {
                 let mut s = lock_session(&self.rt);
@@ -550,7 +816,15 @@ impl Host {
             readback?;
             match decision {
                 Decision::Verified => {
-                    if matches!(intent, Intent::Wider | Intent::Narrower | Intent::Undo) {
+                    if matches!(
+                        intent,
+                        Intent::Wider
+                            | Intent::Narrower
+                            | Intent::Undo
+                            | Intent::UndoResize
+                            | Intent::Toggle(_)
+                            | Intent::SelectTab(_)
+                    ) {
                         s.undo = undo_after;
                     }
                     Ok(format!("Verified {caption}."))
@@ -613,7 +887,13 @@ impl Host {
                         return Err("Stale speech ignored.");
                     }
                     let since = turns.finish(g)?;
-                    let intent = parse(&text)?;
+                    let intent = match parse(&text) {
+                        Ok(intent) => intent,
+                        Err(msg) => {
+                            self.tell("clarify", msg);
+                            continue;
+                        }
+                    };
                     if intent == Intent::Wait {
                         self.clear_guide();
                         self.tell("listening", "Paused. Say a fresh command or Stop.");
@@ -632,9 +912,7 @@ impl Host {
                             self.tell("verified", &message)
                         }
                         Err(_) if !self.guard.valid(g) => continue,
-                        Err(
-                            msg @ (reference::CLARIFY | reference::EXPIRED | reference::MISSING),
-                        ) => self.tell("clarify", msg),
+                        Err(msg) if recoverable_voice_error(msg) => self.tell("clarify", msg),
                         Err(msg) => return Err(msg),
                     }
                 }
@@ -680,7 +958,12 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&Intent>) -> An
         "windows" if !caps.global_stop => {
             Err("Return to an accessible desktop with global Stop available.")
         }
-        "windows" if matches!(typed, Some(Intent::Wider | Intent::Narrower | Intent::Undo)) => {
+        "windows"
+            if matches!(
+                typed,
+                Some(Intent::Wider | Intent::Narrower | Intent::Undo | Intent::UndoResize)
+            ) =>
+        {
             Ok(())
         }
         "windows" => Err("Windows Assist currently supports only Wider, Narrower and Undo resize."),
@@ -695,6 +978,7 @@ pub async fn start_assist(
     state: State<'_, Runtime>,
     command: Option<String>,
     expected_turn: u64,
+    review_turn: Option<u64>,
 ) -> Answer<u64> {
     check_main(&window)?;
     if smoke_requested() {
@@ -706,6 +990,7 @@ pub async fn start_assist(
     if !s.current(expected_turn) {
         return Err(STOPPED);
     }
+    let review = s.take_control_review(review_turn, command.as_deref())?;
     if !matches!(&typed, Ok(Some(Intent::SelectGuided))) {
         s.guided = None;
     }
@@ -735,6 +1020,7 @@ pub async fn start_assist(
         rt: Arc::clone(&state),
         token,
         target,
+        review,
         guard: guard.clone(),
         color: s.ink_color.clone(),
     };
@@ -802,6 +1088,8 @@ mod tests {
             "select Blue Report",
             "show me the second report",
             "the green one",
+            "toggle Wrap to Page",
+            "switch to General",
         ] {
             assert!(check_platform(&caps, Some(&parse(command).unwrap())).is_err());
         }
@@ -826,10 +1114,25 @@ mod tests {
         );
         assert_eq!(ordinal("second report"), Some(1));
         assert_eq!(parse("Undo that!"), Ok(Intent::Undo));
+        assert_eq!(parse("Undo resize"), Ok(Intent::UndoResize));
+        assert_eq!(
+            parse("Toggle Wrap to Page."),
+            Ok(Intent::Toggle("wrap to page".into()))
+        );
+        assert_eq!(
+            parse("Switch to the General tab"),
+            Ok(Intent::SelectTab("the general tab".into()))
+        );
+        assert_eq!(
+            parse("Select tab Appearance"),
+            Ok(Intent::SelectTab("appearance".into()))
+        );
         for raw in [
             "send mail",
             "select ../files",
             "select A and B",
+            "toggle A and B",
+            "switch to ../etc",
             "wider then undo",
             "open payroll",
             "click 5 5",
@@ -855,13 +1158,26 @@ mod tests {
     fn undo_requires_verified_size_and_matching_scope() {
         let mut w = target();
         assert_eq!(resize_target(&w, &Intent::Wider, None), Ok(660));
-        let receipt = Inverse {
+        let receipt = Inverse::Resize {
             before: w.clone(),
             width: 660,
         };
         assert!(resize_target(&w, &Intent::Undo, None).is_err());
         w.bounds.width = 660.;
         assert_eq!(resize_target(&w, &Intent::Undo, Some(&receipt)), Ok(580));
+        assert_eq!(
+            resize_target(&w, &Intent::UndoResize, Some(&receipt)),
+            Ok(580)
+        );
+        let toggle_receipt = Inverse::Toggle {
+            before: w.clone(),
+            element_id: "ax:1".into(),
+            role: "AXCheckBox".into(),
+            label: "Wrap".into(),
+            bounds: w.bounds,
+            after_state: 1,
+        };
+        assert!(resize_target(&w, &Intent::UndoResize, Some(&toggle_receipt)).is_err());
         for bad in [
             WindowInfo {
                 pid: 29,
@@ -884,6 +1200,73 @@ mod tests {
         }
         w.bounds.width = 4096.;
         assert!(resize_target(&w, &Intent::Wider, None).is_err())
+    }
+    #[test]
+    fn reversible_control_resolution_and_guide_hints_stay_strict() {
+        let w = target();
+        let make = |id: &str, role: &str, label: &str, enabled: bool| UiElement {
+            id: id.into(),
+            role: role.into(),
+            label: label.into(),
+            value: None,
+            bounds: Rect {
+                x: w.bounds.x + 10.,
+                y: w.bounds.y + 10.,
+                width: 90.,
+                height: 24.,
+            },
+            enabled,
+        };
+        let checkbox = make("ax:1", "AXCheckBox", "Wrap to Page", true);
+        let tab = make("ax:2", "AXTabButton", "General", true);
+        let button = make("ax:3", "AXButton", "Delete", true);
+        let controls = vec![(checkbox.clone(), 0), (tab.clone(), 0), (button.clone(), 0)];
+        assert_eq!(
+            resolve_control(ControlKind::Toggle, "wrap to page", &w, &controls),
+            Ok((checkbox.clone(), 0))
+        );
+        assert_eq!(
+            resolve_control(ControlKind::Select, "general", &w, &controls),
+            Ok((tab.clone(), 0))
+        );
+        assert_eq!(
+            resolve_control(ControlKind::Toggle, "general", &w, &controls),
+            Err(CONTROL_MISSING)
+        );
+        assert_eq!(
+            resolve_control(ControlKind::Toggle, "delete", &w, &controls),
+            Err(CONTROL_MISSING)
+        );
+        let duplicate = vec![
+            (make("ax:1", "AXCheckBox", "Show", true), 0),
+            (make("ax:4", "AXCheckBox", "show", true), 1),
+        ];
+        assert_eq!(
+            resolve_control(ControlKind::Toggle, "show", &w, &duplicate),
+            Err(CONTROL_AMBIGUOUS)
+        );
+        assert_eq!(
+            hint_for_element(&checkbox).as_deref(),
+            Some("toggle Wrap to Page")
+        );
+        assert_eq!(hint_for_element(&tab).as_deref(), Some("switch to General"));
+        assert_eq!(
+            parse("switch to General tab"),
+            Ok(Intent::SelectTab("general tab".into()))
+        );
+        assert_eq!(
+            parse("toggle The details"),
+            Ok(Intent::Toggle("the details".into()))
+        );
+        assert_eq!(
+            hint_for_element(&make("ax:5", "AXCheckBox", "Show details.", true)),
+            None
+        );
+        assert_eq!(hint_for_element(&button), None);
+        assert_eq!(
+            hint_for_element(&make("ax:5", "AXCheckBox", "Stop now", true)),
+            None
+        );
     }
     #[test]
     fn final_stop_cannot_be_superseded_while_the_host_is_busy() {
@@ -961,6 +1344,29 @@ mod tests {
         w.is_focused = true;
         w.bounds.x += 1.;
         assert!(!still_focused(first, bounds, &w, 1000));
+    }
+    #[test]
+    fn voice_recovery_distinguishes_clarifications_from_terminal_failures() {
+        for recoverable in [
+            NO_MATCH,
+            FOCUS_TARGET,
+            RECENT_INPUT,
+            CONTROL_MISSING,
+            CONTROL_AMBIGUOUS,
+            reference::CLARIFY,
+            reference::EXPIRED,
+            reference::MISSING,
+        ] {
+            assert!(recoverable_voice_error(recoverable), "{recoverable}");
+        }
+        for fatal in [
+            CHANGED,
+            STOPPED,
+            "Required permission lost.",
+            "Could not verify. Inspect the window and reconcile.",
+        ] {
+            assert!(!recoverable_voice_error(fatal), "{fatal}");
+        }
     }
     #[test]
     fn input_and_missing_monitor_block_the_effect() {

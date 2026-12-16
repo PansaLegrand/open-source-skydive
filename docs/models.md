@@ -4,6 +4,12 @@
 
 [Local Assist](local-assist.md) has no API setup. The launcher-only `local_voice_status` command checks readiness without requesting access and keeps the button disabled on unavailable devices. Startup checks the requirements again. In the packaged Mac app, **Start local voice** requests microphone and speech permissions. The [speech bridge](../apps/desktop/src-tauri/src/voice/LocalSpeech.swift) checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Unsupported configurations stop. Final English commands pass through the same restricted native parser as typed Assist. Partial transcripts cannot act. This is a command recognizer with an energy detector. A physical microphone and end-to-end correction still need qualification.
 
+## Interruption and frame freshness
+
+The local segmenter and Live timeline share an energy detector. It adapts to stable, moderate background noise and preserves a conservative onset after quiet. Partial transcripts never authorize a change. The detector still needs real microphone, echo and noise evaluation.
+
+Live associates fresh captures with a speech generation. The local host compares a small pre-encode luminance grid with the last delivered frame, rechecks window ownership and media access before transmission and drops superseded frames. A guide rectangle requires unambiguous recent frame evidence. A local pointer sample at most 100 ms old can label a matching mark. This check does not send pointer coordinates in the Live stream. It does not establish what the speaker meant.
+
 ## Live setup
 
 The [source-linked comparison](model-selection.md) explains why Gemini Live is the first hosted candidate. Chat Completions streaming and OpenAI Realtime use different protocols. A chat root, credential or model ID cannot establish access to a Live route.

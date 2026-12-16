@@ -1,4 +1,6 @@
 //! Local app launcher. A name is a lookup key, never a path, URI or command line.
+// This reserved value is unreachable via the public app-name parser.
+pub const REPORTS_REQUEST: &str = ":bundled-reports:";
 const SYNTAX: &str = "Use “open Notion” or “launch” followed by an installed app name.";
 const MISSING: &str = "No exact match. Check the installed app’s name.";
 const AMBIGUOUS: &str = "Several installed apps share this name. Nothing was opened.";
@@ -147,7 +149,12 @@ mod platform {
         name: &str,
         current: impl FnOnce() -> bool,
     ) -> Result<super::Receipt, &'static str> {
-        let file = resolve(name, default_roots())?;
+        let file = if name == super::REPORTS_REQUEST {
+            crate::native::reports_bundle()
+                .ok_or("Keep the matching Skydive Reports app beside Open Source Skydive.")?
+        } else {
+            resolve(name, default_roots())?
+        };
         if !current() {
             return Err("Launch cancelled.");
         }
@@ -274,6 +281,10 @@ pub fn execute(
 mod tests {
     use super::*;
 
+    #[test]
+    fn sample_launch_cannot_come_from_text() {
+        assert!(parse(&format!("open {REPORTS_REQUEST}")).is_err());
+    }
     #[test]
     fn open_notion_and_multiword_names() {
         assert_eq!(parse("open notion").unwrap(), "notion");

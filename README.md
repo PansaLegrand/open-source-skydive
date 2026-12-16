@@ -4,9 +4,11 @@
 
 **An open-source computer-use copilot for macOS and Windows.** The goal is to talk while the assistant works in the app you already use, see which control it means and take over at any moment.
 
-## 0.5.0-dev.0 · Developer preview
+## 0.6.0-dev.0 · Developer preview
 
-**Mac and Windows users can try a real action without a key.** Choose a disposable window, click **Assist**, choose **Wider +80**, switch back to that window and hold still. After the change, try **Undo resize** the same way. [Test row selection and optional local voice](docs/local-assist.md) in a separate reports app. We also verified typed selection in Finder List view and resize with Undo in TextEdit on one Mac.
+**On a Mac, open Open Source Skydive and click Try sample.** Keep the matching Skydive Reports app beside it. The sample opens in a separate window and Assist prepares `Toggle Show details`. Click **Run once**, switch to Reports and hold still. Check the bottom line for “Row 1 of 4”. Try **Undo toggle or resize** the same way. [Manual test guide](docs/local-assist.md). No account or API key is needed.
+
+On either platform, choose an ordinary disposable window, click **Assist**, choose **Wider +80** and return to that window. After it changes, try **Undo resize**. Use **Stop** to interrupt pending work.
 
 Try a correction in **Assist**. Ask “Find the second report”, change the order in Skydive Reports, then say or type “Wait, the blue one”. Check the corrected guide. “Select it” requests one selection. Finder checks the matched item’s local file identity before selection. A second match prompts for the full name. Voice references are valid only for the next utterance.
 
@@ -18,8 +20,8 @@ Try a correction in **Assist**. Ask “Find the second report”, change the ord
 | Optional typed planner | Chat Completions or OpenAI Responses (including Kie), SSE or JSON | Same |
 | Verified launch | Check for a frontmost matching bundle with a visible window. | Check for a new or focused window with the expected process name. Uncertain matches require reconciliation. |
 | Native accessibility and scoped capture | AX controls with permission. In-memory ScreenCaptureKit snapshots require macOS 14+. | Read-only UI Automation for selected controls. Native capture pending. |
-| Local Assist | Select a visible row in a supported list or resize one window. Typed commands and experimental on-device US English speech. Assist checks local speech support before enabling the microphone button. | Experimental typed width change and Undo on supported standard windows. No voice or row selection. |
-| Live voice + selected window | Opt-in Gemini Live development path. Read-only guidance and text replies. | Native microphone and screen backend pending |
+| Local Assist | Window width and supported Finder or Reports row selection. Only the verified Reports companion allows changing Show details or choosing Compact or Comfortable. Typed commands and optional on-device English voice. | Experimental typed width change and Undo on supported standard windows. No voice or control invocation. |
+| Live voice + selected window | Optional Gemini Live guidance. Adaptive voice detection, local pointer alignment and up to one frame per second. No control actions. | Native microphone and screen backend pending |
 | Local Stop | On-screen Stop and double Escape when OS input monitoring is available | Stop and double Escape on an accessible desktop |
 
 ### Try it
@@ -56,7 +58,7 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run test:desktop
 ~~~
 
-For macOS use a recent Xcode toolchain with the macOS 14.2+ SDK. Run `sh scripts/package-mac.sh` after building to generate a local app with permission descriptions. The unbundled binary does not request microphone access. [CI](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) stores developer builds for seven days. These builds lack release signing and notarization.
+For macOS use Xcode with a macOS 14.2+ SDK. After building, run `sh scripts/package-mac.sh --apps-only` and open `dist/Open Source Skydive.app`. Keep both apps in the same folder. A bare development executable cannot verify the companion or request microphone access. [CI](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) retains test builds for seven days. Developer builds lack release signing and notarization.
 
 The [interruption replay](docs/benchmarks.md#assist-replay) checks 128 paired interruptions, changed targets and uncertain receipts without a microphone. The [0.5 build checks](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49628331860) passed on hosted Apple Silicon and Windows x64, including the Windows foreground resize trial. [Benchmark evidence](docs/benchmarks.md) also covers a Mac selection and resize trial with an external synthetic app, simulated interruptions, platform contracts and a loopback voice protocol test. Paid synthetic image and two-turn correction checks cover the typed planner. A real hosted Gemini Live session, physical device parity and voice-driven native edits remain unqualified.
 

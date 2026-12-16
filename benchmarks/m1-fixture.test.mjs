@@ -94,6 +94,23 @@ test("native resize animation is monotone and any extra resize fails", () => {
     assert.throws(() => verify(record(bad)));
   }
 });
+test("display control receipts require Toggle, Undo and both densities without other effects", () => {
+  const trial = ["start", "details", "details", "density", "density", "finish"]
+    .map((event, i) => sample(i, event, {
+      details: i === 1, compact: i === 3, decoy: false,
+      blue: [-730, 350, 496, i === 3 ? 33 : 52],
+    }));
+  assert.deepEqual(verify(log(trial), "controls"), {
+    verifiedDisplayChanges: 4, restored: true, decoyChanges: 0,
+  });
+  for (const edit of [{ decoy: true }, { details: false }, { width: 660 }, { selected: "Blue Report" }]) {
+    const changed = structuredClone(trial);
+    Object.assign(changed[1], edit);
+    assert.throws(() => verify(log(changed), "controls"));
+  }
+  assert.throws(() => verify(log(trial.slice(1)), "controls"));
+});
+
 test("stop verifier requires no changes, even if later undone", () => {
   const end = sample(1, "finish");
   assert.deepEqual(verify(log([task[0], end]), "stop"), {

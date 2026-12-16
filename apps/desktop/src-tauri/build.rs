@@ -30,6 +30,7 @@ fn main() {
         "start_assist",
         "start_live",
         "stop_live",
+        "try_sample",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("desktop ACL");

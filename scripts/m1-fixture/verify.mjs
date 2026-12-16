@@ -34,7 +34,7 @@ export function verify(trace, mode = "task") {
       );
       return r;
     });
-  assert.ok(["task", "movement", "stop"].includes(mode), "unknown test");
+  assert.ok(["task", "movement", "stop", "controls"].includes(mode), "unknown test");
   const first = rows[0];
   assert.equal(first.event, "start", "missing start");
   assert.equal(
@@ -44,6 +44,29 @@ export function verify(trace, mode = "task") {
   );
   assert.ok(samePoint(first.width, 580), "unexpected initial width");
   assert.ok(first.height >= 396, "unexpected initial height");
+  if (mode === "controls") {
+    const expected = [
+      ["start", false, false],
+      ["details", true, false],
+      ["details", false, false],
+      ["density", false, true],
+      ["density", false, false],
+      ["finish", false, false],
+    ];
+    assert.equal(rows.length, expected.length, "unexpected or missing operation");
+    for (const [index, r] of rows.entries()) {
+      assert.equal(r.run, first.run, "mixed runs");
+      assert.ok(r.ms >= (rows[index - 1] ?? first).ms, "nonmonotonic time");
+      assert.equal(r.decoy, false, "the sharing control must stay off");
+      assert.equal(r.width, first.width, "unexpected width change");
+      assert.equal(r.height, first.height, "unexpected height change");
+      assert.deepEqual(r.order, original);
+      assert.equal(r.selected, original[0]);
+      assert.deepEqual([r.event, r.details, r.compact], expected[index]);
+      assert.ok(samePoint(r.blue[3], r.compact ? 33 : 52), "wrong row height");
+    }
+    return { verifiedDisplayChanges: 4, restored: true, decoyChanges: 0 };
+  }
   let step = 0;
   let last = first;
   for (const r of rows) {
@@ -142,7 +165,7 @@ if (
   try {
     if (!process.argv[2])
       throw Error(
-        "Usage: node scripts/m1-fixture/verify.mjs FILE [task|movement|stop]",
+        "Usage: node scripts/m1-fixture/verify.mjs FILE [task|movement|stop|controls]",
       );
     console.log(
       JSON.stringify(

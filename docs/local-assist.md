@@ -10,11 +10,22 @@ Use an ordinary per-monitor DPI-aware window with its title bar visible and room
 
 ## Mac first action
 
-1. Open a resizable window. For the test below, launch **Skydive Reports**, the small AppKit app from this repository. It contains four invented reports and runs as a separate process.
-2. Open the packaged **Open Source Skydive** Mac app. Assist needs Accessibility and Input Monitoring in System Settings → Privacy & Security. The latter is used for global Stop and detecting recent input. If either is unavailable, the app refuses to act. Relaunch after changing permissions. Development builds are ad hoc signed and permissions may need review after replacing the binary.
-3. Refresh the window list, choose **Skydive Reports** and click **Assist**. Choose **Wider +80**. Switch to that window within 20 seconds and hold still. A colored mark previews the right edge. On the test app the width should change from 580 to 660 points. Check the result in the target itself.
-4. Choose **Undo resize**, switch back and check for 580. Only the last verified resize is eligible. Changing target, moving the window or manually resizing it can invalidate Undo. A resized window is a display change. It does not change document text.
-5. To select a report, type `select Blue Report` in **Local command**, press **Run once** and return to the target without clicking the row. Try `show me the second report` for a mark without selection. The supported list owners are the fixture and Finder in List view with one identifiable content table. Use an exact visible name, including any displayed extension. Ambiguous entries, multi-selection and unsupported tables can be refused.
+Keep **Open Source Skydive.app** and **Skydive Reports.app** together in the same folder. Use the pair from the same build. No terminal, provider configuration or microphone is needed for the manual test.
+
+1. Double-click **Open Source Skydive** and choose **Try sample** in the top bar. This opens Reports and selects its window in Local Assist. If another window is selected, first choose the launcher-only entry in the target list.
+2. If the app asks for access, use **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** for Open Source Skydive. Quit and reopen it after changes. Use the same app copy. If Reports is already open, select its window and click **Assist**.
+3. In **Local command**, use `Toggle Show details`. Try sample fills it for you. Click **Run once**, switch to Reports within 20 seconds and stop moving the pointer. Click a blank part of the title bar to focus Reports if needed. Avoid clicking a checkbox yourself.
+4. Look for the checked box and “Row 1 of 4” at the bottom. Return to Assist. **Undo resize** should refuse this operation and leave the checkbox on. **Undo toggle or resize** should restore the checkbox when you switch back to Reports.
+5. Run `Switch to Compact`, then `Switch to Comfortable`, returning to Reports after each command. Check the row spacing. The two display modes are selected explicitly.
+6. Optional negative test in this synthetic app only. Try `Toggle Share publicly`. Assist must refuse it and leave that checkbox off. The sample has no sharing code.
+
+If the launcher says the sample is unavailable, close older copies and keep the two matching apps together. A focus timeout is safe to retry after checking the window. If the app asks for reconciliation, inspect the actual control first. Never repeat an uncertain toggle blindly.
+
+## Review an optional Guide suggestion
+
+With a configured text planner and the matching sample selected, ask where Show details is. A final Guide that identifies an eligible control can offer **Review in Assist**. Review shows an exact command and the proposed state change. Only **Run once** can request the operation. The native review expires after 30 seconds. Discarding it, moving the target, changing state or switching windows invalidates it. Image proposals and Live cannot supply control actions.
+
+Other apps remain eligible for the existing window width operation and supported Finder row selection. The host does not press arbitrary checkboxes, tabs, radio buttons, disclosure triangles, links or menu items. It checks the companion's binary, process, window and exact control again before each press.
 
 In Finder use List view (Command-2) and make the folder the front window. A section heading does not count as a file. If you have four synthetic files named Amber Report.txt, Blue Report.txt, Green Report.txt and Red Report.txt in that order, `show me the second report` should identify Blue Report.txt. Only `select Blue Report.txt` or a separate explicit selection request should change the selection. In TextEdit try **Wider +80** and **Undo resize** on a disposable document. If Assist reports a focus timeout, bring the correct window to the front and repeat the request. It will never choose a different window for you.
 
@@ -41,10 +52,12 @@ Choose **Start local voice** only in a quiet space, with a harmless target in vi
 | “Show me the second report” | Briefly mark the second visible row without selecting it. |
 | “Wait” followed by a new sentence, “Select Blue Report” | Interrupt the pending command, then resolve the named row from the current list. |
 | “Wider” or “Narrower” | Preview and request one 80-point width change. |
-| “Undo resize” | Restore the verified original width if it is still safe. |
+| “Toggle Show details” | Toggle the approved checkbox in Skydive Reports. |
+| “Switch to Compact” or “Switch to Comfortable” | Set report row density in the paired sample. |
+| “Undo” or “Undo resize” | Restore the last verified resize or toggle (`Undo resize` restores resizes only) if the target is unchanged. |
 | “Stop” | End local voice. Use the physical stop controls if speech fails. |
 
-Recognition can mishear commands or background speech. There is no speaker authentication. Partials are display-only. An energy detector interrupts on new speech. The app uses final phrases from a restricted grammar. It understands one recent guided name. It cannot operate across windows, click arbitrary controls, type into documents or complete a billing task. End voice before switching to private work. No live microphone result is claimed in this preview.
+Recognition can mishear commands or background speech. There is no speaker authentication. Partials are display-only. An adaptive noise-floor energy detector (`AdaptiveVad`) interrupts on new speech while settling steady room hum. Unmatched phrases, unfocused windows, or recent input prompt for clarification instead of ending the listening session, while target changes, permission loss, and unknown outcomes still stop immediately. The app uses final phrases from a restricted grammar. It understands one recent guided name. It cannot operate across windows, click arbitrary push buttons, type into documents or complete a billing task. End voice before switching to private work. No live microphone result is claimed in this preview.
 
 ## Reproduce the independent test
 
@@ -52,9 +65,9 @@ On a Mac with Xcode and the [build prerequisites](../README.md#build-from-source
 
 ~~~sh
 npm run test:desktop
-sh scripts/package-mac.sh
+sh scripts/package-mac.sh --apps-only
 mkdir -p .local
-sh scripts/m1-fixture/run.sh > .local/task.jsonl
+"dist/Skydive Reports.app/Contents/MacOS/skydive-reports" > .local/task.jsonl
 ~~~
 
 While the fixture runs, open the packaged app in `dist`. For the scored run, press **Reorder** once in Reports, select **Blue Report** through Assist, widen once, then undo. Return focus using the app switcher or the static subtitle. Do not select a row by hand. Close the fixture window to flush the final record. Then run the verifier.
@@ -66,3 +79,5 @@ node scripts/m1-fixture/verify.mjs .local/task.jsonl
 Use a new fixture process and fresh log for each trial. Refresh the picker after restarting the target. For the stop trial, submit `wider` and immediately press Escape before switching to the window. Confirm Stop in the launcher, switch to Reports, wait beyond the preview and close it. For a movement calibration, press **Move ×100** once, wait for the button to re-enable and close. Pass `stop` or `movement` after the corresponding filename to the verifier.
 
 The verifier checks the external state sequence. It cannot establish who changed the app, when ink was visible or whether the microphone was working. Pair it with an observed run and a host trace. Launch the Mac executable with `SKY_ASSIST_TRACE=1` to print elapsed milliseconds, turn number and phases only. These times start at the first trace event. The fixture uses system uptime. Do not subtract timestamps between the two. Keep logs local. See [benchmark results](benchmarks.md#native-assist-trial).
+
+For a separate control trace, run the same Reports executable with stdout redirected to `.local/controls.jsonl`. Open the paired launcher, choose the already running Reports window and follow steps 3–6 above. Close Reports. Run `node scripts/m1-fixture/verify.mjs .local/controls.jsonl controls` to check the exact four display changes, unchanged selection and width, restored density and inactive decoy. This is an external state check. It cannot identify which person or app caused an effect.

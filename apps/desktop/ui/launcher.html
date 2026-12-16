@@ -13,6 +13,7 @@
         <strong><i></i><span id="mode">Local launcher</span></strong>
         <nav>
           <button id="stop" class="danger" hidden>■ Stop</button
+          ><button id="sample" title="Open the local Skydive Reports app in Assist" hidden>Try sample</button
           ><button id="practice">Practice ↗</button
           ><button id="settings">Settings</button>
         </nav>
@@ -94,24 +95,28 @@
       <section id="assist-panel" hidden aria-label="Local Assist">
         <h2 id="assist-target"></h2>
         <p id="assist-scope">
-          Changes only the chosen Mac window. Selection requires Finder List
-          view or Skydive Reports. Finder checks the matched file’s local identity without opening its contents.
+          Resize this window or select rows in Finder List view or Skydive Reports.
+          Finder checks the matched file’s local identity without reading its contents.
+          In Skydive Reports, try “Toggle Show details” or “Switch to Compact”.
+          Other controls are guide-only.
         </p>
+        <p id="assist-effect" hidden></p>
         <form id="assist-form">
           <input
             id="assist-entry"
             aria-label="Local command"
-            placeholder="Select Blue Report"
+            placeholder="Select Blue Report or toggle Show details"
             maxlength="160"
             spellcheck="false"
             autocomplete="off"
           />
-          <button class="primary" type="submit">Run once</button>
+          <button class="primary" id="assist-run" type="submit">Run once</button>
         </form>
-        <div class="row">
+        <div class="row" id="assist-actions">
           <button data-do="make the window wider">Wider +80</button>
           <button data-do="make the window narrower">Narrower −80</button>
-          <button data-do="undo">Undo resize</button>
+          <button id="undo-resize" data-do="undo resize">Undo resize</button>
+          <button id="undo-change" data-do="undo">Undo toggle or resize</button>
         </div>
         <p>
           After Run once, switch to the target. A mark appears before the
@@ -122,9 +127,10 @@
         <h2 id="assist-voice-title">On-device voice · 90 seconds</h2>
         <p id="voice-reason" role="status">Checking on-device speech support…</p>
         <p id="voice-ready" hidden>
-          Allow English commands to select visible rows and resize this window.
+          Allow English commands for supported rows and window width.
+          Only Skydive Reports supports changing Show details and its display mode.
           The microphone stays local. After starting, focus the target and say
-          “Select Blue Report”, “Wider” or “Undo”.
+          “Select Blue Report”, “Toggle Show details”, “Switch to Comfortable”, “Wider” or “Undo”.
         </p>
         <p id="voice-stop-hint" hidden>
           New speech interrupts a pending change. Press Escape twice to end.

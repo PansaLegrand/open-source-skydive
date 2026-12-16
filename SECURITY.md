@@ -2,6 +2,8 @@
 
 Open Source Skydive is a developer preview. The native app can launch installed applications. Guide and Live can point or explain. They cannot click, type, edit another app, or approve a transaction. The separate [Local Assist](docs/local-assist.md) mode can change a real Mac window through Accessibility or request a single Windows width change. Selecting a report can trigger previews in its app. Use synthetic files and close sensitive views before testing.
 
+The Mac sample shortcut can open only the companion packaged beside the launcher. The host checks the fixture digest, running code and control identity. Only Show details and the two display modes can receive control presses. Unknown controls, including the synthetic sharing checkbox, remain read-only. A text-only guide can open a bounded review and cannot run it automatically. Keep the development pair in a trusted folder. Ad hoc signing does not authenticate the developer.
+
 ## What leaves the device
 
 | Feature | Access and transfer |

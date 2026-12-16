@@ -1,5 +1,5 @@
 //! OS contract. Observation alone cannot invoke an action.
-use super::{OverlayMark, Point, Rect, UiElement, WindowInfo, WindowObservation};
+use super::{CapturedFrame, OverlayMark, Point, Rect, UiElement, WindowInfo, WindowObservation};
 use skydive_controller::ActionPermit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,10 @@ impl From<&WindowInfo> for Scope {
 pub trait DisplaySurface {
     fn windows(&self) -> Vec<WindowInfo>;
     fn capture(&self, scope: Scope) -> Result<String, &'static str>;
+    fn capture_frame(&self, scope: Scope) -> Result<CapturedFrame, &'static str> {
+        let _ = scope;
+        Err("Raw frame capture unavailable.")
+    }
     fn resolve_window(&self, scope: Scope) -> Result<WindowInfo, &'static str> {
         self.windows()
             .into_iter()
@@ -62,8 +66,12 @@ impl DisplaySurface for Desktop {
         super::list_windows()
     }
     fn capture(&self, scope: Scope) -> Result<String, &'static str> {
+        self.capture_frame(scope)
+            .map(|frame| super::encode_jpeg_data_url(&frame.jpeg))
+    }
+    fn capture_frame(&self, scope: Scope) -> Result<CapturedFrame, &'static str> {
         let before = self.resolve_window(scope)?;
-        let frame = super::capture_window_jpeg(scope.id)?;
+        let frame = super::capture_window_frame(scope.id)?;
         let after = self.resolve_window(scope)?;
         if before.bounds != after.bounds || before.title != after.title {
             return Err("Window changed during capture.");

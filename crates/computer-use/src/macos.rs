@@ -2,15 +2,25 @@
 //! queries, non-prompting permission checks, scoped single-window capture, and
 //! global Escape state inspection. Zero external Rust crate overhead.
 mod actions;
-pub(crate) use actions::{execute_semantic, physical_input_age_ms, row_target, visible_rows};
+pub(crate) use actions::{
+    control_target, execute_semantic, physical_input_age_ms, review_control, row_target,
+    visible_controls, visible_rows,
+};
 
-use super::{encode_base64, CapabilityReport, Point, Rect, UiElement, WindowInfo};
+use super::{CapabilityReport, CapturedFrame, Point, Rect, UiElement, WindowInfo};
 use std::ffi::{c_char, c_void, CStr};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 extern "C" {
     fn skydive_capture_supported() -> bool;
-    fn skydive_capture_window(id: u32, pid: i32, buffer: *mut u8, capacity: isize) -> isize;
+    fn skydive_capture_window_with_digest(
+        id: u32,
+        pid: i32,
+        buffer: *mut u8,
+        capacity: isize,
+        digest_out: *mut u8,
+        digest_ok: *mut bool,
+    ) -> isize;
 }
 
 const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
@@ -171,10 +181,11 @@ unsafe fn cf_to_string(ptr: *const c_void) -> Option<String> {
     {
         return None;
     }
-    CStr::from_ptr(buf.as_ptr().cast::<c_char>())
+    let value = CStr::from_ptr(buf.as_ptr().cast::<c_char>())
         .to_str()
-        .ok()
-        .map(ToOwned::to_owned)
+        .ok()?;
+    // A C string stopping at an embedded NUL cannot prove an exact AX label.
+    (value.encode_utf16().count() == len as usize).then(|| value.to_owned())
 }
 
 unsafe fn cf_to_i64(ptr: *const c_void) -> Option<i64> {
@@ -315,13 +326,18 @@ pub fn is_escape_down() -> bool {
     }
 }
 
-unsafe fn ax_attr(el: *const c_void, attr: &str) -> Option<CfOwned> {
-    let key = cf_str(attr)?;
+unsafe fn ax_attr_result(el: *const c_void, attr: &str) -> Result<CfOwned, i32> {
+    let key = cf_str(attr).ok_or(-1)?;
     let mut out: *const c_void = std::ptr::null();
-    if AXUIElementCopyAttributeValue(el, key.as_ptr(), &raw mut out) != AX_ERROR_SUCCESS {
-        return None;
+    let code = AXUIElementCopyAttributeValue(el, key.as_ptr(), &raw mut out);
+    if code != AX_ERROR_SUCCESS {
+        return Err(code);
     }
-    CfOwned::from_create(out)
+    CfOwned::from_create(out).ok_or(-1)
+}
+
+unsafe fn ax_attr(el: *const c_void, attr: &str) -> Option<CfOwned> {
+    ax_attr_result(el, attr).ok()
 }
 
 unsafe fn ax_string(el: *const c_void, attr: &str) -> Option<String> {
@@ -489,32 +505,40 @@ fn element_id(
     format!("ax:{:016x}", hash.finish())
 }
 
-pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+// Guide may show a partial result. Control discovery must reject any partial
+// scan, including an unreadable subtree, omitted sibling or time exhaustion.
+fn walk_elements(
+    window: &WindowInfo,
+    root: CfOwned,
+    mut visit: impl FnMut(&CfOwned, UiElement),
+) -> bool {
+    const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+    const AX_ERROR_NO_VALUE: i32 = -25212;
+    const LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
     let started = std::time::Instant::now();
-    let Some(root) = ax_root(window) else {
-        return (Vec::new(), false);
-    };
+    let mut complete = true;
     const MAX_DEPTH: usize = 7;
     const MAX_NODES: usize = 240;
     const MAX_ELEMENTS: usize = 60;
 
-    let mut elements = Vec::new();
+    let mut emitted = 0usize;
     let mut queue = std::collections::VecDeque::new();
     queue.push_back((root, String::from("0"), 0usize));
     let mut visited = 0usize;
 
     while let Some((node, path, depth)) = queue.pop_front() {
-        if visited >= MAX_NODES
-            || elements.len() >= MAX_ELEMENTS
-            || started.elapsed() >= std::time::Duration::from_millis(400)
-        {
-            break;
+        if visited >= MAX_NODES || emitted >= MAX_ELEMENTS || started.elapsed() >= LIMIT {
+            return false;
         }
         visited += 1;
         if !prepare_ax(node.as_ptr()) {
+            complete = false;
             continue;
         }
         let role = unsafe { ax_string(node.as_ptr(), "AXRole") }.unwrap_or_default();
+        if role.is_empty() {
+            complete = false;
+        }
         if role == "AXSecureTextField"
             || (role == "AXTextField"
                 && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
@@ -533,8 +557,16 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
         {
             if let Some(bounds) = unsafe { ax_bounds(node.as_ptr()) } {
                 if bounds.intersects(window.bounds) {
+                    let title = unsafe { ax_string(node.as_ptr(), "AXTitle") };
+                    // A role description, help string, or shortened title is
+                    // useful for guidance only. Never let it identify a press.
+                    if crate::control_kind(&role).is_some()
+                        && title.as_ref().is_none_or(|s| s.chars().count() > 120)
+                    {
+                        complete = false;
+                    }
                     let label = unsafe {
-                        ax_string(node.as_ptr(), "AXTitle")
+                        title
                             .or_else(|| ax_string(node.as_ptr(), "AXDescription"))
                             .or_else(|| ax_string(node.as_ptr(), "AXHelp"))
                             .or_else(|| ax_string(node.as_ptr(), "AXRoleDescription"))
@@ -551,38 +583,64 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
                             .and_then(|v| cf_to_bool(v.as_ptr()))
                             .unwrap_or(false)
                     };
-                    elements.push(UiElement {
-                        id,
-                        role,
-                        label: label.chars().take(120).collect(),
-                        value: None,
-                        bounds,
-                        enabled,
-                    });
+                    emitted += 1;
+                    visit(
+                        &node,
+                        UiElement {
+                            id,
+                            role,
+                            label: label.chars().take(120).collect(),
+                            value: None,
+                            bounds,
+                            enabled,
+                        },
+                    );
                 }
+            } else if crate::control_kind(&role).is_some() {
+                complete = false;
             }
         }
 
-        if depth >= MAX_DEPTH {
-            continue;
-        }
-        let Some(children) = (unsafe { ax_attr(node.as_ptr(), "AXChildren") }) else {
-            continue;
+        let children = match unsafe { ax_attr_result(node.as_ptr(), "AXChildren") } {
+            Ok(children) => children,
+            Err(AX_ERROR_ATTRIBUTE_UNSUPPORTED | AX_ERROR_NO_VALUE) => continue,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
         };
         if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+            complete = false;
             continue;
         }
-        let child_count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(48);
-        for c in 0..child_count {
+        let child_count = unsafe { CFArrayGetCount(children.as_ptr()) };
+        if depth >= MAX_DEPTH {
+            complete &= child_count == 0;
+            continue;
+        }
+        complete &= (0..=48).contains(&child_count);
+        for c in 0..child_count.min(48) {
             if visited + queue.len() >= MAX_NODES {
+                complete = false;
                 break;
             }
             let child = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), c) };
             if let Some(owned) = unsafe { CfOwned::from_retain(child) } {
                 queue.push_back((owned, format!("{path}.{c}"), depth + 1));
+            } else {
+                complete = false;
             }
         }
     }
+    complete && started.elapsed() < LIMIT
+}
+
+pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+    let Some(root) = ax_root(window) else {
+        return (Vec::new(), false);
+    };
+    let mut elements = Vec::new();
+    walk_elements(window, root, |_, el| elements.push(el));
 
     if !list_windows(std::process::id()).iter().any(|w| {
         w.id == window.id
@@ -596,7 +654,7 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     (elements, true)
 }
 
-pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
+pub fn capture_window_frame(window_id: u64) -> Result<CapturedFrame, &'static str> {
     if !unsafe { skydive_capture_supported() } {
         return Err("Scoped capture requires macOS 14 or newer.");
     }
@@ -611,14 +669,18 @@ pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
     };
     let before = current().ok_or(changed)?;
     let mut bytes = vec![0_u8; 2_800_000];
+    let mut digest = [0_u8; 256];
+    let mut digest_ok = false;
     // The Swift bridge copies synchronously only after ScreenCaptureKit has
-    // finished. It never retains the pointer, including on timeout.
+    // finished. It never retains the pointers, including on timeout.
     let count = unsafe {
-        skydive_capture_window(
+        skydive_capture_window_with_digest(
             window_id as u32,
             before.pid as i32,
             bytes.as_mut_ptr(),
             bytes.len() as isize,
+            digest.as_mut_ptr(),
+            &raw mut digest_ok,
         )
     };
     if count < 0 {
@@ -636,7 +698,10 @@ pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
         return Err(changed);
     }
     bytes.truncate(count as usize);
-    Ok(format!("data:image/jpeg;base64,{}", encode_base64(&bytes)))
+    Ok(CapturedFrame {
+        jpeg: bytes,
+        digest: digest_ok.then_some(digest),
+    })
 }
 
 #[cfg(test)]

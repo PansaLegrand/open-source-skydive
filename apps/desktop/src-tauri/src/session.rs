@@ -75,6 +75,7 @@ pub struct ProposalReply {
     pub plan: Plan,
     pub marks: Vec<OverlayMark>,
     pub overlay_shown: bool,
+    pub assist_hint: Option<assist::ReviewHint>,
 }
 
 #[derive(Clone, Serialize)]
@@ -99,6 +100,7 @@ pub struct Session {
     assist: Option<assist::Run>,
     undo: Option<assist::Inverse>,
     guided: Option<assist::Reference>,
+    control_review: Option<assist::ControlReview>,
     last_observation: Option<WindowObservation>,
     last_window_bounds: Option<Rect>,
     active_marks: Vec<OverlayMark>,
@@ -150,6 +152,7 @@ impl Session {
             assist: None,
             undo: None,
             guided: None,
+            control_review: None,
             capture: None,
             selected_window: None,
             last_observation: None,
@@ -211,6 +214,7 @@ impl Session {
             );
         }
         self.guided = None;
+        self.control_review = None;
         self.abort_in_flight();
         let id = self.alloc_id();
         self.controller.cancel_through(id.saturating_sub(1));
@@ -223,6 +227,7 @@ impl Session {
 
     fn stop_all(&mut self) {
         self.guided = None;
+        self.control_review = None;
         self.capture = None;
         self.live.take();
         self.assist.take();
@@ -641,6 +646,7 @@ pub async fn propose(
     let result_rt = Arc::clone(&state);
     let event_app = app.clone();
     let input = task.clone();
+    let has_image = image.is_some();
     let handle = {
         // Install cancellation authority before spawning any slow accessibility
         // work. The task checks the same generation before disclosing observations.
@@ -684,7 +690,35 @@ pub async fn propose(
                     "Window observations cannot authorize a launch. Deselect the window first.",
                 );
             }
-            Ok((plan, obs))
+            // A provider never supplies action parameters. Only a final text
+            // proposal is eligible for a read-only check on a blocking worker.
+            let review = if !has_image
+                && cfg!(target_os = "macos")
+                && matches!(plan, Plan::GuideElement { .. })
+                && lock_session(&result_rt).current(id)
+            {
+                let review_plan = plan.clone();
+                let review_obs = obs.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let caps = native::capabilities();
+                    if !caps.accessibility || !caps.global_stop {
+                        return None;
+                    }
+                    assist::ControlReview::capture(
+                        id,
+                        &review_plan,
+                        review_obs.as_ref(),
+                        has_image,
+                        native::review_control,
+                    )
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            Ok((plan, obs, review))
         });
         s.in_flight = Some((id, h.abort_handle()));
         h
@@ -692,7 +726,7 @@ pub async fn propose(
     let plan_result = handle
         .await
         .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs) = match plan_result {
+    let (plan, fresh_obs, review) = match plan_result {
         Ok(p) => p,
         Err(e) => {
             let mut s = lock_session(&state);
@@ -703,7 +737,7 @@ pub async fn propose(
         }
     };
 
-    let marks = {
+    let (marks, assist_hint) = {
         let mut s = lock_session(&state);
         if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
             s.in_flight = None;
@@ -726,8 +760,10 @@ pub async fn propose(
         if tracked_region.is_none() {
             s.active_marks = marks.clone();
         }
+        s.control_review = review.filter(|_| s.capture.is_none() && marks.len() == 1);
+        let assist_hint = s.control_review.as_ref().map(assist::ControlReview::hint);
         s.push_history(&task, summarize_plan(&plan));
-        marks
+        (marks, assist_hint)
     };
     let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
     Ok(ProposalReply {
@@ -735,6 +771,7 @@ pub async fn propose(
         plan,
         marks,
         overlay_shown,
+        assist_hint,
     })
 }
 
@@ -785,6 +822,108 @@ pub async fn launch_application(
         id
     };
     execute_launch(&app, &state, id).await
+}
+
+/// Move only our launcher, and only when the sample has room beside it.
+/// Keep the desktop arrangement unchanged for regular window selection.
+fn place_beside_sample(window: &WebviewWindow, target: Rect) {
+    let Ok(Some(monitor)) = window.primary_monitor() else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let work = monitor.work_area();
+    let origin = work.position.to_logical::<f64>(scale);
+    let size = work.size.to_logical::<f64>(scale);
+    let Ok(width) = window
+        .outer_size()
+        .map(|s| s.to_logical::<f64>(scale).width)
+    else {
+        return;
+    };
+    let x = target.x - width - 16.;
+    if x < origin.x
+        || target.x + target.width > origin.x + size.width
+        || target.y < origin.y
+        || target.y + target.height > origin.y + size.height
+    {
+        return;
+    }
+    let height = 680_f64.min(size.height);
+    let y =
+        (target.y + (target.height - height) / 2.).clamp(origin.y, origin.y + size.height - height);
+    let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+}
+
+/// Launch a single, pinned, synthetic target via the normal one-shot controller.
+/// The webview supplies no path, process, app name or command.
+#[tauri::command]
+pub async fn try_sample(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    expected_turn: u64,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    if smoke_requested() || !cfg!(target_os = "macos") {
+        return Err("The sample needs both packaged Mac apps.");
+    }
+    let (id, rev) = {
+        let mut s = lock_session(&state);
+        if !s.current(expected_turn) || s.capture.is_some() || s.selected_window.is_some() {
+            return Err("Clear the current target and try again.");
+        }
+        let id = s.begin_turn()?;
+        s.revision += 1;
+        s.arm_launch(id, launcher::REPORTS_REQUEST.to_string())?;
+        (id, s.revision)
+    };
+    execute_launch(&app, &state, id).await?;
+    let rt = Arc::clone(&state);
+    let obs = tauri::async_runtime::spawn_blocking(move || {
+        let selected = Desktop
+            .windows()
+            .into_iter()
+            .find(|w| w.is_focused && native::is_reports_window(w))
+            .ok_or("Select Skydive Reports after bringing it to the front.")?;
+        if !lock_session(&rt).current(id) {
+            return Err("Sample cancelled.");
+        }
+        // AppKit animates a new window into place. Only retry observation
+        // of that exact scope. Never relaunch, focus, or issue a control here.
+        let scope = Scope::from(&selected);
+        for _ in 0..8 {
+            if !lock_session(&rt).current(id) {
+                return Err("Sample cancelled.");
+            }
+            if let Ok(obs) = Desktop.snapshot(scope, rev) {
+                if !native::is_reports_window(&obs.window) {
+                    return Err("Sample window changed.");
+                }
+                if obs.semantic_available && !obs.elements.is_empty()
+                    || !native::capabilities().accessibility
+                {
+                    return Ok(obs);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(65));
+        }
+        Err("The sample is still opening. Refresh the list and select Skydive Reports.")
+    })
+    .await
+    .map_err(|_| "Could not verify the sample.")??;
+    if lock_session(&state).current(id) {
+        place_beside_sample(&window, obs.window.bounds);
+    }
+    let mut s = lock_session(&state);
+    if !s.current(id) {
+        return Err("Sample cancelled.");
+    }
+    s.history.clear();
+    s.undo = None;
+    s.selected_window = Some(Scope::from(&obs.window));
+    s.last_window_bounds = Some(obs.window.bounds);
+    s.last_observation = Some(obs);
+    Ok(s.status())
 }
 
 #[tauri::command]
@@ -959,6 +1098,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                     continue;
                 }
                 if !ok {
+                    s.control_review = None;
                     s.active_marks.clear();
                     drop(s);
                     shown = None;
