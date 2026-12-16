@@ -22,6 +22,8 @@
     "allow-save-document-copy",
     "allow-propose",
     "allow-apply-proposal",
+    "allow-preview-text",
+    "allow-follow-guide",
     "allow-expand-launcher",
     "allow-shell-ready",
     "allow-shell-action",

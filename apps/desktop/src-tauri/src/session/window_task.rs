@@ -15,7 +15,7 @@ impl skydive_controller::ActionPolicy for SimulatedResize {
     }
 }
 
-const LIMIT: usize = 3;
+const LIMIT: usize = 10;
 const STALE: &str = "The task changed or expired. Review the current window and ask again.";
 const BLOCKED: &str = "This step exceeds the approved window task. No further action ran.";
 
@@ -415,6 +415,13 @@ mod tests {
         };
         assert!(next.allow(&Plan::WindowStep { tool: tool.clone() }).is_ok());
         next.verified.push((tool, "Details verified".into()));
+        for i in 2..LIMIT - 1 {
+            let step = WindowTool::SelectTab {
+                element_id: format!("tab-{i}"),
+            };
+            assert!(next.allow(&Plan::WindowStep { tool: step.clone() }).is_ok());
+            next.verified.push((step, "Tab selected".into()));
+        }
         let last = WindowTool::SelectTab {
             element_id: "tab".into(),
         };

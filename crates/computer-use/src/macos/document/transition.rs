@@ -90,6 +90,21 @@ fn role(node: &CfOwned, attribute: &str) -> Option<String> {
     unsafe { ax_string(node.as_ptr(), attribute) }
 }
 
+pub(crate) fn editable_blank(path: &Path, pid: u32) -> bool {
+    snapshot(path, pid).is_ok_and(|editors| {
+        matches!(
+            editors.as_slice(),
+            [Surface {
+                focused: true,
+                settable: true,
+                enabled: Some(true),
+                empty: Some(true),
+                ..
+            }]
+        )
+    })
+}
+
 fn snapshot(path: &Path, pid: u32) -> Result<Vec<Surface<Key>>, &'static str> {
     // SAFETY: non-prompting AX check and retained application handle for this PID.
     if unsafe { AXIsProcessTrusted() } == 0 || crate::frontmost_bundle_pid(path) != Some(pid) {

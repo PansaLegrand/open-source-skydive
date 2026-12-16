@@ -6,6 +6,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+pub(crate) use transition::editable_blank;
 pub use transition::{document_transition, SurfaceChange};
 
 #[derive(Default, Debug, PartialEq, Eq)]

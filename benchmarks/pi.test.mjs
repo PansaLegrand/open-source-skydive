@@ -375,3 +375,21 @@ test("an app transition keeps one Pi conversation and waits for the new disclosu
     }
   }
 });
+
+test("Teach follows four updated views without offering an actuator", async () => {
+  let calls = 0, clicks = 0;
+  const trace = [];
+  await runDesktopTurn({ task: "How do I export?", scope: "guide" }, async req => {
+    trace.push(req.op);
+    if (req.op === "infer") {
+      assert.deepEqual(req.menu.decisions, ["answer", "guide_element"]);
+      return ++calls < 4 ? {kind:"next_guide"} : proposed;
+    }
+    if (req.op === "observe") { clicks++; return {kind:"observed",stable:false}; }
+    assert.equal(req.op,"finish");
+  }, new AbortController().signal);
+  assert.equal(clicks,3);
+  assert.equal(calls,4);
+  assert.deepEqual(trace,["infer","observe","infer","observe","infer","observe","infer","finish"]);
+  await assert.rejects(runDesktopTurn({task,scope:"guide"},async()=>({kind:"window_step"}),new AbortController().signal));
+});

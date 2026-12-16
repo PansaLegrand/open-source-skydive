@@ -9,7 +9,7 @@ use skydive_controller::{ActionPermit, Decision, Mode, View};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub(super) fn arm_offer(s: &mut Session, id: u64, app: String) -> Answer<()> {
-    // No platform currently qualifies identity, template safety and readback.
+    // The production creation matrix has not qualified a native platform yet.
     // Only this initial absence of an adapter can offer a smaller operation.
     if !s.current(id) || s.issuing || s.pending_action.is_some() {
         return Err("The document request is no longer current.");
@@ -260,6 +260,54 @@ impl Task {
         self.finished = false;
         Continue(permit)
     }
+}
+
+// Trial only. A failed or uncertain New cannot degrade to the launch-only
+// offer. The worker owns the receipt through cancellation and IPC loss.
+pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<String> {
+    use super::{lock_session, Duration, Instant, IssuingGuard};
+    use crate::native::{blank::BlankDriver, InputActuator};
+    tauri::async_runtime::spawn_blocking(move || {
+        let start = Instant::now();
+        std::thread::sleep(Duration::from_millis(750));
+        let (view, permit, until) = {
+            let mut s = lock_session(&rt);
+            if !s.current(turn) || s.issuing {
+                return Err("Document task was stopped.");
+            }
+            let (id, ticket, view, until) = s.blank.take().ok_or("Document preview expired.")?;
+            if id != turn || Instant::now() >= until || view.revision != s.revision {
+                s.controller.cancel_through(turn);
+                return Err("Document task expired.");
+            }
+            let permit = s.controller.authorize(ticket, view).map_err(|d| d.as_str())?;
+            s.issuing = true;
+            (view, permit, until)
+        };
+        let _guard = IssuingGuard { rt: rt.clone() };
+        let result = BlankDriver(|| {
+            Instant::now() < until && lock_session(&rt).current(turn)
+                && crate::native::physical_input_age_ms().is_some_and(|age| {
+                    u128::from(age) > start.elapsed().as_millis()
+                })
+        }).execute(permit);
+        let evidence = match result {
+            Ok(Some(_)) => Some(1),
+            Ok(None) => None,
+            Err(_) => Some(0),
+        };
+        let mut s = lock_session(&rt);
+        s.revision += 1;
+        let after = View { revision: s.revision, ..view };
+        let decision = s.controller.observe(turn, after, evidence);
+        let outcome = match result {
+            Err(reason) => Err(reason),
+            Ok(Some(_)) if decision == Decision::Verified => Ok("Your blank document is ready.".to_owned()),
+            _ => Err("Creation is unverified. Check the editor and reconcile before continuing. New will not be repeated."),
+        };
+        s.record_tool_result(turn, &outcome);
+        outcome
+    }).await.map_err(|_| "Check the document before trying again.")?
 }
 
 #[cfg(test)]

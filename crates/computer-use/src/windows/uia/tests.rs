@@ -49,14 +49,21 @@ fn no_names_from_password_hidden_or_text_subtrees() {
         UIA_ComboBoxControlTypeId,
         UIA_CustomControlTypeId,
         UIA_DataItemControlTypeId,
-        UIA_DocumentControlTypeId,
         UIA_EditControlTypeId,
         UIA_TextControlTypeId,
         UIA_CONTROLTYPE_ID(-1),
     ] {
         assert_eq!(classify(kind, false, false), None);
     }
-    for kind in [UIA_ButtonControlTypeId, UIA_PaneControlTypeId] {
+    assert_eq!(
+        classify(UIA_DocumentControlTypeId, false, false),
+        Some(Kind::Branch)
+    );
+    for kind in [
+        UIA_ButtonControlTypeId,
+        UIA_PaneControlTypeId,
+        UIA_DocumentControlTypeId,
+    ] {
         assert_eq!(classify(kind, true, false), None);
         assert_eq!(classify(kind, false, true), None);
     }

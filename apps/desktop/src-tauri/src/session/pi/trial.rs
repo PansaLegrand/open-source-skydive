@@ -39,6 +39,7 @@ pub(crate) fn usage(value: &serde_json::Value) {
 
 struct Trial {
     settings: Settings,
+    native_tools: bool,
     image: String,
     calls: AtomicUsize,
     limit: usize,
@@ -74,7 +75,7 @@ pub(crate) fn prepare(live: bool, report: bool) -> Answer<()> {
     if !smoke_requested()
         || !destination
         || !settings.ready()
-        || settings.protocol != Protocol::Responses
+        || ((live || report) && settings.protocol != Protocol::Responses)
     {
         return Err(FAILED);
     }
@@ -96,6 +97,7 @@ pub(crate) fn prepare(live: bool, report: bool) -> Answer<()> {
     };
     TRIAL
         .set(Mutex::new(Some(Trial {
+            native_tools: live || settings.model == "loopback-functions",
             settings,
             limit,
             report,
@@ -264,6 +266,7 @@ impl Trial {
                     frame,
                     image,
                     menu,
+                    self.native_tools,
                     |_| {},
                 )
                 .await

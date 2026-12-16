@@ -38,6 +38,12 @@ If a microphone, model or service is unavailable, keep the wording and any confi
 7. **Verify across windows.** The controller checks a receipt against its original operation and source view. Keep that constraint. The driver compares the baseline with fresh state, correlates the destination to that operation and returns evidence on the original receipt. Adopt the proven destination only after settlement. Never substitute the new window ID in the old ticket or let an unrelated focused window stand in for it.
 8. **Hand back control.** Confirm the destination belongs to Pages, is new, editable and blank, and is the only new document for this request. A title, window count, OS acknowledgement or screenshot alone is insufficient. Use semantic editor state and a trustworthy document identity or an independently verified equivalent. Do not type a test character into a user's document. Leave any uncertain operation locked. Cancel pending work on takeover and reconcile any effect already in flight without reissuing it.
 
+## Empty Pages experiment
+
+The default build retains **Open Pages only**. The [experimental adapter](../crates/computer-use/src/blank.rs) has no device qualification. Only in an isolated disposable macOS account with existing Automation, Accessibility and Input Monitoring grants, start a debug build with `SKY_B10_DISPOSABLE=1 npm run desktop`. Use the installed Pages app in English with zero documents and zero windows. The trial requires Pages to be frontmost at preflight and dispatch. The composer may prevent this on some configurations. A failed preflight keeps the smaller offer.
+
+The [native bridge](../crates/computer-use/src/macos_pages.swift) requests one document by explicit template and checks the returned object against the sole document and window, template, empty body, modified flag and missing file. An independent AX check requires an empty, enabled, writable, focused text area. Unsupported identifiers or editor roles can block verification. A possible creation without proof stays locked. Never issue New again to get a better receipt. Cold starts, restored work, chooser handling and Windows equivalents remain open.
+
 ## Read-only Mac inventory
 
 The first adapter check is a separate developer diagnostic. In a disposable profile, open an editor with synthetic data. Run the command below with the path to its application bundle. The example path is illustrative. Running without a path reports the diagnostic process’s current Accessibility access. This can differ from the packaged application's access.

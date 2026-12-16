@@ -1,5 +1,7 @@
 // Stable case names are also the release evidence contract.
 export const journeys = Object.freeze({
+  "excerpt": "review page text locally before one read-only request",
+  "follow": "ending a walkthrough rejects late ink updates",
   "piResume": "resume one Pi conversation on a fresh native turn after verification",
   "piGuide": "a changed launch view makes Pi discard the old guide and recheck once",
   "piLaunch": "the original Pi ticket spans launch verification and a read-only guide",

@@ -659,3 +659,27 @@ The [scenario tests](../crates/controller/tests/scenarios.rs) reject read-only a
 The debug browser tools register type, scroll and link selection through the [Pi function registry](../apps/desktop/pi/functions.json). The Responses adapter checks framing and call identity. A separate Rust binding decodes strict arguments, checks the current page and constructs the native operation. The host dispatches its stored operation only after Pi echoes the same call ID, name and arguments. There is no name-based dispatch in the report workflow.
 
 Registry tests reject duplicate names, unknown executors, changed risk, widened schemas, duplicate arguments, altered IDs and stale offers. The loopback provider checks that executor and tier metadata never enter the function schema on the wire. The Mac Chrome replay verified the filter, scroll, navigation, page text, capture and independently reopened Word package. It used scripted provider output and no paid service. Ordinary desktop proposals and full hardware qualification remain separate.
+
+## Core desktop trials
+
+**17 December 2026 · macOS arm64 · development checkout based on 37048a1.** All paid requests in this series used Kie.ai. No external messages or real accounts were involved. The table includes failed development runs. Schemas, timeouts and prompts changed between runs, so combining the rows into a release success rate would be misleading.
+
+| Pi trial with synthetic input | Passed | Observations |
+|---|---:|---|
+| Sol, original streaming path | 4/6 | Incomplete Pages stream and misplaced visual target |
+| Sol, first function calls | 3/6 | Incorrect selection proposals on find and correction, plus vision timeout. Effects disabled |
+| Sol, revised guidance instruction | 5/6 | Invalid conditional-control result |
+| Terra, revised guidance instruction | 5/6 | Vision timed out |
+| Sol, repeat | 6/6 | Eight requests over 125.112 s including startup |
+| Sol, expanded action set | 4/6 | Conditional control failed and visual mark missed |
+| Sol, restricted checked IDs and explicit per-axis image scale | 6/6 | Eight metered calls, 9,282 reported tokens and 84.232 s including startup |
+
+The last run took 5.475 s for Pages intent, 12.135 s to find, 6.989 s to correct, 8.554 s to select, 22.591 s for the three-call conditional and 23.914 s for vision. A separate one-case mini-model attempt returned an invalid result. No sub-two-second model or real desktop reliability claim follows. The configured profile was unchanged. Run `npm run bench:pi:tools` for deterministic Responses and Chat Completions function calls or `npm run bench:pi` for the prior streaming comparison. The two function replays passed six cases each. The paid `npm run bench:pi -- --live` uses Kie Responses and the pinned synthetic image.
+
+**Desktop evidence.** A disposable Chrome profile exposed an exact window-title mismatch between Accessibility and CoreGraphics. After handling Chrome's app suffix, ten runs of `npm run bench:excerpt` read both synthetic facts without the second window's text or either input value. Five subsequent runs with `-- --capture` also checked the selected green window against a red bystander after decoding the marked JPEG. The native bridge requires a background capture worker. The pixel check uses green dominance to tolerate display color conversion. The diagnostic does not submit the page or retain an image. Windows driver tests cross-compiled for x86-64 GNU on Mac. No Windows execution was observed.
+
+**One scoped report.** A fresh Kie Terra `npm run demo:report -- --live --model gpt-6-1-terra` run completed four model calls, three verified actions in an isolated Chrome archive and a page read. Independent Word verification passed for the date, figures and negative controls. This used an intercepted synthetic archive and a new local document. The ordinary launcher has separate text and image review paths. General cross-app navigation and live editor control remain open.
+
+**Interruption evidence.** Forty launcher interactions passed with simulated native IPC. The synthetic audio and window replay recorded 128 corrections, 128 blocks on unresolved work and zero stale effects, including 32 deliberate mismatches. Human speech, physical input, real menu transitions and live B10 creation still require independent checks. The [real desktop matrix](../benchmarks/core/README.md) has zero qualified trials in this run. Its completion rate and incident rate are unknown. M1 and milestones A–D remain open.
+
+The foreground Mac editor fixture classified all six transitions as expected. The blank candidate exposed a writable text area with unknown enablement, so it cannot pass the stricter Pages readback. The separate moving Reports trial matched both frames and observed zero selection changes. Reproduce with `npm run bench:b10:observe` and `npm run bench:m1:tracking`.

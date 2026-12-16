@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 mod catalog;
-#[cfg(debug_assertions)]
+mod desktop_tools;
 pub(crate) mod functions;
 pub use catalog::{Menu, Profile};
 mod chat;
@@ -192,6 +192,8 @@ pub struct Turn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WindowTool {
+    ScrollDown { element_id: String },
+    ScrollUp { element_id: String },
     Wider,
     Narrower,
     Undo,
@@ -204,7 +206,9 @@ pub enum WindowTool {
 impl WindowTool {
     pub fn element_id(&self) -> Option<&str> {
         match self {
-            Self::SelectRow { element_id }
+            Self::ScrollDown { element_id }
+            | Self::ScrollUp { element_id }
+            | Self::SelectRow { element_id }
             | Self::Toggle { element_id }
             | Self::SelectTab { element_id } => Some(element_id),
             _ => None,
@@ -216,6 +220,8 @@ impl WindowTool {
             Self::Narrower => return Ok("Narrow window by 80".into()),
             Self::Undo => return Ok("Undo last verified change".into()),
             Self::UndoResize => return Ok("Undo last verified resize".into()),
+            Self::ScrollDown { .. } => "Scroll down 10% in",
+            Self::ScrollUp { .. } => "Scroll up 10% in",
             Self::SelectRow { .. } => "Select row",
             Self::Toggle { .. } => "Toggle",
             Self::SelectTab { .. } => "Select tab",
@@ -227,6 +233,10 @@ impl WindowTool {
         let el = hits.next().ok_or(stale)?;
         use crate::native::{control_kind, ControlKind};
         let compatible = match self {
+            Self::ScrollDown { .. } | Self::ScrollUp { .. } => {
+                matches!(el.role.as_str(), "AXScrollBar" | "ScrollBar")
+                    && el.bounds.height > el.bounds.width
+            }
             Self::SelectRow { .. } => el.role == "AXRow",
             Self::Toggle { .. } => control_kind(&el.role) == Some(ControlKind::Toggle),
             Self::SelectTab { .. } => control_kind(&el.role) == Some(ControlKind::Select),
@@ -823,6 +833,7 @@ pub async fn plan(
         observation,
         image,
         Menu::reference(profile),
+        false,
         on_preview,
     )
     .await
@@ -837,6 +848,7 @@ pub async fn plan_with_menu(
     observation: Option<&WindowObservation>,
     image: Option<&str>,
     menu: Menu,
+    native_tools: bool,
     on_preview: impl FnMut(&Plan) + Send,
 ) -> Answer<Plan> {
     if task.trim().is_empty() || task.chars().count() > 4096 {
@@ -850,6 +862,13 @@ pub async fn plan_with_menu(
     }
     if let Some(obs) = observation {
         sections.push(format_observation(obs));
+        if image.is_some() {
+            let badges = crate::native::grounding::badges(obs);
+            if !badges.is_empty() {
+                let marks:Vec<_>=badges.iter().map(|b|json!({"number":b.number,"rect":b.rect,"id":b.element.map(|i|&obs.elements[i].id)})).collect();
+                sections.push(format!("Image reference badges (0..1000): {}. Prefer exact semantic IDs. A null ID is a reference tile only. Locate the precise object inside it for guide_region. Never treat a badge itself as a control.",json!(marks)));
+            }
+        }
     }
     let prompt_text = if sections.is_empty() {
         task.trim().to_owned()
@@ -884,7 +903,11 @@ pub async fn plan_with_menu(
     if !menu.matches_data(image.is_some(), context.browser.is_some()) {
         return Err("The planner scope does not match the current request.");
     }
-    let system = menu.instructions();
+    let system = if native_tools {
+        menu.tool_instructions()
+    } else {
+        menu.instructions()
+    };
     let body = match s.protocol {
         Protocol::Responses => {
             responses::request(s.model.trim(), history, &prompt_text, image, &system)
@@ -913,6 +936,14 @@ pub async fn plan_with_menu(
         }
     };
 
+    if native_tools {
+        let schemas = menu.offered(observation)?;
+        let plan = functions::desktop(s, body, &schemas, desktop_tools::bind).await?;
+        if !menu.contains(&plan) {
+            return Err("Tool outside the current Pi menu.");
+        }
+        return validate_with_context(plan, observation, Some(context), image.is_some());
+    }
     let mut req = client()?
         .post(url)
         .header(

@@ -283,6 +283,17 @@ impl Host {
         let mut undo_after = None;
 
         let (op, bounds, caption) = match &intent {
+            WindowTool::ScrollDown { element_id } | WindowTool::ScrollUp { element_id } => {
+                let down = matches!(intent, WindowTool::ScrollDown { .. });
+                let scroll = native::Scroll::read(&w, element_id, down)?;
+                let bounds = scroll.element.bounds;
+                let caption = if down {
+                    "Scroll down 10%"
+                } else {
+                    "Scroll up 10%"
+                };
+                (SemanticOp::Scroll(scroll), bounds, caption.to_owned())
+            }
             WindowTool::SelectRow { element_id } => {
                 let rows = native::visible_rows(&w)?;
                 let proof = previous.as_ref().ok_or(reference::EXPIRED)?;
@@ -480,6 +491,11 @@ impl Host {
                 return Err(CHANGED);
             }
             match &op {
+                SemanticOp::Scroll(scroll) => {
+                    if native::Scroll::read(&fresh, &scroll.element.id, scroll.down)? != *scroll {
+                        return Err(CHANGED);
+                    }
+                }
                 SemanticOp::SelectRow { name, binding, .. } => {
                     let WindowTool::SelectRow { element_id } = &intent else {
                         return Err(CHANGED);
@@ -562,7 +578,9 @@ impl Host {
                 Decision::Verified => {
                     if matches!(
                         intent,
-                        WindowTool::Wider
+                        WindowTool::ScrollDown { .. }
+                            | WindowTool::ScrollUp { .. }
+                            | WindowTool::Wider
                             | WindowTool::Narrower
                             | WindowTool::Undo
                             | WindowTool::UndoResize
@@ -626,7 +644,20 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -
         {
             Ok(())
         }
-        "windows" => Err("Windows Assist currently supports only Wider, Narrower and Undo resize."),
+        "windows"
+            if caps.accessibility
+                && matches!(
+                    typed,
+                    Some(
+                        WindowTool::SelectTab { .. }
+                            | WindowTool::ScrollUp { .. }
+                            | WindowTool::ScrollDown { .. }
+                    )
+                ) =>
+        {
+            Ok(())
+        }
+        "windows" => Err("Use a verified native tab or resize on Windows."),
         _ => Err("Local Assist is unavailable on this platform."),
     }
 }

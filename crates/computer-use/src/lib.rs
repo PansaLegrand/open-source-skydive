@@ -4,11 +4,17 @@
 //! Guide is read-only. Assist admits only bounded platform-specific operations.
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+pub mod blank;
 pub mod browser;
 pub mod document;
 mod driver;
+mod fake;
+pub use fake::FakeDesktop;
+pub mod grounding;
+mod scroll;
 mod semantic;
 pub use driver::*;
+pub use scroll::Scroll;
 pub use semantic::*;
 
 #[cfg(target_os = "macos")]
@@ -224,6 +230,22 @@ pub fn cursor_position() -> Option<Point> {
     }
 }
 
+/// For opt-in walkthroughs only. No event posting or key logging.
+pub fn primary_button_down() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos::primary_button_down()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows::primary_button_down()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
 pub fn is_escape_down() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -276,8 +298,7 @@ pub fn capture_window_frame(window_id: u64) -> Result<CapturedFrame, &'static st
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = window_id;
-        Err("Scoped Windows Graphics Capture is not yet enabled; attach or paste a screenshot.")
+        windows::capture::frame(window_id)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -294,6 +315,39 @@ pub fn capture_window_jpeg(window_id: u64) -> Result<String, &'static str> {
 
 pub fn encode_jpeg_data_url(jpeg: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", encode_base64(jpeg))
+}
+
+/// Separate opt-in from labels. Never returns form field values or logs.
+pub fn document_excerpt(expected: &WindowInfo) -> Result<String, &'static str> {
+    const LOST: &str = "No stable readable text in this window. Your request is still here.";
+    let current = || {
+        find_window(expected.id).is_some_and(|w| {
+            w.pid == expected.pid
+                && w.title == expected.title
+                && w.bounds == expected.bounds
+                && w.app_name == expected.app_name
+        })
+    };
+    if !current() {
+        return Err(LOST);
+    }
+    #[cfg(target_os = "macos")]
+    let parts = macos::document_text(expected);
+    #[cfg(target_os = "windows")]
+    let parts = windows::uia::document_text(expected);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let parts: Option<Vec<String>> = None;
+    let parts = parts.ok_or(LOST)?;
+    let text = parts
+        .join("\n")
+        .trim()
+        .chars()
+        .take(6000)
+        .collect::<String>();
+    if text.is_empty() || !current() {
+        return Err(LOST);
+    }
+    Ok(text)
 }
 
 pub fn observe_window(window_id: u64, revision: u64) -> Result<WindowObservation, &'static str> {

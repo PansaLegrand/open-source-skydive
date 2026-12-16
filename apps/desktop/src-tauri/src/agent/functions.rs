@@ -1,16 +1,18 @@
-//! Native Responses function items for a scoped session. Only a single
+//! Native Responses and Chat Completions function items for a scoped session. Only a single
 //! completed, offered function may cross into Pi. No partial tool execution.
 use super::*;
 use serde_json::Value;
 const BAD: &str = "The provider returned no valid completed tool or answer.";
 
 #[derive(Debug)]
+#[cfg_attr(not(any(test, debug_assertions)), allow(dead_code))]
 pub(crate) struct Function<Op> {
     pub operation: Op,
     pub id: String,
     pub name: String,
     pub args: Value,
 }
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
 pub(crate) enum Outcome<Op> {
     Function(Function<Op>),
     Answer(String),
@@ -39,7 +41,7 @@ impl<Op> Function<Op> {
             || !offered.iter().any(|schema| schema["name"] == name)
             || item["type"] != "function_call"
             || !(item["status"].is_null() || item["status"] == "completed")
-            || raw.len() > 1024
+            || raw.len() > 65536
         {
             return Err(BAD);
         }
@@ -51,6 +53,7 @@ impl<Op> Function<Op> {
             args,
         })
     }
+    #[cfg(any(test, debug_assertions))]
     pub fn record(&self, input: &mut Vec<Value>, observed: Value) {
         input.push(json!({"type":"function_call","call_id":self.id,"name":self.name,"arguments":self.args.to_string()}));
         input.push(
@@ -89,6 +92,7 @@ fn decode<Op>(
     Ok(Outcome::Function(Function::parse(item, offered, bind)?))
 }
 
+#[cfg(debug_assertions)]
 pub(crate) async fn infer<Op>(
     cfg: &Settings,
     input: &[Value],
@@ -150,6 +154,119 @@ pub(crate) async fn infer<Op>(
         };
         println!("report_failure={category}");
     })
+}
+
+fn function_body(protocol: Protocol, mut body: Value, offered: &[Value]) -> Value {
+    body["stream"] = json!(false);
+    body["tool_choice"] = json!("required");
+    body["parallel_tool_calls"] = json!(false);
+    body["tools"] = Value::Array(
+        offered
+            .iter()
+            .cloned()
+            .map(|mut def| {
+                if protocol == Protocol::Chat {
+                    def.as_object_mut().unwrap().remove("type");
+                    json!({"type":"function","function":def})
+                } else {
+                    def
+                }
+            })
+            .collect(),
+    );
+    body
+}
+
+fn chat_item(reply: &Value) -> Answer<Value> {
+    let [choice] = reply["choices"].as_array().ok_or(BAD)?.as_slice() else {
+        return Err(BAD);
+    };
+    let msg = &choice["message"];
+    let [call] = msg["tool_calls"].as_array().ok_or(BAD)?.as_slice() else {
+        return Err(BAD);
+    };
+    if !reply["error"].is_null()
+        || choice["finish_reason"] != "tool_calls"
+        || msg["role"] != "assistant"
+        || !(msg["content"].is_null() || msg["content"] == "")
+        || !msg["refusal"].is_null()
+        || !msg["function_call"].is_null()
+        || call["type"] != "function"
+    {
+        return Err(BAD);
+    }
+    Ok(
+        json!({"type":"function_call","call_id":call["id"],"name":call["function"]["name"],"arguments":call["function"]["arguments"]}),
+    )
+}
+
+pub(super) async fn desktop(
+    cfg: &Settings,
+    body: Value,
+    offered: &[Value],
+    bind: impl FnOnce(&str, &str) -> BindResult<Plan>,
+) -> Answer<Plan> {
+    if offered.is_empty() {
+        return Err(BAD);
+    }
+    let visual = offered.iter().any(|s| s["name"] == "guide_region");
+    let mut request = client()?
+        .post(cfg.protocol.endpoint(&cfg.base)?)
+        .timeout(Duration::from_secs(if visual { 90 } else { 45 }))
+        .json(&function_body(cfg.protocol, body, offered));
+    if !cfg.key.is_empty() {
+        request = request.bearer_auth(&cfg.key);
+    }
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| "Planner unreachable. Check the connection.")?;
+    #[cfg(debug_assertions)]
+    crate::session::pi::trial::http(response.status().as_u16());
+    if !response.status().is_success() {
+        return Err("Planner rejected the tool request. Check model and tool support.");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| BAD)? {
+        if bytes.len() + chunk.len() > 1_048_576 {
+            return Err(BAD);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let reply: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+    #[cfg(debug_assertions)]
+    crate::session::pi::trial::usage(&reply);
+    let f = match cfg.protocol {
+        Protocol::Chat => Function::parse(&chat_item(&reply)?, offered, bind)?,
+        Protocol::Responses => match decode(&reply, offered, bind)? {
+            Outcome::Function(f) => f,
+            Outcome::Answer(_) => return Err(BAD),
+        },
+    };
+    Ok(f.operation)
+}
+
+#[cfg(test)]
+#[test]
+fn chat_requires_exactly_one_final_call_and_no_mixed_text() {
+    let schemas = Menu::reference(Profile::Guide).tools().unwrap();
+    let body = function_body(Protocol::Chat, json!({}), &schemas);
+    assert_eq!(body["tools"][0]["function"]["name"], "answer");
+    assert!(body["tools"][0]["function"]["type"].is_null());
+    let call = json!({"type":"function","id":"a","function":{"name":"answer","arguments":"{\"text\":\"hello\"}"}});
+    let ok = json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[call]}}]});
+    assert!(Function::parse(&chat_item(&ok).unwrap(), &schemas, desktop_tools::bind).is_ok());
+    for mode in 0..5 {
+        let mut bad = ok.clone();
+        match mode {
+            0 => bad["choices"][0]["finish_reason"] = json!("length"),
+            1 => bad["choices"][0]["message"]["content"] = json!("also"),
+            2 => bad["choices"][0]["message"]["tool_calls"] = json!([call, call]),
+            3 => bad["choices"][0]["message"]["refusal"] = json!("no"),
+            _ => bad["error"] = json!({}),
+        }
+        assert!(chat_item(&bad).is_err());
+    }
 }
 
 #[cfg(test)]

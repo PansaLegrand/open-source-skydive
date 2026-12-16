@@ -9,14 +9,15 @@ use ::windows::Win32::{
     },
     UI::{
         Accessibility::{
-            CUIAutomation8, IUIAutomation2, IUIAutomationElement, TreeScope_Element,
-            UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-            UIA_ControlTypePropertyId, UIA_GroupControlTypeId, UIA_IsEnabledPropertyId,
+            CUIAutomation8, IUIAutomation2, IUIAutomationElement,
+            IUIAutomationSelectionItemPattern, TreeScope_Element, UIA_BoundingRectanglePropertyId,
+            UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ControlTypePropertyId,
+            UIA_DocumentControlTypeId, UIA_GroupControlTypeId, UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_MenuBarControlTypeId,
             UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_NativeWindowHandlePropertyId,
             UIA_PaneControlTypeId, UIA_ProcessIdPropertyId, UIA_RadioButtonControlTypeId,
-            UIA_SplitButtonControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId,
-            UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
+            UIA_SelectionItemPatternId, UIA_SplitButtonControlTypeId, UIA_TabControlTypeId,
+            UIA_TabItemControlTypeId, UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
         },
         WindowsAndMessaging::{GetAncestor, GA_ROOT},
     },
@@ -33,11 +34,12 @@ use std::{
 };
 
 const DEADLINE: Duration = Duration::from_millis(500);
-const MAX_NODES: usize = 160;
-const MAX_DEPTH: usize = 8;
-const MAX_CONTROLS: usize = 48;
+const MAX_NODES: usize = 512;
+const MAX_DEPTH: usize = 14;
+const MAX_CONTROLS: usize = 128;
 
 struct Job {
+    excerpt: bool,
     window: WindowInfo,
     expires: Instant,
     reply: SyncSender<Option<Vec<UiElement>>>,
@@ -74,7 +76,8 @@ fn worker() -> Option<&'static SyncSender<Job>> {
                     READY.store(true, Ordering::Release);
                     while let Ok(job) = rx.recv() {
                         if Instant::now() < job.expires {
-                            let result = inspect(&client, &job.window, job.expires);
+                            let result =
+                                inspect(&client, &job.window, job.expires, None, job.excerpt, None);
                             let _ = job.reply.try_send(result);
                         }
                     }
@@ -101,6 +104,19 @@ pub(super) fn available() -> bool {
 }
 
 pub(crate) fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+    query(window, false)
+}
+pub(crate) fn document_text(window: &WindowInfo) -> Option<Vec<String>> {
+    let (elements, available) = query(window, true);
+    available.then(|| {
+        elements
+            .into_iter()
+            .filter(|e| e.role == "Text")
+            .map(|e| e.label)
+            .collect()
+    })
+}
+fn query(window: &WindowInfo, excerpt: bool) -> (Vec<UiElement>, bool) {
     if window.pid == std::process::id()
         || window.pid == 0
         || window.id == 0
@@ -113,6 +129,7 @@ pub(crate) fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     let result = worker().and_then(|tx| {
         let (reply, rx) = sync_channel(1);
         tx.try_send(Job {
+            excerpt,
             window: window.clone(),
             expires,
             reply,
@@ -175,18 +192,22 @@ fn classify(ty: UIA_CONTROLTYPE_ID, password: bool, offscreen: bool) -> Option<K
     }
     Some(match ty {
         UIA_PaneControlTypeId
+        | UIA_DocumentControlTypeId
         | UIA_GroupControlTypeId
         | UIA_MenuBarControlTypeId
         | UIA_MenuControlTypeId
         | UIA_ToolBarControlTypeId
         | UIA_TabControlTypeId => Kind::Branch,
+        ::windows::Win32::UI::Accessibility::UIA_ScrollBarControlTypeId => {
+            Kind::Control("ScrollBar")
+        }
         UIA_ButtonControlTypeId => Kind::Control("Button"),
         UIA_SplitButtonControlTypeId => Kind::Control("SplitButton"),
         UIA_CheckBoxControlTypeId => Kind::Control("CheckBox"),
         UIA_RadioButtonControlTypeId => Kind::Control("RadioButton"),
         UIA_MenuItemControlTypeId => Kind::Control("MenuItem"),
         UIA_TabItemControlTypeId => Kind::Control("TabItem"),
-        // No edit, combo, text, document, data, custom or unknown subtree.
+        // No edit, combo, text, data, custom or unknown subtree.
         _ => return None,
     })
 }
@@ -215,6 +236,7 @@ fn visit(
     window: &WindowInfo,
     path: u64,
     expires: Instant,
+    read_text: bool,
 ) -> Option<Visit> {
     // SAFETY: cached properties belong to this one element. The name and
     // automation identifier are queried only after the allowlist and scope.
@@ -227,11 +249,17 @@ fn visit(
             return None;
         }
         let ty = node.CachedControlType().ok()?;
-        let kind = classify(
-            ty,
-            node.CachedIsPassword().ok()?.as_bool(),
-            node.CachedIsOffscreen().ok()?.as_bool(),
-        )?;
+        let password = node.CachedIsPassword().ok()?.as_bool();
+        let hidden = node.CachedIsOffscreen().ok()?.as_bool();
+        let kind = if read_text
+            && !password
+            && !hidden
+            && ty == ::windows::Win32::UI::Accessibility::UIA_TextControlTypeId
+        {
+            Kind::Control("Text")
+        } else {
+            classify(ty, password, hidden)?
+        };
         let Kind::Control(role) = kind else {
             return Some(Visit::Descend);
         };
@@ -253,14 +281,14 @@ fn visit(
             return None;
         }
         let native = node.CurrentAutomationId().ok()?;
-        if (handle.is_invalid() && native.is_empty())
+        if (role != "Text" && handle.is_invalid() && native.is_empty())
             || native.len() > 256
             || Instant::now() >= expires
         {
             return None;
         }
         let name = node.CurrentName().ok()?;
-        if name.is_empty() || name.len() > 96 {
+        if name.is_empty() || name.len() > if role == "Text" { 1200 } else { 96 } {
             return None;
         }
         let label = String::from_utf16(&name).ok()?;
@@ -293,6 +321,9 @@ fn inspect(
     client: &IUIAutomation2,
     window: &WindowInfo,
     expires: Instant,
+    mut tabs: Option<&mut Vec<Tab>>,
+    excerpt: bool,
+    mut bar: Option<&mut Bar>,
 ) -> Option<Vec<UiElement>> {
     let hwnd = HWND(window.id as u32 as i32 as isize as *mut _);
     if !current(window, hwnd) {
@@ -324,9 +355,9 @@ fn inspect(
             cache.AddProperty(property).ok()?;
         }
         let mut items = Vec::new();
-        let mut queue = VecDeque::from([(root.clone(), 0_u64, 0_usize)]);
+        let mut queue = VecDeque::from([(root.clone(), 0_u64, 0_usize, false)]);
         let mut visited = 0;
-        'tree: while let Some((parent, parent_path, depth)) = queue.pop_front() {
+        'tree: while let Some((parent, parent_path, depth, document)) = queue.pop_front() {
             if Instant::now() >= expires {
                 return None;
             }
@@ -337,16 +368,67 @@ fn inspect(
                     return None;
                 }
                 let path = fingerprint((parent_path, index));
-                match visit(&child, window, path, expires) {
+                match visit(&child, window, path, expires, excerpt && document) {
                     Some(Visit::Descend) if depth + 1 < MAX_DEPTH => {
-                        queue.push_back((child.clone(), path, depth + 1));
+                        queue.push_back((
+                            child.clone(),
+                            path,
+                            depth + 1,
+                            document
+                                || child.CachedControlType().ok()? == UIA_DocumentControlTypeId,
+                        ));
                     }
-                    Some(Visit::Emit(item)) => items.push(item),
+                    Some(Visit::Emit(item)) => {
+                        if let Some(bar) = bar
+                            .as_deref_mut()
+                            .filter(|bar| item.role == "ScrollBar" && bar.id == item.id)
+                        {
+                            if bar.found.is_some() {
+                                return None;
+                            }
+                            bar.found = Some((item.clone(), child.clone(), path));
+                        }
+                        if let Some(list) = tabs.as_deref_mut() {
+                            if item.role == "TabItem" {
+                                if list.iter().any(|t| {
+                                    t.item.id == item.id
+                                        || t.item.label.eq_ignore_ascii_case(&item.label)
+                                }) {
+                                    return None;
+                                }
+                                if item.enabled
+                                    && crate::semantic::navigation(&item.role, &item.label)
+                                {
+                                    let pattern: IUIAutomationSelectionItemPattern = child
+                                        .GetCurrentPatternAs(UIA_SelectionItemPatternId)
+                                        .ok()?;
+                                    let group = pattern.CurrentSelectionContainer().ok()?;
+                                    if group.CurrentControlType().ok()? != UIA_TabControlTypeId
+                                        || group.CurrentProcessId().ok()? as u32 != window.pid
+                                        || !client.CompareElements(&parent, &group).ok()?.as_bool()
+                                    {
+                                        return None;
+                                    }
+                                    list.push(Tab {
+                                        item: item.clone(),
+                                        selected: pattern.CurrentIsSelected().ok()?.as_bool(),
+                                        node: child.clone(),
+                                        pattern,
+                                        path,
+                                    });
+                                }
+                            }
+                        }
+                        items.push(item);
+                    }
                     _ => {}
                 }
                 index += 1;
                 visited += 1;
                 if visited >= MAX_NODES || items.len() >= MAX_CONTROLS {
+                    if tabs.is_some() || bar.is_some() {
+                        return None;
+                    }
                     break 'tree;
                 }
                 if Instant::now() >= expires {
@@ -367,6 +449,241 @@ fn inspect(
         }
         Some(items)
     }
+}
+
+struct Tab {
+    item: UiElement,
+    path: u64,
+    selected: bool,
+    node: IUIAutomationElement,
+    pattern: IUIAutomationSelectionItemPattern,
+}
+
+const LOST: &str = "The selected native tab is no longer available.";
+
+// The synchronous Assist worker owns the COM objects until readback.
+// Never put a mutation in the observation worker's job queue.
+fn with_client<T>(
+    f: impl FnOnce(&IUIAutomation2) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    struct Local;
+    impl Drop for Local {
+        fn drop(&mut self) {
+            unsafe { CoUninitialize() }
+        }
+    }
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED)
+            .ok()
+            .map_err(|_| LOST)?;
+    }
+    let _local = Local;
+    f(&client().ok_or(LOST)?)
+}
+
+fn scan(client: &IUIAutomation2, w: &WindowInfo, focused: bool) -> Result<Vec<Tab>, &'static str> {
+    if w.pid == 0 || w.pid == std::process::id() || w.id == 0 || w.id > u32::MAX as u64 {
+        return Err(LOST);
+    }
+    let mut tabs = vec![];
+    inspect(
+        client,
+        w,
+        Instant::now() + DEADLINE,
+        Some(&mut tabs),
+        false,
+        None,
+    )
+    .ok_or(LOST)?;
+    if focused && unsafe { super::GetForegroundWindow() } as u32 as u64 != w.id {
+        return Err(LOST);
+    }
+    Ok(tabs)
+}
+
+pub(crate) fn tabs(w: &WindowInfo, focused: bool) -> Result<Vec<(UiElement, i64)>, &'static str> {
+    with_client(|client| {
+        Ok(scan(client, w, focused)?
+            .into_iter()
+            .map(|t| (t.item, i64::from(t.selected)))
+            .collect())
+    })
+}
+
+pub(super) fn select(
+    w: &WindowInfo,
+    op: &crate::SemanticOp,
+    current_turn: impl Fn() -> bool,
+) -> Result<Option<u64>, &'static str> {
+    let crate::SemanticOp::InvokeElement {
+        element_id,
+        role,
+        label,
+        bounds,
+        before_state: 0,
+    } = op
+    else {
+        return Err(LOST);
+    };
+    let start = Instant::now();
+    let valid = || {
+        current_turn()
+            && super::physical_input_age_ms()
+                .is_some_and(|age| u128::from(age) > start.elapsed().as_millis())
+    };
+    with_client(|client| {
+        let before = scan(client, w, true)?
+            .into_iter()
+            .find(|t| {
+                t.item.id == *element_id
+                    && t.item.role == *role
+                    && t.item.label == *label
+                    && t.item.bounds == *bounds
+                    && !t.selected
+            })
+            .ok_or(LOST)?;
+        let deadline = start + DEADLINE;
+        let Some(Visit::Emit(check)) = visit(&before.node, w, before.path, deadline, false) else {
+            return Err(LOST);
+        };
+        // SAFETY: the original HWND, node and selection pattern are local to this MTA.
+        unsafe {
+            let hwnd = HWND(w.id as u32 as i32 as isize as *mut _);
+            if check != before.item
+                || !before.node.CurrentIsEnabled().map_err(|_| LOST)?.as_bool()
+                || before
+                    .pattern
+                    .CurrentIsSelected()
+                    .map_err(|_| LOST)?
+                    .as_bool()
+                || !current(w, hwnd)
+                || super::GetForegroundWindow() != hwnd.0 as isize
+                || Instant::now() >= deadline
+                || !valid()
+            {
+                return Err(LOST);
+            }
+            let _ = before.pattern.Select();
+            let after = scan(client, w, true)
+                .ok()
+                .and_then(|list| list.into_iter().find(|t| t.item == before.item));
+            Ok(after
+                .filter(|t| {
+                    t.selected
+                        && valid()
+                        && client
+                            .CompareElements(&before.node, &t.node)
+                            .is_ok_and(|v| v.as_bool())
+                })
+                .map(|_| 1))
+        }
+    })
+}
+
+use ::windows::Win32::UI::Accessibility::{
+    IUIAutomationRangeValuePattern, OrientationType_Vertical, UIA_RangeValuePatternId,
+};
+struct Bar {
+    id: String,
+    found: Option<(UiElement, IUIAutomationElement, u64)>,
+}
+fn bar(
+    client: &IUIAutomation2,
+    w: &WindowInfo,
+    id: &str,
+    down: bool,
+) -> Option<(
+    crate::Scroll,
+    IUIAutomationElement,
+    IUIAutomationRangeValuePattern,
+)> {
+    if w.pid == 0 || w.pid == std::process::id() || w.id == 0 || w.id > u32::MAX as u64 {
+        return None;
+    }
+    let mut bar = Bar {
+        id: id.to_owned(),
+        found: None,
+    };
+    let deadline = Instant::now() + DEADLINE;
+    inspect(client, w, deadline, None, false, Some(&mut bar))?;
+    let (element, node, path) = bar.found?;
+    unsafe {
+        let pattern: IUIAutomationRangeValuePattern =
+            node.GetCurrentPatternAs(UIA_RangeValuePatternId).ok()?;
+        let before = pattern.CurrentValue().ok()?;
+        let min = pattern.CurrentMinimum().ok()?;
+        let max = pattern.CurrentMaximum().ok()?;
+        if pattern.CurrentIsReadOnly().ok()?.as_bool()
+            || node.CurrentOrientation().ok()? != OrientationType_Vertical
+            || !node.CurrentIsEnabled().ok()?.as_bool()
+            || !matches!(visit(&node,w,path,deadline,false)?,Visit::Emit(item) if item==element)
+            || !current(w, HWND(w.id as u32 as i32 as isize as *mut _))
+            || super::GetForegroundWindow() as u32 as u64 != w.id
+            || Instant::now() >= deadline
+        {
+            return None;
+        }
+        Some((
+            crate::Scroll {
+                element,
+                down,
+                before,
+                min,
+                max,
+            },
+            node,
+            pattern,
+        ))
+    }
+}
+
+pub(crate) fn read_scroll(
+    w: &WindowInfo,
+    id: &str,
+    down: bool,
+) -> Result<crate::Scroll, &'static str> {
+    with_client(|client| {
+        let (op, _, _) = bar(client, w, id, down).ok_or(LOST)?;
+        op.next().ok_or(crate::scroll::CHANGED)?;
+        Ok(op)
+    })
+}
+
+pub(super) fn scroll(
+    w: &WindowInfo,
+    op: &crate::Scroll,
+    active: impl Fn() -> bool,
+) -> Result<Option<u64>, &'static str> {
+    let start = Instant::now();
+    let valid = || {
+        active()
+            && super::physical_input_age_ms()
+                .is_some_and(|age| u128::from(age) > start.elapsed().as_millis())
+    };
+    with_client(|client| {
+        let (fresh, node, pattern) =
+            bar(client, w, &op.element.id, op.down).ok_or(crate::scroll::CHANGED)?;
+        let next = op.next().ok_or(crate::scroll::CHANGED)?;
+        // SAFETY: the pattern belongs to a scoped native scroll bar on this MTA.
+        unsafe {
+            if &fresh != op
+                || pattern.CurrentValue().ok() != Some(op.before)
+                || super::GetForegroundWindow() as u32 as u64 != w.id
+                || !valid()
+            {
+                return Err(crate::scroll::CHANGED);
+            }
+            let _ = pattern.SetValue(next);
+            Ok(bar(client, w, &op.element.id, op.down)
+                .filter(|(_, after, _)| {
+                    client
+                        .CompareElements(&node, after)
+                        .is_ok_and(|v| v.as_bool())
+                        && valid()
+                })
+                .and_then(|(after, _, _)| op.verified(&after)))
+        }
+    })
 }
 
 #[cfg(test)]

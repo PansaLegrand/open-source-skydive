@@ -13,7 +13,7 @@ const REFRESH: &str = "List changed, ambiguous or unavailable. Select a unique v
 const BLOCKED: &str = "This AX attribute is read-only or unavailable.";
 const CONTROL_MISSING: &str = "Control changed, ambiguous or unavailable. Refresh and try again.";
 const CONTROL_UNSUPPORTED: &str =
-    "Press is limited to approved display settings in the matching Skydive Reports app.";
+    "Only native tabs, disclosure triangles and verified sample display controls are supported.";
 const STOPPED: &str = "Cancelled before dispatch.";
 const MAX_ROWS: usize = 80;
 
@@ -458,15 +458,11 @@ fn approved_identity(el: &UiElement, identifier: Option<&str>, title: Option<&st
 }
 
 fn control_root(window: &WindowInfo, focus: bool) -> Result<CfOwned> {
-    if window.pid == 0
-        || window.pid > i32::MAX as u32
-        || !unsafe { skydive_display_controls_owner(window.pid as i32) }
-    {
+    if window.pid == 0 || window.pid > i32::MAX as u32 || window.pid == std::process::id() {
         return Err(CONTROL_UNSUPPORTED);
     }
     let root = check_scope(window, focus)?;
-    if !identity(&root, window.pid) || text(&root, "AXTitle").as_deref() != Some("Skydive Reports")
-    {
+    if !identity(&root, window.pid) || text(&root, "AXTitle").as_deref() != Some(&window.title) {
         return Err(CONTROL_MISSING);
     }
     Ok(root)
@@ -482,6 +478,26 @@ fn inside(outer: Rect, inner: Rect) -> bool {
 
 // Read directly from the node at the point of use. Only AXTitle is a
 // command label, even when Guide used a fallback description for a mark.
+fn navigation_node(node: &CfOwned, el: &UiElement) -> bool {
+    if !crate::semantic::navigation(&el.role, &el.label)
+        || text(node, "AXTitle").as_deref() != Some(&el.label)
+    {
+        return false;
+    }
+    if el.role == "AXDisclosureTriangle" {
+        return true;
+    }
+    // AppKit tabs frequently present as radio buttons. Require actual
+    // membership in the parent's AXTabs array, never a stand-alone radio.
+    let Some(group) = (unsafe { ax_attr(node.as_ptr(), "AXParent") }) else {
+        return false;
+    };
+    prepare_ax(group.as_ptr())
+        && text(&group, "AXRole").as_deref() == Some("AXTabGroup")
+        && children(&group, "AXTabs", 64)
+            .is_some_and(|tabs| tabs.iter().filter(|t| same_node(t, node)).count() == 1)
+}
+
 fn control_state(
     window: &WindowInfo,
     root: &CfOwned,
@@ -492,11 +508,13 @@ fn control_state(
     if !has_binary_control_shape(el)
         || !inside(window.bounds, el.bounds)
         || !identity(node, window.pid)
-        || !approved_identity(
-            el,
-            text(node, "AXIdentifier").as_deref(),
-            text(node, "AXTitle").as_deref(),
-        )
+        || !(navigation_node(node, el)
+            || (approved_identity(
+                el,
+                text(node, "AXIdentifier").as_deref(),
+                text(node, "AXTitle").as_deref(),
+            ) && window.title == "Skydive Reports"
+                && unsafe { skydive_display_controls_owner(window.pid as i32) }))
         || !supports_action(node, "AXPress")
         || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }
             .is_some_and(|parent| same_node(root, &parent))
@@ -606,7 +624,11 @@ fn invoke_element(
     before_state: i64,
     current: &impl Fn() -> bool,
 ) -> Result<Option<u64>> {
-    display_setting(expected_role, expected_label).ok_or(CONTROL_UNSUPPORTED)?;
+    if !crate::semantic::navigation(expected_role, expected_label)
+        && display_setting(expected_role, expected_label).is_none()
+    {
+        return Err(CONTROL_UNSUPPORTED);
+    }
     let kind = control_kind(expected_role).ok_or(CONTROL_UNSUPPORTED)?;
     let expected_after = expected_after_state(kind, before_state)?;
     let found = find_control(window, expected_id, true)?;
@@ -869,6 +891,7 @@ pub(crate) fn execute_semantic(
                 .is_some_and(|age| u128::from(age) > started.elapsed().as_millis())
     };
     match action.op {
+        SemanticOp::Scroll(op) => scroll(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,
             bounds,
@@ -891,6 +914,109 @@ pub(crate) fn execute_semantic(
             &still_current,
         ),
     }
+}
+
+fn bar(window: &WindowInfo, id: &str, down: bool) -> Result<(crate::Scroll, CfOwned)> {
+    let root = check_scope(window, true)?;
+    let mut hits = Vec::new();
+    let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
+    let complete = walk_elements(window, start, |node, el| {
+        if el.id == id && el.role == "AXScrollBar" {
+            if let Some(node) = unsafe { CfOwned::from_retain(node.as_ptr()) } {
+                hits.push((el, node));
+            }
+        }
+    });
+    if !complete || hits.len() != 1 {
+        return Err(CHANGED);
+    }
+    let (element, node) = hits.pop().ok_or(CHANGED)?;
+    if !inside(window.bounds, element.bounds)
+        || !identity(&node, window.pid)
+        || text(&node, "AXOrientation").as_deref() != Some("AXVerticalOrientation")
+        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|w| same_node(&root, &w))
+        || !same_node(&root, &check_scope(window, true)?)
+    {
+        return Err(CHANGED);
+    }
+    let before = bar_value(&node).ok_or(CHANGED)?;
+    writable(&node, "AXValue")?;
+    Ok((
+        crate::Scroll {
+            element,
+            down,
+            before,
+            min: 0.,
+            max: 1.,
+        },
+        node,
+    ))
+}
+
+fn bar_value(node: &CfOwned) -> Option<f64> {
+    let mut value = 0.;
+    unsafe {
+        let number = ax_attr(node.as_ptr(), "AXValue")?;
+        if CFGetTypeID(number.as_ptr()) != CFNumberGetTypeID()
+            || CFNumberGetValue(number.as_ptr(), 6, (&raw mut value).cast()) == 0
+        {
+            return None;
+        }
+    }
+    Some(value)
+}
+
+pub(crate) fn read_scroll(window: &WindowInfo, id: &str, down: bool) -> Result<crate::Scroll> {
+    let (op, _) = bar(window, id, down)?;
+    op.next().ok_or(crate::scroll::CHANGED)?;
+    Ok(op)
+}
+
+fn scroll(
+    window: &WindowInfo,
+    op: &crate::Scroll,
+    current: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    unsafe extern "C" {
+        fn CFNumberCreate(
+            allocator: *const c_void,
+            kind: isize,
+            value: *const c_void,
+        ) -> *const c_void;
+    }
+    let next = op.next().ok_or(BLOCKED)?;
+    let (fresh, node) = bar(window, &op.element.id, op.down)?;
+    if &fresh != op {
+        return Err(CHANGED);
+    }
+    let key = writable(&node, "AXValue")?;
+    // kCFNumberFloat64Type. Pass one fixed scalar to the verified bar.
+    let value = unsafe {
+        CfOwned::from_create(CFNumberCreate(
+            std::ptr::null(),
+            6,
+            (&raw const next).cast(),
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    if bar_value(&node) != Some(op.before)
+        || !same_view(
+            window,
+            &crate::find_window(window.id)
+                .filter(|w| w.is_focused)
+                .ok_or(CHANGED)?,
+        )
+    {
+        return Err(CHANGED);
+    }
+    guard(current)?;
+    unsafe {
+        AXUIElementSetAttributeValue(node.as_ptr(), key.as_ptr(), value.as_ptr());
+    }
+    Ok(bar(window, &op.element.id, op.down)
+        .ok()
+        .filter(|(_, after)| same_node(&node, after) && current())
+        .and_then(|(after, _)| op.verified(&after)))
 }
 
 #[cfg(test)]
@@ -1115,7 +1241,7 @@ mod tests {
                     op: SemanticOp::InvokeElement {
                         element_id: "ax:deadbeef".into(),
                         role: "AXCheckBox".into(),
-                        label: "Wrap".into(),
+                        label: "Show details".into(),
                         bounds: window.bounds,
                         before_state: 0,
                     },

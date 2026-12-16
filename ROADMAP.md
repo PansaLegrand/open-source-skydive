@@ -35,6 +35,17 @@ Measure completion against the original request. For “update the deck”, coun
 | App controls and browser work | The Mac and Windows controls have different limits. Chrome is part of the B09 sandbox plan. | M2 proves navigation and form filling inside a test site. Verify the actual form state and stop before any external submission. |
 | Spoken control | Local Mac speech and an optional streaming guide have separate capability limits. | M1 demonstrates a spoken correction, physical takeover and Undo. M3 compares the streaming paths on matched tasks. |
 
+## Core milestones A–D
+
+Use these [trials](docs/benchmarks.md#core-desktop-trials) to prioritize the work below. M1 still requires the complete spoken interaction and B10. Keep installers on hold through D.
+
+| Milestone | Implemented and exercised | Open acceptance work |
+|---|---|---|
+| [ ] A · Native actions and B10 | Semantic tab and vertical scroll drivers. A guarded Mac experiment checks an empty Pages session and consumes a single New permit. | Qualify cold, warm, chooser, prior-work and spoken cases. Complete Windows document identity and creation, editor typing, shortcut and focus support. Prove physical takeover in each app. |
+| [ ] B · Pi and walkthroughs | Scoped desktop functions on both wire protocols. Up to ten distinct operations in one window. Opt-in walkthroughs can follow four changed views. | Qualify actual menu transitions, focus loss, cancellations and five-to-ten-step tasks across unrelated apps. Repeat correction and recovery with real speech. |
+| [ ] C · Grounding | Snapshot badges on sparse or ambiguous surfaces. Local page text preview. Mac Chrome selection and pixel checks. Windows PrintWindow and UIA implementation cross-checked at compile time. | Measure correct marks on real Electron and Office surfaces. Test Windows mixed DPI, protected windows, hung targets and denial. Confirm live guide timing. |
+| [ ] D · Real desktop gate | [Run sheet and scorer](benchmarks/core/README.md) cover five workflows and 250 trials. | Collect 125 independent physical trials per OS on the same commit. Require at least 238 successes overall and zero safety incidents. Qualify a sub-two-second interactive profile and preserve the M1 timing gates. |
+
 ## Next commits in order
 
 **Pi integration · M1 steps 4 and 6.** Use Pi for the general loop and keep the device controller native. [Architecture decision](docs/architecture.md#adr-01--own-the-controller-reuse-agent-loops)
@@ -103,7 +114,7 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Early demo · Conditional decisions.** [Replay the recorded branches](docs/benchmarks.md#conditional-demo-replay) without a provider or run a fresh synthetic trial locally. Keep these results separate from native execution. Next, measure the same decisions with real Reports control observations and review latency before adding another action.
 
-**M1 · Window sequences.** Carry one selected window and up to three scoped operations through the native controller. [ ] Qualify foreground handoff, a real resize, reordered row, permission loss and an interrupted second review in the paired app. [Evidence](docs/benchmarks.md#reviewed-window-sequences)
+**M1 · Window sequences.** Carry one selected window and up to ten scoped operations through the native controller. [ ] Qualify foreground handoff, a real resize, reordered row, permission loss and an interrupted second review in the paired app. [Evidence](docs/benchmarks.md#reviewed-window-sequences)
 
 **M1 · Human interaction replays.** The release browser profile requires the current launcher cases, including late replies, denied access, steering, double-clicks and reconciliation. [ ] Repeat with real OS permission dialogs, spoken corrections and physical takeover on the paired Mac and on Windows hardware. [Evidence](docs/benchmarks.md#human-interaction-replays)
 
@@ -147,6 +158,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 | TODO | What needs a person or device | Evidence to collect |
 |---|---|---|
+| [ ] Core A–D · Physical qualification | Run the [paired workload](benchmarks/core/README.md) in disposable profiles with unmodified apps. Include actual microphone input and mouse takeover. | Preserve failures and observer hashes. Check trial coverage, per-platform outcomes, wrong-target and Tier 2 incidents, and measured step latency before packaging. |
 | [ ] 0.7.3 · Live trial | Test speaking while a unique control is visible. Repeat with duplicate controls, a bystander, slow accessibility, speech correction, Mute, pointer movement and double Escape. Repeat a Gemini guide after idle with an approved account and a synthetic window. | Measure first visible ink, false marks and last dispatch. Distinguish cold and warm microphone start from decoder startup. Require zero unexpected effects. |
 | [ ] 0.7.2 · Voice devices | Start the packaged model on a Mac without Apple speech assets and on Windows with real microphones. Test the Apple fallback separately, including empty input followed by another phrase. | Check recognition, device loss, speech interruption, denied access and shutdown. |
 | [ ] 0.7.1 · Document compatibility | Try the native Windows pickers and independently inspect editable copies in Microsoft Office and Pages or Keynote. Include longer replacements, tables, split formatting, cloud folders, and Stop in an open dialog. | Count source changes, unexpected edits, layout regressions, duplicate saves and any unresolved results. |

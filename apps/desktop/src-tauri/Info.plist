@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+<key>NSAppleEventsUsageDescription</key><string>Verify a new unsaved blank document in an empty Pages session during a disposable desktop trial.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize English commands locally during your selected-window Assist session. No cloud fallback.</string>
 <key>NSMicrophoneUsageDescription</key><string>Use the microphone after you start on-device Assist or approve a hosted Live Guide session.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>

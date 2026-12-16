@@ -88,6 +88,12 @@ async function fixture(t, permission=true, previous=null) {
         }
         state.listening=args.action==="voice";
         return;
+      case "preview_text":
+        if (args.expectedTurn!==state.turn_id || !args.task) throw Error("Stale excerpt");
+        return {id:++state.turn_id,text:"Public units 314"};
+      case "follow_guide":
+        if (args.id!==state.turn_id) throw Error("Stale guide");
+        return new Promise(resolve=>{pi.finishWalk=resolve;});
       case "pi_exchange":
         pi.calls.push(args);
         return pi.respond(args);
@@ -832,4 +838,41 @@ test(journeys.voiceChange,async t=>{
     assert.equal(f.plans.length,1);
     assert.equal(await f.page.locator("#end-voice-window").isVisible(),false);
   }
+});
+
+test(journeys.excerpt, async t=>{
+  const f=await fixture(t);
+  const task="Draft a short summary.";
+  await f.input.fill(task);
+  await f.button("More options").click();
+  await f.button("Preview page text").click();
+  await f.button("Share excerpt once").waitFor();
+  const id=f.state.turn_id;
+  assert.equal(f.plans.length,0);
+  assert.equal(await f.page.locator("#body").textContent(),"Public units 314");
+  await f.button("Share excerpt once").click();
+  await eventually(()=>f.plans.length===1);
+  assert.equal(f.plans[0].args.excerptTurn,id);
+  assert.equal(f.plans[0].args.task,task);
+  assert.equal(f.plans[0].args.image,null);
+  await f.deliver(0,{plan:{kind:"answer",text:"314 units."},excerpt_answer:true});
+  await f.button("Review as Word draft").waitFor();
+  assert.equal(f.starts.length,0);
+});
+
+test(journeys.follow, async t=>{
+  const f=await fixture(t);
+  await f.submit("Show me how to print");
+  await f.deliver(0,{can_follow:true,overlay_shown:true,plan:{kind:"guide_element",label:"File",instruction:"Click File",element_id:"file"}});
+  const id=f.state.turn_id;
+  await f.button("Follow steps").click();
+  await eventually(()=>!!f.pi.finishWalk);
+  await f.notify("session:guide",{id,label:"Print",instruction:"Open the print panel."});
+  assert.equal(await f.page.locator("#heading").textContent(),"Print");
+  await f.page.locator("#stop").click();
+  await f.stopped();
+  f.pi.finishWalk("late");
+  await f.notify("session:guide",{id,label:"Late",instruction:"Ignore"});
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+  assert.equal(f.starts.length,0);
 });

@@ -33,6 +33,7 @@ pub fn has_binary_control_shape(el: &UiElement) -> bool {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SemanticOp {
+    Scroll(crate::Scroll),
     SelectRow {
         name: String,
         bounds: Rect,
@@ -54,12 +55,82 @@ pub struct SemanticAction {
     pub window: WindowInfo,
     pub op: SemanticOp,
 }
+// Narrow the *effect* first. The text veto is defense in depth, never
+// authority to invoke an arbitrary button, link, menu item or form field.
+pub(crate) fn navigation(role: &str, label: &str) -> bool {
+    if !matches!(role, "AXTab" | "AXTabButton" | "AXRadioButton" | "AXDisclosureTriangle" | "TabItem")
+        || label.trim().is_empty() || label.len() > 192
+        || label.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+        return false;
+    }
+    let key = label
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>();
+    !key.is_empty()
+        && ![
+            "send",
+            "submit",
+            "delete",
+            "remove",
+            "erase",
+            "pay",
+            "buy",
+            "purchase",
+            "order",
+            "publish",
+            "share",
+            "password",
+            "passcode",
+            "signin",
+            "login",
+            "authenticate",
+            "authorize",
+            "approve",
+            "permission",
+            "access",
+            "transfer",
+            "overwrite",
+            "invite",
+            "logout",
+            "install",
+            "发送",
+            "删除",
+            "支付",
+            "购买",
+            "发布",
+            "共享",
+            "分享",
+            "密码",
+            "登录",
+            "授权",
+        ]
+        .iter()
+        .any(|word| key.contains(word))
+}
+
 impl skydive_controller::ActionPolicy for SemanticAction {
     fn risk_tier(&self) -> skydive_controller::RiskTier {
         match &self.op {
-            SemanticOp::SelectRow { .. }
-            | SemanticOp::Resize { .. }
-            | SemanticOp::InvokeElement { .. } => skydive_controller::RiskTier::Bounded,
+            SemanticOp::Scroll(op) if op.next().is_none() => {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::InvokeElement {
+                role,
+                label,
+                element_id,
+                bounds,
+                before_state,
+            } if !(navigation(role, label)
+                || (role == "AXCheckBox" && label == "Show details"))
+                || element_id.is_empty()
+                || !bounds.is_valid()
+                || !matches!(before_state, 0 | 1) =>
+            {
+                skydive_controller::RiskTier::Consequential
+            }
+            _ => skydive_controller::RiskTier::Bounded,
         }
     }
 }
@@ -153,7 +224,11 @@ pub fn visible_controls(window: &WindowInfo) -> Result<Vec<(UiElement, i64)>, &'
     {
         crate::macos::visible_controls(window)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::uia::tabs(window, true)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = window;
         Err("Control lookup unavailable.")
@@ -169,7 +244,14 @@ pub fn review_control(
     {
         crate::macos::review_control(window, element_id)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::uia::tabs(window, false)?
+            .into_iter()
+            .find(|(el, _)| el.id == element_id)
+            .ok_or("Tab changed.")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (window, element_id);
         Err("Control lookup unavailable.")
@@ -184,7 +266,14 @@ pub fn control_target(
     {
         crate::macos::control_target(window, element_id)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows::uia::tabs(window, true)?
+            .into_iter()
+            .find(|(el, _)| el.id == element_id)
+            .ok_or("Tab changed.")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (window, element_id);
         Err("Control lookup unavailable.")
@@ -223,6 +312,44 @@ mod tests {
             },
             enabled,
         }
+    }
+
+    #[test]
+    fn consequential_lookalikes_cannot_acquire_a_permit() {
+        use skydive_controller::{ActionPolicy, RiskTier};
+        for (role, label) in [
+            ("AXButton", "Next"),
+            ("AXSecureTextField", "Name"),
+            ("AXTab", "S e n d"),
+            ("TabItem", "Delete"),
+            ("AXTab", "Pay now"),
+            ("AXRadioButton", "Publish"),
+            ("AXDisclosureTriangle", "Share"),
+            ("AXTab", "Password"),
+            ("TabItem", "Sign in"),
+            ("AXCheckBox", "Allow"),
+        ] {
+            let bounds = sample(role, true).bounds;
+            let action = SemanticAction {
+                window: WindowInfo {
+                    id: 1,
+                    pid: 2,
+                    app_name: "Test".into(),
+                    title: "Test".into(),
+                    bounds,
+                    is_focused: true,
+                },
+                op: SemanticOp::InvokeElement {
+                    element_id: "a".into(),
+                    role: role.into(),
+                    label: label.into(),
+                    bounds,
+                    before_state: 0,
+                },
+            };
+            assert_eq!(action.risk_tier(), RiskTier::Consequential);
+        }
+        assert!(navigation("TabItem", "General"));
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Windows native adapter: selected-window UIA observation, Win32 window enumeration,
 //! physical cursor position, and global Escape key state polling. Coordinates
 //! are physical virtual-screen pixels, including negative monitor origins.
+pub(crate) mod capture;
 mod resize;
-mod uia;
+pub(crate) mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};
 pub(crate) use resize::{execute_semantic, physical_input_age_ms};
 use std::ffi::c_void;
@@ -176,7 +177,7 @@ pub fn capabilities() -> CapabilityReport {
         window_listing: true,
         // Report COM readiness separately from each window’s semantic availability.
         accessibility: uia::available(),
-        screen_capture: false,
+        screen_capture: unsafe { GetForegroundWindow() != 0 },
         overlay: true,
         // Do not claim keyboard access on an unavailable input desktop.
         global_stop: unsafe { GetForegroundWindow() != 0 },
@@ -208,6 +209,9 @@ pub fn cursor_position() -> Option<Point> {
     }
 }
 
+pub(super) fn primary_button_down() -> bool {
+    unsafe { GetAsyncKeyState(1) < 0 }
+}
 pub fn is_escape_down() -> bool {
     unsafe { (GetAsyncKeyState(VK_ESCAPE) as u16 & 0x8000) != 0 }
 }

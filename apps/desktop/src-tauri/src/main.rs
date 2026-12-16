@@ -264,6 +264,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             session::session_status,
             session::pi::pi_exchange,
+            session::excerpt::preview_text,
+            session::pi::walk::follow_guide,
             session::assist::start_assist,
             session::list_desktop_windows,
             session::select_window,

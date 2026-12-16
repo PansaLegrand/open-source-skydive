@@ -54,17 +54,23 @@ The desktop is a host for three separate windows. The main window chooses a targ
 |---|---|
 | [computer-use](../crates/computer-use/src/driver.rs) | DisplaySurface, SemanticSurface, UserPriorityMonitor, OverlaySurface and permit-only InputActuator. Deterministic fake with scope and stale-view checks. |
 | [macOS](../crates/computer-use/src/macos.rs) · [capture bridge](../crates/computer-use/src/macos_capture.swift) | CoreGraphics listing, scoped AX and bounded ScreenCaptureKit screenshots with no temporary JPEG. |
-| [Windows](../crates/computer-use/src/windows.rs) | Win32 enumeration, DWM physical bounds, UI Automation label discovery, cursor, Escape state and a bounded resize driver. Scoped capture remains unavailable. Linux uses an unsupported fallback. |
+| [Windows](../crates/computer-use/src/windows.rs) | Win32 enumeration, DWM physical bounds, UI Automation label discovery, cursor, Escape state and a bounded resize driver. The experimental [PrintWindow driver](../crates/computer-use/src/windows/capture.rs) renders one HWND to a bounded in-memory bitmap. Linux uses an unsupported fallback. |
 | [realtime-session](../crates/realtime-session/src/lib.rs) | Monotonic timestamps, bounded audio and cursor history, latest-frame policy, interruption generation and provider wire interface. |
 | [planner](../apps/desktop/src-tauri/src/agent.rs) · [stream parser](../apps/desktop/src-tauri/src/agent/chat.rs) | Chat Completions and [Responses](../apps/desktop/src-tauri/src/agent/responses.rs) proposals. The host sends selected metadata and recent turns on explicit submission. No authority from a transport fragment. |
 | [Live](../apps/desktop/src-tauri/src/listening.rs) · [transport](../apps/desktop/src-tauri/src/live.rs) | Device and network lifetime, typed read-only provider events, bounded audio queue and newest-frame delivery. The connection task owns its own rate limiter. |
 | [session](../apps/desktop/src-tauri/src/session.rs) · [overlay](../apps/desktop/src-tauri/src/overlay.rs) | Scope, recent turns, separate priority and tracking tasks, display lifecycle and decision authority. |
 
+### Scoped functions and walkthroughs
+
+The desktop [function schemas](../apps/desktop/src-tauri/src/agent/desktop_tools.rs) come from the locally verified Pi menu. Both protocols use one complete call and strict native arguments. The native function adapter converts the proposal into the existing typed plan and retains the actual target and permissions. The isolated browser registry remains distinct. The old structured-text path is available to comparison tests.
+
+[Follow steps](../apps/desktop/src-tauri/src/session/pi/walk.rs) binds a short-lived grant to an existing semantic guide. The host observes a button press and release inside the mark and requires two stable observations with changed controls. It rechecks the window after inference. If controls change during planning, a structured mismatch can request one refreshed guide within the same four-request budget. A mismatch after a write never triggers automatic replay.
+
 ### Windows Guide
 
 The [UI Automation worker](../crates/computer-use/src/windows/uia.rs) uses a single COM multithreaded apartment and one waiting slot. It starts from the selected window handle. It checks identity, owner, frame and title before and after enumeration. A slow or expired query cannot keep a caller waiting beyond its 500 ms receive budget. An unresponsive COM call can still occupy the worker. New requests fail closed while the slot is full.
 
-Inspect at most 160 nodes through eight levels and expose up to 48 controls. Read a name only after checking process, role, geometry, visibility and password status. Skip edit, text, document and unknown subtrees. Never retrieve a control value. Identity includes parent path, label, owner and native control identifiers. A changed identity retires the mark. The Controls indicator can initially appear unavailable while COM starts. The selected window result is authoritative for that observation.
+Inspect at most 512 nodes through fourteen levels and expose up to 128 controls. Read a name only after checking process, role, geometry, visibility and password status. Descend through document containers. Skip editable, password and unknown subtrees. Static text requires the separate local preview. Native tab and scroll actuators read state through SelectionItem and RangeValue patterns on a separate apartment. Identity includes parent path, label, owner and native control identifiers. A changed identity retires the mark. The Controls indicator can initially appear unavailable while COM starts. The selected window result is authoritative for that observation.
 
 ### Windows resize
 
@@ -80,7 +86,7 @@ On macOS, **Try sample** opens the exact paired Reports bundle through the one-u
 
 A [window task](../apps/desktop/src-tauri/src/session/window_task.rs) keeps the original request and date. A submitted task authorizes routine operations in the selected window. The host uses one-use permits for each step. Only a verified intermediate result can carry the goal forward. Unknown results, loss of scope, interruption or user input during replanning stop the sequence.
 
-The host grants 30 seconds to start the next planning turn, checks the original process, handle, title and permissions, then observes the current controls. It supplies structured receipts and fresh IDs. It refuses repeated tools or target IDs, further launches, files and Undo during continuation. At most three distinct operations can be proposed, including a final `window_action`. The host checks every step automatically against the granted scope. Stop and corrections retire the remaining work without reversing verified changes.
+The host grants 30 seconds to start the next planning turn, checks the original process, handle, title and permissions, then observes the current controls. It supplies structured receipts and fresh IDs. It refuses repeated tools or target IDs, further launches, files and Undo during continuation. At most ten distinct operations can be proposed, including a final `window_action`. The host checks every step automatically against the granted scope. Stop and corrections retire the remaining work without reversing verified changes.
 
 ### Local Assist
 
@@ -212,7 +218,7 @@ The v0.2.1 preview prototyped a hardcoded Notion REST integration inside `agent.
 
 | Contract | macOS | Windows |
 |---|---|---|
-| Window listing & capture | `CoreGraphics` + in-memory ScreenCaptureKit snapshots (moving to direct `ScreenCaptureKit` stream) | `User32` `EnumWindows` (next: `Windows.Graphics.Capture`) |
+| Window listing & capture | `CoreGraphics` + in-memory ScreenCaptureKit snapshots (moving to direct `ScreenCaptureKit` stream) | `User32` `EnumWindows` and experimental `PrintWindow` |
 | Semantic target | `AXUIElement` tree walk (next: `AXObserver` push events) | Read-only UI Automation worker. Patterns and events are pending. |
 | Drawing | Nonactivating click-through capture-excluded Tauri overlay | Same cross-platform Tauri overlay with per-monitor DPI validation |
 | User priority | Global `Esc×2` state polling (next: `CGEventTap` + mouse takeover) | Global `VK_ESCAPE` polling (next: low-level hooks + focus/session events) |

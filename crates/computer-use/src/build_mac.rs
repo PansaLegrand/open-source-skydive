@@ -47,6 +47,7 @@ pub fn compile() {
         ])
         .arg(&source)
         .arg(source.with_file_name("macos_actions.swift"))
+        .arg(source.with_file_name("macos_pages.swift"))
         .arg("-o")
         .arg(archive)
         .status()
@@ -62,6 +63,7 @@ pub fn compile() {
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed=src/build_mac.rs");
     println!("cargo:rerun-if-changed=src/macos_actions.swift");
+    println!("cargo:rerun-if-changed=src/macos_pages.swift");
     println!("cargo:rustc-link-search=native={out}");
     println!(
         "cargo:rustc-link-search=native={}",

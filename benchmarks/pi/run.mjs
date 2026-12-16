@@ -11,15 +11,19 @@ import { plannerProfile } from "../release/planner.mjs";
 
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const {
-  values: { live = false, pair = false, pages = false, model },
+  values: { live = false, pair = false, pages = false, functions = false, chat = false, model },
 } = parseArgs({
   options: {
     live: { type: "boolean" },
     pair: { type: "boolean" },
+    functions: { type: "boolean" },
+    chat: { type: "boolean" },
     pages: { type: "boolean" },
     model: { type: "string" },
   },
 });
+if (live && (chat || functions)) throw Error("Live uses the configured Kie Responses profile.");
+const toolMode = functions || chat || live;
 if (pages && pair) throw Error("Choose just one test scope.");
 if (model !== undefined && (!live || !/^[a-z0-9.-]{1,64}$/i.test(model)))
   throw Error("A model override requires --live and one valid model ID.");
@@ -62,7 +66,7 @@ const server = createServer(async (req, res) => {
   try {
     const i = count++ + (pair ? 2 : 0);
     if (
-      req.url !== "/responses" ||
+      req.url !== (chat ? "/chat/completions" : "/responses") ||
       req.method !== "POST" ||
       req.headers.authorization ||
       count > limit ||
@@ -75,7 +79,28 @@ const server = createServer(async (req, res) => {
       raw += chunk;
       if (raw.length > 100000) throw Error();
     }
-    const { input, model, stream } = JSON.parse(raw);
+    const body = JSON.parse(raw);
+    if (toolMode) {
+      const messages = chat ? body.messages : body.input;
+      const tools = body.tools.map(t=>chat ? t.function : t);
+      const {kind, ...args} = replies[i];
+      const names = tools.map(t=>t.name);
+      if (body.stream !== false || body.parallel_tool_calls !== false || body.tool_choice !== "required" ||
+          body.model !== "loopback-functions" || !names.includes(kind) ||
+          !tools.every(t=>t.strict && t.parameters.additionalProperties === false) ||
+          messages.length !== [2,2,4,6,2,2,2,2][i] || messages.at(-1).role !== "user" ||
+          (i >= 5 && names.includes("open_app")) || (i===7 && (names.includes("window_action") || !raw.includes(image))))
+        throw Error();
+      const id = "desktop-"+i;
+      const tool = {name:kind,arguments:JSON.stringify(args)};
+      const response = chat ? {choices:[{finish_reason:"tool_calls", message:{role:"assistant",content:null,
+        tool_calls:[{type:"function",id,function:tool}]}}]} :
+        {status:"completed",output:[{type:"function_call",call_id:id,status:"completed",...tool}]};
+      res.writeHead(200,{"content-type":"application/json"});
+      res.end(JSON.stringify(response));
+      return;
+    }
+    const { input, model, stream } = body;
     const system = input[0].content[0].text;
     const parts = input.at(-1).content;
     if (
@@ -149,8 +174,8 @@ if (live) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   profile = {
-    SKY_LLM_PROTOCOL: "responses",
-    SKY_LLM_MODEL: "loopback",
+    SKY_LLM_PROTOCOL: chat ? "chat" : "responses",
+    SKY_LLM_MODEL: toolMode ? "loopback-functions" : "loopback",
     SKY_LLM_BASE: "http://127.0.0.1:" + server.address().port,
   };
 }
@@ -210,10 +235,12 @@ const ok =
   cases.map((c) => c.name).join() ===
     (pages ? "pages" : pair ? "correct,select" : "pages,find,correct,select,controls,vision") &&
   cases.map((c) => c.calls).join() === (pages ? "1" : pair ? "1,1" : "1,1,1,1,3,1") &&
-  (live || (count === limit && heartbeats === limit && !invalid));
+  (live || (count === limit && heartbeats === (toolMode ? 0 : limit) && !invalid));
 const report = {
   commit,
   modified,
+  protocol:profile.SKY_LLM_PROTOCOL,
+  toolMode,
   live,
   pair,
   pages,

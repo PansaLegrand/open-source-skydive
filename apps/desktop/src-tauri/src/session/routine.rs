@@ -7,6 +7,7 @@ use agent::WindowTool;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Automatic {
+    Blank,
     Launch,
     Window,
 }
@@ -25,6 +26,14 @@ impl Session {
             return None;
         }
         match plan {
+            Plan::CreateDocument { .. }
+                if self
+                    .blank
+                    .as_ref()
+                    .is_some_and(|(turn, _, _, until)| *turn == id && Instant::now() < *until) =>
+            {
+                Some(Automatic::Blank)
+            }
             Plan::OpenApp { .. } | Plan::OpenForTask { .. }
                 if self
                     .pending_action
@@ -45,6 +54,9 @@ impl Session {
                     | WindowTool::Narrower
                     | WindowTool::Undo
                     | WindowTool::UndoResize => self.scope().is_some() || self.suggestion.is_some(),
+                    WindowTool::ScrollDown { .. } | WindowTool::ScrollUp { .. } => {
+                        self.scope().is_some()
+                    }
                     WindowTool::SelectRow { .. } => self.scope().is_some() && self.guided.is_some(),
                     WindowTool::Toggle { .. } | WindowTool::SelectTab { .. } => {
                         self.scope().is_some() && self.control_review.is_some()

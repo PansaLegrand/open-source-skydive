@@ -75,9 +75,9 @@ pub(crate) fn physical_input_age_ms() -> Option<u64> {
     Some(now.saturating_duration_since(since).as_millis() as u64)
 }
 
-struct PhysicalPixels(DPI_AWARENESS_CONTEXT);
+pub(super) struct PhysicalPixels(DPI_AWARENESS_CONTEXT);
 impl PhysicalPixels {
-    fn enter() -> Option<Self> {
+    pub(super) fn enter() -> Option<Self> {
         // SAFETY: thread-local only. An unaware (-1) previous context is valid.
         let old =
             unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -257,6 +257,15 @@ pub(crate) fn execute_semantic(
     }
     let approved = permit.view().window;
     let SemanticAction { window, op } = permit.into_operation();
+    if let SemanticOp::Scroll(ref scroll) = op {
+        if window.id != approved {
+            return Err(CHANGED);
+        }
+        return super::uia::scroll(&window, scroll, current);
+    }
+    if matches!(op, SemanticOp::InvokeElement { .. }) && window.id == approved {
+        return super::uia::select(&window, &op, current);
+    }
     let SemanticOp::Resize { width } = op else {
         return Err("Only resizing is available on Windows.");
     };

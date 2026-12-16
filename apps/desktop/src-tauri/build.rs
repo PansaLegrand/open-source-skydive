@@ -43,6 +43,8 @@ fn main() {
         "select_window",
         "session_status",
         "pi_exchange",
+        "preview_text",
+        "follow_guide",
         "set_ink_color",
         "show_practice",
         "start_assist",

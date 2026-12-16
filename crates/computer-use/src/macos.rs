@@ -4,8 +4,8 @@
 mod actions;
 pub(crate) mod document;
 pub(crate) use actions::{
-    control_target, execute_semantic, physical_input_age_ms, review_control, review_row,
-    review_rows, row_target, tracked_row, visible_controls, visible_rows,
+    control_target, execute_semantic, physical_input_age_ms, read_scroll, review_control,
+    review_row, review_rows, row_target, tracked_row, visible_controls, visible_rows,
 };
 
 use super::{CapabilityReport, CapturedFrame, Point, Rect, UiElement, WindowInfo};
@@ -320,6 +320,15 @@ pub fn cursor_position() -> Option<Point> {
     }
 }
 
+pub(super) fn primary_button_down() -> bool {
+    unsafe extern "C" {
+        fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
+    }
+    unsafe {
+        CGPreflightListenEventAccess()
+            && CGEventSourceButtonState(CG_EVENT_SOURCE_COMBINED_SESSION, 0)
+    }
+}
 pub fn is_escape_down() -> bool {
     unsafe {
         CGPreflightListenEventAccess()
@@ -391,6 +400,7 @@ fn is_interactive_role(role: &str) -> bool {
             | "AXLink"
             | "AXDisclosureTriangle"
             | "AXSlider"
+            | "AXScrollBar"
             | "AXIncrementor"
             | "AXToolbarButton"
     )
@@ -444,7 +454,13 @@ fn matches_scope(window: &WindowInfo, other: Rect, title: &str) -> bool {
         && (b.y - other.y).abs() <= 3.0
         && (b.width - other.width).abs() <= 3.0
         && (b.height - other.height).abs() <= 3.0
-        && (window.title.is_empty() || title.is_empty() || window.title == title)
+        && (window.title.is_empty()
+            || title.is_empty()
+            || window.title == title
+            || (window.app_name == "Google Chrome"
+                && [" - Google Chrome", " – Google Chrome"]
+                    .iter()
+                    .any(|suffix| title.strip_suffix(suffix) == Some(window.title.as_str()))))
 }
 
 fn ax_root(window: &WindowInfo) -> Option<CfOwned> {
@@ -545,7 +561,7 @@ fn walk_elements(
     const LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
     let started = std::time::Instant::now();
     let mut complete = true;
-    const MAX_DEPTH: usize = 7;
+    const MAX_DEPTH: usize = 12;
     const MAX_NODES: usize = 240;
     const MAX_ELEMENTS: usize = 60;
 
@@ -659,6 +675,73 @@ fn walk_elements(
     complete && started.elapsed() < LIMIT
 }
 
+// Avoid traversing input controls and editable text. Static text is
+// collected only from a visible AXWebArea or AXDocument for local preview.
+pub(super) fn document_text(window: &WindowInfo) -> Option<Vec<String>> {
+    let started = std::time::Instant::now();
+    let root = ax_root(window)?;
+    let mut stack = vec![(root, false)];
+    let mut result = Vec::new();
+    let mut n = 0;
+    while let Some((node, in_doc)) = stack.pop() {
+        if started.elapsed() > std::time::Duration::from_secs(2) || n >= 768 || result.len() >= 128
+        {
+            break;
+        }
+        n += 1;
+        let mut pid = 0;
+        let p = node.as_ptr();
+        // SAFETY: every node is a retained AX reference bound to the selected PID.
+        let document;
+        unsafe {
+            if !prepare_ax(p) || AXUIElementGetPid(p, &raw mut pid) != 0 || pid as u32 != window.pid
+            {
+                continue;
+            }
+            let Some(role) = ax_string(p, "AXRole") else {
+                continue;
+            };
+            if ax_string(p, "AXSubrole").as_deref() == Some("AXSecureTextField") {
+                continue;
+            }
+            document = in_doc || matches!(role.as_str(), "AXWebArea" | "AXDocument");
+            if document && role == "AXStaticText" {
+                if ax_bounds(p).is_some_and(|r| r.is_valid() && r.intersects(window.bounds)) {
+                    if let Some(value) = ax_string(p, "AXValue").or_else(|| ax_string(p, "AXTitle"))
+                    {
+                        result.push(value.chars().take(1200).collect());
+                    }
+                }
+                continue;
+            }
+            if !matches!(
+                role.as_str(),
+                "AXWindow"
+                    | "AXGroup"
+                    | "AXSplitGroup"
+                    | "AXWebArea"
+                    | "AXDocument"
+                    | "AXScrollArea"
+                    | "AXHeading"
+                    | "AXList"
+                    | "AXLink"
+                    | "AXTable"
+                    | "AXRow"
+                    | "AXCell"
+                    | "AXLayoutArea"
+                    | "AXLayoutItem"
+                    | "AXTabGroup"
+            ) {
+                continue;
+            }
+        }
+        if let Some(children) = actions::children(&node, "AXChildren", 256) {
+            stack.extend(children.into_iter().rev().map(|n| (n, document)));
+        }
+    }
+    Some(result)
+}
+
 pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     let Some(root) = ax_root(window) else {
         return (Vec::new(), false);
@@ -751,6 +834,17 @@ mod tests {
         let w = fixture();
         assert!(matches_scope(&w, w.bounds, "Report"));
         assert!(!matches_scope(&w, w.bounds, "Other"));
+        assert!(!matches_scope(&w, w.bounds, "Report - Google Chrome"));
+        let chrome = WindowInfo {
+            app_name: "Google Chrome".into(),
+            ..w.clone()
+        };
+        assert!(matches_scope(&chrome, w.bounds, "Report - Google Chrome"));
+        assert!(!matches_scope(
+            &chrome,
+            w.bounds,
+            "Report 2 - Google Chrome"
+        ));
         assert!(!matches_scope(&w, Rect { x: 15., ..w.bounds }, "Report"));
     }
     #[test]

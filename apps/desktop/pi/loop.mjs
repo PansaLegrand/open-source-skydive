@@ -97,7 +97,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     // while scoping control evidence to the current desktop state.
     const lastStep = results.findLastIndex((m) => m.toolName === stepName || m.toolName === launch.name);
     const views = results.filter((m) => m.toolName === observe.name);
-    if (views.length && (scope !== "launch" || views.length > 1 || views[0].details.stable !== false))
+    if (views.length && (!["launch","guide"].includes(scope) || views.length > (scope === "guide" ? 3 : 1) || views.some(v => v.details.stable !== false)))
       throw Error("The window kept changing");
     const checks = results
       .slice(lastStep + 1)
@@ -106,7 +106,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     const after = lastStep < 0 ? {} : { after: results[lastStep].details.receipt };
     const menu = decisionsFor({ scope, canInspect, canStep }, checks, after.after);
     const next = await call({ op: "infer", checks, menu, ...after });
-    const decision = next.kind === "proposed" ? next.decision : next.kind;
+    const decision = next.kind === "next_guide" ? "guide_element" : next.kind === "proposed" ? next.decision : next.kind;
     if (!menu.decisions.includes(decision)) throw Error("Decision outside current menu");
     let content, stopReason;
     if (
@@ -123,6 +123,9 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
           arguments: { element_id: next.element_id },
         },
       ];
+      stopReason = "toolUse";
+    } else if (next.kind === "next_guide" && scope === "guide" && views.length < 3) {
+      content = [{ type: "toolCall", name: observe.name, id: "advance-" + views.length, arguments: {} }];
       stopReason = "toolUse";
     } else if (next.kind === "proposed" && decision === "open_for_task" && scope === "task") {
       content = [{ type: "toolCall", name: launch.name, id: "launch", arguments: {} }];
@@ -162,7 +165,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
       tools: [
         ...(canInspect ? [inspect] : []),
         ...(canStep ? [step] : []),
-        ...(scope === "launch" ? [observe] : scope === "task" ? [launch, observe] : []),
+        ...(["launch","guide"].includes(scope) ? [observe] : scope === "task" ? [launch, observe] : []),
       ],
     },
     {

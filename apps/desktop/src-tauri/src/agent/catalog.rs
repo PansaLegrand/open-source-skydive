@@ -45,6 +45,8 @@ fn catalog() -> &'static Catalog {
 pub struct Menu {
     profile: Profile,
     decisions: Vec<String>,
+    #[serde(skip)]
+    checked_ids: Vec<String>,
 }
 const BAD: &str = "The agent requested an unavailable decision. Nothing ran.";
 impl Menu {
@@ -92,6 +94,30 @@ impl Menu {
     pub(super) fn matches_data(&self, image: bool, links: bool) -> bool {
         image == (self.profile == Profile::Vision) && links == (self.profile == Profile::Links)
     }
+    pub(super) fn tool_instructions(&self) -> String {
+        let c = catalog();
+        let profile = &c.profiles[&self.profile];
+        let base = c.base.replace("Return exactly one JSON object matching one available decision.", "Call exactly one offered function. Each call is a proposal. Only native verification counts as a completed action.");
+        format!("{base}\n{}\nFinding, locating, pointing out or correcting a reference always means guide_element, never select_row. Keep the application unchanged even when a unique match is obvious. A new explicit request to select the guided object permits selection. For an image use the supplied coordinate system, not pixel dimensions.", profile.instruction)
+    }
+    pub(crate) fn with_checks(mut self, checks: &[super::Fact]) -> Self {
+        self.checked_ids = checks.iter().map(|f| f.element_id.clone()).collect();
+        self
+    }
+    pub(super) fn offered(
+        &self,
+        obs: Option<&crate::native::WindowObservation>,
+    ) -> Answer<Vec<serde_json::Value>> {
+        let mut tools = self.tools()?;
+        super::desktop_tools::restrict(&mut tools, obs, &self.checked_ids);
+        Ok(tools)
+    }
+    pub(super) fn tools(&self) -> Answer<Vec<serde_json::Value>> {
+        self.decisions
+            .iter()
+            .map(|name| super::desktop_tools::schema(name, &catalog().definitions[name]))
+            .collect()
+    }
     pub(super) fn instructions(&self) -> String {
         let c = catalog();
         let profile = &c.profiles[&self.profile];
@@ -107,6 +133,7 @@ impl Menu {
         Self {
             profile,
             decisions: catalog().profiles[&profile].decisions.clone(),
+            checked_ids: vec![],
         }
     }
 }

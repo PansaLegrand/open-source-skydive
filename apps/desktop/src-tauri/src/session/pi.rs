@@ -10,6 +10,7 @@ mod registry;
 mod report;
 #[cfg(debug_assertions)]
 pub(crate) mod trial;
+pub(crate) mod walk;
 #[cfg(debug_assertions)]
 pub(super) use comparison::once as compare_smoke;
 
@@ -48,6 +49,7 @@ pub enum Call {
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    NextGuide,
     InspectControl {
         element_id: String,
     },
@@ -328,8 +330,12 @@ impl Bridge<'_> {
                         can_inspect,
                         self.can_step,
                     )?;
-                    let proposal =
-                        infer(query, menu.clone(), self.launched.as_deref().cloned()).await?;
+                    let proposal = infer(
+                        query,
+                        menu.clone().with_checks(&checks),
+                        self.launched.as_deref().cloned(),
+                    )
+                    .await?;
                     if !menu.contains(&proposal) {
                         return Err(STALE);
                     }

@@ -320,9 +320,9 @@ function renderSpeechCard(newFinal = false) {
       choice("Plan task with app list", () => shareSpeech(review, false, true));
       $("details").textContent += " Plan task sends the transcript, local date, installed app names and default browser to run supported routine tasks.";
       if (target?.token) $("details").textContent += " Plan in " + target.app_name +
-        " selects “" + target.title + "” and adds its title, layout, cursor, control labels, visible rows and up to three control states. It starts without history and can refresh this window after each verified step.";
+        " selects “" + target.title + "” and adds its title, layout, cursor, control labels, visible rows and up to three control states. It starts without history and can refresh this window after each verified step, up to ten changes.";
       else if (target) $("details").textContent += " Plan in " + target.app_name +
-        " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. A sequence can update this window context after each verified step.";
+        " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. A sequence can update this window context after each verified step, up to ten changes.";
       if (target && !target.token) {
         choice("Plan here until Stop", () => shareSpeech(review, true, true, {kind:"begin"}));
         $("details").textContent += " Plan here until Stop also shares future final requests with this same window context while the composer is open. Start the mic for each turn.";
@@ -594,7 +594,7 @@ async function enterAssist(review = null, sample = false) {
   if (review) {
     // Keep the native Guide turn alive until Run once. Explicit Stop and
     // Discard still retire its one-use review on the native side.
-    if (resizeOnly || image || review.turn !== proposalId || review.turn !== session.turn_id)
+    if ((resizeOnly && !c.accessibility) || image || review.turn !== proposalId || review.turn !== session.turn_id)
       return status("This review has expired. Request a new guide.", true);
     cleanReview();
     assistDraft = review;
@@ -1188,7 +1188,7 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
-  const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and verified step updates" : "";
+  const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps" : "";
   $("sharing").textContent = speechPlan
     ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch && !win
       ? "Planner input · transcript, local date, installed apps, default browser, previous window labels, layout, cursor, row names and control states"
@@ -1320,6 +1320,7 @@ function controls() {
     $(id).disabled = locked;
   }
   $("draft-title").disabled = locked || planning;
+  $("preview-text").disabled = locked || planning || !session.selected_window || !session.planner_connected || !!image || hasVoice() || !!voiceDraft;
   $("capture-window").disabled =
     locked ||
     !session.selected_window ||
@@ -1502,7 +1503,7 @@ function showContinuation(id, draft) {
   return true;
 }
 
-async function applyLaunch(id, forTask = false, appName = "") {
+async function applyLaunch(id, forTask = false, appName = "", blank = false) {
   if (issuing || busy || id !== proposalId) return;
   const draft = $("request").value;
   const generation = epoch;
@@ -1510,7 +1511,7 @@ async function applyLaunch(id, forTask = false, appName = "") {
   issuing = true;
   controls();
   cleanReview();
-  status(appName ? "Opening " + appName + "…" : "Requesting the app launch…");
+  status(blank ? "Creating and checking a blank document…" : appName ? "Opening " + appName + "…" : "Requesting the app launch…");
   try {
     const result = await invoke("apply_proposal", { id });
     const next = await invoke("session_status");
@@ -1679,9 +1680,9 @@ function showOpenOnly(id, app) {
   resize();
 }
 
-async function draftFromAnswer(id, original) {
+async function draftFromAnswer(id, original, excerpt = false) {
   if (id !== proposalId || id !== session.turn_id || issuing || planning || busy ||
-      !image || hiddenComposer || original !== $("request").value) return;
+      (!image && !excerpt) || hiddenComposer || original !== $("request").value) return;
   const generation = ++epoch;
   busy = true;
   controls();
@@ -1718,6 +1719,31 @@ function showProposal(reply) {
     details.textContent = overlay_shown
       ? "Return to the selected window to see the mark."
       : "Overlay unavailable. Use the instruction above.";
+    if (reply.can_follow) {
+      details.textContent += " Follow steps shares updated labels, layout, title and cursor with " +
+        session.model + " after clicks on marked controls in this window (up to four updates, two minutes).";
+      choice("Follow steps", async () => {
+        if (proposalId !== id || session.turn_id !== id || planning || issuing || image) return;
+        const generation = ++epoch;
+        planning = true;
+        $("actions").replaceChildren();
+        status("Follow steps is on. Click the mark in the selected window. Stop ends sharing.");
+        controls();
+        try {
+          const result = await invoke("follow_guide", { id });
+          if (generation === epoch) status(result);
+        } catch (error) {
+          if (generation === epoch) status(error, true);
+        } finally {
+          if (generation === epoch) {
+            planning = false;
+            details.textContent = "Follow steps ended. Sharing stopped.";
+            controls();
+            resize();
+          }
+        }
+      });
+    }
     if (assist_hint) {
       choice("Review in Assist", () =>
         enterAssist({ turn: id, effect: assist_hint.effect }),
@@ -1787,6 +1813,8 @@ function showProposal(reply) {
     body.textContent = reply.action_label;
     status("No window action has run.");
   } else if (plan.kind === "create_document") {
+    if (reply.automatic === "blank" && !image && !hasVoice() && session.turn_id === id)
+      return applyLaunch(id, false, plan.app, true);
     return showOpenOnly(id, plan.app);
   } else if (plan.kind === "open_app" || plan.kind === "open_for_task") {
     if (reply.automatic === "launch" && !image && !hasVoice() && session.turn_id === id)
@@ -1796,12 +1824,12 @@ function showProposal(reply) {
   } else {
     heading.textContent = "Planner reply";
     body.textContent = plan.text;
-    if (image && plan.kind === "answer") {
+    if ((image || reply.excerpt_answer) && plan.kind === "answer") {
       const original = $("request").value;
       $("draft-title-row").hidden = false;
       $("draft-title").value = "Report summary";
-      choice("Review as Word draft", () => draftFromAnswer(id, original));
-      details.textContent = "Check the figures against the image. Only the displayed text goes into the draft. You choose whether to save it.";
+      choice("Review as Word draft", () => draftFromAnswer(id, original, reply.excerpt_answer));
+      details.textContent = "Check the figures against the source. Only the displayed text goes into the draft. You choose whether to save it.";
     }
     status("Informational reply only.");
   }
@@ -1854,10 +1882,49 @@ async function submit() {
   return requestPlan(task, generation);
 }
 
-async function requestPlan(task, generation, continueTurn = null, taskTurn = null) {
+$("preview-text").onclick = async () => {
+  if ($("preview-text").disabled || !invoke) return;
+  const task = $("request").value.trim();
+  if (!task) return status("Type your question or summary request first.");
+  const generation = ++epoch;
+  busy = true;
+  menu(false);
+  cleanReview();
+  controls();
+  try {
+    const preview = await invoke("preview_text", { expectedTurn: session.turn_id, task });
+    if (generation !== epoch) return;
+    const next = await invoke("session_status");
+    if (generation !== epoch || preview.id !== next.turn_id) return;
+    session = next;
+    proposalId = preview.id;
+    $("review").hidden = false;
+    $("heading").textContent = "Page excerpt · local preview";
+    $("body").textContent = preview.text;
+    $("details").textContent = "This excerpt may be incomplete. Share only this text and your request with " + session.model + " for a read-only answer?";
+    choice("Share excerpt once", () => {
+      if (planning || issuing || busy || epoch !== generation || image || task !== $("request").value.trim()) return;
+      cleanReview();
+      return requestPlan(task, ++epoch, null, null, preview.id);
+    }, true);
+    choice("Cancel", () => stopAll("Text cleared."));
+    status("Nothing shared yet.");
+  } catch (e) {
+    const next = await invoke("session_status").catch(() => session);
+    if (generation === epoch) {session = next; status(e,true);}
+  } finally {
+    if (generation === epoch) {busy = false; renderStatus(); controls(); resize();}
+    else {busy = false; controls();}
+  }
+};
+
+async function requestPlan(task, generation, continueTurn = null, taskTurn = null, excerptTurn = null) {
   planning = true;
   controls();
-  if (taskTurn !== null) {
+  if (excerptTurn !== null) {
+    $("sharing").hidden = false;
+    $("sharing").textContent = "Planner input · request and reviewed excerpt only";
+  } else if (taskTurn !== null) {
     $("sharing").hidden = false;
     $("sharing").textContent = "Planner input · original task and date, verified steps and current window context";
   } else if (continueTurn !== null) {
@@ -1875,7 +1942,7 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
     const reply = await invoke("propose", {
       task,
       image,
-      continueTurn, taskTurn, expectedTurn: session.turn_id,
+      continueTurn, taskTurn, ...(excerptTurn === null ? {} : { excerptTurn }), expectedTurn: session.turn_id,
       previewId: generation,
     });
     if (generation !== epoch) return;
@@ -2333,6 +2400,12 @@ async function init() {
     await listen("assist:update", assistUpdate);
     await listen("live:update", liveUpdate);
     await listen("session:preview", showPreview);
+    await listen("session:guide", ({ payload }) => {
+      if (!planning || payload.id !== proposalId || payload.id !== session.turn_id) return;
+      $("heading").textContent = payload.label;
+      $("body").textContent = payload.instruction;
+      resize();
+    });
     await listen("session:stopped", async (event) => {
       voiceScope = null;
       nextGrant = null;

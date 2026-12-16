@@ -116,6 +116,8 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.
 
+**Try a read-only summary.** Select a window with a disposable web page, type a question, then choose **… → Preview page text**. Review the excerpt before sharing it once. A returned answer can become a Word draft through a separate review. The excerpt may omit content. With a semantic guide, **Follow steps** can refresh the mark after a click in the same window. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
+
 ### What runs on each platform?
 
 | In this preview | macOS | Windows |
@@ -123,8 +125,8 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 | Enter a request | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
 | Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
-| Change a window | Resize and undo. Select supported Finder and Reports rows. Only the paired Reports app supports Show details and the Compact or Comfortable views. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). |
-| Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | Read-only UI Automation controls and attached images. Hosted voice and native window capture are pending. |
+| Change a window | Resize and undo. Select supported Finder and Reports rows. Experimental native tab selection, disclosure triangles and vertical scrolling. The paired Reports app retains its own display controls. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). Native tab and scroll drivers need Windows device testing. |
+| Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | UI Automation labels and attached images. Single-window capture and static document text are experimental and still need device testing. |
 
 **Before sharing anything**, review the destination in **… → Settings**. Typed planning includes the selected context, recent turns, app catalog and any attached image. **Voice & screen sharing** sends microphone audio and selected-window images to the approved service for read-only guidance. No service credentials are included. The [voice model and licenses](docs/whisper-license.txt) accompany voice builds. [Privacy and security](SECURITY.md)
 
@@ -140,7 +142,7 @@ Pi narrows the model’s choices to the current task. **Share text only** offers
 
 **Try the agent benchmark.** Run `npm run bench:pi` with a graphical desktop. The bundled Pi worker exercises the Responses adapter with sample data and a local server. The first hosted run passed two of six cases. A separate correction and selection diagnostic passed both cases. [Evidence](docs/benchmarks.md#pi-provider-benchmark)
 
-The planner accepts Kie stream heartbeats while it waits for a validated final response. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
+The main planner uses completed tool calls on Responses and Chat Completions. Run `npm run bench:pi:tools` for both local transports. The streaming comparison path also accepts Kie heartbeats. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
 
 In isolated Chrome, Skydive can fill a local filter, scroll to results, open an observed link and read the verified destination. The developer trial uses sample data in a disposable profile. [Evidence](docs/benchmarks.md#isolated-browser-primitives)
 
@@ -231,6 +233,8 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ~~~
 
 The document tests require Python 3.9 or later on PATH. The desktop app itself does not use Python. Run `npm run bench:documents` to reproduce the package verification and WebView tests.
+
+The [real desktop scorecard](benchmarks/core/README.md) tracks 25 tasks across both platforms. [Core milestones A–D](ROADMAP.md#core-milestones-ad) remain open.
 
 The [Pages check](docs/benchmarks.md#b10-document-request) includes the desktop smoke test, a simulated task runner and an independent document checker. The [Mac diagnostic](docs/first-task.md#read-only-mac-inventory) counts accessible controls in a disposable editor without invoking them. The [Windows resize trial](docs/benchmarks.md#05-build-checks) ran on a hosted desktop. See the [engineering charter](AGENT.md) for the full pre-commit checks.
 

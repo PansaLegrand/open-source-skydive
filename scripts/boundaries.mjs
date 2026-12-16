@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 
 const boundaries = {
   "skydive-controller": {},
-  "skydive-computer-use": { normal: ["serde", "skydive-controller", "windows"] },
+  "skydive-computer-use": { normal: ["serde", "skydive-controller", "windows", "jpeg-encoder", "zune-jpeg"] },
   "skydive-realtime-session": {
     normal: ["serde", "serde_json", "base64"],
     dev: ["skydive-controller", "skydive-computer-use"],
