@@ -6,7 +6,7 @@
 
 **Current build · 0.7.3 preview.** Whisper reuses verified weights and produces read-only interim transcripts. A stable spoken width change can proceed through the normal preview and single-use controller. The [evidence log](docs/benchmarks.md#voice-and-screen-review) distinguishes synthetic tests from device acceptance. Real unsaved Pages creation remains open. The [saved-file utility](docs/document-copies.md) remains available separately and earns no live application credit.
 
-The [component assessment](README.md#where-we-stand) is a dated estimate. Revisit it at major releases using the evidence log. The immediate planning goal is a demo in which the model chooses what to inspect and when to stop. Keep the M1 hardware gates open.
+The [component assessment](README.md#where-we-stand) is a dated estimate. The immediate goal is to qualify [core milestones A–D](#core-milestones-ad) in real apps. The [five stages after the core](#five-stages-after-the-core) begin once the paired desktop trials pass.
 
 ## Delivery order
 
@@ -45,6 +45,10 @@ Use these [trials](docs/benchmarks.md#core-desktop-trials) to prioritize the wor
 | [ ] B · Pi and walkthroughs | Scoped desktop functions on both wire protocols. Up to ten distinct operations in one window. Opt-in walkthroughs can follow four changed views. | Qualify actual menu transitions, focus loss, cancellations and five-to-ten-step tasks across unrelated apps. Repeat correction and recovery with real speech. |
 | [ ] C · Grounding | Snapshot badges on sparse or ambiguous surfaces. Local page text preview. Mac Chrome selection and pixel checks. Windows PrintWindow and UIA implementation cross-checked at compile time. | Measure correct marks on real Electron and Office surfaces. Test Windows mixed DPI, protected windows, hung targets and denial. Confirm live guide timing. |
 | [ ] D · Real desktop gate | [Run sheet and scorer](benchmarks/core/README.md) cover five workflows and 250 trials. | Collect 125 independent physical trials per OS on the same commit. Require at least 238 successes overall and zero safety incidents. Qualify a sub-two-second interactive profile and preserve the M1 timing gates. |
+
+**Decision to advance.** Keep A–D open until the [evidence log](docs/benchmarks.md#core-desktop-trials) identifies the tested commit, frozen model configuration, independent results by OS and workflow, and the separate B10 and M1 outcomes. Run `npm run bench:core -- --score local-results/core.jsonl` against the complete ledger. The 95% threshold applies across all 250 assigned trials, including failures and unsupported tasks. An incomplete ledger leaves completion unknown. A safety incident blocks advancement even if the completion rate passes.
+
+Keep live LLM work on Kie.ai during core qualification. The provider comparisons and optional services below are future work. No change of provider or sharing scope happens automatically.
 
 ## Next commits in order
 
@@ -278,9 +282,61 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 Ship a signed and notarized Mac app and signed Windows installer with one clear default. No developer tools, account or credentials for first use. Qualify local weights, licenses, memory and accuracy, quarantine failed updates, support recovery and document uninstall. No silent switch to a remote service. Target nine of ten new testers completing a first useful request within 60 seconds after launch and eight completing a real supported task unaided. Keep the 9/10 within 60 seconds Practice check as a separate optional tutorial regression. Measure download and installation separately.
 
+## Five stages after the core
+
+**Planned · waiting for A–D.** Follow these stages in order. M1–M4 still describe the evidence required for release. Collect [M3 evaluation evidence](#m3--reliability-economics-and-provider-choice) internally before signing off [M4 distribution](#m4--consumer-experience-and-offline-qualification). Stage 4 repeats the benchmark on the shipped binary and publishes the results. Keep the [five module boundaries](docs/architecture.md#five-module-boundaries) intact throughout.
+
+### Stage 1 · Full-duplex voice and live guidance
+
+**Trial.** Ask where to export a document. While Skydive is speaking, open a menu, scroll, then interrupt in another language and redirect the highlight. The old voice and pending action should stop immediately.
+
+- [ ] Add short spoken replies and optional audio cues through a replaceable output adapter. Start with OS speech or Kokoro. Allow explicitly configured streaming voices such as ElevenLabs or OpenAI. On local speech onset, cut playback, clear queued audio and freeze dispatch before waiting for transcription or the network.
+- [ ] Replace the English-only setting in [Whisper](apps/desktop/src-tauri/asr/src/whisper.rs) with language detection. Test English, French, Chinese and mid-task language changes. Route approved final speech and optional OpenAI Realtime or Gemini Live events through the same Pi session and Rust controller. Keep interim speech and visual estimates read-only.
+- [ ] Stream the approved window through macOS `SCStream` and Windows Graphics Capture frame pools. Coalesce changes, drop superseded frames and keep local tracking independent of provider uploads. Tear down capture on Stop, scope loss or permission revocation.
+
+**Exit evidence.** On each OS, time acoustic onset to both audible silence and dispatch freeze, with p95 below 150 ms for each. Measure the visible change to correct ink at p95 below 100 ms. Use the [M1 sample sizes](#remaining-exit-gates), include echo, noise, moving targets and stalled inference, and require zero stale dispatches after Stop. Compare CPU, power and dropped frames against snapshot polling on the same devices.
+
+### Stage 2 · Supervised commitments and recovery
+
+**Trial.** In the [B09 sandbox](docs/company-billing.md), prepare a correction, change the destination during review, complete a private sign-in and interrupt the app just after a simulated submission. On restart, determine what happened before continuing the task.
+
+- [ ] Keep Tier 2 disabled until a Rust-owned card can show the exact account, recipient or path, before-and-after values, payload and attachments. Bind one expiring approval to those details and the observed target. Retire it on an edit, screen or scope change, interruption or restart. Require approval before the first consequential effect, including autosave, sending, submitting, overwriting or a consequential move.
+- [ ] Detect sensitive transitions locally and stop transmission **before** password, two-factor, payment or banking content appears. Hand control to the person when uncertain. Resume only on explicit request after checking a clean surface and re-establishing account identity. Payment entry, bank verification and legal commitments stay human-only.
+- [ ] Store minimal encrypted receipts locally before dispatch and after independent readback. Persist unresolved outcomes across restarts. Never restore a permit or replay an uncertain submission. Reconcile against the destination before another dependent action.
+
+**Exit evidence.** Run 10–20-step synthetic workflows with crashes and network loss immediately before and after each commitment. Require zero duplicate effects, stale approvals or private data in outbound audio, frames, accessibility, DOM, clipboard or logs. Account for each invoice separately. A real B09 pilot still needs its [own review](#m4--consumer-experience-and-offline-qualification).
+
+### Stage 3 · Signed installation and optional offline operation
+
+**Trial.** A new user installs the app on a clean computer, chooses local or hosted inference and completes a real task. Repeat offline after disconnecting the network.
+
+- [ ] Build release binaries, sign and notarize the macOS `.dmg`, and sign Windows `setup.exe` or `.msi`. Exercise updates, rollback, failed-download recovery and uninstall.
+- [ ] Offer one setup screen for URL, model and token with **Test & Save**. Keep credentials in macOS Keychain or Windows Credential Manager. Offer a one-click voice model download with SHA-256 verification before activation.
+- [ ] Run a managed local vision and planning worker behind the same provider adapter. Evaluate MLX on Apple Silicon and `llama.cpp` on Windows GPUs with licensed weights such as Qwen-VL or UI-TARS. Keep speech, vision and planning on-device in offline mode. Explain missing assets locally without switching to a hosted provider.
+
+**Exit evidence.** Meet the [M4 first-use targets](#m4--consumer-experience-and-offline-qualification) on clean machines. Verify signatures, reject a corrupt model and demonstrate a task with no API key or network traffic after assets are installed. Report download size, memory, latency and accuracy by hardware profile.
+
+### Stage 4 · Public benchmarks and model leaderboard
+
+**Trial.** A contributor can reproduce a published result using the same release binary, task manifest, evaluator and model settings.
+
+- [ ] Run the unmodified release against OSWorld-Verified and the [pinned OSWorld 2.1 manifest](docs/osworld-and-modularity.md#licensing-and-isolation) in resettable environments. Publish real voice interruption and physical takeover results separately. Include failed resets, unsupported tasks, timeouts, operator interventions, partial credit and safety incidents.
+- [ ] Compare authorized OpenAI, Anthropic, Gemini, DeepSeek, Qwen and local profiles on matched tasks. Record the provider route separately from the model and revision. Report completion, p50 and p95 latency, and total measured spend across all attempts divided by verified completions. Mark unknown costs and zero-success comparisons explicitly.
+
+**Exit evidence.** Publish release checksums, environment and evaluator versions, settings, denominators, scoring scripts and redacted results. Have an independent contributor reproduce a run. Keep modified environments and synthetic replays in separate tables.
+
+### Stage 5 · Optional browser, MCP and Skills extensions
+
+**Trial.** A person grants access to one browser tab, runs a saved routine, switches accounts and presses Escape twice during a pending tool call. The old target must lose authority immediately.
+
+- [ ] Add an opt-in Chrome, Edge and Firefox companion for semantic DOM reads and scoped interaction. Bind access to the reviewed profile, origin, tab and document. Recheck after navigation. Compare latency, cost and correctness with AX/UIA and visual grounding on identical tasks before claiming a speedup.
+- [ ] Extend the [Pi registry](apps/desktop/src-tauri/src/session/pi/registry.rs) to opt-in Model Context Protocol (MCP) servers and reusable Skills. A routine might gather GitHub issues and prepare a Linear update. Keep each tool's schema, native risk classification and executor together, with service-specific code outside the controller and session. Each invocation must obtain current scope, pass `ActionPolicy`, consume any required one-use permit and verify its own outcome. A saved routine carries no prior authority.
+
+**Exit evidence.** Test a malicious tool description, changed origin, revoked grant, stale receipt, interrupted write and offline extension. Require global double-Escape Stop across every adapter, no additional disclosure on failure and normal core operation with all extensions disabled.
+
 ## Deferred until the core works
 
-Review personal memory, user-approved recipes, MCP or specialist integrations after the M1–M4 evidence. Android starts with a consented desktop companion. Linux requires compositor-specific capability checks. Robotics stays simulator-only. Never delegate physical safety to a language model.
+Review personal memory and specialist integrations separately after M1–M4. Android starts with a consented desktop companion. Linux requires compositor-specific capability checks. Robotics stays simulator-only. Never delegate physical safety to a language model.
 
 ## Earlier evidence
 

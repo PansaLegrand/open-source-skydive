@@ -25,6 +25,8 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 These are rough engineering estimates of progress toward the [product goal](docs/product.md). They don’t measure task success or predict a release date. See the [test results](docs/benchmarks.md) and [remaining release gates](ROADMAP.md#remaining-exit-gates) for measured evidence.
 
+The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start with interruptible spoken replies and live guidance. First, [milestones A–D](ROADMAP.md#core-milestones-ad) require at least 95% verified completion across 250 real macOS and Windows trials with zero safety incidents. That evidence is still pending.
+
 | Component | Estimate | Maturity | What works or remains open |
 |---|---:|---|---|
 | LLM integration and intent | 80% | 🟢 Strong | Typed proposals, multilingual requests and corrections |
