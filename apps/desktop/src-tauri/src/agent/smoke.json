@@ -8,5 +8,6 @@
   "Actually, create a blank document in Pages": {"kind":"create_document","app":"Pages"},
   "open /tmp": {"kind":"open_app","app":"/tmp"},
   "open notion": {"kind":"open_app","app":"Notion"},
+  "Draft a note to Taylor": {"kind":"draft_message","text":"Subject: Wednesday\n\nHi Taylor, are we still meeting?"},
   "smoke guide": {"kind":"answer","text":"Smoke planner verified."}
 }

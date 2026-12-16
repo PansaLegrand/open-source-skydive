@@ -118,7 +118,7 @@ function render(step) {
     title.textContent=step ? "Checking the request…" : "Reading the request…";
     caption.textContent=step ? "The agent has the latest observation." : "No control states have been shared yet.";
   } else if(run.decision.kind==="window_action"){
-    title.textContent="Proposed change · Awaiting approval";
+    title.textContent="Proposed change · Preview next";
     caption.textContent="Turn on Show details. The host would recheck both controls before acting.";
   } else {
     title.textContent="No change proposed";

@@ -22,6 +22,8 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Correct a spoken request before sharing | Only the corrected transcript crosses the text-only boundary. |
 | Refuse transcript sharing and press Enter | Never silently send the transcript as a typed request. |
 | Press Escape at the second preview | Preserve the first verified result and discard the second proposal. |
+| Edit a message draft | Even command-like content stays in the editor. No second disclosure, launch or send. |
+| Request an unsupported critical action | Show the limitation. No device action or permission request. |
 
 Native Rust tests independently cover the real controller, including scope changes, missing receipts and Stop after dispatch. A separate opt-in Kie probe checks a resize, a changed row ID, and a correction from selection to guidance using synthetic controls.
 

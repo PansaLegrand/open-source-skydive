@@ -30,6 +30,7 @@ export const required = {
     "session::handsfree::tests::onset_interrupts_before_receiving_worker_is_scheduled",
     "session::copies::tests::synthetic_sales_draft_survives_word_readback",
     "session::copies::tests::image_answer_requires_separate_fresh_draft_and_save_choices",
+    "agent::tests::message_drafts_have_no_delivery_or_approval_fields",
     "agent::tests::vision_catalog_excludes_every_effect_even_with_valid_arguments",
     "agent::reasoning::tests::an_unmet_condition_ends_planning_without_reading_the_target",
     "agent::reasoning::tests::evidence_directs_the_next_step_and_rechecks_all_conditions",

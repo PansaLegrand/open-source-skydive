@@ -10,7 +10,7 @@ In a [voice build](offline-voice.md), click the microphone in the field. On a Ma
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
-For a spoken resize, say “make it wider”, then choose **Plan task with app list**. Check the proposed target and action before continuing. Use **Plan in** the selected window if you want to share its labels and recent turns.
+For a spoken resize, say “make it wider”, then choose **Plan task with app list**. The native host checks the target and previews the change automatically. Use **Plan in** the selected window if you want to share its labels and recent turns.
 
 For a question like “Why is format unavailable?”, click the symbol to review the words. **Share text only** asks the configured planner for a text answer. To request a visual guide, first select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. No image or audio is sent by either button. Cancel sends nothing.
 

@@ -436,6 +436,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         Plan::EditDocumentCopy { from, to, .. } => {
             format!("Prepared replacement “{from}” → “{to}”")
         }
+        Plan::DraftMessage { .. } => "Prepared an unsent local message draft".into(),
         Plan::Answer { text } => text.clone(),
     }
 }
@@ -520,6 +521,7 @@ fn build_marks(
         | Plan::InspectControl { .. }
         | Plan::WindowStep { .. }
         | Plan::WindowAction { .. }
+        | Plan::DraftMessage { .. }
         | Plan::WriteDocument { .. }
         | Plan::EditDocumentCopy { .. }
         | Plan::Answer { .. } => {}

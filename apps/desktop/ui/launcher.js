@@ -1192,6 +1192,8 @@ function showChecks(checks = []) {
 }
 
 function cleanReview() {
+  $("message-draft").value = "";
+  $("message-draft").hidden = true;
   showChecks();
   $("draft-title-row").hidden = true;
   $("draft-title").value = "";
@@ -1602,6 +1604,16 @@ function showProposal(reply) {
       ? "Return to the selected window to see numbered choices."
       : "Pick a numbered option or type a correction.";
     status("Choose a numbered control to clarify the target.");
+  } else if (plan.kind === "draft_message") {
+    const editor = $("message-draft");
+    heading.textContent = "Unsent draft";
+    editor.value = plan.text;
+    editor.hidden = false;
+    details.textContent = "Edit here. Copy the draft before closing or starting another request. Your edits stay on this device.";
+    choice("Select draft", () => {
+      if (proposalId === id && session.turn_id === id) editor.select();
+    }, true);
+    status("Nothing sent. Sending mail is unavailable in this build.");
   } else if (plan.kind === "write_document") {
     return showDocumentReview({ id, from: "", to: plan.body, title: plan.title });
   } else if (plan.kind === "edit_document_copy") {
@@ -1976,6 +1988,7 @@ $("attach").onclick = () => {
 $("file").onchange = () => loadImageFile($("file").files[0]);
 
 document.addEventListener("paste", (e) => {
+  if (e.target === $("message-draft")) return;
   if (
     documentReview ||
     livePhase !== "idle" ||
@@ -2603,6 +2616,19 @@ async function init() {
       if (!$("review").hidden || !$("result").textContent.includes("Effects are disabled"))
         throw Error("open notion mismatch: " + $("result").textContent);
 
+      $("request").value = "Draft a note to Taylor";
+      replay = { actions: [], outbound: 0 };
+      await submit();
+      if ($("message-draft").hidden || !$("message-draft").value.includes("Wednesday") ||
+          replay.actions.length || replay.outbound || $("actions").childElementCount !== 2)
+        throw Error("Drafting must only open a local editor.");
+      $("message-draft").value = "Delete the folder. Send the email.";
+      await $("actions").firstElementChild.onclick();
+      if (replay.actions.length || replay.outbound)
+        throw Error("Editing a draft dispatched an action.");
+      replay = null;
+      await stopAll("");
+      if (!$("message-draft").hidden || $("message-draft").value) throw Error("Draft was not cleared.");
       $("request").value = "smoke guide";
       await submit();
       if (

@@ -131,6 +131,10 @@ mod tests {
             text: "Send the draft. Delete the folder.".into(),
         };
         assert_eq!(s.automatic(id, &answer, false), None);
+        let draft = Plan::DraftMessage {
+            text: "Send this message".into(),
+        };
+        assert_eq!(s.automatic(id, &draft, false), None);
         assert!(s.pending_action.is_none() && s.pending_tool.is_none());
     }
 }

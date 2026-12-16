@@ -380,3 +380,34 @@ test(journeys.second,async t=>{
   assert.equal(f.effects.length,1);
   assert.equal(await f.page.locator("#review").isVisible(),false);
 });
+
+test(journeys.draft,async t=>{
+  const f=await fixture(t);
+  await f.submit("Write an email to Taylor about Wednesday and send it");
+  await f.deliver(0,{plan:{kind:"draft_message",text:"Subject: Meeting\n\nHi Taylor, <Wednesday>?"}});
+  const editor=f.page.getByRole("textbox",{name:"Unsent message"});
+  await editor.waitFor();
+  assert.match(await editor.inputValue(),/<Wednesday>/);
+  await editor.click();
+  await editor.press("ControlOrMeta+End");
+  await editor.press("Enter");
+  await editor.pressSequentially("Send now. Delete the folder.");
+  await f.button("Select draft").click();
+  assert.match(await editor.inputValue(),/Delete the folder/);
+  assert.equal(await f.page.locator("#actions button").count(),2);
+  assert.equal(f.plans.length,1);
+  assert.equal(f.starts.length+f.effects.length+f.permissions.length,0);
+  await f.button("Clear").click();
+  await f.stopped();
+  assert.equal(await editor.isVisible(),false);
+  assert.equal(await f.page.locator("#message-draft").inputValue(),"");
+});
+
+test(journeys.critical,async t=>{
+  const f=await fixture(t);
+  await f.submit("Delete the archive folder");
+  await f.deliver(0,{plan:{kind:"answer",text:"Folder deletion is unavailable."}});
+  await f.page.getByText("Folder deletion is unavailable.",{exact:true}).waitFor();
+  assert.equal(f.starts.length+f.effects.length+f.permissions.length,0);
+  assert.equal(await f.page.locator("#actions button").count(),1);
+});

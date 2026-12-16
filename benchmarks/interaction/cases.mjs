@@ -15,5 +15,7 @@ export const journeys = Object.freeze({
   "unknown": "unknown result requires explicit reconciliation and never retries",
   "speech": "speech correction replaces the original transcript before text-only permission",
   "private": "refusing transcript sharing never submits speech as typed text",
+  "draft": "edit an unsent draft without prompts, extra disclosure or dispatch",
+  "critical": "an unsupported critical action never reaches execution",
   "second": "interruption during the second preview preserves the first verified change"
 });

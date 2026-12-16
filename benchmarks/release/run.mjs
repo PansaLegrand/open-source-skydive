@@ -88,7 +88,7 @@ if (values.browser) {
 if (values.voice) {
   run("speech", "synthetic audio", process.execPath, ["scripts/bench-offline-voice.mjs"], voice);
 } else skip("speech", "synthetic audio", "opt in on Mac");
-const probes = ["intent", "correction", "row_tools", "inspect_tool", "conditional_controls", "window_sequence", "vision", "sales_launch", "sales_summary"];
+const probes = ["intent", "correction", "row_tools", "inspect_tool", "conditional_controls", "critical_boundaries", "window_sequence", "vision", "sales_launch", "sales_summary"];
 let binary;
 if ((values.live || values.browser) && report.suites.every(s => s.status !== "fail")) {
   // Build before introducing any planner credentials. Only the selected test binary gets the profile.
