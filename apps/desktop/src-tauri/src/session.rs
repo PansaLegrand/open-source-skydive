@@ -10,6 +10,7 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
+pub(crate) mod window_task;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -67,6 +68,7 @@ pub struct SessionStatus {
     pub model: String,
     pub selected_window: Option<WindowInfo>,
     pub continuation_window: Option<WindowInfo>,
+    pub next_step_ready: bool,
     pub element_count: usize,
     pub semantic_available: bool,
     pub active_mark_count: usize,
@@ -92,6 +94,7 @@ pub struct ProposalReply {
     pub target_app: Option<String>,
     pub action_label: Option<String>,
     pub checks: Vec<String>,
+    pub more_steps: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -130,6 +133,7 @@ pub struct Session {
     active_marks: Vec<OverlayMark>,
 
     launch_task: Option<continuation::LaunchTask>,
+    window_task: Option<window_task::Progress>,
     pending_action: Option<(u64, Armed<String>, View, Instant)>,
     in_flight: Option<(u64, AbortHandle)>,
     history: Vec<Turn>,
@@ -194,6 +198,7 @@ impl Session {
             active_marks: Vec::new(),
 
             launch_task: None,
+            window_task: None,
             pending_action: None,
             in_flight: None,
             history: Vec::new(),
@@ -251,6 +256,7 @@ impl Session {
         }
         self.clear_suggestion();
         self.launch_task = None;
+        self.window_task = None;
         self.copy = None;
         self.image_answer = None;
         self.speech_card = None;
@@ -270,6 +276,7 @@ impl Session {
 
     fn stop_all(&mut self) {
         self.launch_task = None;
+        self.window_task = None;
         self.copy = None;
         self.image_answer = None;
         self.clear_suggestion();
@@ -377,6 +384,7 @@ impl Session {
                 String::new()
             },
             continuation_window: self.continuation_window().cloned(),
+            next_step_ready: self.next_ready(),
             selected_window: self.last_observation.as_ref().map(|o| o.window.clone()),
             element_count: self
                 .last_observation
@@ -418,7 +426,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
         Plan::CreateDocument { app } => format!("Offered to open {app} only"),
         Plan::InspectControl { .. } => "Inspecting selected control".into(),
-        Plan::WindowAction { tool } => format!("Proposed {tool:?}"),
+        Plan::WindowStep { tool } | Plan::WindowAction { tool } => format!("Proposed {tool:?}"),
         Plan::WriteDocument { title, .. } => match title {
             Some(t) => format!("Prepared Word document “{t}.docx”"),
             None => "Prepared blank Word document".into(),
@@ -508,6 +516,7 @@ fn build_marks(
         | Plan::OpenForTask { .. }
         | Plan::CreateDocument { .. }
         | Plan::InspectControl { .. }
+        | Plan::WindowStep { .. }
         | Plan::WindowAction { .. }
         | Plan::WriteDocument { .. }
         | Plan::EditDocumentCopy { .. }
@@ -742,12 +751,14 @@ pub async fn propose(
     window: WebviewWindow,
     state: State<'_, Runtime>,
     task: String,
+    expected_turn: u64,
     image: Option<String>,
     preview_id: Option<u64>,
     speech_turn: Option<u64>,
     speech_window: Option<SpeechWindow>,
     speech_plan: Option<bool>,
     continue_turn: Option<u64>,
+    task_turn: Option<u64>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
     overlay::hide(&app);
@@ -756,6 +767,16 @@ pub async fn propose(
         return Err("Enter a request up to 16 KB.");
     }
     let continuing = continue_turn.is_some();
+    let advancing = task_turn.is_some();
+    if advancing
+        && (continuing
+            || speech_turn.is_some()
+            || speech_plan.is_some()
+            || speech_window.is_some()
+            || image.is_some())
+    {
+        return Err("This review cannot change the task scope.");
+    }
     if continuing
         && (speech_turn.is_some()
             || speech_window.is_some()
@@ -778,8 +799,15 @@ pub async fn propose(
     };
     let scoped_task = voice_task && speech_window.is_some();
     let contextual = !voice_only || scoped_task;
-    let (id, cfg, history, selected_window, expected_window, guided, rev) = {
+    let (id, cfg, history, selected_window, expected_window, guided, rev, progress) = {
         let mut s = lock_session(&state);
+        if !s.current(expected_turn) {
+            return Err("This request was stopped or superseded. Nothing was sent.");
+        }
+        let progress = task_turn.map(|turn| s.take_next(turn, &task)).transpose()?;
+        if let Some(run) = &progress {
+            request_date = run.date();
+        }
         let resumed = if let Some(turn) = continue_turn {
             let (target, day) = s.accept_continuation(turn, &task)?;
             request_date = day;
@@ -831,7 +859,7 @@ pub async fn propose(
         (
             id,
             s.settings.clone(),
-            if continuing || !contextual {
+            if advancing || continuing || !contextual {
                 Vec::new()
             } else {
                 s.history.clone()
@@ -846,12 +874,14 @@ pub async fn propose(
             resumed.or_else(|| s.last_observation.as_ref().map(|o| o.window.clone())),
             guided,
             s.revision,
+            progress,
         )
     };
 
     let result_rt = Arc::clone(&state);
     let event_app = app.clone();
     let input = task.clone();
+
     let has_image = image.is_some();
     let handle = {
         // Install cancellation authority before spawning any slow accessibility
@@ -877,6 +907,10 @@ pub async fn propose(
                         .ok_or("Select a window before sharing.")?,
                     &current.window,
                 )?;
+            }
+            if let Some(run) = &progress {
+                let current = obs.as_ref().ok_or("No current target.")?;
+                run.check_window(&current.window, &native::capabilities())?;
             }
             let mut rows = Vec::new();
             if let Some(o) = obs.as_mut().filter(|o| {
@@ -905,17 +939,18 @@ pub async fn propose(
                     }
                 }
             }
-            let mut context = if continuing || (voice_only && !voice_task) || smoke_requested() {
-                agent::DesktopContext::default()
-            } else {
-                tauri::async_runtime::spawn_blocking(|| agent::DesktopContext {
-                    platform: native::capabilities().platform,
-                    catalog: launcher::catalog(),
-                    ..Default::default()
-                })
-                .await
-                .unwrap_or_default()
-            };
+            let mut context =
+                if advancing || continuing || (voice_only && !voice_task) || smoke_requested() {
+                    agent::DesktopContext::default()
+                } else {
+                    tauri::async_runtime::spawn_blocking(|| agent::DesktopContext {
+                        platform: native::capabilities().platform,
+                        catalog: launcher::catalog(),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap_or_default()
+                };
             context.request_date = request_date;
             if !lock_session(&result_rt).current(id) {
                 return Err("Request superseded.");
@@ -956,10 +991,11 @@ pub async fn propose(
                 let prompt=match (voice_only && !voice_task,speech_window.is_some()) {
                     (true,true)=>format!("Read-only voice guidance. Return guide_element for one clearly matching observed control or answer for clarification. The user's words are: {input}"),
                     (true,false)=>format!("Return answer only. Clarify unclear speech without proposing an action. The user's words are: {input}"),
-                    _=>input,
+                    _ if advancing=>progress.as_ref().ok_or("Missing task.")?.prompt(),
+                    _=>input.clone(),
                 };
                 let preview = |preview: &Plan| {
-                    if let Some(correlation) = preview_id {
+                    if let Some(correlation) = preview_id.filter(|_| !advancing) {
                         if lock_session(&result_rt).current(id)
                             && matches!(
                                 preview,
@@ -1012,7 +1048,7 @@ pub async fn propose(
                         }
                     };
                     let progress = |checks: &[String]| {
-                        if let Some(correlation) = preview_id {
+                        if let Some(correlation) = preview_id.filter(|_| !advancing) {
                             let message = serde_json::json!({
                                 "id": correlation,
                                 "text": format!("Checked {}", checks.join(" · "))
@@ -1037,6 +1073,22 @@ pub async fn propose(
             };
             if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
+            }
+            if let Some(run) = &progress {
+                run.allow(&plan)?;
+            }
+            let mut remaining = None;
+            if let Plan::WindowStep { tool } = plan {
+                if !contextual || continuing || has_image {
+                    return Err("Choose a window for this task.");
+                }
+                let w = &obs.as_ref().ok_or("Select a window for this task.")?.window;
+                let run = match progress {
+                    Some(run) => run,
+                    None => window_task::Task::new(&input, w, request_date)?,
+                };
+                remaining = Some(run);
+                plan = Plan::WindowAction { tool };
             }
             if !smoke_requested() {
                 match &mut plan {
@@ -1121,6 +1173,7 @@ pub async fn propose(
             // Bind the completed proposal to a fresh native control and state.
             let checks = evidence.labels();
             let review = if !continuing
+                && (!advancing || matches!(plan, Plan::WindowAction { .. }))
                 && contextual
                 && !has_image
                 && cfg!(target_os = "macos")
@@ -1156,7 +1209,7 @@ pub async fn propose(
             } else {
                 None
             };
-            Ok((plan, obs, review, row, checks))
+            Ok((plan, obs, review, row, checks, remaining))
         });
         s.in_flight = Some((id, h.abort_handle()));
         h
@@ -1164,7 +1217,7 @@ pub async fn propose(
     let plan_result = handle
         .await
         .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs, review, row, checks) = match plan_result {
+    let (plan, fresh_obs, review, row, checks, remaining) = match plan_result {
         Ok(p) => p,
         Err(e) => {
             let mut s = lock_session(&state);
@@ -1176,6 +1229,7 @@ pub async fn propose(
         }
     };
 
+    let more_steps = remaining.is_some();
     let (marks, assist_hint, target_app, action_label) = {
         let mut s = lock_session(&state);
         if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
@@ -1252,6 +1306,11 @@ pub async fn propose(
                 }
                 action_label = Some(review.as_ref().map(|r| r.hint().effect).unwrap_or(label));
                 if s.selected_window.is_some() || target_app.is_some() {
+                    s.window_task = remaining.map(|task| window_task::Progress::Review {
+                        turn: id,
+                        task,
+                        tool: tool.clone(),
+                    });
                     s.pending_tool = Some(assist::PendingTool {
                         tool: tool.clone(),
                         expires: Instant::now() + Duration::from_secs(30),
@@ -1295,6 +1354,7 @@ pub async fn propose(
         target_app,
         action_label,
         checks,
+        more_steps,
     })
 }
 

@@ -437,3 +437,7 @@ The [one-file demo](../benchmarks/brain/index.html) replays the three conditiona
 For a fresh paid run, configure the [planner](models.md#responses-planner) and use `npm run demo:brain -- --live`. This builds the desktop tests before loading credentials into the selected test process. Each of the three synthetic cases can make up to four calls. A failed probe leaves earlier recordings unchanged. A successful run writes a new standalone file under `local-results/brain/`. Add `--no-open` to print the path without starting a browser.
 
 A second Kie run on December 16, 2026 reproduced the three decisions in 17.78, 19.15 and 11.00 seconds respectively. Both recordings passed Chrome playback checks at 390 and 1,120 pixels wide. No run issued desktop input. The [paired sample procedure](local-assist.md#mac-first-action) is a separate test.
+
+## Reviewed window sequences
+
+A live two-call Kie probe chose a resize, then selected the new Blue Report ID after a synthetic resize and row swap in 10.91 seconds. Approvals and desktop evidence were simulated. The native tests exercise one-use receipts, the original goal across a history-length boundary, late settlement after Stop, duplicate tools, wrong targets, denied permissions and the step limit. A repeated, failed or unresolved effect never gets automatic retry credit.

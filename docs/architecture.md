@@ -76,6 +76,12 @@ The [native review](../apps/desktop/src-tauri/src/session/assist/review.rs) bind
 
 On macOS, **Try sample** opens the exact paired Reports bundle through the one-use launch controller. It inspects the new window locally and prepares a command. No settings change until the user submits one. A digest in the signed launcher binds the sample executable to this build. Before a press the native adapter checks process identity, signature, window, full AX title, stable identifier and binary state. Incomplete scans and duplicate labels block writes. Only the three local display settings in the sample are supported. A fresh query must find the same live element with the expected new state. A delayed or missing readback keeps the result uncertain.
 
+### Same-window sequences
+
+A [window task](../apps/desktop/src-tauri/src/session/window_task.rs) keeps the complete original request and date. The planner can propose one `window_step` when a further operation is expected. Choosing **Run and plan next** binds a one-use continuation to that proposal. The actuator must return a verified result in the current generation. No missing, unknown, cancelled or mismatched outcome advances the task. **Run only** discards the continuation.
+
+The host grants 30 seconds to start the next planning turn, checks the original process, handle, title and permissions, then observes the current controls. It supplies structured receipts and fresh IDs. It refuses repeated tools or target IDs, further launches, files and Undo during continuation. At most three distinct operations can be proposed, including a final `window_action`. Only the person can approve each one. Stop and corrections retire the remaining work without reversing verified changes.
+
 ### Local Assist
 
 Only the launcher can invoke [start_assist](../apps/desktop/src-tauri/src/session/assist.rs). A review sends the turn ID. The host consumes its pending typed operation once. The only direct shortcuts are fixed resize and undo buttons. Window operations use a fresh scope, preview, takeover detection, single-use controller permit and readback. Launch and window receipts can update the associated conversation turn once.

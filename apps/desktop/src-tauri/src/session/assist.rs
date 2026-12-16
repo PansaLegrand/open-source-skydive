@@ -196,6 +196,7 @@ struct Host {
     rt: Runtime,
     token: u64,
     proposal_turn: u64,
+    follow_up: Option<window_task::Task>,
     target: WindowInfo,
     handoff: Option<(focus::Candidate, WebviewWindow)>,
 
@@ -262,7 +263,7 @@ impl Host {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    fn execute_tool(&self, intent: WindowTool, g: u64) -> Answer<String> {
+    fn execute_tool(&mut self, intent: WindowTool, g: u64) -> Answer<String> {
         let previous = {
             let mut s = lock_session(&self.rt);
             if !s.current(self.token) || !self.guard.valid(g) {
@@ -272,6 +273,7 @@ impl Host {
         };
         let w = self.wait_focus(g)?;
         let start = Instant::now();
+        let follow_up = self.follow_up.take();
         let safe = || {
             self.guard.valid(g)
                 && self.review.as_ref().is_none_or(|r| r.fresh(Instant::now()))
@@ -569,7 +571,11 @@ impl Host {
                     ) {
                         s.undo = undo_after;
                     }
-                    Ok(format!("Verified {caption}."))
+                    let receipt = format!("Verified {caption}.");
+                    if let Some(task) = follow_up.filter(|_| safe()) {
+                        s.advance_verified(self.token, task, intent, decision, &receipt);
+                    }
+                    Ok(receipt)
                 }
                 Decision::Mismatch => Err("Readback did not match. Check the target."),
                 _ => Err("Could not verify. Inspect the window and reconcile."),
@@ -578,7 +584,7 @@ impl Host {
         overlay::hide(&self.app);
         result
     }
-    fn run(self, typed: WindowTool) {
+    fn run(mut self, typed: WindowTool) {
         let result = self.execute_tool(typed, self.guard.gate.generation());
         let mut s = lock_session(&self.rt);
         if !s.current(self.token) {
@@ -632,6 +638,7 @@ pub async fn start_assist(
     state: State<'_, Runtime>,
     shortcut: Option<Shortcut>,
     expected_turn: u64,
+    plan_next: Option<bool>,
 ) -> Answer<u64> {
     check_main(&window)?;
     let state = &*state;
@@ -641,6 +648,9 @@ pub async fn start_assist(
     }
     let caps = native::capabilities();
     let mut s = lock_session(state);
+    if plan_next == Some(true) && shortcut.is_some() {
+        return Err(STOPPED);
+    }
     let typed = s.take_tool(expected_turn, shortcut)?;
     let review = match &typed {
         WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id } => {
@@ -664,6 +674,11 @@ pub async fn start_assist(
             None,
         )
     };
+    let follow_up = if plan_next == Some(true) {
+        Some(s.approve_next(expected_turn, &typed, &target)?)
+    } else {
+        None
+    };
     let token = s.begin_assist_turn(expected_turn)?;
     let guard = Guard {
         alive: Arc::new(AtomicBool::new(true)),
@@ -675,6 +690,7 @@ pub async fn start_assist(
         rt: Arc::clone(state),
         token,
         proposal_turn: expected_turn,
+        follow_up,
         target,
         handoff,
 

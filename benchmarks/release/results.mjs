@@ -10,6 +10,10 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::window_task::tests::stop_denial_scope_loss_and_unknown_results_never_advance",
+    "session::window_task::tests::fresh_permission_and_one_verified_step_allow_only_a_distinct_next_tool",
+    "session::window_task::tests::verified_controller_receipt_is_consumed_once_and_keeps_the_entire_goal",
+    "session::window_task::tests::denied_readback_stays_locked_even_if_a_late_completion_arrives",
     "session::document::tests::stop_blocks_dispatch_and_pending_receipts_do_not_replay",
     "session::focus::tests::selected_return_needs_the_exact_invocation_and_current_review",
     "session::continuation::tests::changed_controls_discard_the_first_guide_and_replan_once",

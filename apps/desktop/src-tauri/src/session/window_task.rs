@@ -1,0 +1,378 @@
+//! A task has one selected window, a bounded list of verified receipts, and
+//! at most one outstanding review. No future mutation is pre-authorized.
+use super::*;
+use agent::WindowTool;
+use serde_json::json;
+
+const LIMIT: usize = 3;
+const STALE: &str = "The task changed or expired. Review the current window and ask again.";
+const BLOCKED: &str = "This step exceeds the approved window task. No further action ran.";
+
+pub(crate) struct Task {
+    goal: String,
+    window: WindowInfo,
+    date: Option<time::Date>,
+    verified: Vec<(WindowTool, String)>,
+}
+
+pub(super) enum Progress {
+    Review {
+        turn: u64,
+        task: Task,
+        tool: WindowTool,
+    },
+    Ready {
+        turn: u64,
+        task: Task,
+        until: Instant,
+    },
+}
+
+impl Task {
+    pub(crate) fn new(goal: &str, window: &WindowInfo, date: Option<time::Date>) -> Answer<Self> {
+        if window.title.trim().is_empty()
+            || window.app_name.trim().is_empty()
+            || window.id == 0
+            || window.pid == 0
+        {
+            return Err(STALE);
+        }
+        Ok(Self {
+            goal: goal.into(),
+            window: window.clone(),
+            date,
+            verified: vec![],
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn simulate_verified_resize(self) -> String {
+        let mut session = Session::new();
+        let window = self.window.clone();
+        let goal = self.goal.clone();
+        session.selected_window = Some(Scope::from(&window));
+        let id = session.begin_turn().unwrap();
+        session.window_task = Some(Progress::Review {
+            turn: id,
+            task: self,
+            tool: WindowTool::Wider,
+        });
+        let approved = session
+            .approve_next(id, &WindowTool::Wider, &window)
+            .unwrap();
+        let turn = session.begin_assist_turn(id).unwrap();
+        let action = session.alloc_id();
+        let before = View {
+            window: window.id,
+            revision: 1,
+            target: window.pid as u64,
+        };
+        let ticket = session
+            .controller
+            .arm_action(action, Mode::Act, before, 1, WindowTool::Wider)
+            .unwrap();
+        let permit = session.controller.authorize(ticket, before).unwrap();
+        assert!(!session.next_ready());
+        let decision = session.controller.observe(
+            permit.id(),
+            View {
+                revision: 2,
+                ..before
+            },
+            Some(1),
+        );
+        session.advance_verified(
+            turn,
+            approved,
+            permit.into_operation(),
+            decision,
+            "Verified width 800 → 880.",
+        );
+        let ready = session.take_next(turn, &goal).unwrap();
+        assert!(session.take_next(turn, &goal).is_err());
+        ready.prompt()
+    }
+    pub(super) fn date(&self) -> Option<time::Date> {
+        self.date
+    }
+    pub(super) fn check_window(&self, w: &WindowInfo, caps: &CapabilityReport) -> Answer<()> {
+        focus::check_identity(&self.window, w)?;
+        if !caps.global_stop
+            || !caps.window_listing
+            || !caps.overlay
+            || (caps.platform == "macos" && !caps.accessibility)
+        {
+            return Err("Window access or global Stop is unavailable. No follow-up was shared.");
+        }
+        Ok(())
+    }
+    pub(super) fn prompt(&self) -> String {
+        let results: Vec<_> = self
+            .verified
+            .iter()
+            .map(|(tool, message)| json!({"tool":tool,"verified":message}))
+            .collect();
+        format!("VERIFIED_STEPS {}\nOriginal request: {}\nChoose only the next remaining step from the fresh window. Never repeat completed work.",json!(results),self.goal)
+    }
+    pub(crate) fn allow(&self, proposal: &Plan) -> Answer<()> {
+        let (tool, more) = match proposal {
+            Plan::Answer { .. } | Plan::Clarify { .. } | Plan::GuideElement { .. } => return Ok(()),
+            Plan::WindowStep { tool } => (tool, true),
+            Plan::WindowAction { tool } => (tool, false),
+            _ => return Err(BLOCKED),
+        };
+        if self.verified.len() + 1 + usize::from(more) > LIMIT
+            || matches!(tool, WindowTool::Undo | WindowTool::UndoResize)
+            || self.verified.iter().any(|(old, _)| {
+                old == tool || (old.element_id().is_some() && old.element_id() == tool.element_id())
+            })
+        {
+            return Err(BLOCKED);
+        }
+        Ok(())
+    }
+}
+
+impl Session {
+    pub(super) fn approve_next(
+        &mut self,
+        turn: u64,
+        tool: &WindowTool,
+        w: &WindowInfo,
+    ) -> Answer<Task> {
+        if !self.current(turn) || self.scope() != Some(Scope::from(w)) {
+            return Err(STALE);
+        }
+        let Some(Progress::Review {
+            turn: expected,
+            task,
+            tool: reviewed,
+        }) = self.window_task.take()
+        else {
+            return Err(STALE);
+        };
+        if turn != expected || tool != &reviewed {
+            return Err(STALE);
+        }
+        focus::check_identity(&task.window, w)?;
+        Ok(task)
+    }
+
+    // The caller settles a native controller receipt first. A late completion,
+    // failure, mismatch or unknown outcome can never start the next turn.
+    pub(super) fn advance_verified(
+        &mut self,
+        turn: u64,
+        mut task: Task,
+        tool: WindowTool,
+        decision: Decision,
+        message: &str,
+    ) {
+        if decision == Decision::Verified
+            && self.current(turn)
+            && self.scope() == Some(Scope::from(&task.window))
+            && self.controller.state() == ControllerState::Idle
+            && self.window_task.is_none()
+        {
+            task.verified.push((tool, message.to_owned()));
+            self.window_task = Some(Progress::Ready {
+                turn,
+                task,
+                until: Instant::now() + Duration::from_secs(30),
+            });
+        }
+    }
+
+    pub(super) fn next_ready(&self) -> bool {
+        let Some(Progress::Ready { turn, task, until }) = &self.window_task else {
+            return false;
+        };
+        self.current(*turn)
+            && Instant::now() < *until
+            && self.scope() == Some(Scope::from(&task.window))
+            && !self.issuing
+            && self.assist.is_none()
+            && self.handsfree.is_none()
+            && self.capture.is_none()
+            && self.in_flight.is_none()
+            && self.live.is_none()
+            && self.controller.state() == ControllerState::Idle
+    }
+
+    pub(super) fn take_next(&mut self, turn: u64, goal: &str) -> Answer<Task> {
+        if !self.current(turn) || !self.next_ready() {
+            return Err(STALE);
+        }
+        let Some(Progress::Ready { task, .. }) = self.window_task.take() else {
+            return Err(STALE);
+        };
+        if task.goal != goal {
+            return Err(STALE);
+        }
+        Ok(task)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const GOAL: &str = "Widen the window and then enable details";
+    fn setup() -> (Session, u64, WindowInfo) {
+        let mut s = Session::new();
+        let w = assist::tests::target();
+        let turn = s.begin_turn().unwrap();
+        s.selected_window = Some(Scope::from(&w));
+        s.window_task = Some(Progress::Review {
+            turn,
+            task: Task::new(GOAL, &w, None).unwrap(),
+            tool: WindowTool::Wider,
+        });
+        (s, turn, w)
+    }
+
+    #[test]
+    fn verified_controller_receipt_is_consumed_once_and_keeps_the_entire_goal() {
+        let request = "Widen first. ".repeat(55) + "Then select the Blue Report.";
+        let task = Task::new(&request, &assist::tests::target(), None).unwrap();
+        let prompt = task.simulate_verified_resize();
+        assert!(prompt.contains(&request));
+        assert!(prompt.contains("Verified width"));
+    }
+
+    #[test]
+    fn denied_readback_stays_locked_even_if_a_late_completion_arrives() {
+        let (mut s, id, w) = setup();
+        let task = s.approve_next(id, &WindowTool::Wider, &w).unwrap();
+        let turn = s.begin_assist_turn(id).unwrap();
+        let action = s.alloc_id();
+        let view = View {
+            window: w.id,
+            revision: 8,
+            target: 12,
+        };
+        let ticket = s
+            .controller
+            .arm_action(action, Mode::Act, view, 1, WindowTool::Wider)
+            .unwrap();
+        let permit = s.controller.authorize(ticket, view).unwrap();
+        s.stop_all();
+        let unknown = s.controller.observe(
+            permit.id(),
+            View {
+                revision: 9,
+                ..view
+            },
+            None,
+        );
+        assert_eq!(unknown, Decision::Unknown);
+        assert!(s.begin_turn().is_err());
+        let late = s.controller.observe(
+            permit.id(),
+            View {
+                revision: 10,
+                ..view
+            },
+            Some(1),
+        );
+        assert_eq!(late, Decision::Verified);
+        s.advance_verified(turn, task, permit.into_operation(), late, "Late result");
+        assert!(!s.next_ready());
+        assert!(s.take_next(turn, GOAL).is_err());
+    }
+
+    #[test]
+    fn stop_denial_scope_loss_and_unknown_results_never_advance() {
+        for mode in 0..9 {
+            let (mut s, id, w) = setup();
+            let task = s.approve_next(id, &WindowTool::Wider, &w).unwrap();
+            let turn = s.begin_assist_turn(id).unwrap();
+            let decision = match mode {
+                0 => Decision::Unknown,
+                1 => Decision::Mismatch,
+                2 => Decision::Cancelled,
+                _ => Decision::Verified,
+            };
+            match mode {
+                3 => s.stop_all(),
+                4 => s.selected_window = None,
+                5 => {
+                    s.begin_turn().unwrap();
+                }
+                _ => {}
+            }
+            s.advance_verified(turn, task, WindowTool::Wider, decision, "Width verified");
+            match mode {
+                6 => s.stop_all(),
+                7 => assert!(s.take_next(turn, "Actually stop").is_err()),
+                8 => {
+                    if let Some(Progress::Ready { until, .. }) = &mut s.window_task {
+                        *until = Instant::now();
+                    }
+                }
+                _ => {}
+            }
+            assert!(s.take_next(turn, GOAL).is_err());
+        }
+    }
+
+    #[test]
+    fn fresh_permission_and_one_verified_step_allow_only_a_distinct_next_tool() {
+        let (mut s, id, w) = setup();
+        assert!(s.take_next(id, GOAL).is_err());
+        let task = s.approve_next(id, &WindowTool::Wider, &w).unwrap();
+        assert!(s.approve_next(id, &WindowTool::Wider, &w).is_err());
+        let turn = s.begin_assist_turn(id).unwrap();
+        s.advance_verified(
+            turn,
+            task,
+            WindowTool::Wider,
+            Decision::Verified,
+            "Changed width",
+        );
+        let mut next = s.take_next(turn, GOAL).unwrap();
+        assert!(s.take_next(turn, GOAL).is_err());
+        assert!(next.prompt().contains("Changed width"));
+        let mut caps = CapabilityReport {
+            platform: "macos",
+            accessibility: true,
+            window_listing: true,
+            global_stop: true,
+            overlay: true,
+            screen_capture: false,
+            input_post_allowed: false,
+        };
+        assert!(next.check_window(&w, &caps).is_ok());
+        assert!(next
+            .check_window(
+                &WindowInfo {
+                    title: "Other".into(),
+                    ..w.clone()
+                },
+                &caps
+            )
+            .is_err());
+        caps.accessibility = false;
+        assert!(next.check_window(&w, &caps).is_err());
+        assert!(next
+            .allow(&Plan::OpenApp {
+                app: "Other".into()
+            })
+            .is_err());
+        assert!(next
+            .allow(&Plan::WindowAction {
+                tool: WindowTool::Wider
+            })
+            .is_err());
+        let tool = WindowTool::Toggle {
+            element_id: "details".into(),
+        };
+        assert!(next.allow(&Plan::WindowStep { tool: tool.clone() }).is_ok());
+        next.verified.push((tool, "Details verified".into()));
+        let last = WindowTool::SelectTab {
+            element_id: "tab".into(),
+        };
+        assert!(next
+            .allow(&Plan::WindowStep { tool: last.clone() })
+            .is_err());
+        assert!(next.allow(&Plan::WindowAction { tool: last }).is_ok());
+    }
+}

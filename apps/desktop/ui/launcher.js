@@ -73,6 +73,8 @@ let liveTicket = 0;
 let subscribed = false;
 let assisting = false;
 let assistToken = null;
+let nextGrant = null;
+let settlingAssist = false;
 let assistStartedAt = -1;
 let assistTicket = 0;
 let awaitingReceipt = false;
@@ -336,9 +338,9 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
       "Stopping listening and asking for a text reply…");
     renderStatus();
     // Only explicit label consent carries a window. The host checks the
-    // identity again. Neither path shares images, audio or prior turns.
+    // identity again. Only scoped planning includes previous turns.
     const reply = await invoke("propose", {
-      task: text, image: null, previewId: null, speechTurn: turn,
+      task: text, image: null, previewId: null, speechTurn: turn, expectedTurn: turn,
       ...(target ? { speechWindow: target } : {}),
       ...(planTask ? { speechPlan: true } : {}),
     });
@@ -538,11 +540,13 @@ async function enterAssist(review = null, sample = false) {
 
 // None of the proposal arguments are returned by the renderer. The native
 // session accepts only the current review or a fixed window shortcut.
-async function beginAssist(shortcut, inline = false, expectedTurn = session.turn_id, suggested = false) {
+async function beginAssist(shortcut, inline = false, expectedTurn = session.turn_id, suggested = false, planNext = false) {
   if (assisting || (!inline && $("assist-panel").hidden) || (!suggested && !session.selected_window)) return;
   inlineAction = inline;
   if (assistDraft && (shortcut || expectedTurn !== assistDraft.turn))
     return stopAll("Review changed. Request a new guide.");
+  settlingAssist = false;
+  nextGrant = planNext ? { draft: $("request").value, goal: voiceDraft || $("request").value.trim(), epoch } : null;
   assistStartedAt = expectedTurn;
   const ticket = ++assistTicket;
   assisting = true;
@@ -554,13 +558,14 @@ async function beginAssist(shortcut, inline = false, expectedTurn = session.turn
   if (inline) controls(); else assistView(true);
   try {
     const id = await invoke("start_assist", {
-      shortcut, expectedTurn,
+      shortcut, expectedTurn, planNext,
     });
     if (ticket === assistTicket) assistToken = id;
   } catch (err) {
     if (ticket !== assistTicket) return;
     assisting = false;
     assistToken = null;
+    nextGrant = null;
     if (assistDraft) await stopAll("");
     else if (!inline) assistView(true);
     inlineAction = false; controls();
@@ -571,7 +576,7 @@ async function beginAssist(shortcut, inline = false, expectedTurn = session.turn
 
 async function assistUpdate({ payload }) {
   if (
-    !assisting ||
+    !assisting || settlingAssist ||
     !payload ||
     payload.token <= assistStartedAt ||
     payload.token < session.turn_id ||
@@ -580,14 +585,23 @@ async function assistUpdate({ payload }) {
     return;
   if (payload.phase === "done" || payload.phase === "error") {
     const ticket = ++assistTicket;
+    settlingAssist = true;
+    const grant = nextGrant;
+    nextGrant = null;
+    const current = await invoke("session_status").catch(() => null);
+    if (ticket !== assistTicket) return;
     assisting = false;
     assistToken = null;
-    const current = await invoke("session_status").catch(() => session);
-    if (ticket !== assistTicket) return;
-    session = current;
+    if (current) session = current;
     renderStatus();
     if (!inlineAction) assistView(!assistDraft && !session.pending_reconciliation_id && !!session.selected_window);
-    inlineAction = false; controls();
+    inlineAction = false;
+    controls();
+    if (grant && payload.phase === "done" && current?.next_step_ready &&
+        payload.token === current.turn_id && !current.pending_reconciliation_id &&
+        grant.epoch === epoch && grant.draft === $("request").value && !image && !hasVoice()) {
+      return requestPlan(grant.goal, ++epoch, null, payload.token);
+    }
   }
   status(payload.message, payload.phase === "error");
   // When a handoff fails, keep the user's new foreground window in front.
@@ -1196,6 +1210,7 @@ function cleanReview() {
 async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
 ) {
+  nextGrant = null;
   ++speechRevision;
   clearInterim();
   if (inlineAction || !$("assist-panel").hidden) {
@@ -1360,7 +1375,25 @@ async function applyLaunch(id, forTask = false) {
   }
 }
 
-function showTarget(id, app, task, original = task, checks = []) {
+function actionChoices(id, original, moreSteps, button, suggested) {
+  const accept = (planNext) => {
+    const draft = $("request").value;
+    if (proposalId !== id || session.turn_id !== id || assisting || planning || busy ||
+        (voiceDraft ? draft : draft.trim()) !== original) return;
+    cleanReview();
+    return beginAssist(null, true, id, suggested, planNext);
+  };
+  if (moreSteps) {
+    $("details").textContent = "Run only stops after this change. Run and plan next shares the verified result, original task, date, window title, cursor, layout, labels, row names and up to three control states with " +
+      session.model + ". Each further change needs approval.";
+    choice("Run only", () => accept(false));
+    choice("Run and plan next", () => accept(true), true);
+  } else {
+    choice(button, () => accept(false), true);
+  }
+}
+
+function showTarget(id, app, task, original = task, checks = [], moreSteps = false) {
   cleanReview();
   showChecks(checks);
   proposalId = id;
@@ -1368,12 +1401,7 @@ function showTarget(id, app, task, original = task, checks = []) {
   const selected = session.selected_window;
   $("heading").textContent = selected ? "Return to " + windowTitle(selected) + "?" : "Use the previous window in " + app + "?";
   $("body").textContent = "“" + task + "” will run once on this device. Skydive will return focus and check the window first.";
-  choice("Use " + app, () => {
-    const draft = $("request").value;
-    if (proposalId !== id || (voiceDraft ? draft : draft.trim()) !== original || session.turn_id !== id) return;
-    cleanReview();
-    void beginAssist(null, true, id, true);
-  }, true);
+  actionChoices(id, original, moreSteps, "Use " + app, true);
   choice("Cancel", () => stopAll("Cancelled. Nothing was changed."));
   status(selected ? "Review the window and action. Move the pointer during preview to cancel." : "No window contents will be shared.");
   controls();
@@ -1611,7 +1639,7 @@ function showProposal(reply) {
     return showDocumentReview({ id, from: plan.from, to: plan.to });
   } else if (plan.kind === "window_action") {
     const original = $("request").value;
-    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, voiceDraft ? original : original.trim(), reply.checks);
+    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, voiceDraft ? original : original.trim(), reply.checks, reply.more_steps);
     if (!session.selected_window) {
       heading.textContent = "Choose a window in More, then ask again.";
       body.textContent = reply.action_label;
@@ -1619,11 +1647,7 @@ function showProposal(reply) {
     } else {
       heading.textContent = "Run on " + targetLabel() + "?";
       body.textContent = reply.action_label;
-      choice("Run once", () => {
-        if (proposalId !== id || session.turn_id !== id || $("request").value !== original) return;
-        cleanReview();
-        return beginAssist(null, true, id);
-      }, true);
+      actionChoices(id, voiceDraft ? original : original.trim(), reply.more_steps, "Run once", false);
       status("Review the target and action before continuing.");
     }
   } else if (plan.kind === "create_document") {
@@ -1652,7 +1676,7 @@ function showProposal(reply) {
     status("Informational reply only.");
   }
 
-  choice("Clear", () => stopAll());
+  choice(reply.more_steps ? "Cancel" : "Clear", () => stopAll());
   controls();
   resize();
 }
@@ -1700,14 +1724,18 @@ async function submit() {
   return requestPlan(task, generation);
 }
 
-async function requestPlan(task, generation, continueTurn = null) {
+async function requestPlan(task, generation, continueTurn = null, taskTurn = null) {
   planning = true;
   controls();
-  if (continueTurn !== null) {
+  if (taskTurn !== null) {
+    $("sharing").hidden = false;
+    $("sharing").textContent = "Planner input · original task and date, verified steps and current window context";
+  } else if (continueTurn !== null) {
     $("sharing").hidden = false;
     $("sharing").textContent = "Planner input · original request, task date and approved window labels, title, layout and cursor";
   }
   status(
+    taskTurn !== null ? "Step verified. Checking the window for the next action…" :
     continueTurn !== null ? "Checking the verified window and planning…" : session.selected_window
       ? `Observing ${session.selected_window.app_name} and planning…`
       : "Planning…",
@@ -1717,7 +1745,7 @@ async function requestPlan(task, generation, continueTurn = null) {
     const reply = await invoke("propose", {
       task,
       image,
-      continueTurn,
+      continueTurn, taskTurn, expectedTurn: session.turn_id,
       previewId: generation,
     });
     if (generation !== epoch) return;
@@ -1965,7 +1993,11 @@ $("capture-window").onclick = async () => {
     session = await invoke("emergency_stop");
     if (id !== epoch) return;
     const jpeg = await invoke("capture_selected_window");
-    if (id === epoch) await loadDataUrlFrame(jpeg, id, true);
+    if (id !== epoch) return;
+    const fresh = await invoke("session_status");
+    if (id !== epoch) return;
+    session = fresh;
+    await loadDataUrlFrame(jpeg, id, true);
   } catch (e) {
     if (id === epoch) status(e, true);
   } finally {
@@ -2169,6 +2201,7 @@ async function init() {
     await listen("live:update", liveUpdate);
     await listen("session:preview", showPreview);
     await listen("session:stopped", async (event) => {
+      nextGrant = null;
       ++speechRevision;
       clearInterim();
       const reason = event.payload?.reason;

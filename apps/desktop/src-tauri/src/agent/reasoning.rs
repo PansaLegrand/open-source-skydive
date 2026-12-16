@@ -42,7 +42,10 @@ impl Inspection {
     pub fn check(&self, proposal: &Plan) -> Answer<()> {
         match proposal {
             Plan::Answer { .. } => Ok(()),
-            Plan::WindowAction {
+            Plan::WindowStep {
+                tool: WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id },
+            }
+            | Plan::WindowAction {
                 tool: WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id },
             } if element_id == &self.element.id => Ok(()),
             _ => Err(INVALID),
