@@ -4,6 +4,7 @@
 //! Guide is read-only. Assist admits only bounded platform-specific operations.
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+pub mod document;
 mod driver;
 mod semantic;
 pub use driver::*;

@@ -1,10 +1,12 @@
 # B10 · Open a new document in Pages
 
-**Proposed acceptance test · no score yet.** This is the first work item for the [compact desktop experience](product.md). It comes from a real request made against 0.6. It is a project test, independent of OSWorld. Do not open personal documents, modify existing work or use a live account to run it.
+**Acceptance test · deterministic replay available · no native creation score.** This is the first work item for the [compact desktop experience](product.md). It comes from a real request made against 0.6. It is a project test, independent of OSWorld. Do not open personal documents, modify existing work or use a live account to run it.
 
 > open a new doc in pages
 
 **Success** means the person is left in exactly one newly created, editable blank document in Pages. Previously open documents and their contents are unchanged. No explicit save, export, sharing, overwrite, account change or permission change occurs. A person should not have to pick an internal mode, manually switch focus back, click the template or explain that “doc” means “document”.
+
+Run `npm run bench:b10` from the repository root to exercise the actual submission path with effects disabled and the independent fake-desktop readback suite. See [recorded results](benchmarks.md#b10-document-request).
 
 ## Why 0.6 fails
 

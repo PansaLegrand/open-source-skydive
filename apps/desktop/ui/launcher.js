@@ -3,7 +3,16 @@ import { alignHint } from "./align.js";
 // The model can only propose typed desktop guides or reviewed app launches.
 // Execution authority, live window tracking, overlay rendering, and global Esc×2 live in Rust.
 const $ = (id) => document.getElementById(id);
-const invoke = window.__TAURI__?.core?.invoke;
+const nativeInvoke = window.__TAURI__?.core?.invoke;
+let replay = null;
+const invoke = nativeInvoke && ((command, args) => {
+  if (replay) {
+    if (command === "propose" || command === "start_live") replay.outbound++;
+    if (command === "launch_application" || command === "apply_proposal" || command === "start_assist")
+      replay.actions.push(command);
+  }
+  return nativeInvoke(command, args);
+});
 const listen = window.__TAURI__?.event?.listen;
 
 let session = {
@@ -1447,6 +1456,34 @@ async function init() {
       ) {
         throw Error("Launcher could access the isolated practice controller.");
       }
+      // B10.02 exercises the same submission path as a person typing.
+      const original = "open a new doc in pages";
+      $("request").value = original;
+      replay = { actions: [], outbound: 0 };
+      await submit();
+      const observed = replay;
+      replay = null;
+      // 0.6 characterization. Invert this assertion with the routing change.
+      if (observed.outbound || observed.actions.join() !== "launch_application" ||
+          $("result").textContent !== "Simulated a new doc in pages")
+        throw Error("B10.02 launcher baseline changed. Check the full goal.");
+      for (const [text, action] of [
+        ["open Pages", "launch_application"],
+        ["open my Pages document", "launch_application"],
+        ["How do I open a new doc in Pages?", ""],
+        ["Don't open Pages", ""],
+        ["Wait", ""],
+        ["Actually, create a blank document in Pages", ""],
+      ]) {
+        $("request").value = text;
+        replay = {actions: [], outbound: 0};
+        await submit();
+        if (replay.outbound || replay.actions.join() !== action)
+          throw Error("B10 baseline route changed for " + text);
+        replay = null;
+        toggleSettings(false);
+      }
+      await stopAll("");
       $("request").value = "open /tmp";
       await submit();
       if ($("result").dataset.error !== "true")

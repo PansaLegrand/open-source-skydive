@@ -2,9 +2,13 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
-## Next benchmark · B10 · planned
+## B10 document request
 
-The [Pages acceptance matrix](first-task.md) is the next benchmark to implement. The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
+Run `npm run bench:b10` for the [Pages acceptance matrix](first-task.md). On 16 December 2026 a deliberately failing WebView smoke assertion at 65ddd5f submitted `open a new doc in pages`. The real launcher took the `launch_application` branch once with the candidate `a new doc in pages` and zero planner or Live requests. The smoke host simulated that launch. No application was actually opened. The replay counts attempts to enter outbound paths at the IPC boundary.
+
+An independent [document checker](../crates/computer-use/src/document.rs) compares the baseline, observed process, new document identity and untouched existing work. Its fake desktop exercises a separate action log, launch-only failure, restored editors, duplicate effects, tabs, stale observation, wrong focus and controller reconciliation. These simulations use synthetic identities and no user documents. They do not demonstrate that any specific OS adapter can yet supply the required evidence.
+
+ The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
 
 ## 0.6 control and media checks
 

@@ -55,6 +55,7 @@ The UI is bundled from source; running the app requires no Node.js installation.
 npm ci --ignore-scripts
 npm test
 npm run bench:replay
+npm run bench:b10
 cargo test --locked
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run test:desktop
