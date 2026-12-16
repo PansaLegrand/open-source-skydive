@@ -16,6 +16,8 @@ For a question like “Why is format unavailable?”, click the symbol to review
 
 ## Try the previous window
 
+For tasks that need labels, use **Use labels from** beside the original window title in the composer. No need to open the window list first. Inspect the sharing line before submitting. **Remove window** clears the target while keeping your draft. The button appears for up to 30 seconds. If the window changes or the launcher loses focus, reopen the symbol from the intended app. **More** still lets you select a specific window.
+
 With access available, focus a disposable resizable window. Click the symbol and ask for a wider window. The host checks focus after hiding the composer. Move the pointer during the visible preview to cancel. A different foreground window blocks the action.
 
 This path is experimental. A suggestion expires 30 seconds after invocation. If you switch apps, move the window or open system settings, start again from the intended window. Skydive never forces an unrelated app to the front. When no unique target is available, use the manual picker in **…**. On Mac, review Accessibility first. A separate Input Monitoring request appears only if global Stop is still unavailable. Reviewing permission does not run the command.

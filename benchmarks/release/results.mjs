@@ -21,6 +21,8 @@ export const required = {
     "session::routine::tests::no_provider_grant_for_critical_actions_or_draft_text",
     "session::window_task::tests::follow_up_stops_on_physical_input_or_unavailable_monitor",
     "session::document::tests::stop_blocks_dispatch_and_pending_receipts_do_not_replay",
+    "session::focus::tests::foreground_hint_is_local_until_chosen_and_retains_the_handoff",
+    "session::focus::tests::stale_selection_never_attaches_a_bystander",
     "session::focus::tests::selected_return_needs_the_exact_invocation_and_current_review",
     "session::continuation::tests::changed_controls_discard_the_first_guide_and_replan_once",
     "session::continuation::tests::stop_scope_loss_missing_results_and_repeated_drift_never_continue",

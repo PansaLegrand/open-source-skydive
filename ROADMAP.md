@@ -80,6 +80,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 · Drafting and critical actions.** The composer accepts plain-text drafts without permission dialogs. The launcher suite now covers 18 interactions. [ ] Before enabling any send or delete adapter, verify the final recipient or path, exact content, one-use approval, edits after confirmation, cancellation and independent readback. [Evidence](docs/benchmarks.md#drafting-and-critical-boundaries)
 
+**M1 step 4 · Previous window selection.** The composer can attach the original foreground window without opening the picker. A missing Mac grant is explained at the point of use. [ ] Verify the button with real app switching, a renamed tab and revoked access on both platforms. Keep the no-selection fallback available. [Evidence](docs/benchmarks.md#previous-window-selection)
+
 **Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

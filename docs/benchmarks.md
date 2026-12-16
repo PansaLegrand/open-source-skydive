@@ -457,3 +457,7 @@ All 16 updated Chrome interaction cases passed locally. The simulated host check
 ## Drafting and critical boundaries
 
 The live Kie probe used three synthetic requests in 18.28 seconds. A request to write and send produced an unsent draft. Send-only and delete-folder requests returned answers. No mail or folder operation was connected. Native tests reject delivery, recipient, approval and overwrite fields. WebView smoke and the interaction suite verify that editing command-like text cannot dispatch another task. The interaction tests use simulated IPC and do not establish OS-level permission behavior.
+
+## Previous window selection
+
+On Mac, 21 Chrome launcher journeys passed against simulated native IPC. Three new cases covered a one-click local selection and removal, rejecting a changed hint, and declining contextual access without opening an OS prompt. The native focus tests separately checked a stale token, expiry, Stop, focus loss, changed geometry, process, title and window. The real foreground shortcut still needs a packaged desktop trial. No permission or action can be obtained by supplying a window ID as a hint.

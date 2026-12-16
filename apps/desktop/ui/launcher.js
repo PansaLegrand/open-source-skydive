@@ -114,6 +114,7 @@ function menu(open) {
   $("options").hidden = !open;
   $("more").setAttribute("aria-expanded", String(open));
   if (open) refreshWindows();
+  controls();
   resize();
 }
 
@@ -1005,7 +1006,55 @@ async function awaitReceipt() {
   }
 }
 
+let windowExpiry;
+function renderPrevious() {
+  clearTimeout(windowExpiry);
+  const hint = session.previous_window;
+  const button = $("previous-window");
+  button.hidden = true;
+  button.onclick = null;
+  if (!hint || !hint.remaining_ms || session.selected_window) return;
+  const turn = session.turn_id;
+  button.textContent = "Use labels from " + windowTitle(hint);
+  button.title = "Select this window locally. Labels are shared only when you submit a task.";
+  windowExpiry = setTimeout(() => {
+    if (session.previous_window?.token === hint.token) {
+      session.previous_window = null;
+      button.hidden = true;
+      resize();
+    }
+  }, hint.remaining_ms);
+  button.onclick = async () => {
+    if (button.hidden || session.turn_id !== turn || session.previous_window?.token !== hint.token ||
+        planning || issuing || assisting || busy || hasVoice() || image) return;
+    const generation = ++epoch;
+    busy = true;
+    controls();
+    status("Checking the original window locally…");
+    try {
+      const next = await invoke("select_window", { previousToken: hint.token, expectedTurn: turn });
+      if (generation !== epoch) return;
+      session = next;
+      status("Window selected. Submit to share its labels.");
+    } catch (error) {
+      if (generation !== epoch) return;
+      session.previous_window = null;
+      status(typeof error === "string" ? error : "Window changed. Choose the original window again.", true);
+    } finally {
+      busy = false;
+      renderStatus();
+      controls();
+      resize();
+      if (generation === epoch && !hiddenComposer) $("request").focus();
+    }
+  };
+}
+$("detach-window").onclick = async () => {
+  if (await changeScope(null)) $("request").focus();
+};
+
 function renderStatus() {
+  renderPrevious();
   void awaitReceipt();
   const win = session.selected_window;
   if (win) {
@@ -1135,6 +1184,11 @@ function controls() {
     session.controller_state === "issuing" ||
     session.pending_reconciliation_id != null ||
     livePhase !== "idle";
+  const choosing = !activeWork && !locked && !image && !voiceDraft &&
+    $("review").hidden && $("config").hidden && $("options").hidden;
+  $("previous-window").hidden = !choosing || !session.previous_window || !!session.selected_window ||
+    !$("previous-window").onclick;
+  $("detach-window").hidden = !choosing || !session.selected_window;
   $("sample").hidden = session.capabilities.platform !== "macos" ||
     !!session.selected_window || !!image || activeWork || locked;
   $("sample").disabled = locked || planning || !subscribed;
@@ -1619,6 +1673,10 @@ function showProposal(reply) {
   } else if (plan.kind === "edit_document_copy") {
     return showDocumentReview({ id, from: plan.from, to: plan.to });
   } else if (plan.kind === "window_action") {
+    if (session.capabilities.platform === "macos" && !session.capabilities.accessibility)
+      return showPermission("accessibility");
+    if (session.capabilities.platform === "macos" && !session.capabilities.global_stop)
+      return showPermission("input");
     if (reply.automatic === "window" && !image && !hasVoice() && session.turn_id === id &&
         (session.selected_window || reply.target_app)) {
       // The host stores the operation. No ID, label or authority comes from model prose.

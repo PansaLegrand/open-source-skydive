@@ -359,3 +359,14 @@ body[data-live="starting"] #live-stage { color: var(--danger); }
   button { border: 1px solid ButtonText; }
   .swatch[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
+
+#previous-window, #detach-window {
+  background: var(--wash);
+  color: var(--accent);
+  font-size: 13px;
+  margin: 6px 6px 0;
+  max-width: calc(100% - 12px);
+  padding: 5px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}

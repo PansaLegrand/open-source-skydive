@@ -68,6 +68,7 @@ pub struct SessionStatus {
     pub has_key: bool,
     pub model: String,
     pub selected_window: Option<WindowInfo>,
+    pub previous_window: Option<focus::WindowHint>,
     pub continuation_window: Option<WindowInfo>,
     pub next_step_ready: bool,
     pub element_count: usize,
@@ -387,6 +388,7 @@ impl Session {
             },
             continuation_window: self.continuation_window().cloned(),
             next_step_ready: self.next_ready(),
+            previous_window: self.window_hint(),
             selected_window: self.last_observation.as_ref().map(|o| o.window.clone()),
             element_count: self
                 .last_observation
@@ -553,8 +555,22 @@ pub async fn select_window(
     state: State<'_, Runtime>,
     window_id: Option<u64>,
     window_pid: Option<u32>,
+    previous_token: Option<u64>,
+    expected_turn: Option<u64>,
 ) -> Answer<SessionStatus> {
     check_main(&window)?;
+    if let Some(token) = previous_token {
+        if window_id.is_some() || window_pid.is_some() || smoke_requested() {
+            return Err("Choose one window.");
+        }
+        return focus::select_previous(
+            window,
+            &state,
+            expected_turn.ok_or("Missing window selection.")?,
+            token,
+        )
+        .await;
+    }
     overlay::hide(&app);
     let (id, rev) = {
         let mut s = lock_session(&state);

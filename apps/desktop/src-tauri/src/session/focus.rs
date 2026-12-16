@@ -24,6 +24,7 @@ struct Tracking {
 
 #[derive(Clone)]
 pub(crate) struct Candidate {
+    token: u64,
     original: WindowInfo,
     own_pid: u32,
     captured: Instant,
@@ -65,7 +66,9 @@ impl Candidate {
         {
             return None;
         }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Some(Self {
+            token: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             original: target.clone(),
             own_pid,
             captured: now,
@@ -126,6 +129,117 @@ impl Candidate {
             _ => Err(CHANGED),
         }
     }
+}
+
+/// Only local display metadata. The WebView cannot supply a replacement
+/// process, title or handle when accepting a remembered window.
+#[derive(Clone, serde::Serialize)]
+pub struct WindowHint {
+    token: u64,
+    app_name: String,
+    title: String,
+    remaining_ms: u64,
+}
+
+impl Session {
+    fn available_candidate(&self) -> Option<&Candidate> {
+        let candidate = self.candidate.as_ref()?;
+        let w = candidate.window();
+        if self.scope().is_some()
+            || self.last_observation.is_some()
+            || self.issuing
+            || self.live.is_some()
+            || self.assist.is_some()
+            || self.handsfree.is_some()
+            || self.in_flight.is_some()
+            || self.pending_action.is_some()
+            || self.pending_tool.is_some()
+            || self.capture.is_some()
+            || self.copy.is_some()
+            || self.image_answer.is_some()
+            || self.window_task.is_some()
+            || self.launch_task.is_some()
+            || self.controller_status().0 != "idle"
+            || w.title.trim().is_empty()
+            || candidate.captured.elapsed() >= LIFETIME
+            || w.title.chars().chain(w.app_name.chars()).any(|c| {
+                c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+        {
+            return None;
+        }
+        Some(candidate)
+    }
+
+    pub(super) fn window_hint(&self) -> Option<WindowHint> {
+        let c = self.available_candidate()?;
+        Some(WindowHint {
+            token: c.token,
+            app_name: c.original.app_name.clone(),
+            title: c.original.title.clone(),
+            remaining_ms: LIFETIME.saturating_sub(c.captured.elapsed()).as_millis() as u64,
+        })
+    }
+
+    fn hinted(&self, turn: u64, token: u64) -> Answer<&Candidate> {
+        self.available_candidate()
+            .filter(|c| self.current(turn) && c.token == token)
+            .ok_or(EXPIRED)
+    }
+
+    fn adopt_hint(&mut self, turn: u64, token: u64, obs: native::WindowObservation) -> Answer<()> {
+        let candidate = self.hinted(turn, token)?.clone();
+        check_identity(candidate.window(), &obs.window)?;
+        if candidate.window().bounds != obs.window.bounds {
+            return Err(CHANGED);
+        }
+        self.begin_turn()?;
+        self.history.clear();
+        self.undo = None;
+        self.revision = obs.revision;
+        self.selected_window = Some(candidate.scope());
+        self.last_window_bounds = Some(obs.window.bounds);
+        self.last_observation = Some(obs);
+        self.candidate = Some(candidate);
+        Ok(())
+    }
+}
+
+pub(super) async fn select_previous(
+    window: WebviewWindow,
+    rt: &Runtime,
+    turn: u64,
+    token: u64,
+) -> Answer<super::SessionStatus> {
+    use native::SemanticSurface;
+    let (candidate, revision) = {
+        let s = lock_session(rt);
+        (s.hinted(turn, token)?.clone(), s.revision + 1)
+    };
+    let observation = tauri::async_runtime::spawn_blocking(move || -> Answer<_> {
+        let validate = || -> Answer<()> {
+            if !platform_ready()
+                || candidate.revalidate(
+                    &native::list_windows(),
+                    window.is_focused().unwrap_or(false),
+                    false,
+                    Instant::now(),
+                )? != Focus::Composer
+            {
+                return Err(CHANGED);
+            }
+            Ok(())
+        };
+        validate()?;
+        let obs = native::Desktop.snapshot(candidate.scope(), revision)?;
+        validate()?;
+        Ok(obs)
+    })
+    .await
+    .map_err(|_| CHANGED)??;
+    let mut s = lock_session(rt);
+    s.adopt_hint(turn, token, observation)?;
+    Ok(s.status())
 }
 
 pub(super) struct Suggestion {
@@ -685,6 +799,64 @@ mod tests {
             ReturnCheck::default().observe(&c, &other, false, Some(500), since, at(50)),
             Err(CHANGED)
         );
+    }
+
+    #[test]
+    fn foreground_hint_is_local_until_chosen_and_retains_the_handoff() {
+        let mut s = Session::new();
+        let w = window(2, 10, true);
+        let turn = s.begin_turn().unwrap();
+        s.candidate = Candidate::capture(std::slice::from_ref(&w), OWN, Instant::now());
+        let hint = s.window_hint().unwrap();
+        assert!(s.scope().is_none() && s.history.is_empty() && s.in_flight.is_none());
+        let obs = native::WindowObservation {
+            window: w.clone(),
+            revision: 3,
+            captured_at_ms: 0,
+            elements: vec![],
+            semantic_available: true,
+            cursor: None,
+        };
+        assert!(s.adopt_hint(turn, hint.token + 1, obs.clone()).is_err());
+        s.adopt_hint(turn, hint.token, obs.clone()).unwrap();
+        assert_eq!(s.scope(), Some(Scope::from(&w)));
+        assert!(s.window_hint().is_none() && s.history.is_empty());
+        assert!(s.candidate.is_some());
+        assert!(s.adopt_hint(turn, hint.token, obs).is_err());
+    }
+
+    #[test]
+    fn stale_selection_never_attaches_a_bystander() {
+        let w = window(2, 10, true);
+        let candidate = || Candidate::capture(std::slice::from_ref(&w), OWN, Instant::now());
+        for mode in 0..9 {
+            let mut s = Session::new();
+            let id = s.begin_turn().unwrap();
+            s.candidate = candidate();
+            let token = s.window_hint().unwrap().token;
+            let mut result = w.clone();
+            match mode {
+                0 => s.stop_all(),
+                1 => s.clear_suggestion(),
+                2 => s.candidate = candidate(),
+                3 => result.title.push('!'),
+                4 => result.bounds.x += 1.,
+                5 => result.pid += 1,
+                6 => s.candidate.as_mut().unwrap().captured -= LIFETIME,
+                7 => s.issuing = true,
+                _ => result.id += 1,
+            }
+            let obs = native::WindowObservation {
+                window: result,
+                revision: 3,
+                captured_at_ms: 0,
+                elements: vec![],
+                semantic_available: true,
+                cursor: None,
+            };
+            assert!(s.adopt_hint(id, token, obs).is_err());
+            assert!(s.last_observation.is_none() && s.scope().is_none());
+        }
     }
 
     #[test]

@@ -1,5 +1,8 @@
 // Stable case names are also the release evidence contract.
 export const journeys = Object.freeze({
+  "previous": "select the exact previous window locally without sending the draft",
+  "staleHint": "a stale previous-window choice never falls back to another window",
+  "contextAccess": "a missing grant is explained at the window task before any OS prompt",
   "escape": "Escape interrupts the planner and discards a late reply",
   "denied": "denying Accessibility keeps the draft and never asks the planner",
   "cancel": "cancel a different fallback goal and keep the request editable",

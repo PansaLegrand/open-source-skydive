@@ -89,6 +89,8 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Draft a message.** Ask “Write an email to Taylor confirming Wednesday’s meeting.” Edit the result directly and use **Select draft** to copy it before starting another request. Your edits stay local. Sending and folder deletion are unavailable. [Evidence](docs/benchmarks.md#drafting-and-critical-boundaries)
 
+**Use the window you came from.** Focus an app and open the symbol. Choose **Use labels from** the named window to select it locally, then submit your request. **Remove window** clears the selection. The shortcut expires after 30 seconds and requires a uniquely identified window and existing access. [Evidence](docs/benchmarks.md#previous-window-selection)
+
 **Try a conditional task on Mac.** In the paired Reports sample, ask “First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged.” Watch which controls the agent checks. A supported change proceeds after the interruptible preview. [Three model trials with synthetic controls](docs/benchmarks.md#conditional-control-planning) cover both no-change outcomes. A live desktop trial remains open.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).

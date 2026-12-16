@@ -28,11 +28,11 @@ async function eventually(condition) {
   assert.fail("Expected IPC event did not arrive");
 }
 
-async function fixture(t, permission=true) {
+async function fixture(t, permission=true, previous=null) {
   const page = await browser.newPage({viewport:{width:610,height:720}});
   page.setDefaultTimeout(3500);
   const errors=[], plans=[], starts=[], permissions=[], effects=[];
-  const state={turn_id:1, selected_window:permission?win:null, model:"Offline test planner", planner_connected:true,
+  const state={turn_id:1, selected_window:permission && !previous ? win : null, previous_window:previous, model:"Offline test planner", planner_connected:true,
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
@@ -64,6 +64,18 @@ async function fixture(t, permission=true) {
       case "session_status": return {...state};
       case "live_status": return {active:false,configured:false};
       case "list_desktop_windows": return permission?[win]:[];
+      case "select_window": {
+        if (args.previousToken != null) {
+          if (args.windowId || args.windowPid || args.expectedTurn!==state.turn_id) errors.push("Unbound scope request");
+          if (state.previous_window?.token!==args.previousToken) throw Error("Window changed. Choose again.");
+          state.selected_window={...win,title:state.previous_window.title};
+        } else {
+          state.selected_window=null;
+        }
+        state.previous_window=null;
+        retire();
+        return {...state};
+      }
       case "shell_action":
         if (!["voice","mute"].includes(args.action)) errors.push("Unexpected shell action");
         state.listening=args.action==="voice";
@@ -410,4 +422,45 @@ test(journeys.critical,async t=>{
   await f.page.getByText("Folder deletion is unavailable.",{exact:true}).waitFor();
   assert.equal(f.starts.length+f.effects.length+f.permissions.length,0);
   assert.equal(await f.page.locator("#actions button").count(),1);
+});
+
+const hint={app_name:"Reports",title:"Daily <sample>",token:42,remaining_ms:30000};
+test(journeys.previous,async t=>{
+  const f=await fixture(t,true,hint);
+  await f.input.fill(goal);
+  const choice=f.button("Use labels from Reports — Daily <sample>");
+  assert.equal(await choice.locator("sample").count(),0);
+  await choice.click();
+  await f.button("Remove window").waitFor();
+  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(f.plans.length+f.starts.length,0);
+  assert.match(await f.page.locator("#sharing").innerText(),/window title/);
+  await f.button("Remove window").click();
+  await f.page.locator("#context").waitFor({state:"hidden"});
+  assert.equal(f.state.selected_window,null);
+  assert.equal(f.plans.length+f.starts.length,0);
+});
+
+test(journeys.staleHint,async t=>{
+  const f=await fixture(t,true,hint);
+  await f.input.fill(goal);
+  f.state.previous_window={...hint,token:43};
+  await f.button("Use labels from Reports — Daily <sample>").click();
+  await f.page.getByText("Window changed.",{exact:false}).waitFor();
+  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(f.state.selected_window,null);
+  assert.equal(await f.page.locator("#previous-window").isVisible(),false);
+  assert.equal(f.plans.length+f.starts.length,0);
+});
+
+test(journeys.contextAccess,async t=>{
+  const f=await fixture(t,false);
+  await f.submit("Make this window wider");
+  await f.deliver(0,{...first,more_steps:false,automatic:null});
+  await f.button("Review Accessibility").waitFor();
+  assert.equal(f.permissions.length+f.starts.length,0);
+  await f.button("Cancel").click();
+  await f.stopped();
+  assert.equal(await f.input.inputValue(),"Make this window wider");
+  assert.equal(f.permissions.length+f.starts.length,0);
 });
