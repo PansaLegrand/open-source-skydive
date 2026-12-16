@@ -35,14 +35,14 @@ Measure completion against the original request. For “update the deck”, coun
 
 ## Next commits in order
 
-**Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Keep the local grammar for deterministic commands, cancellation and safe offline behavior. Expand language coverage through typed model proposals and fresh control observations. The host owns permission, scope, execution and readback.
+**Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.
 
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.
 
 | Order | Change | Done when |
 |---|---|---|
 | [x] 1 | **Reproduce the Pages failure first.** Record the current routing of launch, create, locate, explain, negation and correction. Add a fake desktop, an outbound request counter and a separate outcome checker. | The existing failure is reproducible. The checker rejects a launch-only “success”, a stale document and a duplicate effect. No personal documents or network needed. |
-| [x] 2 | **Unify request handling in the native session.** Route typed text and final transcripts to the same goal, capability checks and response. Preserve the full request on failure. | Exact local launches still work. Compound requests never fall into the exact-name error. Unsupported work offers a safe, explicit smaller step. Both input paths pass the same cases. |
+| [x] 2 | **Unify request handling in the native session.** Route typed text and final transcripts to the same goal, capability checks and response. Preserve the full request on failure. | App launches require review of a model proposal. Compound requests never fall into the exact-name error. Unsupported work offers a safe, explicit smaller step. Both input paths pass the same cases. |
 | [x] 3 | **Replace the default panel.** Add the small top symbol, one expandable field, microphone, short status and Stop. Put tutorial, settings and diagnostics in a menu. | Cold start leaves the active app focused and recording off. The native hit area shrinks with the symbol. Every current supported action remains reachable. No mode picker or mandatory tutorial. |
 | [ ] 4 | **Carry the target through the whole turn.** Remember the intended app before text entry, handle authorized focus return and make permissions contextual. | No routine window selection or timed switch back. A bystander window, missing language asset, denied permission or disconnected model leads to safe recovery in the same conversation. |
 | [ ] 5 | **Prove the Pages outcome on Mac.** Observe initial state, launch if necessary, resolve New and Blank semantically and verify the result. | Pass B10 cold, warm, chooser, existing unsaved work, cancellation, lost receipt and late-completion cases. Keep the launch-only fallback until this works. |
@@ -50,13 +50,15 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Priority rule.** Commit a verified step and continue the next deterministic test. Defer only the part that needs a person, unavailable device or external access. Record it in the TODOs below. While M1 is open, prioritize this sequence over more launcher aliases, additional practice screens, speculative billing simulations or provider expansion. Keep the current billing tests running. Independent work on later milestones is welcome when it removes a concrete blocker or fixes a regression.
 
-**Step 4 is under test.** For a simple spoken width change, check the same identifiable window before speech, at onset and through the preview and dispatch. Keep the named confirmation when evidence is incomplete. A lost target or physical takeover blocks automatic action. Typed commands keep the reviewed handoff. Repeat on both hosts before closing this step.
+**Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.
 
 **0.7 review follow-up.** Guide questions, action labels and explicit commands now have separate routing tests. Mac voice checks the available English regions and holds the chosen locale for the session. Test a working region other than US English and the no-local-model case before promoting voice.
 
-**Native speech routing.** Rust owns the final, including when the field is hidden. Use a configured planner only after a specific disclosure choice. A spoken question can request text alone or a read-only semantic guide with a selected window. A provisional transcript never goes to the planner. The full multi-step model loop remains a 0.9 task.
+**Native speech routing.** Rust owns the final, including when the field is hidden. Use a configured planner only after a specific disclosure choice. A spoken question can request text alone or a read-only semantic guide with a selected window. A provisional transcript never goes to the planner. **Plan task with app list** shares the final transcript and app catalog. Session opt-in can automate this step in the visible composer. The next M1 planner step is to feed verified receipts and fresh observations back into bounded planning. Stop on unknown outcomes.
+
+- [ ] Recheck the [model-first flow](docs/benchmarks.md#model-first-planning) on Mac and Windows with real microphones, OS default browsers, a correction, denial and physical takeover. Run typed and spoken B10 in a disposable profile. The previous direct spoken resize and provisional label matching are retired.
 
 **Step 5 is in progress.** The native document runner now models each launch, focus change, New request and blank-template choice separately. Nine deterministic runner tests use the real controller with synthetic observations. The [Mac inventory](docs/first-task.md#read-only-mac-inventory) has inspected a disposable editor. No production editor yet supplies a qualified document identity, safe template choice and independent readback. Keep **Open Pages only** as the explicit fallback.
 

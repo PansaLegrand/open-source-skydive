@@ -1,5 +1,7 @@
 # Try Local Assist
 
+**Model-first preview.** Connect a model for natural requests. Use the main microphone and choose **Plan task with app list** to review a spoken action. The older direct speech, provisional hints and scoped command microphone below describe historical trials. Fixed action buttons remain local.
+
 ## Start with the symbol
 
 Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. An unsaved Pages document is still unsupported. A separate request can create a [saved Word document](document-copies.md). Choosing **Open Pages only** consents to launch the app alone. **Cancel** keeps the draft.

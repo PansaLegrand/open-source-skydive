@@ -12,7 +12,7 @@ Run `npm run bench:b10` from the repository root to exercise the actual submissi
 
 With no target and no planner, [the submit handler](../apps/desktop/ui/launcher.js) tries the local launcher for text starting with “open”. [The launcher parser](../apps/desktop/src-tauri/src/launcher.rs) joins the rest into an application name. It looks for an app named “a new doc in pages”. An exact app launch is useful for “open Pages”. It cannot establish that a new document was requested or created.
 
-The [0.6 planner](../apps/desktop/src-tauri/src/agent.rs) and [semantic operations](../crates/computer-use/src/semantic.rs) do not provide a verified New Document operation. The [new router](../apps/desktop/src-tauri/src/session/goal.rs) now classifies the complete request before app lookup. A validated model can propose the same document goal. Both paths require review of a smaller action. Do not add an alias that silently drops part of the user's request.
+The [0.6 planner](../apps/desktop/src-tauri/src/agent.rs) and [semantic operations](../crates/computer-use/src/semantic.rs) do not provide a verified New Document operation. The [current planner](../apps/desktop/src-tauri/src/agent.rs) receives the complete request and proposes a typed goal. The host verifies the application and requires explicit review of any smaller action. Do not add an alias that silently drops part of the user's request.
 
 ## What the person should hear or see
 

@@ -1,11 +1,24 @@
 //! Local app launcher. A name is a lookup key, never a path, URI or command line.
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
 // This reserved value is unreachable via the public app-name parser.
 pub const REPORTS_REQUEST: &str = ":bundled-reports:";
 const SYNTAX: &str = "Use “open Notion” or “launch” followed by an installed app name.";
 const MISSING: &str = "No exact match. Check the installed app’s name.";
 const AMBIGUOUS: &str = "Several installed apps share this name. Nothing was opened.";
 const FAILED: &str = "The operating system could not open that app.";
+const CATALOG_TTL: Duration = Duration::from_secs(60);
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCatalog {
+    pub apps: Vec<String>,
+    pub default_browser: Option<String>,
+}
+
+#[cfg(test)]
 pub(crate) fn parse(input: &str) -> Result<String, &'static str> {
     if input.len() > 256 || input.chars().any(char::is_control) {
         return Err(SYNTAX);
@@ -18,7 +31,14 @@ pub(crate) fn parse(input: &str) -> Result<String, &'static str> {
     {
         return Err(SYNTAX);
     }
-    let name = parts.collect::<Vec<_>>().join(" ");
+    validate_name(&parts.collect::<Vec<_>>().join(" "))
+}
+
+pub(crate) fn validate_name(input: &str) -> Result<String, &'static str> {
+    if input.len() > 250 || input.chars().any(char::is_control) {
+        return Err(SYNTAX);
+    }
+    let name = input.split_whitespace().collect::<Vec<_>>().join(" ");
     if !name.starts_with(char::is_alphanumeric)
         || !name
             .chars()
@@ -32,14 +52,63 @@ pub(crate) fn parse(input: &str) -> Result<String, &'static str> {
     Ok(name)
 }
 
+// The planner selects an exact inventory entry or the reserved OS browser role.
+pub(crate) fn resolve_in_catalog(requested: &str, catalog: &AppCatalog) -> Option<String> {
+    let name = validate_name(requested).ok()?;
+    if name == "browser" {
+        return validate_name(catalog.default_browser.as_ref()?).ok();
+    }
+    let mut matches = catalog
+        .apps
+        .iter()
+        .filter(|a| a.eq_ignore_ascii_case(&name));
+    let first = matches.next()?;
+    matches.next().is_none().then(|| first.clone())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn match_windows_browser(prog_id: &str, apps: &[String]) -> Option<String> {
+    let lower = prog_id.trim().to_ascii_lowercase();
+    let candidates: &[&str] = if lower.starts_with("chromehtml") || lower.contains("chrome") {
+        &["Google Chrome", "Chromium"]
+    } else if lower.starts_with("msedgehtm") || lower.contains("edge") {
+        &["Microsoft Edge"]
+    } else if lower.starts_with("firefoxurl") || lower.contains("firefox") {
+        &["Firefox", "Mozilla Firefox"]
+    } else if lower.starts_with("bravehtml") || lower.contains("brave") {
+        &["Brave", "Brave Browser"]
+    } else if lower.contains("vivaldi") {
+        &["Vivaldi"]
+    } else if lower.contains("opera") {
+        &["Opera", "Opera Browser", "Opera GX"]
+    } else if lower.contains("arc") {
+        &["Arc"]
+    } else if lower.contains("duckduckgo") {
+        &["DuckDuckGo"]
+    } else {
+        &[]
+    };
+    for candidate in candidates {
+        if let Some(found) = apps.iter().find(|a| a.eq_ignore_ascii_case(candidate)) {
+            return Some(found.clone());
+        }
+    }
+    None
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{AMBIGUOUS, FAILED, MISSING};
+    use super::{AppCatalog, AMBIGUOUS, FAILED, MISSING};
     use std::{
+        collections::{BTreeMap, HashSet},
         fs,
         path::{Path, PathBuf},
         process::Command,
     };
+
+    unsafe extern "C" {
+        fn skydive_default_browser_path(buffer: *mut u8, capacity: isize) -> isize;
+    }
 
     /// Extract a top-level string value for an XML Info.plist key without external deps.
     fn plist_string(plist: &str, key: &str) -> Option<String> {
@@ -52,6 +121,27 @@ mod platform {
         } else {
             Some(val.to_owned())
         }
+    }
+
+    fn bundle_display_name(bundle: &Path) -> Option<String> {
+        if bundle.extension().and_then(|x| x.to_str()) != Some("app") {
+            return None;
+        }
+        let plist_path = bundle.join("Contents/Info.plist");
+        if !plist_path.is_file() {
+            return None;
+        }
+        if let Ok(raw) = fs::read_to_string(&plist_path) {
+            for key in ["CFBundleDisplayName", "CFBundleName"] {
+                if let Some(val) = plist_string(&raw, key) {
+                    if super::validate_name(&val).is_ok() {
+                        return Some(val);
+                    }
+                }
+            }
+        }
+        let stem = bundle.file_stem()?.to_str()?.trim();
+        super::validate_name(stem).ok()
     }
 
     fn bundle_matches(bundle: &Path, target_lower: &str) -> bool {
@@ -118,6 +208,49 @@ mod platform {
         Ok(())
     }
 
+    fn collect_dir(
+        dir: &Path,
+        depth: usize,
+        seen_paths: &mut HashSet<PathBuf>,
+        by_lower: &mut BTreeMap<String, Option<String>>,
+    ) {
+        let Ok(items) = fs::read_dir(dir) else {
+            return;
+        };
+        for item in items.flatten() {
+            let p = item.path();
+            if p.extension().and_then(|x| x.to_str()) == Some("app") {
+                let Ok(canonical) = p.canonicalize() else {
+                    continue;
+                };
+                if canonical.extension().and_then(|x| x.to_str()) != Some("app")
+                    || !seen_paths.insert(canonical.clone())
+                {
+                    continue;
+                }
+                let Some(name) = bundle_display_name(&canonical) else {
+                    continue;
+                };
+                if name.eq_ignore_ascii_case("Skydive Reports") {
+                    continue;
+                }
+                let key = name.to_lowercase();
+                by_lower
+                    .entry(key)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(name));
+            } else if depth > 0 && p.is_dir() {
+                let hidden = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'));
+                if !hidden {
+                    collect_dir(&p, depth - 1, seen_paths, by_lower);
+                }
+            }
+        }
+    }
+
     pub(super) fn resolve(
         name: &str,
         roots: impl IntoIterator<Item = PathBuf>,
@@ -139,6 +272,38 @@ mod platform {
             roots.push(PathBuf::from(home).join("Applications"));
         }
         roots
+    }
+
+    fn detect_default_browser() -> Option<String> {
+        let mut buf = [0u8; 1024];
+        // SAFETY: Swift writes at most `buf.len()` UTF-8 bytes into `buf`.
+        let len = unsafe { skydive_default_browser_path(buf.as_mut_ptr(), buf.len() as isize) };
+        if len > 0 && (len as usize) <= buf.len() {
+            if let Ok(path_str) = std::str::from_utf8(&buf[..len as usize]) {
+                let bundle = PathBuf::from(path_str);
+                if let Some(name) = bundle_display_name(&bundle) {
+                    if exists(&name) {
+                        return Some(name);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn discover_catalog() -> AppCatalog {
+        let mut seen_paths = HashSet::new();
+        let mut by_lower = BTreeMap::new();
+        for root in default_roots() {
+            collect_dir(&root, 1, &mut seen_paths, &mut by_lower);
+        }
+        let mut apps: Vec<String> = by_lower.into_values().flatten().take(220).collect();
+        apps.sort_by_key(|a| a.to_lowercase());
+        let default_browser = detect_default_browser();
+        AppCatalog {
+            apps,
+            default_browser,
+        }
     }
 
     pub fn exists(name: &str) -> bool {
@@ -174,11 +339,11 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{AMBIGUOUS, FAILED, MISSING};
+    use super::{AppCatalog, AMBIGUOUS, FAILED, MISSING};
     use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
 
-    // Only this constant enters PowerShell's command argument. The untrusted name
-    // travels as data. Activate the registered item itself, never a supplied path.
+    // Only these constants enter PowerShell's command argument. Untrusted names
+    // travel as environment data. Activate the registered item itself, never a path.
     const LOOKUP: &str = r#"
 $ErrorActionPreference = 'Stop'
 $folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder')
@@ -189,9 +354,42 @@ if ($found.Count -ne 1) { exit 3 }
 if ($env:SKYDIVE_DRY_CHECK -ne '1') { $found[0].InvokeVerb() }
 exit 0
 "#;
+
+    const DISCOVER_CATALOG: &str = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$prog = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice').ProgId
+Write-Output "PROGID:$prog"
+$folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder')
+if ($null -ne $folder) {
+  $counts = @{}
+  $canonical = @{}
+  foreach ($item in $folder.Items()) {
+    $n = $item.Name
+    if (![string]::IsNullOrWhiteSpace($n)) {
+      $trimmed = $n.Trim()
+      $key = $trimmed.ToLowerInvariant()
+      if ($counts.ContainsKey($key)) {
+        $counts[$key] += 1
+      } else {
+        $counts[$key] = 1
+        $canonical[$key] = $trimmed
+      }
+    }
+  }
+  foreach ($kv in $counts.GetEnumerator()) {
+    if ($kv.Value -eq 1) { Write-Output "APP:$($canonical[$kv.Key])" }
+  }
+}
+"#;
+
+    fn powershell_exe() -> Result<PathBuf, &'static str> {
+        Ok(PathBuf::from(std::env::var_os("SystemRoot").ok_or(FAILED)?)
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+    }
+
     fn run_lookup(name: &str, dry_check: bool) -> Result<(), &'static str> {
-        let exe = PathBuf::from(std::env::var_os("SystemRoot").ok_or(FAILED)?)
-            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let exe = powershell_exe()?;
         let status = Command::new(exe)
             .creation_flags(0x08000000)
             .args(["-NoProfile", "-NonInteractive", "-Command", LOOKUP])
@@ -208,7 +406,51 @@ exit 0
         }
     }
 
+    pub fn discover_catalog() -> AppCatalog {
+        let Ok(exe) = powershell_exe() else {
+            return AppCatalog::default();
+        };
+        let Ok(out) = Command::new(exe)
+            .creation_flags(0x08000000)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                DISCOVER_CATALOG,
+            ])
+            .output()
+        else {
+            return AppCatalog::default();
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut prog_id = String::new();
+        let mut apps = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(p) = line.strip_prefix("PROGID:") {
+                prog_id = p.trim().to_owned();
+            } else if let Some(app) = line.strip_prefix("APP:") {
+                let app = app.trim();
+                if let Ok(valid) = super::validate_name(app) {
+                    if !valid.eq_ignore_ascii_case("Skydive Reports") {
+                        apps.push(valid);
+                    }
+                }
+            }
+        }
+        apps.sort_by_key(|a| a.to_lowercase());
+        let default_browser = super::match_windows_browser(&prog_id, &apps);
+        apps.truncate(220);
+        AppCatalog {
+            apps,
+            default_browser,
+        }
+    }
+
     pub fn exists(name: &str) -> bool {
+        if super::cached_catalog_contains(name) {
+            return true;
+        }
         run_lookup(name, true).is_ok()
     }
 
@@ -226,6 +468,10 @@ exit 0
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
+    use super::AppCatalog;
+    pub fn discover_catalog() -> AppCatalog {
+        AppCatalog::default()
+    }
     pub fn exists(_: &str) -> bool {
         false
     }
@@ -234,17 +480,54 @@ mod platform {
     }
 }
 
-/// Returns true only if `input` parses as a valid app launch command AND resolves
-/// to a unique installed application (used to avoid hijacking planner requests
-/// like "Start a project plan" when a planner is connected).
-pub fn matches_installed(input: &str, smoke: bool) -> bool {
-    let Ok(name) = parse(input) else {
+static CATALOG_CACHE: OnceLock<Mutex<Option<(Instant, AppCatalog)>>> = OnceLock::new();
+
+#[cfg(target_os = "windows")]
+fn cached_catalog_contains(name: &str) -> bool {
+    let Some(lock) = CATALOG_CACHE.get() else {
         return false;
     };
-    if smoke {
-        return true;
+    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().is_some_and(|(at, cat)| {
+        at.elapsed() < CATALOG_TTL && cat.apps.iter().any(|a| a.eq_ignore_ascii_case(name))
+    })
+}
+
+pub fn catalog() -> AppCatalog {
+    if crate::smoke_requested() {
+        return AppCatalog::default();
     }
-    platform::exists(&name)
+    let lock = CATALOG_CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((captured, cat)) = guard.as_ref() {
+            if captured.elapsed() < CATALOG_TTL {
+                return cat.clone();
+            }
+        }
+    }
+    let fresh = platform::discover_catalog();
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((Instant::now(), fresh.clone()));
+    fresh
+}
+
+/// Recheck a proposed app name with the native OS before arming launch.
+pub fn resolve_installed(input: &str, smoke: bool) -> Result<String, &'static str> {
+    let name = validate_name(input)?;
+    if smoke {
+        return Ok(name);
+    }
+    let cat = catalog();
+    if let Some(resolved) = resolve_in_catalog(&name, &cat) {
+        if platform::exists(&resolved) {
+            return Ok(resolved);
+        }
+    }
+    if name != "browser" && platform::exists(&name) {
+        return Ok(name);
+    }
+    Err(MISSING)
 }
 
 #[cfg(target_os = "macos")]
@@ -453,5 +736,59 @@ mod tests {
         assert_eq!(platform::resolve("Not", [a.clone()]), Err(MISSING));
         assert_eq!(platform::resolve("Notion", [a, b]), Err(AMBIGUOUS));
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn catalog_resolves_only_exact_names_or_os_browser() {
+        let catalog = AppCatalog {
+            apps: vec![
+                "Adobe Acrobat".into(),
+                "Adobe Illustrator".into(),
+                "Calculator".into(),
+                "Google Chrome".into(),
+                "Google Chrome Canary".into(),
+                "Microsoft Edge".into(),
+                "Microsoft PowerPoint".into(),
+                "Microsoft Word".into(),
+                "Notion".into(),
+                "Visual Studio Code".into(),
+            ],
+            default_browser: Some("Google Chrome".into()),
+        };
+
+        assert_eq!(
+            resolve_in_catalog("browser", &catalog),
+            Some("Google Chrome".into())
+        );
+        assert_eq!(
+            resolve_in_catalog("google chrome", &catalog),
+            Some("Google Chrome".into())
+        );
+        for alias in ["my browser", "chrome", "word", "vscode", "studio code"] {
+            assert_eq!(resolve_in_catalog(alias, &catalog), None);
+        }
+        // Never partial-prefix match "Not" -> "Notion", or guess ambiguous vendor "adobe".
+        assert_eq!(resolve_in_catalog("Not", &catalog), None);
+        assert_eq!(resolve_in_catalog("adobe", &catalog), None);
+        assert_eq!(resolve_in_catalog("../Chrome", &catalog), None);
+        assert_eq!(resolve_in_catalog("https://google.com", &catalog), None);
+    }
+
+    #[test]
+    fn windows_prog_id_maps_to_installed_default_browser() {
+        let apps = vec![
+            "Calculator".to_string(),
+            "Google Chrome".to_string(),
+            "Microsoft Edge".to_string(),
+        ];
+        assert_eq!(
+            match_windows_browser("MSEdgeHTM", &apps),
+            Some("Microsoft Edge".into())
+        );
+        assert_eq!(
+            match_windows_browser("ChromeHTML.ABC123", &apps),
+            Some("Google Chrome".into())
+        );
+        assert_eq!(match_windows_browser("", &apps), None);
     }
 }

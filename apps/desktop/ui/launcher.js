@@ -5,16 +5,17 @@ import { alignHint } from "./align.js";
 const $ = (id) => document.getElementById(id);
 const nativeInvoke = window.__TAURI__?.core?.invoke;
 let replay = null;
+let smokeMode = false;
 const invoke = nativeInvoke && ((command, args) => {
   if (replay) {
-    if (command === "propose" || command === "start_live") replay.outbound++;
-    if (command === "launch_application" || command === "apply_proposal" || command === "start_assist")
+    if ((command === "propose" && !replay.documents && replay.snapshot) || command === "start_live") replay.outbound++;
+    if (command === "apply_proposal" || command === "start_assist")
       replay.actions.push(command);
     // Isolated smoke fixtures never access a picker, provider or real app.
     // Fail closed on any unexpected routing, focus or effect request.
     if (replay.snapshot && command !== "expand_launcher") {
       if (command === "session_status") return Promise.resolve(replay.snapshot);
-      if (replay.documents && ["route_request", "prepare_document_copy",
+      if (replay.documents && ["propose", "prepare_document_copy",
           "save_document_copy", "emergency_stop"].includes(command))
         return replay.documents(command, args);
       if (command === "propose" && replay.answer) {
@@ -63,6 +64,7 @@ let proposalId = null;
 let documentReview = null;
 let speechReview = null;
 let speechGuideEpoch = -1;
+let speechTaskEpoch = -1;
 let busy = false;
 let previewId = null;
 let live = { supported: false, configured: false, active: false };
@@ -285,8 +287,12 @@ function renderSpeechCard() {
         : "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
       choice("Share text only", () => shareSpeech(review), true);
       if (target) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
+      choice("Plan task with app list", () => shareSpeech(review, false, true));
+      $("details").textContent += " Plan task sends the transcript, installed app names and default browser for a proposal you can review.";
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
+      if ($("voice-plan").checked && !hiddenComposer && !document.hidden)
+        void shareSpeech(review, false, true);
       break;
     }
     default:
@@ -295,7 +301,7 @@ function renderSpeechCard() {
   return true;
 }
 
-async function shareSpeech(review, withLabels = false) {
+async function shareSpeech(review, withLabels = false, planTask = false) {
   const { card, model } = review;
   const { turn, text } = card;
   const target = withLabels ? review.target : null;
@@ -308,6 +314,7 @@ async function shareSpeech(review, withLabels = false) {
   const revision = speechRevision;
   cleanReview();
   if (target) speechGuideEpoch = generation;
+  if (planTask) speechTaskEpoch = generation;
   planning = true;
   controls();
   resize();
@@ -324,7 +331,7 @@ async function shareSpeech(review, withLabels = false) {
         "This voice request changed. Nothing was sent.");
       return;
     }
-    status(target ? "Stopping listening and asking for guidance…" :
+    status(planTask ? "Planning with transcript and app list…" : target ? "Stopping listening and asking for guidance…" :
       "Stopping listening and asking for a text reply…");
     renderStatus();
     // Only explicit label consent carries a window. The host checks the
@@ -332,6 +339,7 @@ async function shareSpeech(review, withLabels = false) {
     const reply = await invoke("propose", {
       task: text, image: null, previewId: null, speechTurn: turn,
       ...(target ? { speechWindow: target } : {}),
+      ...(planTask ? { speechPlan: true } : {}),
     });
     if (generation !== epoch) return;
     const next = await invoke("session_status");
@@ -339,7 +347,7 @@ async function shareSpeech(review, withLabels = false) {
     session = next;
     if (reply.id !== next.turn_id || voiceDraft !== text || $("request").value !== text) return;
     if ((target && (!sameSpeechWindow(target, next) || !next.planner_connected || next.model !== model)) ||
-        !validSpeechReply(reply, target))
+        (!planTask && !validSpeechReply(reply, target)))
       throw Error("Unexpected planner action");
     showProposal(reply);
   } catch {
@@ -432,7 +440,7 @@ $("mic").onclick = async () => {
     renderStatus();
     controls();
     resize();
-    if (!muting && hasVoice() && hasSymbol) await shell("collapse");
+    if (!muting && hasVoice() && hasSymbol && !$("voice-plan").checked) await shell("collapse");
   }
 };
 $("more").onclick = () => menu($("options").hidden);
@@ -452,7 +460,9 @@ function voiceAvailability(reason) {
   $("voice-stop-hint").hidden = !localVoiceReady;
   $("voice-reason").hidden = localVoiceReady;
   $("voice-reason").textContent = reason || "";
-  $("listen-local").disabled = !localVoiceReady || assisting;
+  $("listen-local").disabled = true;
+  for (const id of ["voice-reason", "voice-ready", "voice-stop-hint", "assist-voice-title", "listen-local"])
+    $(id).hidden = true;
 }
 
 function assistView(open) {
@@ -464,11 +474,12 @@ function assistView(open) {
   const reviewing = !!assistDraft;
   const resizeOnly = session.capabilities.platform === "windows";
   $("assist-entry").readOnly = reviewing;
+  $("assist-run").textContent = reviewing ? "Run once" : "Ask model";
   $("assist-effect").hidden = !reviewing;
   $("assist-scope").hidden = reviewing;
   $("assist-actions").hidden = reviewing;
   $("undo-change").hidden = resizeOnly;
-  for (const id of ["assist-example", "assist-divider", "assist-voice-title", "listen-local"])
+  for (const id of ["assist-example", "assist-divider"])
     $(id).hidden = reviewing || resizeOnly;
   if (reviewing || resizeOnly) {
     for (const id of ["voice-reason", "voice-ready", "voice-stop-hint"])
@@ -484,12 +495,12 @@ function assistView(open) {
     "button:not(#assist-back)",
   ))
     b.disabled = assisting || (reviewing && b.id !== "assist-run") ||
-      (b.id === "listen-local" && !localVoiceReady);
+      b.id === "listen-local";
   $("mode").textContent = open
     ? "Local Assist"
     : session.selected_window
       ? "Guide · " + session.selected_window.app_name
-      : "Local launcher";
+      : "Model setup";
   controls();
   resize();
 }
@@ -701,12 +712,16 @@ $("assist-back").onclick = () => stopAll("Local Assist ended.");
 $("assist-form").onsubmit = (e) => {
   e.preventDefault();
   const command = $("assist-entry").value.trim();
-  if (command) beginAssist(command);
+  if (!command) return;
+  if (assistDraft) return beginAssist(command);
+  assistView(false);
+  $("request").value = command;
+  void submit();
 };
 for (const b of $("assist-panel").querySelectorAll("[data-do]")) {
   b.onclick = () => beginAssist(b.dataset.do);
 }
-$("listen-local").onclick = () => beginAssist(null);
+
 
 function setLivePhase(phase) {
   livePhase = phase;
@@ -1011,14 +1026,15 @@ function renderStatus() {
   if (win) {
     $("mode").textContent = `Guide · ${win.app_name}`;
   } else if (session.planner_connected) {
-    $("mode").textContent = "Planner configured";
+    $("mode").textContent = session.model;
   } else {
-    $("mode").textContent = "Local launcher";
+    $("mode").textContent = "Model setup";
   }
 
+  $("voice-plan").disabled = !session.planner_connected;
   $("connected").textContent = session.planner_connected
     ? `Configured (${session.model} · ${session.protocol === "responses" ? "Responses" : "Chat"})${session.has_key ? " · key in memory." : " · no key."}`
-    : "No planner connected. App launches and Practice work offline.";
+    : "Connect a model for natural requests. Practice works offline.";
 
   renderCapabilities();
   const selected = $("window-select");
@@ -1046,14 +1062,14 @@ function renderStatus() {
   const speechPlan = planning && !!voiceDraft;
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
-  $("sharing").hidden = !session.planner_connected || (!image && !planning);
+  $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
   const included = win ? "window title, control text, cursor" : "";
   $("sharing").textContent = speechPlan
-    ? (speechGuideEpoch === epoch
+    ? (speechTaskEpoch === epoch ? "Planner input · transcript, installed apps and default browser" : speechGuideEpoch === epoch
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
     : "Planner input · " +
-    ["request", "recent turns", included, image ? "image" : ""]
+    ["request", "recent turns", "installed apps and default browser", included, image ? "image" : ""]
       .filter(Boolean)
       .join(", ");
 
@@ -1279,7 +1295,7 @@ async function refreshWindows() {
     select.replaceChildren();
     const none = document.createElement("option");
     none.value = "";
-    none.textContent = "No target window (launcher only)";
+    none.textContent = "No selected window";
     select.append(none);
     for (const w of windowsList) {
       const opt = document.createElement("option");
@@ -1327,26 +1343,7 @@ async function applyLaunch(id) {
   }
 }
 
-async function launchDirect(text, expectedTurn) {
-  if (issuing) return;
-  issuing = true;
-  controls();
-  status("Looking for the installed app…");
-  try {
-    status(await invoke("launch_application", { text, expectedTurn }));
-  } catch (e) {
-    status(e, true);
-    revealDecision();
-  } finally {
-    session = await invoke("session_status").catch(() => session);
-    issuing = false;
-    renderStatus();
-    controls();
-    resize();
-  }
-}
-
-function showTarget(id, app, task) {
+function showTarget(id, app, task, original = task) {
   cleanReview();
   proposalId = id;
   $("review").hidden = false;
@@ -1354,7 +1351,7 @@ function showTarget(id, app, task) {
   $("body").textContent = "“" + task + "” will run once on this device. Skydive will return focus and check the window first.";
   choice("Use " + app, () => {
     const draft = $("request").value;
-    if (proposalId !== id || (voiceDraft ? draft : draft.trim()) !== task || session.turn_id !== id) return;
+    if (proposalId !== id || (voiceDraft ? draft : draft.trim()) !== original || session.turn_id !== id) return;
     cleanReview();
     void beginAssist(task, true, id, true);
   }, true);
@@ -1565,6 +1562,27 @@ function showProposal(reply) {
       ? "Return to the selected window to see numbered choices."
       : "Pick a numbered option or type a correction.";
     status("Choose a numbered control to clarify the target.");
+  } else if (plan.kind === "write_document") {
+    return showDocumentReview({ id, from: "", to: plan.body, title: plan.title });
+  } else if (plan.kind === "edit_document_copy") {
+    return showDocumentReview({ id, from: plan.from, to: plan.to });
+  } else if (plan.kind === "window_action") {
+    const original = $("request").value;
+    if (reply.target_app) return showTarget(id, reply.target_app, plan.command, original.trim());
+    if (!session.selected_window) {
+      heading.textContent = "Choose a window in More, then ask again.";
+      body.textContent = plan.command;
+      status("No window action has run.");
+    } else {
+      heading.textContent = "Run on " + targetLabel() + "?";
+      body.textContent = plan.command;
+      choice("Run once", () => {
+        if (proposalId !== id || session.turn_id !== id || $("request").value !== original) return;
+        cleanReview();
+        return beginAssist(plan.command, true, id);
+      }, true);
+      status("Review the target and action before continuing.");
+    }
   } else if (plan.kind === "create_document") {
     return showOpenOnly(id, plan.app);
   } else if (plan.kind === "open_app") {
@@ -1583,7 +1601,7 @@ function showProposal(reply) {
   resize();
 }
 
-async function submit(plannerOnly = false) {
+async function submit() {
   if (assisting || documentReview || !$("interim").hidden || !$("assist-panel").hidden) return;
   if (
     issuing ||
@@ -1614,105 +1632,10 @@ async function submit(plannerOnly = false) {
   cleanReview();
   typedDraft = false;
   const generation = ++epoch;
-  const expectedTurn = session.turn_id;
-
-  if (!plannerOnly && !image) {
-    planning = true;
-    controls();
-    let route;
-    try {
-      route = await invoke("route_request", {
-        text: task, expectedTurn,
-      });
-    } catch (error) {
-      if (generation === epoch) {
-        status(error, true);
-        revealDecision();
-      }
-      return;
-    } finally {
-      if (generation === epoch) {
-        planning = false;
-        controls();
-      }
-    }
-    if (generation !== epoch) return;
-    if (route.kind === "stop") return stopAll("Stopped. No new action will run.");
-    if (route.kind === "reply") {
-      status(route.message);
-      revealDecision();
-      return;
-    }
-    if (route.kind === "document") {
-      const fresh = await invoke("session_status").catch(() => null);
-      if (generation !== epoch || typedDraft || $("request").value.trim() !== task) return;
-      if (!fresh || fresh.turn_id !== route.id || fresh.turn_id < session.turn_id)
-        return status("This file request changed. Please try again.", true);
-      session = fresh;
-      showDocumentReview(route);
-      return;
-    }
-    if (route.kind === "offer") {
-      const fresh = await invoke("session_status");
-      if (generation !== epoch || fresh.turn_id !== route.id) return;
-      session = fresh;
-      showOpenOnly(route.id, route.app);
-      revealDecision();
-      return;
-    }
-    if (route.kind === "launch") {
-      await launchDirect(task, expectedTurn);
-      if (generation === epoch && $("result").dataset.error !== "true")
-        $("request").value = "";
-      resize();
-      return;
-    }
-    if (route.kind === "permission") {
-      showPermission(route.permission);
-      revealDecision();
-      return;
-    }
-    if (route.kind === "target") {
-      const fresh = await invoke("session_status");
-      if (generation !== epoch || fresh.turn_id !== route.id) return;
-      session = fresh;
-      showTarget(route.id, route.app, task);
-      revealDecision();
-      return;
-    }
-    if (route.kind === "control") {
-      if (!session.selected_window) {
-        status(hasVoice()
-          ? "Mute the microphone and choose a window in More, then repeat the request."
-          : "Which window should I use? Choose a window in More, then repeat the request.");
-        revealDecision();
-        return;
-      }
-      await beginAssist(task, true, expectedTurn);
-      return;
-    }
-    if (route.kind !== "ask") return status("I couldn’t confirm this request.", true);
-    if (voiceDraft || hasVoice()) {
-      status("I can’t do that locally. Your words stayed on this device.");
-      revealDecision();
-      return;
-    }
-    if (session.planner_connected && task !== "smoke guide") {
-      $("review").hidden = false;
-      $("heading").textContent = "Ask the configured planner?";
-      $("body").textContent = "Share this request and recent turns with " + session.model +
-        (session.selected_window ? ", including labels from " + targetLabel() : "") + "?";
-      choice("Ask planner", () => submit(true), true);
-      choice("Cancel", () => stopAll("Nothing was sent."));
-      resize();
-      return;
-    }
-  }
-
   // Every path to remote inference crosses this boundary, including images.
   if (voiceDraft || hasVoice()) return;
-  if (!session.planner_connected && task !== "smoke guide") {
-    status("I can open installed apps locally. Ask for a specific action, or connect a planner in Settings for more help.");
+  if (!session.planner_connected && !smokeMode) {
+    status("Connect a model in Settings to interpret your request. Your draft is here.");
     return;
   }
 
@@ -1736,7 +1659,7 @@ async function submit(plannerOnly = false) {
     if (generation === epoch) {
       session = next;
       renderStatus();
-      showProposal(reply);
+      if (next.turn_id === reply.id) showProposal(reply);
     }
   } catch (e) {
     const next = await invoke("session_status").catch(() => session);
@@ -1845,6 +1768,7 @@ $("practice").onclick = async () => {
 };
 
 async function connect(disconnect) {
+  $("voice-plan").checked = false;
   if (busy || issuing) return;
   const config = {
     protocol: $("protocol").value,
@@ -2041,10 +1965,12 @@ async function smokeDocumentReviews() {
     snapshot: { ...initial, planner_connected: true, listening: false, speech_card: null },
     async documents(command, args) {
       const state = replay.snapshot;
-      if (command === "route_request") {
-        const result = route(args.text);
+      if (command === "propose") {
+        const result = route(args.task);
         replay.snapshot = { ...state, turn_id: result.id };
-        return result;
+        const plan = result.from ? { kind: "edit_document_copy", from: result.from, to: result.to }
+          : { kind: "write_document", title: result.title, body: result.to };
+        return {id: result.id, plan, marks: []};
       }
       if (command === "emergency_stop") {
         ++stopCount;
@@ -2229,6 +2155,7 @@ async function init() {
   }
 
   if (await invoke("is_smoke")) {
+    smokeMode = true;
     try {
       const rejected = await invoke("start_assist", {
         command: "wider",
@@ -2255,12 +2182,9 @@ async function init() {
       renderStatus();
       const voiceReason = await invoke("local_voice_status");
       voiceAvailability(voiceReason);
-      const scopedVoice = session.capabilities.platform === "macos" && voiceReason === null;
-      if ($("listen-local").disabled === scopedVoice)
-        throw Error("Local voice eligibility mismatch.");
       assistView(false);
-      if ($("listen-local").disabled === scopedVoice)
-        throw Error("Panel reset bypassed the voice check.");
+      if (!$("listen-local").disabled)
+        throw Error("Scoped speech must not bypass the model.");
       if (live.active || live.configured)
         throw Error("Smoke must never start with live settings.");
       await prepareLive();
@@ -2420,7 +2344,7 @@ async function init() {
       };
       const labelsChoice = () => $("actions").children[1];
       await askAbout({ ...target, title: "  " });
-      if ($("actions").childElementCount !== 2 || labelsChoice()?.textContent !== "Cancel")
+      if ($("actions").childElementCount !== 3 || labelsChoice()?.textContent !== "Plan task with app list")
         throw Error("A window with no title was offered for sharing.");
       // No click can follow a different window, title, app label or process.
       for (const change of [{id: 32}, {pid: 19}, {title: "Private"}, {app_name: "Other"}]) {
@@ -2479,6 +2403,14 @@ async function init() {
           $("body").textContent !== plan.instruction || $("actions").childElementCount !== 1 ||
           $("actions").firstElementChild?.textContent !== "Clear")
         throw Error("The reviewed guide lost its single-use scope or exposed action controls.");
+      replay.answer = { kind: "open_app", app: "Safari" };
+      replay.replyFields = {};
+      await askAbout(null);
+      const taskChoice = labelsChoice();
+      await Promise.all([taskChoice.onclick(), taskChoice.onclick()]);
+      if (replay.outbound !== 3 || replay.shared.speechPlan !== true ||
+          replay.shared.speechWindow || replay.actions.length || $("heading").textContent !== "Open Safari?")
+        throw Error("Spoken planning must produce one review without launching.");
       hiddenComposer = true;
       turn = replay.snapshot.turn_id + 1;
       replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: false };
@@ -2537,7 +2469,7 @@ async function init() {
       if (proposalId !== null || !$("review").hidden)
         throw Error("B10 cancelled offer survived.");
       for (const [text, action] of [
-        ["open Pages", "launch_application"],
+        ["open Pages", ""],
         ["open my Pages document", ""],
         ["How do I open a new doc in Pages?", ""],
         ["Don't open Pages", ""],
@@ -2560,7 +2492,7 @@ async function init() {
 
       $("request").value = "open notion";
       await submit();
-      if ($("result").textContent !== "Simulated notion")
+      if ($("heading").textContent !== "Open Notion?")
         throw Error("open notion mismatch: " + $("result").textContent);
 
       $("request").value = "smoke guide";

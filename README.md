@@ -19,7 +19,7 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 - **Make it your own.** Inspect how the [controller](crates/controller/src/lib.rs) decides whether an action can run, build the app yourself, or adapt the [model integrations](docs/model-selection.md). The code is available under [Apache 2.0](LICENSE).
 - **Keep your work in view.** A small symbol at the top of the desktop opens one field. Type a request or, on a supported Mac, tap the microphone. The microphone and screen capture are off at startup.
-- **Start locally.** Create a Word document or edit a copy of a presentation without an account, API key or hosted model. If local speech is unavailable, keep typing. Audio stays on the device for local recognition.
+- **Connect a model.** Type “open browser” and check the proposed app. The model interprets the request. Skydive checks installed apps and waits for your approval before launching. Practice and Stop work offline.
 - **Stay in control.** Stop runs on your computer, even while a model is thinking. If an action has already reached the app, Skydive checks what happened before it lets another change through.
 - **See what changed.** In a [TextEdit trial](docs/benchmarks.md#finder-and-textedit), the window grew from 656 to 736 points. Undo brought it back to 656. The text stayed untouched.
 
@@ -29,16 +29,20 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 ## Try it
 
-**Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
+**Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 
-**Watch a live hint.** On a supported window with access already granted, say “Show me the Save button, please” while the button is visible. During a longer phrase, a provisional transcript can highlight a unique accessible control. The preview cannot click. For a spoken question, **Share text only** sends just the reviewed words. **Guide with labels** adds context only from an explicitly selected window. [What the tests establish](docs/benchmarks.md#voice-and-screen-review).
+Submitting a typed task sends the request, recent turns, installed app names, default browser and selected context to the configured model. Check the sharing line before sending. A missing model leaves the draft in place.
+
+**Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
+
+**Choose what to share.** Speech recognition stays on the device. **Share text only** asks for an answer. **Guide with labels** adds selected window context. In Settings you can opt into automatic task planning for final speech in the open composer for this session. Listening ends when planning starts.
 
 **Developer preview · 0.7.3-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
 3. On a Mac with Pages installed, type `open a new doc in pages`. The preview offers **Open Pages only** or **Cancel**. Cancel keeps your draft. Creating an unsaved document inside Pages is still in development.
-4. In a disposable, resizable window, try saying “make it wider”. With continuous evidence of the same foreground window and no input since speech began, the host can proceed after a 750 ms preview. Move the pointer or speak again to interrupt. Uncertain targets still require review. Try “undo resize” in the same window. [Limits and manual tests](docs/local-assist.md#try-the-previous-window).
+4. In a disposable, resizable window, try “make it wider”. Review the proposed command and window. Move the pointer during preview to interrupt. Try “undo resize” in the same window.
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.
 
@@ -46,17 +50,17 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 | In this preview | macOS | Windows |
 |---|---|---|
-| Ask locally | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
+| Enter a request | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
 | Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
 | Change a window | Resize and undo. Select supported Finder and Reports rows. Only the paired Reports app supports Show details and the Compact or Comfortable views. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). |
 | Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | Read-only UI Automation controls and attached images. Hosted voice and native window capture are pending. |
 
-**Before sharing anything**, review the destination in **… → Settings**. Optional text guidance can send selected context, recent turns and attached images. **Voice & screen sharing** sends microphone audio and selected-window images to the approved service for read-only guidance. No service credentials are included. The [voice model and licenses](docs/whisper-license.txt) accompany voice builds. [Privacy and security](SECURITY.md)
+**Before sharing anything**, review the destination in **… → Settings**. Typed planning includes the selected context, recent turns, app catalog and any attached image. **Voice & screen sharing** sends microphone audio and selected-window images to the approved service for read-only guidance. No service credentials are included. The [voice model and licenses](docs/whisper-license.txt) accompany voice builds. [Privacy and security](SECURITY.md)
 
 ## How it works
 
-Here’s how Skydive handles the correction in Reports. Everything in this exchange runs locally, without a model.
+This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid
 sequenceDiagram
@@ -89,7 +93,7 @@ If the target changes or you press Stop before dispatch, Skydive cancels the pen
 | [Native app controls](crates/computer-use/src/driver.rs) | macOS Accessibility and Windows UI Automation expose names and roles. Skydive can look up a control after it moves. In Finder it also checks [local file identity](docs/benchmarks.md#finder-file-identity) before selecting a row. |
 | [Single-use action permits](crates/controller/src/lib.rs) | Each supported change needs a fresh target and one permit. The driver checks for cancellation at the last moment. A separate observation determines whether the change worked. |
 | [Bounded audio and video](crates/realtime-session/src/lib.rs) | The session keeps a short audio queue and the newest frame. Slow connections can skip old frames. Live sends at most one selected-window image per second. |
-| [Optional model adapters](docs/model-selection.md) | Chat Completions and OpenAI Responses, including Kie, can propose a plan. The host validates it. A provider cannot issue a permit or post desktop input. |
+| [Model adapters](docs/model-selection.md) | Chat Completions and OpenAI Responses, including Kie, can propose a plan. The host validates it. A provider cannot issue a permit or post desktop input. |
 
 **Why check again just before acting?** In [128 simulated interruptions](docs/benchmarks.md#assist-replay), a new voice signal arrived after a permit had been issued. With the final check, **0 of 128** stale actions ran. With that check removed in the simulator, **128 of 128** ran. Real microphone and physical takeover timing still need device trials. An [early Mac run](docs/benchmarks.md#native-assist-trial) failed because an extra resize occurred during a late Stop attempt.
 

@@ -30,6 +30,9 @@ Apply those questions to each B10 case or spoken correction. Record the user-vis
 
 ### Keep one conversation
 
+- A configured language model interprets every free-form task, including corrections and stable speech. Never route human requests with keyword lists, regexes, prefix parsing or aliases. Local interruption, fixed buttons, argument validation and OS identity checks remain deterministic. Missing or failed inference must preserve the draft and grant no action. Use synthetic provider responses in offline CI.
+- Use Kie Responses as the default development profile through private configuration. Keep adapters replaceable. Model proposals always require native validation and scoped authority. No provider fallback or expanded sharing on failure.
+
 - Send typed requests and stable final speech through the same native session. Partial speech may guide or cancel. Keep the microphone off at startup. No mode selector, default window picker, mandatory tutorial or launcher alias for a compound goal.
 - Preserve wording and confirmed choices across denied access, missing speech assets or model failure. Keep typing available. A failed local lookup grants no permission to upload. Keep unsupported effects disabled.
 - Keep the intended window distinct from permission to observe, share or change it. Recheck focus after the composer closes and immediately before dispatch. Test a bystander window, a correction during planning and a last-moment Stop.
@@ -74,7 +77,8 @@ Trace an operation through these boundaries when reviewing a change. A model can
 ~~~mermaid
 flowchart TD
     U["User request"] --> S["Native session"]
-    P["Optional planner"] -. Proposal .-> S
+    S -->|Approved request| P["Model planner"]
+    P -. Typed proposal .-> S
     S -->|Guide| G["Read-only overlay"]
     S -->|Explicit action in scope| C["Rust controller"]
     C -->|Single-use permit| D["Native driver"]

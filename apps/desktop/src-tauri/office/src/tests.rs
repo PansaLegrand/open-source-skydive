@@ -204,4 +204,10 @@ fn new_word_documents_have_only_the_expected_parts_and_literal_text() {
             assert!(!xml.contains("<w:t"));
         }
     }
+    let multi = docx(Some("Brief"), "First section.\n\nSecond section.").unwrap();
+    let multi_parts = unpack(&multi).unwrap();
+    let multi_xml = std::str::from_utf8(&multi_parts[MAIN]).unwrap();
+    assert!(multi_xml.contains("First section."));
+    assert!(multi_xml.contains("Second section."));
+    assert_eq!(multi_xml.matches("<w:p>").count(), 3);
 }

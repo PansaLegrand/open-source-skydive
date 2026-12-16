@@ -78,9 +78,7 @@ impl Signal {
             }
             CommandEvent::Error(message) => self.finish(End::Error(message)),
             // Stop must survive a subsequent onset and a full event queue.
-            CommandEvent::Final(text)
-                if !pause(text) && goal::Goal::from_final(text) == Ok(goal::Goal::Stop) =>
-            {
+            CommandEvent::Final(text) if !pause(text) && goal::interrupt(text) => {
                 self.finish(End::Stop);
             }
             _ => {}
@@ -202,7 +200,7 @@ impl Card {
     pub(super) fn hint(&self) -> &'static str {
         match self.route {
             goal::Route::Document { .. } => "Click to review document",
-            goal::Route::Ask => "Click to review question",
+            goal::Route::Ask => "Click to review request",
             goal::Route::Offer { .. } | goal::Route::Target { .. } => "Click to review",
             goal::Route::Permission { .. } => "Click to review access",
             _ => "On device · Click for details",
@@ -348,60 +346,12 @@ pub(crate) fn approve(app: &AppHandle, rt: &Runtime, turn: u64) {
 // and the generation checks remain with the same native session as typed input.
 async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant) {
     let Update { turn, text, .. } = update;
-    let onset = lock_session(&rt).handsfree.as_ref().and_then(Run::onset);
-    let route = goal::route(&rt, text.clone(), turn, Some(arrived)).await;
-    match route {
-        Ok(goal::Route::Launch { app: name }) => {
-            let accepted = {
-                let mut s = lock_session(&rt);
-                if !s.current(turn) || s.handsfree.is_none() || arrived.elapsed() > MAX_DELAY {
-                    return;
-                }
-                s.begin_turn()
-                    .and_then(|id| s.arm_launch(id, name).map(|()| id))
-            };
-            match accepted {
-                Ok(id) => {
-                    let response = execute_launch(&app, &rt, id).await;
-                    result(&app, &rt, id, text, response);
-                }
-                Err(reason) => result(&app, &rt, turn, text, Err(reason)),
-            }
-        }
-        Ok(goal::Route::Control) => {
-            if lock_session(&rt).scope().is_none() {
-                result(
-                    &app,
-                    &rt,
-                    turn,
-                    text,
-                    Err("Focus a window and ask again, or choose one in More."),
-                );
-            } else if let Err(reason) =
-                assist::start_local(&app, &rt, None, Some(text.clone()), turn, None)
-            {
-                result(&app, &rt, turn, text, Err(reason));
-            }
-        }
-        Ok(route @ goal::Route::Target { id, .. }) => {
-            if let Some(start) = onset {
-                if let Some(attempt) = assist::try_direct(&app, &rt, id, &text, start) {
-                    if let Err(reason) = attempt {
-                        result(&app, &rt, id, text, Err(reason));
-                    }
-                    return;
-                }
-            }
-            present(&app, &rt, id, text, route);
-        }
-        Ok(goal::Route::Stop) => {} // Stop is latched synchronously at the speech callback.
-        Ok(route) => {
-            let id = match &route {
-                goal::Route::Offer { id, .. } | goal::Route::Document { id, .. } => *id,
-                _ => turn,
-            };
-            present(&app, &rt, id, text, route);
-        }
+    if arrived.elapsed() > MAX_DELAY {
+        return;
+    }
+    match goal::speech_route(&text) {
+        Ok(goal::Route::Ask) => present(&app, &rt, turn, text, goal::Route::Ask),
+        Ok(_) => {} // Local interruption was latched at the speech callback.
         Err(reason) => result(&app, &rt, turn, text, Err(reason)),
     }
 }

@@ -9,7 +9,9 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
+#[cfg(test)]
 mod preview;
+#[cfg(test)]
 mod voice_ink;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
@@ -88,6 +90,8 @@ pub struct ProposalReply {
     pub marks: Vec<OverlayMark>,
     pub overlay_shown: bool,
     pub assist_hint: Option<assist::ReviewHint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_app: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -377,6 +381,14 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
         Plan::CreateDocument { app } => format!("Offered to open {app} only"),
+        Plan::WindowAction { command, summary } => format!("Window action ({command}): {summary}"),
+        Plan::WriteDocument { title, .. } => match title {
+            Some(t) => format!("Prepared Word document “{t}.docx”"),
+            None => "Prepared blank Word document".into(),
+        },
+        Plan::EditDocumentCopy { from, to, .. } => {
+            format!("Prepared replacement “{from}” → “{to}”")
+        }
         Plan::Answer { text } => text.clone(),
     }
 }
@@ -454,7 +466,12 @@ fn build_marks(
                 tracked_region = Some(TrackedRegion);
             }
         }
-        Plan::OpenApp { .. } | Plan::CreateDocument { .. } | Plan::Answer { .. } => {}
+        Plan::OpenApp { .. }
+        | Plan::CreateDocument { .. }
+        | Plan::WindowAction { .. }
+        | Plan::WriteDocument { .. }
+        | Plan::EditDocumentCopy { .. }
+        | Plan::Answer { .. } => {}
     }
     (marks, tracked_region)
 }
@@ -689,15 +706,20 @@ pub async fn propose(
     preview_id: Option<u64>,
     speech_turn: Option<u64>,
     speech_window: Option<SpeechWindow>,
+    speech_plan: Option<bool>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
     overlay::hide(&app);
 
-    if copies::parse(&task).is_some() {
-        return Err("Document work is local. Clear attachments and submit this request again.");
+    if task.trim().is_empty() || task.len() > 16384 {
+        return Err("Enter a request up to 16 KB.");
     }
     let voice_only = speech_turn.is_some();
-    let (id, cfg, history, selected_window, rev) = {
+    let voice_task = speech_plan.unwrap_or(false);
+    if voice_task && (!voice_only || speech_window.is_some() || image.is_some()) {
+        return Err("Review the spoken task first.");
+    }
+    let (id, cfg, history, selected_window, saved_candidate, guided, rev) = {
         let mut s = lock_session(&state);
         if let Some(grant) = &speech_window {
             if !voice_only || Some(grant.check(s.last_observation.as_ref())?) != s.scope() {
@@ -720,6 +742,19 @@ pub async fn propose(
                 );
             }
         }
+        let prior_candidate =
+            if (!voice_only || voice_task) && image.is_none() && s.selected_window.is_none() {
+                s.candidate.take()
+            } else {
+                None
+            };
+        // Carry the verified reference through exactly one planning turn.
+        // Selection still requires fresh identity and list checks at dispatch.
+        let guided = if image.is_none() && !voice_only {
+            s.guided.take()
+        } else {
+            None
+        };
         let id = s.begin_turn()?;
         s.revision += 1;
         (
@@ -735,6 +770,8 @@ pub async fn propose(
             } else {
                 s.selected_window
             },
+            prior_candidate,
+            guided,
             s.revision,
         )
     };
@@ -760,15 +797,38 @@ pub async fn propose(
             } else {
                 None
             };
+            let context = if (voice_only && !voice_task) || smoke_requested() {
+                agent::DesktopContext::default()
+            } else {
+                tauri::async_runtime::spawn_blocking(|| agent::DesktopContext {
+                    platform: native::capabilities().platform,
+                    catalog: launcher::catalog(),
+                })
+                .await
+                .unwrap_or_default()
+            };
             if !lock_session(&result_rt).current(id) {
                 return Err("Request superseded.");
             }
             if let Some(grant) = &speech_window {
                 grant.check(obs.as_ref())?;
             }
-            let plan = if smoke_requested() && input.trim() == "smoke guide" {
-                Plan::Answer {
-                    text: "Smoke planner verified.".into(),
+            let mut plan = if smoke_requested() {
+                // Fixed provider responses. No OS discovery or network.
+                match input.as_str() {
+                    "open a new doc in pages" => Plan::CreateDocument {
+                        app: "Pages".into(),
+                    },
+                    "open Pages" => Plan::OpenApp {
+                        app: "Pages".into(),
+                    },
+                    "open notion" => Plan::OpenApp {
+                        app: "Notion".into(),
+                    },
+                    "open /tmp" => return Err("Invalid app name."),
+                    _ => Plan::Answer {
+                        text: "Smoke planner verified.".into(),
+                    },
                 }
             } else {
                 if !cfg.ready() {
@@ -776,21 +836,64 @@ pub async fn propose(
                         "Connect a planner in Settings to guide windows or interpret tasks.",
                     );
                 }
-                let prompt=match (voice_only,speech_window.is_some()) {
+                let prompt=match (voice_only && !voice_task,speech_window.is_some()) {
                     (true,true)=>format!("Read-only voice guidance. Return guide_element for one clearly matching observed control or answer for clarification. The user's words are: {input}"),
                     (true,false)=>format!("Return answer only. Clarify unclear speech without proposing an action. The user's words are: {input}"),
                     _=>input,
                 };
-                agent::plan(&cfg,&prompt,&history,obs.as_ref(),image.as_deref(),|preview| {
+                agent::plan(&cfg,&prompt,&history,&context,obs.as_ref(),image.as_deref(),|preview| {
                     if let Some(correlation)=preview_id {
-                        if lock_session(&result_rt).current(id) && !matches!(preview,Plan::OpenApp{..}|Plan::CreateDocument{..}){
+                        if lock_session(&result_rt).current(id) && matches!(preview,Plan::GuideElement{..}|Plan::GuideRegion{..}|Plan::Answer{..}|Plan::Clarify{..}){
                             let _=event_app.emit_to("main","session:preview",serde_json::json!({"id":correlation,"text":summarize_plan(preview)}));
                         }
                     }
                 }).await?
             };
-            if voice_only && !voice_response_allowed(&plan, speech_window.as_ref()) {
+            if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
+            }
+            if !smoke_requested() {
+                match &plan {
+                    Plan::OpenApp { app } => {
+                        let query = app.clone();
+                        let requested = app.clone();
+                        match tauri::async_runtime::spawn_blocking(move || {
+                            launcher::resolve_installed(&query, false)
+                        })
+                        .await
+                        .map_err(|_| "App lookup interrupted.")?
+                        {
+                            Ok(canonical) => plan = Plan::OpenApp { app: canonical },
+                            Err(_) => {
+                                plan = Plan::Answer {
+                                    text: format!(
+                                        "I couldn’t find an installed app matching “{requested}” on this device."
+                                    ),
+                                };
+                            }
+                        }
+                    }
+                    Plan::CreateDocument { app } => {
+                        let query = app.clone();
+                        let requested = app.clone();
+                        match tauri::async_runtime::spawn_blocking(move || {
+                            launcher::resolve_installed(&query, false)
+                        })
+                        .await
+                        .map_err(|_| "App lookup interrupted.")?
+                        {
+                            Ok(canonical) => plan = Plan::CreateDocument { app: canonical },
+                            Err(_) => {
+                                plan = Plan::Answer {
+                                    text: format!(
+                                        "I couldn’t find an installed app matching “{requested}” on this device."
+                                    ),
+                                };
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
             if let (Some(grant), Plan::GuideElement { element_id, .. }) = (&speech_window, &plan) {
                 let scope = grant.check(obs.as_ref())?;
@@ -814,13 +917,6 @@ pub async fn propose(
                 if prior.is_none() || prior != unique(&current) {
                     return Err("That control moved or changed. Ask for a new guide.");
                 }
-            }
-            if selected_window.is_some()
-                && matches!(plan, Plan::OpenApp { .. } | Plan::CreateDocument { .. })
-            {
-                return Err(
-                    "Window observations cannot authorize a launch. Deselect the window first.",
-                );
             }
             // A provider never supplies action parameters. Only a final text
             // proposal is eligible for a read-only check on a blocking worker.
@@ -870,7 +966,7 @@ pub async fn propose(
         }
     };
 
-    let (marks, assist_hint) = {
+    let (marks, assist_hint, target_app) = {
         let mut s = lock_session(&state);
         if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
             s.in_flight = None;
@@ -885,9 +981,40 @@ pub async fn propose(
         let (marks, tracked_region) =
             build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
 
+        if matches!(&plan, Plan::WindowAction { command, .. } if command == "select it") {
+            s.guided = guided;
+        }
+        let mut target_app = None;
         match &plan {
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
             Plan::CreateDocument { app } => document::arm_offer(&mut s, id, app.clone())?,
+            Plan::WriteDocument { title, body } => s.arm_copy_for_turn(
+                id,
+                copies::Request::Create {
+                    title: title.clone(),
+                    body: body.clone(),
+                },
+            ),
+            Plan::EditDocumentCopy { from, to, kind } => {
+                let static_kind = match kind.as_deref() {
+                    Some("docx") => Some("docx"),
+                    Some("pptx") => Some("pptx"),
+                    _ => None,
+                };
+                s.arm_copy_for_turn(
+                    id,
+                    copies::Request::Replace {
+                        from: from.clone(),
+                        to: to.clone(),
+                        kind: static_kind,
+                    },
+                );
+            }
+            Plan::WindowAction { command, .. } if s.selected_window.is_none() => {
+                if let Some(cand) = saved_candidate {
+                    target_app = s.suggest_with_candidate(cand, command.clone());
+                }
+            }
             _ => {}
         }
         // Pixel estimates are drawn only on the exact frozen thumbnail.
@@ -900,7 +1027,7 @@ pub async fn propose(
         if !voice_only {
             s.push_history(&task, summarize_plan(&plan));
         }
-        (marks, assist_hint)
+        (marks, assist_hint, target_app)
     };
     let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
     Ok(ProposalReply {
@@ -909,6 +1036,7 @@ pub async fn propose(
         marks,
         overlay_shown,
         assist_hint,
+        target_app,
     })
 }
 
@@ -938,33 +1066,6 @@ impl InputActuator for Launcher<'_> {
     fn execute(&mut self, permit: ActionPermit<String>) -> Self::Receipt {
         launcher::execute(permit, || lock_session(self.session).current(self.id))
     }
-}
-
-#[tauri::command]
-pub async fn launch_application(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, Runtime>,
-    text: String,
-    expected_turn: u64,
-) -> Answer<String> {
-    check_main(&window)?;
-    let goal::Goal::OpenApp { app: name } = goal::Goal::from_final(&text)? else {
-        return Err("This is not a single app launch.");
-    };
-    if smoke_requested() {
-        return Ok(format!("Simulated {name}"));
-    }
-    let id = {
-        let mut s = lock_session(&state);
-        if !s.current(expected_turn) || s.capture.is_some() {
-            return Err("Launch cancelled or superseded.");
-        }
-        let id = s.begin_turn()?;
-        s.arm_launch(id, name)?;
-        id
-    };
-    execute_launch(&app, &state, id).await
 }
 
 #[tauri::command]
@@ -1265,7 +1366,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
     if smoke_requested() {
         return;
     }
-    voice_ink::track(app.clone(), rt.clone());
+
     // Keep the priority path separate from accessibility calls and slow windows.
     let (sapp, srt) = (app.clone(), rt.clone());
     tauri::async_runtime::spawn(async move {

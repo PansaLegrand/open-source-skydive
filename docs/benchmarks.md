@@ -343,3 +343,14 @@ Run `npm run bench:billing`. The [workflow contract](company-billing.md) is a se
 | After mock submission, before recording success | One matching receipt | Recovery recognized the existing request. Zero duplicate submissions. |
 
 Both trials left A1 and A2 pending and read back a simulated reminder for 09:00 in Asia/Shanghai on 18 December 2026. Tests independently checked corrected invoices, wrong account, tampered payload, changed time, mismatched device and a temporary outage after completion. No real alert, email, service call, credential, OS billing permission or account was involved. This single-worker, file-backed simulation does not test encrypted persistence, competing writers, machine power loss or live account handoff. The billing release gate remains open for testing only.
+
+## Model-first planning
+
+16 December 2026 · Kie Responses · synthetic desktop · no desktop actions. The ignored Rust test `live_intent` sent three independent tasks per model. Both returned Safari for “open browser” with Safari declared as default, CreateDocument for “open a new doc in pages” and Google Chrome for “帮我打开谷歌浏览器”. Total wall time per request includes provider and transport latency.
+
+| Model | Browser | Pages | Chinese launch | Mean |
+|---|---:|---:|---:|---:|
+| gpt-6-sol | 7.10 s | 7.15 s | 7.20 s | 7.15 s |
+| gpt-6-1-terra | 6.30 s | 8.04 s | 6.95 s | 7.09 s |
+
+Keep the configured Sol profile. One pass per prompt provides little evidence of a speed difference. Sol also passed the two synthetic `live_correction` turns in 7.02 and 7.81 seconds. These measurements preceded final prompt and validation adjustments. The offline WebView replay uses fixture proposals and tests review, cancellation and disclosure. Legacy parser replays are historical controls. Neither suite establishes microphone accuracy, OS default discovery, app launch, document creation or the M1 release gate.

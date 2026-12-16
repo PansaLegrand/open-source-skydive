@@ -627,3 +627,21 @@ public func skydiveForegroundPid() -> Int32 {
     return app.processIdentifier
   }
 }
+
+// Resolve the user's OS default HTTPS browser bundle path without launching it.
+@_cdecl("skydive_default_browser_path")
+public func skydiveDefaultBrowserPath(
+  _ buffer: UnsafeMutablePointer<UInt8>?,
+  _ capacity: Int
+) -> Int {
+  autoreleasepool {
+    guard let buffer, capacity > 0,
+          let probe = URL(string: "https://example.com"),
+          let bundle = NSWorkspace.shared.urlForApplication(toOpen: probe)
+    else { return 0 }
+    let bytes = Array(bundle.path.utf8)
+    guard !bytes.isEmpty, bytes.count <= capacity else { return 0 }
+    buffer.initialize(from: bytes, count: bytes.count)
+    return bytes.count
+  }
+}

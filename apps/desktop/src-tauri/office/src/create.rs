@@ -17,9 +17,21 @@ pub fn docx(title: Option<&str>, body: &str) -> Result<Vec<u8>> {
     if let Some(title) = title {
         xml.push_str(r#"<w:p><w:pPr><w:keepNext/><w:spacing w:after="220"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="153C39"/><w:sz w:val="42"/></w:rPr><w:t>"#);
         xml.push_str(&quick_xml::escape::escape(title));
-        xml.push_str(r#"</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:line="320" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">"#);
-        xml.push_str(&quick_xml::escape::escape(body));
         xml.push_str("</w:t></w:r></w:p>");
+        let paragraphs: Vec<&str> = body
+            .lines()
+            .map(|l| l.trim_end_matches('\r'))
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        if paragraphs.is_empty() {
+            xml.push_str("<w:p/>");
+        } else {
+            for para in paragraphs {
+                xml.push_str(r#"<w:p><w:pPr><w:spacing w:after="160" w:line="320" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">"#);
+                xml.push_str(&quick_xml::escape::escape(para));
+                xml.push_str("</w:t></w:r></w:p>");
+            }
+        }
     } else {
         xml.push_str("<w:p/>");
     }

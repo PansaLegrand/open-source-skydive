@@ -44,9 +44,6 @@ impl Query {
             color: s.ink_color.clone(),
         })
     }
-    fn current(&self, rt: &Runtime) -> bool {
-        Self::from_session(&lock_session(rt)).as_ref() == Some(self)
-    }
     fn matches(&self, window: &WindowInfo) -> bool {
         window.is_focused
             && Scope::from(window) == Scope::from(&self.window)
@@ -84,87 +81,7 @@ impl Query {
             badge: None,
         })
     }
-    fn observe(&self, rt: &Runtime) -> Option<OverlayMark> {
-        let scope = Scope::from(&self.window);
-        if !self.current(rt) || !self.matches(&Desktop.resolve_window(scope).ok()?) {
-            return None;
-        }
-        let obs = Desktop.snapshot(scope, self.turn).ok()?;
-        self.mark(&obs)
-    }
 }
-
-const INK_LIFETIME: Duration = Duration::from_millis(220);
-struct Observation {
-    query: Query,
-    mark: Option<OverlayMark>,
-    started: Instant,
-}
-
-// One observation at a time. A new transcript replaces the old one, with no
-// queue of accessibility work. Invalidation does not wait for observation.
-pub(super) fn track(app: AppHandle, rt: Runtime) {
-    tauri::async_runtime::spawn(async move {
-        let mut active: Option<(Query, OverlayMark, u64)> = None;
-        let mut last_verified = Instant::now();
-        let mut task: Option<tauri::async_runtime::JoinHandle<Observation>> = None;
-        let mut timer = tokio::time::interval(Duration::from_millis(60));
-        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            timer.tick().await;
-            let current = Query::from_session(&lock_session(&rt));
-            if active.as_ref().is_some_and(|(q, _, _)| {
-                Some(q) != current.as_ref() || last_verified.elapsed() >= INK_LIFETIME
-            }) {
-                if let Some((_, _, stamp)) = active.take() {
-                    overlay::retire(&app, stamp);
-                }
-            }
-            if let Some(worker) = task.as_mut() {
-                let Ok(completed) = tokio::time::timeout(Duration::from_millis(1), worker).await
-                else {
-                    continue;
-                };
-                task = None;
-                let mark = completed
-                    .ok()
-                    .filter(|o| o.started.elapsed() < INK_LIFETIME && o.query.current(&rt))
-                    .and_then(|o| {
-                        last_verified = o.started;
-                        o.mark.map(|m| (o.query, m))
-                    });
-                if active.as_ref().map(|(q, m, _)| (q, m)) != mark.as_ref().map(|(q, m)| (q, m)) {
-                    if let Some((_, _, stamp)) = active.take() {
-                        overlay::retire(&app, stamp);
-                    }
-                    if let Some((query, mark)) = mark {
-                        if let Ok(stamp) = overlay::show_while(
-                            &app,
-                            query.window.bounds,
-                            vec![mark.clone()],
-                            || last_verified.elapsed() < INK_LIFETIME && query.current(&rt),
-                        ) {
-                            active = Some((query, mark, stamp));
-                        }
-                    }
-                }
-            }
-            if let Some(query) = current {
-                let rt = rt.clone();
-                task = Some(tauri::async_runtime::spawn_blocking(move || {
-                    let started = Instant::now();
-                    let mark = query.observe(&rt);
-                    Observation {
-                        query,
-                        mark,
-                        started,
-                    }
-                }));
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

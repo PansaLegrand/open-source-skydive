@@ -183,7 +183,7 @@
         <form id="assist-form">
           <input
             id="assist-entry"
-            aria-label="Local command"
+            aria-label="Request for the configured model"
             placeholder="Select Blue Report or toggle Show details"
             maxlength="160"
             spellcheck="false"
@@ -192,8 +192,8 @@
           <button class="primary" id="assist-run" type="submit">Run once</button>
         </form>
         <div class="row" id="assist-actions">
-          <button data-do="make the window wider">Wider +80</button>
-          <button data-do="make the window narrower">Narrower −80</button>
+          <button data-do="wider">Wider +80</button>
+          <button data-do="narrower">Narrower −80</button>
           <button id="undo-resize" data-do="undo resize">Undo resize</button>
           <button id="undo-change" data-do="undo">Undo toggle or resize</button>
         </div>
@@ -256,6 +256,9 @@
       <section id="config" hidden>
         <h2>Advanced settings</h2>
         <p id="connected"></p>
+        <label><input type="checkbox" id="voice-plan" disabled />
+          This session, automatically send final speech from the open composer, installed app names and default browser to the configured model. Review actions before they run.
+        </label>
         <form id="credentials" autocomplete="off">
           <label
             >Connection type
@@ -291,7 +294,7 @@
           <p>
             The host keeps this connection in memory for this session. Changing
             the API origin drops the previous key. Sending a request includes
-            recent turns and any selected window’s control text. Connecting
+            installed app names, default browser, recent turns and any selected window’s control text. Connecting
             clears the selected window.
           </p>
           <div class="row">

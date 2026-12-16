@@ -140,6 +140,7 @@ impl Session {
         self.suggestion = None;
     }
 
+    #[cfg(test)]
     pub(super) fn suggest(&mut self, command: String) -> Answer<(u64, String)> {
         let candidate = self.candidate.take().ok_or(CHANGED)?;
         if candidate.captured.elapsed() >= LIFETIME {
@@ -149,6 +150,19 @@ impl Session {
         let id = self.begin_turn()?;
         self.suggestion = Some(Suggestion { candidate, command });
         Ok((id, name))
+    }
+
+    pub(super) fn suggest_with_candidate(
+        &mut self,
+        candidate: Candidate,
+        command: String,
+    ) -> Option<String> {
+        if candidate.captured.elapsed() >= LIFETIME || self.scope().is_some() {
+            return None;
+        }
+        let name = candidate.window().app_name.clone();
+        self.suggestion = Some(Suggestion { candidate, command });
+        Some(name)
     }
 
     pub(super) fn accept_suggestion(

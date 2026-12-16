@@ -98,6 +98,7 @@ impl Intent {
     }
 }
 
+#[cfg(test)]
 fn valid_target_name(name: &str) -> bool {
     !name.is_empty()
         && name.starts_with(char::is_alphanumeric)
@@ -124,10 +125,13 @@ pub(crate) fn hint_for_element(el: &UiElement) -> Option<String> {
     };
     let label = &el.label;
     let candidate = format!("{prefix} {label}");
-    if candidate.len() > 160 {
+    if candidate.len() > 160
+        || label.ends_with('.')
+        || label.split_whitespace().any(super::goal::interrupt)
+    {
         return None;
     }
-    match (control_kind(&el.role)?, parse(&candidate).ok()?) {
+    match (control_kind(&el.role)?, tool_command(&candidate).ok()?) {
         (ControlKind::Toggle, Intent::Toggle(name))
         | (ControlKind::Select, Intent::SelectTab(name))
             if name.eq_ignore_ascii_case(label) =>
@@ -138,8 +142,67 @@ pub(crate) fn hint_for_element(el: &UiElement) -> Option<String> {
     }
 }
 
-pub(super) fn accepts(text: &str) -> bool {
+// The native boundary accepts a closed command vocabulary from tools and
+// explicit buttons only. User utterances never enter this decoder.
+fn tool_command(text: &str) -> Answer<Intent> {
+    if text.len() > 160 || text.chars().any(char::is_control) {
+        return Err(NO_MATCH);
+    }
+    match text {
+        "wider" => Ok(Intent::Wider),
+        "narrower" => Ok(Intent::Narrower),
+        "undo" => Ok(Intent::Undo),
+        "undo resize" => Ok(Intent::UndoResize),
+        "select it" => Ok(Intent::SelectGuided),
+        _ => {
+            let (op, target) = text.split_once(' ').ok_or(NO_MATCH)?;
+            let target = if op == "switch" {
+                target.strip_prefix("to ").ok_or(NO_MATCH)?
+            } else {
+                target
+            };
+            if target.is_empty()
+                || target.trim() != target
+                || !target.starts_with(char::is_alphanumeric)
+                || !target
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " ._-".contains(c))
+            {
+                return Err(NO_MATCH);
+            }
+            let target = target.to_ascii_lowercase();
+            match op {
+                "toggle" => Ok(Intent::Toggle(target)),
+                "switch" => Ok(Intent::SelectTab(target)),
+                "select" => Ok(Intent::Select(target)),
+                "find" => Ok(Intent::Show(target)),
+                "correct" => Ok(Intent::Correct(target)),
+                _ => Err(NO_MATCH),
+            }
+        }
+    }
+}
+
+#[test]
+fn tool_commands_do_not_interpret_conversation() {
+    for user_text in [
+        "make it wider",
+        "actually, select it",
+        "please toggle Blue",
+        "undo that!",
+    ] {
+        assert!(tool_command(user_text).is_err());
+    }
+    assert_eq!(tool_command("wider"), Ok(Intent::Wider));
+}
+
+#[cfg(test)]
+pub(super) fn legacy_accepts(text: &str) -> bool {
     matches!(parse(text), Ok(intent) if !matches!(intent, Intent::Stop|Intent::Wait))
+}
+
+pub(crate) fn accepts(text: &str) -> bool {
+    tool_command(text).is_ok()
 }
 
 // Only a complete, explicit width command can skip the named Use decision.
@@ -147,11 +210,12 @@ pub(super) fn accepts(text: &str) -> bool {
 fn direct_resize(text: &str) -> bool {
     !text.contains('?')
         && matches!(
-            parse(text),
+            tool_command(text),
             Ok(Intent::Wider | Intent::Narrower | Intent::UndoResize)
         )
 }
 
+#[cfg(test)]
 fn parse(text: &str) -> Answer<Intent> {
     if text.len() > 192 || text.chars().any(char::is_control) {
         return Err(NO_MATCH);
@@ -386,7 +450,7 @@ impl Guard {
         }
         let generation = match &event {
             CommandEvent::Onset | CommandEvent::Error(_) => self.gate.interrupt(Interrupt::Speech),
-            CommandEvent::Final(text) if parse(text) == Ok(Intent::Stop) => {
+            CommandEvent::Final(text) if super::goal::interrupt(text) => {
                 self.cancel();
                 self.gate.generation()
             }
@@ -989,22 +1053,8 @@ impl Host {
                         return Err("Stale speech ignored.");
                     }
                     let since = turns.finish(g)?;
-                    // Final speech follows the same whole-request classification as typing.
-                    // Scoped speech never silently launches a different app.
-                    use super::goal::Goal;
-                    if let Ok(
-                        Goal::OpenApp { .. }
-                        | Goal::CreateDocument { .. }
-                        | Goal::LocalFile(_)
-                        | Goal::ExistingDocument
-                        | Goal::Compound,
-                    ) = Goal::from_final(&text)
-                    {
-                        self.clear_guide();
-                        self.tell("clarify", "That needs a different app. No change was made.");
-                        continue;
-                    }
-                    let intent = match parse(&text) {
+                    // This legacy scoped recognizer has no free-form command authority.
+                    let intent = match tool_command(&text) {
                         Ok(intent) => intent,
                         Err(msg) => {
                             self.tell("clarify", msg);
@@ -1105,6 +1155,9 @@ pub async fn start_assist(
     review_turn: Option<u64>,
 ) -> Answer<u64> {
     check_main(&window)?;
+    if command.is_none() {
+        return Err("Use the main microphone to plan spoken tasks.");
+    }
     start_local(
         &app,
         &state,
@@ -1134,27 +1187,6 @@ pub(super) fn start_local(
     )
 }
 
-pub(super) fn try_direct(
-    app: &AppHandle,
-    rt: &Runtime,
-    turn: u64,
-    text: &str,
-    onset: Instant,
-) -> Option<Answer<u64>> {
-    if !direct_resize(text) || !lock_session(rt).bound_suggestion(turn, text, onset) {
-        return None;
-    }
-    Some(start(
-        app,
-        rt,
-        None,
-        Some(text.to_owned()),
-        turn,
-        None,
-        Some(onset),
-    ))
-}
-
 fn start(
     app: &AppHandle,
     state: &Runtime,
@@ -1168,7 +1200,7 @@ fn start(
         return Err("Assist is disabled during smoke checks.");
     }
     let caps = native::capabilities();
-    let typed = command.as_deref().map(parse).transpose();
+    let typed = command.as_deref().map(tool_command).transpose();
     let native_voice = window.is_none();
     let mut s = lock_session(state);
     if native_voice && (s.handsfree.is_none() || command.is_none()) {
@@ -1273,15 +1305,18 @@ pub(super) mod tests {
         }
     }
     #[test]
-    fn direct_speech_is_limited_to_unambiguous_width_changes_and_their_inverse() {
+    fn direct_resize_rejects_speech_and_accepts_only_canonical_operations() {
         assert_eq!(PREVIEW, Duration::from_millis(750));
+        for text in ["wider", "narrower", "undo resize"] {
+            assert!(direct_resize(text));
+        }
         for text in [
             "Wider.",
             "Please make it narrower",
             "Widen the window",
             "Undo resize.",
         ] {
-            assert!(direct_resize(text), "{text}");
+            assert!(!direct_resize(text), "{text}");
         }
         for text in [
             "Undo",

@@ -19,7 +19,7 @@ The [source-linked comparison](model-selection.md) explains why Gemini Live is t
 3. Choose a disposable window. Review microphone and selected-window disclosure, then confirm Live. The app requests microphone permission at use. Allow screen capture only if appropriate. End with the visible control or global double Escape when available. The experiment limits each run to 110 seconds after microphone startup. It does not auto-resume.
 4. Check that the indicator closes, that the selected window was the only image source and that the provider did not receive further media. Account retention and billing are independent of local cleanup. Test permission revocation and a moved window before using any personal data.
 
-For typed guidance configure a trusted chat-completions root and model in Settings or use `SKY_LLM_BASE`, `SKY_LLM_MODEL` and optional `SKY_LLM_KEY`. The planner requests streaming, accepts ordinary JSON from compatible servers, and never silently retries a rejected request. Read-only hints can use accessibility controls or an attached static image. App launches and practice work without inference.
+For typed guidance configure a trusted chat-completions root and model in Settings or use `SKY_LLM_BASE`, `SKY_LLM_MODEL` and optional `SKY_LLM_KEY`. The planner requests streaming, accepts ordinary JSON from compatible servers, and never silently retries a rejected request. Read-only hints can use accessibility controls or an attached static image. Natural requests require inference. Practice works without it.
 
 The remaining sections include future qualification goals. Speech synthesis, speaker echo cancellation and OpenAI Realtime are still pending.
 
@@ -68,7 +68,7 @@ A silence detector can confuse the user's hesitation with the end of an instruct
 
 ## Local versus remote execution
 
-- **Local** keeps tasks, audio, images and memory on device. Make the symbol, typed entry and supported local launches available before model initialization. Keep Practice optional. If a dependency is absent, show the features available and the size of the optional download.
+- **Local** keeps tasks, audio, images and memory on device. Make the symbol, draft entry and Stop available before model initialization. Keep Practice optional. If a dependency is absent, show the features available and the size of the optional download.
 - **Hybrid** transcribes locally and shares a scoped, redacted app description, plus an image crop only where necessary. Show the recipient and data categories before activation.
 - **Voice service** separately discloses outbound audio, transcript and synthesis text. A user can connect speech without connecting a remote planner and vice versa.
 

@@ -1,5 +1,5 @@
 //! Whole-request routing. No model or window text can grant a permit.
-//! The same Goal is used by typed input, finalized speech and validated proposals.
+//! Only structured proposals can propose an app. Historical grammars are test fixtures.
 use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -12,6 +12,7 @@ pub enum Goal {
         app: String,
     },
     #[serde(skip)]
+    #[cfg(test)]
     LocalFile(copies::Request),
     ExistingDocument,
     NeedApp,
@@ -50,13 +51,15 @@ fn app_name(input: &str) -> Answer<String> {
     {
         return Err(UNSAFE);
     }
-    launcher::parse(&format!("open {input}")).map_err(|_| UNSAFE)
+    launcher::validate_name(input).map_err(|_| UNSAFE)
 }
 
+#[cfg(test)]
 fn normal(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+#[cfg(test)]
 fn restricted_action(word: &str) -> bool {
     matches!(
         word,
@@ -64,14 +67,17 @@ fn restricted_action(word: &str) -> bool {
     )
 }
 
+#[cfg(test)]
 fn launch_verb(word: &str) -> bool {
     matches!(word, "open" | "start" | "launch" | "ouvre")
 }
 
+#[cfg(test)]
 fn document_verb(word: &str) -> bool {
     launch_verb(word) || matches!(word, "new" | "make" | "create" | "crée" | "creer" | "créer")
 }
 
+#[cfg(test)]
 pub(super) fn action_verb(word: &str) -> bool {
     restricted_action(word)
         || document_verb(word)
@@ -89,6 +95,7 @@ pub(super) fn action_verb(word: &str) -> bool {
         )
 }
 
+#[cfg(test)]
 fn document_noun(word: &str) -> bool {
     matches!(
         word,
@@ -98,6 +105,7 @@ fn document_noun(word: &str) -> bool {
 
 // A document noun can modify a tool noun. Match the entire object so a
 // filename, location or further instruction can never be dropped.
+#[cfg(test)]
 fn tool_name(object: &[&str]) -> bool {
     match object {
         [kind, "browser" | "editor" | "explorer" | "manager" | "reader" | "viewer"] => {
@@ -108,6 +116,7 @@ fn tool_name(object: &[&str]) -> bool {
     }
 }
 
+#[cfg(test)]
 fn references_item(word: &str) -> bool {
     const REFERENCES: &[&str] = &[
         "my",
@@ -150,6 +159,7 @@ pub(crate) fn display_name(name: &str) -> String {
 }
 
 impl Goal {
+    #[cfg(test)]
     pub(crate) fn from_final(input: &str) -> Answer<Self> {
         use Goal::*;
         if input.trim().is_empty() || input.len() > 4096 || input.chars().any(char::is_control) {
@@ -159,6 +169,19 @@ impl Goal {
             return request.map(LocalFile);
         }
         let phrase = normal(input.trim().trim_end_matches(['.', '!', '?']));
+        let phrase = {
+            let lower_check = phrase.to_ascii_lowercase();
+            if let Some(idx) = lower_check
+                .strip_suffix(", please")
+                .or_else(|| lower_check.strip_suffix(" please"))
+                .map(str::len)
+                .filter(|&len| len > 0)
+            {
+                normal(phrase[..idx].trim_end_matches(','))
+            } else {
+                phrase
+            }
+        };
         let lower = phrase.to_ascii_lowercase();
         let words = lower.split_whitespace().collect::<Vec<_>>();
         if matches!(
@@ -187,7 +210,7 @@ impl Goal {
         let creating = document_verb(verb);
         // Only an explicit verb can invoke a local operation. Keep the
         // strict object grammar for those requests, including malformed ones.
-        let local = super::assist::accepts(input);
+        let local = super::assist::legacy_accepts(input);
         let lookup = matches!(
             verb,
             "find" | "show" | "point" | "locate" | "highlight" | "circle"
@@ -304,6 +327,10 @@ impl Goal {
         }
         if creating
             && !tool_name(object)
+            && !matches!(
+                object.join(" ").as_str(),
+                "browser" | "web browser" | "my browser" | "default browser"
+            )
             && (document.is_some() || object.iter().any(|w| references_item(w)))
         {
             return Ok(ExistingDocument);
@@ -332,10 +359,9 @@ impl Goal {
             Self::CreateDocument { app } => Ok(Self::CreateDocument {
                 app: app_name(app.trim())?,
             }),
-            Self::OpenApp { app } => match Self::from_final(&format!("open {}", app.trim()))? {
-                goal @ Self::OpenApp { .. } => Ok(goal),
-                _ => Err(UNSAFE),
-            },
+            Self::OpenApp { app } => Ok(Self::OpenApp {
+                app: app_name(app.trim())?,
+            }),
             _ => Err("Unsupported model goal."),
         }
     }
@@ -343,6 +369,13 @@ impl Goal {
 
 #[derive(Clone, Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Legacy speech replay variants are only constructed by test fixtures"
+    )
+)]
 pub enum Route {
     Launch {
         app: String,
@@ -372,6 +405,7 @@ pub enum Route {
     Ask,
 }
 
+#[cfg(test)]
 fn reply(message: impl Into<String>) -> Route {
     Route::Reply {
         message: message.into(),
@@ -379,32 +413,40 @@ fn reply(message: impl Into<String>) -> Route {
 }
 
 impl Session {
+    #[cfg(test)]
     fn decide(&mut self, goal: Goal, installed: bool, expected_turn: u64) -> Answer<Route> {
         if !self.current(expected_turn) {
             return Err("Request superseded.");
         }
+        let llm_typed = self.settings.ready() && self.handsfree.is_none();
         match goal {
             Goal::Stop => Ok(Route::Stop),
+            Goal::Compound if llm_typed => Ok(Route::Ask),
             Goal::Compound => Ok(reply(
                 "Ask for one step at a time. Nothing was sent or changed."
             )),
             // A final ambiguous request may be interpreted by the configured
-            // planner after the ordinary disclosure choice. Never auto-upload.
+            // planner. Hands-free speech still uses the explicit disclosure card.
             Goal::NeedApp if self.settings.ready() => Ok(Route::Ask),
             Goal::NeedApp => Ok(reply(
                 "Please repeat the request with the word “document” and the app name. For a saved file, try “Create a blank Word document”."
             )),
+            Goal::ExistingDocument if llm_typed => Ok(Route::Ask),
             Goal::ExistingDocument => Ok(reply(
                 "Open the existing document in its app first. I haven’t created or changed anything."
             )),
+            Goal::Explain if self.settings.ready() => Ok(Route::Ask),
             Goal::Explain => Ok(reply(
                 "To open an app, type “open” followed by its name. In the app, use File → Open for an existing file or File → New for a blank document. I haven’t opened anything."
             )),
             Goal::Other => Ok(Route::Ask),
             Goal::LocalControl => Ok(Route::Control),
             Goal::LocalFile(request) => self.offer_copy(request),
+            Goal::OpenApp { .. } | Goal::CreateDocument { .. } if !installed && llm_typed => {
+                Ok(Route::Ask)
+            }
             Goal::OpenApp { app } | Goal::CreateDocument { app } if !installed => Ok(reply(format!(
-                "I couldn’t find one installed app called {}. Check the app name. Nothing was opened.",
+                "I couldn’t find one installed app called {}. Check the app name, or connect a planner in Settings for natural requests. Nothing was opened.",
                 display_name(&app)
             ))),
             Goal::OpenApp { app } => Ok(Route::Launch { app }),
@@ -413,18 +455,70 @@ impl Session {
     }
 }
 
-#[tauri::command]
-pub async fn route_request(
-    window: WebviewWindow,
-    state: State<'_, Runtime>,
-    text: String,
-    expected_turn: u64,
-) -> Answer<Route> {
-    check_main(&window)?;
-    route(&state, text, expected_turn, None).await
+#[cfg(test)]
+fn explicit_unsafe_launch(input: &str) -> bool {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
+        return true;
+    }
+    let first = trimmed
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !launch_verb(&first) {
+        return false;
+    }
+    trimmed.contains(['/', '\\'])
+        || trimmed.contains("..")
+        || trimmed.contains("://")
+        || trimmed.contains(launcher::REPORTS_REQUEST)
+        || trimmed
+            .split_whitespace()
+            .skip(1)
+            .any(|w| w.starts_with('-'))
 }
 
-// Both sources enter here. The caller never supplies a goal or launch permit.
+// Speech is held for an explicit sharing decision. No local intent inference.
+pub(super) fn speech_route(text: &str) -> Answer<Route> {
+    if text.trim().is_empty() || text.len() > 16384 {
+        return Err("Invalid transcript.");
+    }
+    Ok(if interrupt(text) {
+        Route::Stop
+    } else {
+        Route::Ask
+    })
+}
+
+pub(super) fn interrupt(text: &str) -> bool {
+    matches!(
+        text.trim()
+            .trim_end_matches(['.', '!', '?'])
+            .to_ascii_lowercase()
+            .as_str(),
+        "stop" | "cancel" | "pause" | "wait" | "hold on" | "please stop"
+    )
+}
+
+#[test]
+fn natural_requests_never_dispatch_locally() {
+    for input in [
+        "open Pages",
+        "open browser",
+        "wider",
+        "open a new doc in pages",
+        "replace Draft with Final",
+        "打开浏览器",
+        "don't open Pages",
+    ] {
+        assert_eq!(speech_route(input), Ok(Route::Ask));
+    }
+    assert_eq!(speech_route("Stop!"), Ok(Route::Stop));
+}
+
+// Pre-migration regression fixtures only. Never linked into the desktop.
+#[cfg(test)]
 pub(super) async fn route(
     state: &Runtime,
     text: String,
@@ -432,22 +526,41 @@ pub(super) async fn route(
     speech_arrival: Option<Instant>,
 ) -> Answer<Route> {
     let spoken = speech_arrival.is_some();
-    let goal = Goal::from_final(&text)?;
-    {
+    let planner_ready = {
         let s = lock_session(state);
         if !s.current(expected_turn) || spoken != s.handsfree.is_some() {
             return Err("Request superseded. Mute before typing.");
         }
-    }
-    let installed = if let Goal::OpenApp { app } | Goal::CreateDocument { app } = &goal {
-        let cmd = format!("open {app}");
-        tauri::async_runtime::spawn_blocking(move || {
-            launcher::matches_installed(&cmd, smoke_requested())
-        })
-        .await
-        .map_err(|_| "App lookup interrupted.")?
-    } else {
-        false
+        s.settings.ready()
+    };
+    let mut goal = match Goal::from_final(&text) {
+        Ok(g) => g,
+        Err(e) if !spoken && planner_ready && !explicit_unsafe_launch(&text) => {
+            let _ = e;
+            Goal::Other
+        }
+        Err(e) => return Err(e),
+    };
+    let installed = match &goal {
+        Goal::OpenApp { app } | Goal::CreateDocument { app } => {
+            let cmd = app.clone();
+            let resolved = tauri::async_runtime::spawn_blocking(move || {
+                launcher::resolve_installed(&cmd, smoke_requested())
+            })
+            .await
+            .map_err(|_| "App lookup interrupted.")?;
+            match resolved {
+                Ok(canonical) => {
+                    match &mut goal {
+                        Goal::OpenApp { app } | Goal::CreateDocument { app } => *app = canonical,
+                        _ => {}
+                    }
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+        _ => false,
     };
     if speech_arrival.is_some_and(|when| when.elapsed() > handsfree::MAX_DELAY) {
         return Err("Speech arrived late. Please repeat the request.");
@@ -608,7 +721,7 @@ mod tests {
             "Make it wider",
             "Make it narrower",
         ] {
-            assert!(crate::session::assist::accepts(input), "{input}");
+            assert!(crate::session::assist::legacy_accepts(input), "{input}");
             assert_eq!(Goal::from_final(input), Ok(Goal::LocalControl), "{input}");
         }
         for input in [
@@ -618,7 +731,7 @@ mod tests {
             "Toggle Show and Hide ../file",
             "Toggle Show and Hide",
         ] {
-            assert!(!crate::session::assist::accepts(input), "{input}");
+            assert!(!crate::session::assist::legacy_accepts(input), "{input}");
             assert_eq!(Goal::from_final(input), Ok(Goal::Compound), "{input}");
         }
         for input in [
@@ -684,14 +797,57 @@ mod tests {
     }
     #[test]
     fn provider_shapes_cannot_route_compound_or_malformed_app_names() {
-        for app in [
-            "a new doc in pages",
-            "One and send",
-            "https://example.invalid",
-            "../bin",
-        ] {
+        for app in ["One and send", "https://example.invalid", "../bin"] {
             assert!(Goal::OpenApp { app: app.into() }.validated().is_err());
         }
         assert!(Goal::Stop.validated().is_err());
+    }
+
+    #[test]
+    fn browser_roles_polite_suffixes_and_llm_first_routing() {
+        assert_eq!(
+            Goal::from_final("open browser"),
+            Ok(Goal::OpenApp {
+                app: "browser".into()
+            })
+        );
+        assert_eq!(
+            Goal::from_final("open my browser"),
+            Ok(Goal::OpenApp {
+                app: "my browser".into()
+            })
+        );
+        assert_eq!(
+            Goal::from_final("Open Chrome, please."),
+            Ok(Goal::OpenApp {
+                app: "Chrome".into()
+            })
+        );
+
+        let mut s = Session::new();
+        s.settings = Arc::new(Settings {
+            model: "test-model".into(),
+            base: "http://localhost:9876/v1".into(),
+            ..Settings::default()
+        });
+        for natural in [
+            Goal::OpenApp {
+                app: "music player".into(),
+            },
+            Goal::Explain,
+            Goal::ExistingDocument,
+            Goal::Compound,
+            Goal::NeedApp,
+            Goal::Other,
+        ] {
+            assert_eq!(s.decide(natural, false, 0), Ok(Route::Ask));
+        }
+        assert_eq!(s.decide(Goal::Stop, false, 0), Ok(Route::Stop));
+        assert!(explicit_unsafe_launch("open /tmp"));
+        assert!(explicit_unsafe_launch("open https://example.org"));
+        assert!(explicit_unsafe_launch("open --shell"));
+        assert!(!explicit_unsafe_launch(
+            "Start by summarizing our Q3 roadmap, please!"
+        ));
     }
 }

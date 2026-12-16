@@ -5,7 +5,6 @@ fn main() {
     let commands = tauri_build::AppManifest::new().commands(&[
         "apply_proposal",
         "arm_step",
-        "route_request",
         "prepare_document_copy",
         "save_document_copy",
         "cancel_step",
@@ -18,7 +17,6 @@ fn main() {
         "shell_ready",
         "shell_action",
         "is_smoke",
-        "launch_application",
         "list_desktop_windows",
         "local_voice_status",
         "live_status",

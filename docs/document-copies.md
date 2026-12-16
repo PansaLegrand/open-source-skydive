@@ -2,7 +2,7 @@
 
 **Optional saved-file utility.** The isolated [Office library](../apps/desktop/src-tauri/office/src/lib.rs) works with files on disk. It cannot change the open editor or include unsaved edits. No result from this path counts toward live computer use.
 
-Open the small symbol and type one request. These operations use the saved file and the words you supply. They need no Office installation, API key, model, microphone, desktop control or screen capture permission. You choose the original and destination yourself.
+Open the small symbol and type one request. These operations use the saved file and the words you supply. The configured model interprets your wording and can draft new content. Check the proposal carefully. The native utility processes file bytes locally without Office. You choose the original and destination yourself.
 
 ## Change a deck
 

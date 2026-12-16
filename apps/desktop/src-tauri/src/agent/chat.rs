@@ -1,7 +1,9 @@
 //! One typed JSON proposal carried by Chat Completions SSE or plain JSON.
 //! Only a *complete*, validated, read-only proposal may be previewed. Partial
 //! arguments, raw provider text and error bodies never leave this decoder.
-use super::{extract_json, validate, Answer, Plan, Protocol, WindowObservation};
+use super::{
+    extract_json, validate_with_context, Answer, DesktopContext, Plan, Protocol, WindowObservation,
+};
 use reqwest::Response;
 use serde_json::Value;
 
@@ -10,12 +12,17 @@ const MAX_CONTENT: usize = 65_536;
 const INVALID: &str = "The planner did not return a supported proposal.";
 const INTERRUPTED: &str = "The planner stream stopped before completing. No action authorized.";
 
-fn proposal(raw: &str, obs: Option<&WindowObservation>, image: bool) -> Answer<Plan> {
+fn proposal(
+    raw: &str,
+    obs: Option<&WindowObservation>,
+    ctx: Option<&DesktopContext>,
+    image: bool,
+) -> Answer<Plan> {
     if raw.len() > MAX_CONTENT {
         return Err(INVALID);
     }
     let plan = serde_json::from_str(extract_json(raw)).map_err(|_| INVALID)?;
-    validate(plan, obs, image)
+    validate_with_context(plan, obs, ctx, image)
 }
 
 fn choice(reply: &Value) -> Answer<&Value> {
@@ -48,8 +55,9 @@ fn text_only(value: &Value) -> Answer<()> {
 /// and CRLF split across network reads are safe. Bound total input including
 /// comments, reasoning tokens and unterminated events.
 #[derive(Default)]
-struct Stream {
+struct Stream<'a> {
     protocol: Protocol,
+    context: Option<&'a DesktopContext>,
     line: Vec<u8>,
     data: String,
     content: String,
@@ -83,7 +91,7 @@ fn output_text(response: &Value) -> Answer<&str> {
     }
     result.ok_or(INVALID)
 }
-impl Stream {
+impl Stream<'_> {
     fn append(
         &mut self,
         part: &str,
@@ -104,7 +112,7 @@ impl Stream {
                 | Plan::GuideRegion { .. }
                 | Plan::Answer { .. }
                 | Plan::Clarify { .. }),
-            ) = proposal(&self.content, obs, image)
+            ) = proposal(&self.content, obs, self.context, image)
             {
                 preview(&p);
                 self.previewed = true;
@@ -132,7 +140,7 @@ impl Stream {
                 if !self.content.is_empty() && text != self.content {
                     return Err(INTERRUPTED);
                 }
-                return proposal(text, obs, image).map(Some);
+                return proposal(text, obs, self.context, image).map(Some);
             }
             "response.output_item.added" | "response.output_item.done" => {
                 if !matches!(msg["item"]["type"].as_str(), Some("message" | "reasoning")) {
@@ -189,7 +197,7 @@ impl Stream {
             self.append(part, obs, image, preview)?;
         }
         if item["finish_reason"] == "stop" {
-            return proposal(&self.content, obs, image).map(Some);
+            return proposal(&self.content, obs, self.context, image).map(Some);
         }
         Ok(None)
     }
@@ -227,6 +235,7 @@ pub(super) async fn read(
     mut response: Response,
     protocol: Protocol,
     obs: Option<&WindowObservation>,
+    context: Option<&DesktopContext>,
     image: bool,
     mut preview: impl FnMut(&Plan),
 ) -> Answer<Plan> {
@@ -245,6 +254,7 @@ pub(super) async fn read(
         .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/event-stream"));
     let mut stream = Stream {
         protocol,
+        context,
         ..Stream::default()
     };
     let mut plain = Vec::new();
@@ -269,11 +279,16 @@ pub(super) async fn read(
     // without issuing a duplicate request or exposing any provider payload.
     let reply: Value = serde_json::from_slice(&plain).map_err(|_| INVALID)?;
     if protocol == Protocol::Responses {
-        return proposal(output_text(&reply)?, obs, image);
+        return proposal(output_text(&reply)?, obs, context, image);
     }
     let message = &choice(&reply)?["message"];
     text_only(message)?;
-    proposal(message["content"].as_str().ok_or(INVALID)?, obs, image)
+    proposal(
+        message["content"].as_str().ok_or(INVALID)?,
+        obs,
+        context,
+        image,
+    )
 }
 
 #[cfg(test)]
@@ -297,7 +312,7 @@ mod tests {
         format!("data: {record}\r\n\r\n")
     }
 
-    fn responses() -> Stream {
+    fn responses() -> Stream<'static> {
         Stream {
             protocol: Protocol::Responses,
             ..Stream::default()
@@ -499,7 +514,7 @@ mod tests {
         runtime().block_on(async {
             let (response, release) =
                 serve("text/event-stream; charset=utf-8", event(GUIDE), STOP).await;
-            let result = read(response, Protocol::Chat, None, true, |_| {
+            let result = read(response, Protocol::Chat, None, None, true, |_| {
                 release.send(()).unwrap()
             })
             .await
@@ -509,7 +524,7 @@ mod tests {
                 json!({"choices":[{"message":{"content":GUIDE},"finish_reason":"stop"}]});
             let (response, _) = serve("application/json", ordinary.to_string(), "").await;
             assert_eq!(
-                read(response, Protocol::Chat, None, true, |_| panic!(
+                read(response, Protocol::Chat, None, None, true, |_| panic!(
                     "not a stream"
                 ))
                 .await
@@ -518,7 +533,7 @@ mod tests {
             );
             let (response, _) = serve("text/event-stream", event(OPEN), "").await;
             assert_eq!(
-                read(response, Protocol::Chat, None, false, |_| panic!()).await,
+                read(response, Protocol::Chat, None, None, false, |_| panic!()).await,
                 Err(INTERRUPTED)
             );
         });
@@ -529,9 +544,14 @@ mod tests {
         runtime().block_on(async {
             let (response, release) = serve("text/event-stream", event(GUIDE), STOP).await;
             let (previewed, seen) = mpsc::channel();
-            let job = tokio::spawn(read(response, Protocol::Chat, None, true, move |_| {
-                previewed.send(()).unwrap()
-            }));
+            let job = tokio::spawn(read(
+                response,
+                Protocol::Chat,
+                None,
+                None,
+                true,
+                move |_| previewed.send(()).unwrap(),
+            ));
             tokio::time::timeout(Duration::from_secs(3), async {
                 while seen.try_recv().is_err() {
                     tokio::task::yield_now().await

@@ -3,7 +3,9 @@
 use super::*;
 use std::path::PathBuf;
 mod storage;
-pub(super) use skydive_office_copies::{parse, Request};
+#[cfg(test)]
+pub(super) use skydive_office_copies::parse;
+pub(super) use skydive_office_copies::Request;
 use storage::{Outcome, Output, Review, WriteCopy, STOPPED};
 
 const EXPIRES: Duration = Duration::from_secs(300);
@@ -34,17 +36,22 @@ impl Session {
         self.copy.is_some()
     }
 
+    pub(super) fn arm_copy_for_turn(&mut self, id: u64, request: Request) {
+        self.copy = Some(Pending {
+            turn: id,
+            deadline: Instant::now() + EXPIRES,
+            stage: Stage::Request(request),
+        });
+    }
+
+    #[cfg(test)]
     pub(super) fn offer_copy(&mut self, request: Request) -> Answer<goal::Route> {
         let id = self.begin_turn()?;
         let (from, to, title) = match &request {
             Request::Create { title, body } => (String::new(), body.clone(), title.clone()),
             Request::Replace { from, to, .. } => (from.clone(), to.clone(), None),
         };
-        self.copy = Some(Pending {
-            turn: id,
-            deadline: Instant::now() + EXPIRES,
-            stage: Stage::Request(request),
-        });
+        self.arm_copy_for_turn(id, request);
         Ok(goal::Route::Document {
             id,
             from,
