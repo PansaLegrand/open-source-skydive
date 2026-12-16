@@ -1,23 +1,12 @@
 //! B10. Pure transitions over local observations. An adapter must check the
 //! exact permit again immediately before use. No UI, provider or disk calls.
-#[cfg(test)]
-use super::goal;
+
 use super::{Answer, Session};
 use crate::native::document::{
     verify_blank_document, DocumentAttempt, DocumentId, DocumentSnapshot,
 };
 use skydive_controller::{ActionPermit, Decision, Mode, View};
 use std::ops::ControlFlow::{self, Break, Continue};
-
-#[cfg(test)]
-pub(super) fn route(s: &mut Session, app: String) -> Answer<goal::Route> {
-    let id = s.begin_turn()?;
-    arm_offer(s, id, app.clone())?;
-    Ok(goal::Route::Offer {
-        app: goal::display_name(&app),
-        id,
-    })
-}
 
 pub(super) fn arm_offer(s: &mut Session, id: u64, app: String) -> Answer<()> {
     // No platform currently qualifies identity, template safety and readback.

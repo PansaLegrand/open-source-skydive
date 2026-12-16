@@ -76,8 +76,6 @@ let assistToken = null;
 let assistStartedAt = -1;
 let assistTicket = 0;
 let awaitingReceipt = false;
-let localVoiceReady = false;
-let voiceCheck = 0;
 let assistDraft = null;
 
 let hasSymbol = false;
@@ -283,12 +281,15 @@ function renderSpeechCard() {
         ? "“Share text only” sends this transcript. Guide adds the app name “" + target.app_name +
           "”, window title “" + target.title + "”, window size and position, cursor position " +
           "and available control labels, IDs, roles, locations and enabled states. " +
-          "Both choices stop listening. Audio, images and conversation history stay private."
+          "Sharing stops listening. Audio and images stay private. Text and Guide omit history."
         : "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
       choice("Share text only", () => shareSpeech(review), true);
       if (target) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
+      if (target) choice("Plan in " + target.app_name, () => shareSpeech(review, true, true));
       choice("Plan task with app list", () => shareSpeech(review, false, true));
       $("details").textContent += " Plan task sends the transcript, installed app names and default browser for a proposal you can review.";
+      if (target) $("details").textContent += " Plan in " + target.app_name +
+        " also shares the selected window labels, visible row names, checkbox or tab states and recent turns.";
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
       if ($("voice-plan").checked && !hiddenComposer && !document.hidden)
@@ -453,18 +454,6 @@ $("options").addEventListener("click", (e) => {
 $("options").addEventListener("toggle", resize, true);
 new ResizeObserver(() => resize()).observe(document.querySelector("main"));
 
-function voiceAvailability(reason) {
-  // Scoped Assist has a separate Apple Speech path on macOS.
-  localVoiceReady = session.capabilities.platform === "macos" && reason === null;
-  $("voice-ready").hidden = !localVoiceReady;
-  $("voice-stop-hint").hidden = !localVoiceReady;
-  $("voice-reason").hidden = localVoiceReady;
-  $("voice-reason").textContent = reason || "";
-  $("listen-local").disabled = true;
-  for (const id of ["voice-reason", "voice-ready", "voice-stop-hint", "assist-voice-title", "listen-local"])
-    $(id).hidden = true;
-}
-
 function assistView(open) {
   if (!open && assistDraft) {
     assistDraft = null;
@@ -481,10 +470,6 @@ function assistView(open) {
   $("undo-change").hidden = resizeOnly;
   for (const id of ["assist-example", "assist-divider"])
     $(id).hidden = reviewing || resizeOnly;
-  if (reviewing || resizeOnly) {
-    for (const id of ["voice-reason", "voice-ready", "voice-stop-hint"])
-      $(id).hidden = true;
-  }
   $("assist-panel").hidden = !open;
   if (open) document.body.dataset.assist = "open";
   else delete document.body.dataset.assist;
@@ -494,8 +479,7 @@ function assistView(open) {
   for (const b of $("assist-panel").querySelectorAll(
     "button:not(#assist-back)",
   ))
-    b.disabled = assisting || (reviewing && b.id !== "assist-run") ||
-      b.id === "listen-local";
+    b.disabled = assisting || (reviewing && b.id !== "assist-run");
   $("mode").textContent = open
     ? "Local Assist"
     : session.selected_window
@@ -530,9 +514,9 @@ async function enterAssist(review = null, sample = false) {
   } else if (!(await stopAll(""))) return;
   $("config").hidden = true;
   $("credentials").reset();
-  $("assist-entry").value = review?.command ?? (sample ? "Toggle Show details" : "");
+  $("assist-entry").value = review?.effect ?? (sample ? "Toggle Show details" : "");
   if (review) {
-    ++voiceCheck;
+
     $("assist-effect").textContent = review.effect;
     status("Check the target and change. Run once previews this exact action. Discard to start over.");
     assistView(true);
@@ -542,48 +526,35 @@ async function enterAssist(review = null, sample = false) {
     $("assist-scope").textContent =
       "Change the width of one standard window by 80 pixels. Keep the window on one display and exit full screen or maximize mode first.";
     $("assist-entry").placeholder = "Wider, Narrower or Undo resize";
-    status("Local resize only. No clicks, typing or microphone access.");
+    status("Use a local resize button or ask the model for a proposal.");
     assistView(true);
     $("assist-entry").focus();
     return;
   }
-  status(sample
-    ? "Click Run once, then switch to Reports. Watch the Show details checkbox."
-    : "Local only. No model needed. Enter a command or choose an action.");
-  const check = ++voiceCheck;
-  voiceAvailability("Checking on-device speech support…");
+  status("Ask the model for a proposal or use a local window button.");
   assistView(true);
   $("assist-entry").focus();
-  const reason = await invoke("local_voice_status").catch(
-    () => "Unable to check local speech. Typed commands still work.",
-  );
-  if (check === voiceCheck && !$("assist-panel").hidden) {
-    voiceAvailability(reason);
-  }
 }
 
-async function beginAssist(command, inline = false, expectedTurn = session.turn_id, suggested = false) {
+// None of the proposal arguments are returned by the renderer. The native
+// session accepts only the current review or a fixed window shortcut.
+async function beginAssist(shortcut, inline = false, expectedTurn = session.turn_id, suggested = false) {
   if (assisting || (!inline && $("assist-panel").hidden) || (!suggested && !session.selected_window)) return;
   inlineAction = inline;
-  if (assistDraft && command !== assistDraft.command)
+  if (assistDraft && (shortcut || expectedTurn !== assistDraft.turn))
     return stopAll("Review changed. Request a new guide.");
-  if (command === null && !localVoiceReady) return;
   assistStartedAt = expectedTurn;
   const ticket = ++assistTicket;
   assisting = true;
   assistToken = null;
   status(
     suggested ? "Checking the original window…"
-    : command
-      ? "Switch to the selected window within 20 seconds, then hold still."
-      : "Starting on-device recognition…",
+    : "Switch to the selected window within 20 seconds, then hold still.",
   );
   if (inline) controls(); else assistView(true);
   try {
     const id = await invoke("start_assist", {
-      command,
-      expectedTurn,
-      reviewTurn: assistDraft?.turn ?? null,
+      shortcut, expectedTurn,
     });
     if (ticket === assistTicket) assistToken = id;
   } catch (err) {
@@ -713,7 +684,7 @@ $("assist-form").onsubmit = (e) => {
   e.preventDefault();
   const command = $("assist-entry").value.trim();
   if (!command) return;
-  if (assistDraft) return beginAssist(command);
+  if (assistDraft) return beginAssist(null);
   assistView(false);
   $("request").value = command;
   void submit();
@@ -1063,9 +1034,10 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
-  const included = win ? "window title, control text, cursor" : "";
+  const included = win ? "window title, control text and states, visible row names, cursor" : "";
   $("sharing").textContent = speechPlan
-    ? (speechTaskEpoch === epoch ? "Planner input · transcript, installed apps and default browser" : speechGuideEpoch === epoch
+    ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, installed apps, default browser, recent turns, selected window labels, row names and control states"
+      : speechTaskEpoch === epoch ? "Planner input · transcript, installed apps and default browser" : speechGuideEpoch === epoch
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
     : "Planner input · " +
@@ -1353,7 +1325,7 @@ function showTarget(id, app, task, original = task) {
     const draft = $("request").value;
     if (proposalId !== id || (voiceDraft ? draft : draft.trim()) !== original || session.turn_id !== id) return;
     cleanReview();
-    void beginAssist(task, true, id, true);
+    void beginAssist(null, true, id, true);
   }, true);
   choice("Cancel", () => stopAll("Cancelled. Nothing was changed."));
   status("No window contents will be shared.");
@@ -1524,7 +1496,7 @@ function showProposal(reply) {
       : "Overlay unavailable. Use the instruction above.";
     if (assist_hint) {
       choice("Review in Assist", () =>
-        enterAssist({ turn: id, command: assist_hint.command, effect: assist_hint.effect }),
+        enterAssist({ turn: id, effect: assist_hint.effect }),
       );
     }
     status("Guide only. You control the mouse and keyboard.");
@@ -1568,18 +1540,18 @@ function showProposal(reply) {
     return showDocumentReview({ id, from: plan.from, to: plan.to });
   } else if (plan.kind === "window_action") {
     const original = $("request").value;
-    if (reply.target_app) return showTarget(id, reply.target_app, plan.command, original.trim());
+    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, original.trim());
     if (!session.selected_window) {
       heading.textContent = "Choose a window in More, then ask again.";
-      body.textContent = plan.command;
+      body.textContent = reply.action_label;
       status("No window action has run.");
     } else {
       heading.textContent = "Run on " + targetLabel() + "?";
-      body.textContent = plan.command;
+      body.textContent = reply.action_label;
       choice("Run once", () => {
         if (proposalId !== id || session.turn_id !== id || $("request").value !== original) return;
         cleanReview();
-        return beginAssist(plan.command, true, id);
+        return beginAssist(null, true, id);
       }, true);
       status("Review the target and action before continuing.");
     }
@@ -1625,7 +1597,9 @@ async function submit() {
   menu(false);
   const task = $("request").value.trim();
   if (!task) return status("Enter an app command or describe a task.", true);
-  if (/^(stop|cancel|pause)[.!]?$/i.test(task)) return stopAll();
+  let interrupt = task.toLowerCase();
+  while (interrupt && ".!?".includes(interrupt.at(-1))) interrupt = interrupt.slice(0, -1);
+  if (["stop", "cancel", "pause", "wait", "hold on", "please stop"].includes(interrupt)) return stopAll();
 
   $("config").hidden = true;
   $("credentials").reset();
@@ -2158,9 +2132,9 @@ async function init() {
     smokeMode = true;
     try {
       const rejected = await invoke("start_assist", {
-        command: "wider",
+        shortcut: "wider",
         expectedTurn: session.turn_id,
-        reviewTurn: null,
+
       }).then(
         () => false,
         () => true,
@@ -2169,7 +2143,7 @@ async function init() {
       if (await invoke("try_sample", {expectedTurn:session.turn_id}).then(() => true, () => false))
         throw Error("Smoke must never launch the companion.");
       if (
-        $("undo-resize").dataset.do !== "undo resize" ||
+        $("undo-resize").dataset.do !== "undo_resize" ||
         $("undo-change").dataset.do !== "undo" ||
         typeof $("undo-resize").onclick !== "function" ||
         typeof $("undo-change").onclick !== "function"
@@ -2180,11 +2154,7 @@ async function init() {
         throw Error("Sample access setup did not isolate the missing permission.");
       sampleSetup(null);
       renderStatus();
-      const voiceReason = await invoke("local_voice_status");
-      voiceAvailability(voiceReason);
       assistView(false);
-      if (!$("listen-local").disabled)
-        throw Error("Scoped speech must not bypass the model.");
       if (live.active || live.configured)
         throw Error("Smoke must never start with live settings.");
       await prepareLive();
@@ -2386,7 +2356,7 @@ async function init() {
       if (validSpeechReply(marked, null) ||
           !validSpeechReply({plan: replay.answer, marks: []}, target) ||
           [{ plan: {kind: "open_app"} }, { plan: {kind: "clarify"} }, {plan: {kind: "guide_region"}},
-            { assist_hint: {command: "wider"} }, {marks: [{...mark, window_id: 12}]},
+            { assist_hint: {effect: "Widen"} }, {marks: [{...mark, window_id: 12}]},
             {marks: [{...mark, label: "Other"}]}, {marks: [{...mark, element_id: "other"}]}]
             .some(change => validSpeechReply({...marked, ...change}, target)))
         throw Error("A spoken guide could render a mismatched mark, action or extra hint.");
@@ -2411,6 +2381,16 @@ async function init() {
       if (replay.outbound !== 3 || replay.shared.speechPlan !== true ||
           replay.shared.speechWindow || replay.actions.length || $("heading").textContent !== "Open Safari?")
         throw Error("Spoken planning must produce one review without launching.");
+      replay.answer = {kind:"window_action", tool:{operation:"select_row",element_id:"row-9"}};
+      replay.replyFields = {action_label:"Select row “Blue Report”"};
+      await askAbout(target);
+      const scopedChoice=$("actions").children[2];
+      if (scopedChoice?.textContent!=="Plan in Editor <demo>") throw Error("Spoken window planning is missing.");
+      await scopedChoice.onclick();
+      if (replay.outbound!==4 || replay.shared.speechWindow?.id!==target.id ||
+          replay.shared.speechPlan!==true || replay.actions.length ||
+          $("body").textContent!==replay.replyFields.action_label || $("actions").firstElementChild?.textContent!=="Run once")
+        throw Error("Scoped speech must require a native tool review.");
       hiddenComposer = true;
       turn = replay.snapshot.turn_id + 1;
       replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: false };

@@ -31,6 +31,7 @@ Apply those questions to each B10 case or spoken correction. Record the user-vis
 ### Keep one conversation
 
 - A configured language model interprets every free-form task, including corrections and stable speech. Never route human requests with keyword lists, regexes, prefix parsing or aliases. Local interruption, fixed buttons, argument validation and OS identity checks remain deterministic. Missing or failed inference must preserve the draft and grant no action. Use synthetic provider responses in offline CI.
+- Give the agent typed tools. Bind each UI tool to an observed element ID and an expiring native review. Never ask a model to write a command sentence for another parser. Keep arguments in Rust through dispatch. Resolve corrections in the model and verify identity, state and scope locally. Treat a tool result as evidence only for its originating turn.
 - Use Kie Responses as the default development profile through private configuration. Keep adapters replaceable. Model proposals always require native validation and scoped authority. No provider fallback or expanded sharing on failure.
 
 - Send typed requests and stable final speech through the same native session. Partial speech may guide or cancel. Keep the microphone off at startup. No mode selector, default window picker, mandatory tutorial or launcher alias for a compound goal.

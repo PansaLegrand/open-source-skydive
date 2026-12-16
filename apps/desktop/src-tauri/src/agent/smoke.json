@@ -1,0 +1,12 @@
+{
+  "open a new doc in pages": {"kind":"create_document","app":"Pages"},
+  "open Pages": {"kind":"open_app","app":"Pages"},
+  "open my Pages document": {"kind":"answer","text":"Choose the existing document."},
+  "How do I open a new doc in Pages?": {"kind":"answer","text":"Use New in Pages."},
+  "Don't open Pages": {"kind":"answer","text":"No action."},
+  "create it and email it": {"kind":"answer","text":"Sending is unavailable."},
+  "Actually, create a blank document in Pages": {"kind":"create_document","app":"Pages"},
+  "open /tmp": {"kind":"open_app","app":"/tmp"},
+  "open notion": {"kind":"open_app","app":"Notion"},
+  "smoke guide": {"kind":"answer","text":"Smoke planner verified."}
+}

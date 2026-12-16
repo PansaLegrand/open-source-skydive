@@ -1,24 +1,17 @@
-//! A read-only hint can supply a noun, never an operation or a coordinate.
-//! Every selection still needs an explicit verb and fresh native resolution.
+//! Bind one observed row to the exact file identity and visible list through review.
 use super::*;
-
-pub(super) const CLARIFY: &str =
-    "Several rows match. Say or type the exact name with its extension.";
-pub(super) const EXPIRED: &str = "No recent matching guide. Ask me to show the row again.";
-pub(super) const MISSING: &str = "No matching visible row. Check the exact name and extension.";
-const LIFETIME: Duration = Duration::from_secs(30);
-
+pub(super) const EXPIRED: &str = "The row or list changed. Ask again.";
+type Rows = [(String, Rect)];
 #[derive(Debug)]
 pub(crate) struct Reference {
     window: WindowInfo,
+    element_id: String,
     name: String,
-    // Detect changed membership without persisting the neighboring labels.
+    bounds: Rect,
     list_hash: u64,
     binding: u64,
     expires: Instant,
 }
-
-type Rows = [(String, Rect)];
 
 fn list_hash(rows: &Rows) -> u64 {
     let mut names: Vec<_> = rows.iter().map(|(name, _)| name.as_str()).collect();
@@ -29,230 +22,128 @@ fn list_hash(rows: &Rows) -> u64 {
 }
 
 impl Reference {
-    pub(super) fn new(
-        window: &WindowInfo,
-        name: &str,
+    pub(crate) fn capture(
+        obs: &WindowObservation,
+        id: &str,
         rows: &Rows,
-        binding: u64,
-        now: Instant,
-    ) -> Self {
-        Self {
-            window: window.clone(),
-            name: name.to_owned(),
-            list_hash: list_hash(rows),
-            binding,
-            expires: now + LIFETIME,
-        }
-    }
-
-    pub(super) fn matches_item(&self, key: u64, now: Instant) -> bool {
-        self.binding == key && self.is_fresh(now)
-    }
-
-    pub(super) fn is_fresh(&self, now: Instant) -> bool {
-        now < self.expires
-    }
-
-    pub(super) fn validate(&self, w: &WindowInfo, rows: &Rows, now: Instant) -> Answer<()> {
-        if now >= self.expires || !same_target(w, &self.window) || list_hash(rows) != self.list_hash
+        lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
+    ) -> Answer<Self> {
+        let mut hits = obs.elements.iter().filter(|el| el.id == id);
+        let target = hits.next().ok_or(EXPIRED)?;
+        if !obs.semantic_available
+            || hits.next().is_some()
+            || target.role != "AXRow"
+            || !target.enabled
+            || !target.bounds.intersects(obs.window.bounds)
         {
             return Err(EXPIRED);
         }
-        Ok(())
-    }
-}
-
-fn token_matches(name: &str, token: &str) -> bool {
-    name.split(|c: char| !c.is_alphanumeric())
-        .any(|word| word.eq_ignore_ascii_case(token))
-}
-
-pub(super) fn resolve(
-    intent: &Intent,
-    w: &WindowInfo,
-    rows: &Rows,
-    previous: Option<&Reference>,
-    now: Instant,
-) -> Answer<(String, Rect)> {
-    if !w.is_focused {
-        return Err(CHANGED);
-    }
-    let exact = match intent {
-        Intent::Show(query) | Intent::Select(query) => match ordinal(query) {
-            Some(n) => Some(rows.get(n).ok_or(MISSING)?.0.as_str()),
-            None => Some(query.as_str()),
-        },
-        Intent::SelectGuided => {
-            let r = previous.ok_or(EXPIRED)?;
-            r.validate(w, rows, now)?;
-            Some(r.name.as_str())
+        let (bounds, binding) = lookup(&obs.window, &target.label)?;
+        if bounds != target.bounds || !unique(rows, &target.label, bounds) {
+            return Err(EXPIRED);
         }
-        Intent::Correct(_) => None,
-        _ => return Err(NO_MATCH),
-    };
-    let mut hits = rows.iter().filter(|(name, _)| match intent {
-        Intent::Correct(token) => token_matches(name, token),
-        _ => exact.is_some_and(|q| name.eq_ignore_ascii_case(q)),
-    });
-    let first = hits.next().ok_or(MISSING)?;
-    if hits.next().is_some() {
-        return Err(CLARIFY);
+        Ok(Self {
+            window: obs.window.clone(),
+            element_id: id.into(),
+            name: target.label.clone(),
+            bounds,
+            list_hash: list_hash(rows),
+            binding,
+            expires: Instant::now() + Duration::from_secs(30),
+        })
     }
-    if first.0.len() > 192
-        || first.0.trim().is_empty()
-        || first
-            .0
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
-        || !first.1.is_valid()
-        || !first.1.intersects(w.bounds)
-    {
-        return Err(CHANGED);
+    pub(crate) fn matches_prior(&self, prior: &Self) -> bool {
+        same_target(&self.window, &prior.window)
+            && prior.is_fresh(Instant::now())
+            && self.name == prior.name
+            && self.binding == prior.binding
+            && self.list_hash == prior.list_hash
     }
-    Ok(first.clone())
+    pub(super) fn matches_item(&self, key: u64, now: Instant) -> bool {
+        self.binding == key && self.is_fresh(now)
+    }
+    pub(super) fn is_fresh(&self, now: Instant) -> bool {
+        now < self.expires
+    }
+    pub(super) fn resolve(
+        &self,
+        id: &str,
+        w: &WindowInfo,
+        rows: &Rows,
+        now: Instant,
+    ) -> Answer<(String, Rect)> {
+        if id != self.element_id
+            || !w.is_focused
+            || !same_target(w, &self.window)
+            || w.bounds != self.window.bounds
+            || !self.is_fresh(now)
+            || self.list_hash != list_hash(rows)
+            || !unique(rows, &self.name, self.bounds)
+        {
+            return Err(EXPIRED);
+        }
+        Ok((self.name.clone(), self.bounds))
+    }
+}
+fn unique(rows: &Rows, name: &str, bounds: Rect) -> bool {
+    let mut hits = rows
+        .iter()
+        .filter(|(label, _)| label.eq_ignore_ascii_case(name));
+    hits.next().is_some_and(|(n, b)| n == name && *b == bounds) && hits.next().is_none()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::assist::tests::target;
-    fn list(names: &[&str]) -> Vec<(String, Rect)> {
-        names
-            .iter()
-            .enumerate()
-            .map(|(i, label)| {
-                (
-                    label.to_string(),
-                    Rect {
-                        x: -750.,
-                        y: 65. + i as f64 * 24.,
-                        width: 300.,
-                        height: 22.,
-                    },
-                )
-            })
-            .collect()
-    }
     #[test]
-    fn correction_reads_current_order_and_needs_a_separate_verb() {
+    fn row_identity_cannot_drift_or_fall_back_to_a_word() {
+        let w = super::super::tests::target();
+        let b = Rect {
+            x: -700.,
+            y: 100.,
+            width: 200.,
+            height: 22.,
+        };
+        let obs = WindowObservation {
+            window: w.clone(),
+            revision: 1,
+            captured_at_ms: 1,
+            cursor: None,
+            semantic_available: true,
+            elements: vec![UiElement {
+                id: "row-9".into(),
+                label: "Blue Report".into(),
+                role: "AXRow".into(),
+                enabled: true,
+                value: None,
+                bounds: b,
+            }],
+        };
+        let mut list = vec![("Blue Report".into(), b)];
+        let capture =
+            |binding| Reference::capture(&obs, "row-9", &list, |_, _| Ok((b, binding))).unwrap();
+        let r = capture(9);
+        assert!(!r.matches_prior(&capture(10)));
+        assert!(r.matches_prior(&capture(9)));
         let now = Instant::now();
-        let w = target();
-        let before = list(&["Amber Report", "Green Report", "Blue Report.txt"]);
-        let after = list(&["Blue Report.txt", "Amber Report", "Green Report"]);
-        let request = parse("Find the second report").unwrap();
-        assert_eq!(
-            resolve(&request, &w, &before, None, now),
-            Ok(before[1].clone())
-        );
-        assert_eq!(
-            resolve(&request, &w, &after, None, now),
-            Ok(after[1].clone())
-        );
-        for phrase in [
-            "Wait, the blue one.",
-            "Actually, the blue one!",
-            "the Blue one",
-            "wait the blue one",
-        ] {
-            let correction = parse(phrase).unwrap();
-            assert_eq!(correction, Intent::Correct("blue".into()));
-            assert!(correction.guides_only());
-            assert_eq!(
-                resolve(&correction, &w, &after, None, now),
-                Ok(after[0].clone())
-            );
-        }
-        let r = Reference::new(&w, &after[0].0, &after, 8, now);
-        let act = parse("Select it").unwrap();
-        assert!(!act.guides_only());
-        assert_eq!(
-            resolve(&act, &w, &before, Some(&r), now),
-            Ok(before[2].clone())
-        );
-    }
-
-    #[test]
-    fn ambiguous_and_partial_names_never_silently_choose_a_row() {
-        let now = Instant::now();
-        let w = target();
-        let correction = parse("Wait, the blue one").unwrap();
-        let rows = list(&["Blue Report.txt", "Blue Report.pdf", "Blueberry"]);
-        assert_eq!(resolve(&correction, &w, &rows, None, now), Err(CLARIFY));
-        assert_eq!(
-            resolve(&correction, &w, &rows[2..], None, now),
-            Err(MISSING)
-        );
-        assert_eq!(
-            resolve(&parse("select Blue").unwrap(), &w, &rows, None, now),
-            Err(MISSING)
-        );
-        assert_eq!(
-            resolve(
-                &parse("select Blue Report.txt").unwrap(),
-                &w,
-                &rows,
-                None,
+        assert!(r.resolve("row-9", &w, &list, now).is_ok());
+        assert!(r.resolve("Blue", &w, &list, now).is_err());
+        assert!(r.resolve("row-9", &w, &list, r.expires).is_err());
+        assert!(r
+            .resolve(
+                "row-9",
+                &WindowInfo {
+                    pid: 111,
+                    ..w.clone()
+                },
+                &list,
                 now
-            ),
-            Ok(rows[0].clone())
-        );
-        let duplicate = list(&["Blue", "blue"]);
-        assert_eq!(
-            resolve(
-                &parse("show me the first row").unwrap(),
-                &w,
-                &duplicate,
-                None,
-                now
-            ),
-            Err(CLARIFY)
-        );
-        for phrase in [
-            "wait, don't select it",
-            "wait, the blue one and send",
-            "wait, stop",
-            "no, select it",
-            "wait select it",
-        ] {
-            assert!(!matches!(
-                parse(phrase),
-                Ok(Intent::SelectGuided | Intent::Select(_))
-            ));
-        }
-    }
-
-    #[test]
-    fn pronouns_expire_on_time_stop_window_or_list_change() {
-        let now = Instant::now();
-        let w = target();
-        let rows = list(&["Amber Report", "Blue Report"]);
-        let r = Reference::new(&w, "Blue Report", &rows, 9, now);
-        assert!(r.matches_item(9, now));
-        assert!(!r.matches_item(8, now));
-        assert!(!r.matches_item(9, now + LIFETIME));
-        let act = parse("select it").unwrap();
-        assert_eq!(resolve(&act, &w, &rows, None, now), Err(EXPIRED));
-        assert_eq!(
-            resolve(&act, &w, &rows, Some(&r), now + LIFETIME),
-            Err(EXPIRED)
-        );
-        assert_eq!(resolve(&act, &w, &rows[1..], Some(&r), now), Err(EXPIRED));
-        for changed in [
-            WindowInfo {
-                title: "Other".into(),
-                ..w.clone()
-            },
-            WindowInfo {
-                pid: 7,
-                ..w.clone()
-            },
-            WindowInfo { id: 8, ..w.clone() },
-        ] {
-            assert_eq!(resolve(&act, &changed, &rows, Some(&r), now), Err(EXPIRED));
-        }
-        let mut s = Session::new();
-        s.guided = Some(r);
-        s.stop_all();
-        assert!(s.guided.is_none());
+            )
+            .is_err());
+        assert!(!r.matches_item(10, now));
+        list[0].1.y += 10.;
+        assert!(r.resolve("row-9", &w, &list, now).is_err());
+        list.push(("Blue Report".into(), b));
+        assert!(!unique(&list, "Blue Report", b));
     }
 }

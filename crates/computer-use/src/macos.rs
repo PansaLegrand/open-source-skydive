@@ -4,8 +4,8 @@
 mod actions;
 pub(crate) mod document;
 pub(crate) use actions::{
-    control_target, execute_semantic, physical_input_age_ms, review_control, row_target,
-    visible_controls, visible_rows,
+    control_target, execute_semantic, physical_input_age_ms, review_control, review_row,
+    review_rows, row_target, visible_controls, visible_rows,
 };
 
 use super::{CapabilityReport, CapturedFrame, Point, Rect, UiElement, WindowInfo};

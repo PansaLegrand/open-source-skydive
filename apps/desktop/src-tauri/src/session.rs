@@ -9,10 +9,6 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
-#[cfg(test)]
-mod preview;
-#[cfg(test)]
-mod voice_ink;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -92,6 +88,7 @@ pub struct ProposalReply {
     pub assist_hint: Option<assist::ReviewHint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_app: Option<String>,
+    pub action_label: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -123,6 +120,7 @@ pub struct Session {
     undo: Option<assist::Inverse>,
     guided: Option<assist::Reference>,
     control_review: Option<assist::ControlReview>,
+    pending_tool: Option<assist::PendingTool>,
     last_observation: Option<WindowObservation>,
     last_window_bounds: Option<Rect>,
     active_marks: Vec<OverlayMark>,
@@ -130,6 +128,7 @@ pub struct Session {
     pending_action: Option<(u64, Armed<String>, View, Instant)>,
     in_flight: Option<(u64, AbortHandle)>,
     history: Vec<Turn>,
+    history_turn: Option<u64>,
     ink_color: String,
 }
 
@@ -178,6 +177,7 @@ impl Session {
             undo: None,
             guided: None,
             control_review: None,
+            pending_tool: None,
             capture: None,
             selected_window: None,
             candidate: None,
@@ -190,6 +190,7 @@ impl Session {
             pending_action: None,
             in_flight: None,
             history: Vec::new(),
+            history_turn: None,
             ink_color: DEFAULT_INK.to_owned(),
         }
     }
@@ -247,6 +248,7 @@ impl Session {
         self.feedback = None;
         self.guided = None;
         self.control_review = None;
+        self.pending_tool = None;
         self.abort_in_flight();
         let id = self.alloc_id();
         self.controller.cancel_through(id.saturating_sub(1));
@@ -265,6 +267,7 @@ impl Session {
         self.speech_card = None;
         self.guided = None;
         self.control_review = None;
+        self.pending_tool = None;
         self.capture = None;
         self.live.take();
         self.assist.take();
@@ -277,6 +280,7 @@ impl Session {
     }
 
     fn push_history(&mut self, user_task: &str, assistant_summary: String) {
+        self.history_turn = Some(self.active_id);
         self.history.push(Turn {
             role: "user".into(),
             content: user_task.chars().take(500).collect(),
@@ -289,6 +293,24 @@ impl Session {
         if self.history.len() > max_msgs {
             let excess = self.history.len() - max_msgs;
             self.history.drain(0..excess);
+        }
+    }
+
+    fn record_tool_result(&mut self, turn: u64, result: &Answer<String>) {
+        if self.history_turn != Some(turn) {
+            return;
+        }
+        self.history_turn = None;
+        if let Some(last) = self.history.last_mut().filter(|t| t.role == "assistant") {
+            let message = match result {
+                Ok(v) => v.as_str(),
+                Err(e) => e,
+            };
+            last.content = format!(
+                "{} · Native result: {}",
+                last.content,
+                message.chars().take(250).collect::<String>()
+            );
         }
     }
 
@@ -381,7 +403,8 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
         Plan::CreateDocument { app } => format!("Offered to open {app} only"),
-        Plan::WindowAction { command, summary } => format!("Window action ({command}): {summary}"),
+        Plan::InspectControl { .. } => "Inspecting selected control".into(),
+        Plan::WindowAction { tool } => format!("Proposed {tool:?}"),
         Plan::WriteDocument { title, .. } => match title {
             Some(t) => format!("Prepared Word document “{t}.docx”"),
             None => "Prepared blank Word document".into(),
@@ -468,6 +491,7 @@ fn build_marks(
         }
         Plan::OpenApp { .. }
         | Plan::CreateDocument { .. }
+        | Plan::InspectControl { .. }
         | Plan::WindowAction { .. }
         | Plan::WriteDocument { .. }
         | Plan::EditDocumentCopy { .. }
@@ -716,9 +740,11 @@ pub async fn propose(
     }
     let voice_only = speech_turn.is_some();
     let voice_task = speech_plan.unwrap_or(false);
-    if voice_task && (!voice_only || speech_window.is_some() || image.is_some()) {
+    if voice_task && (!voice_only || image.is_some()) {
         return Err("Review the spoken task first.");
     }
+    let scoped_task = voice_task && speech_window.is_some();
+    let contextual = !voice_only || scoped_task;
     let (id, cfg, history, selected_window, saved_candidate, guided, rev) = {
         let mut s = lock_session(&state);
         if let Some(grant) = &speech_window {
@@ -750,7 +776,7 @@ pub async fn propose(
             };
         // Carry the verified reference through exactly one planning turn.
         // Selection still requires fresh identity and list checks at dispatch.
-        let guided = if image.is_none() && !voice_only {
+        let guided = if image.is_none() && contextual {
             s.guided.take()
         } else {
             None
@@ -760,7 +786,7 @@ pub async fn propose(
         (
             id,
             s.settings.clone(),
-            if voice_only {
+            if !contextual {
                 Vec::new()
             } else {
                 s.history.clone()
@@ -788,7 +814,7 @@ pub async fn propose(
             return Err("Request superseded.");
         }
         let h = tokio::spawn(async move {
-            let obs = if let Some(scope) = selected_window {
+            let mut obs = if let Some(scope) = selected_window {
                 Some(
                     tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
                         .await
@@ -797,6 +823,32 @@ pub async fn propose(
             } else {
                 None
             };
+            let mut rows = Vec::new();
+            if let Some(o) = obs.as_mut().filter(|o| {
+                contextual
+                    && !has_image
+                    && o.semantic_available
+                    && o.elements.iter().any(|e| e.role == "AXRow")
+            }) {
+                let w = o.window.clone();
+                rows = tauri::async_runtime::spawn_blocking(move || native::review_rows(&w))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                for el in o.elements.iter_mut().filter(|e| e.role == "AXRow") {
+                    let mut matches = rows.iter().filter(|(_, bounds)| *bounds == el.bounds);
+                    if let Some((name, _)) = matches.next().filter(|(name, _)| {
+                        matches.next().is_none()
+                            && name.len() <= 192
+                            && !name.chars().any(char::is_control)
+                    }) {
+                        el.label = name.clone();
+                    } else {
+                        el.enabled = false;
+                    }
+                }
+            }
             let context = if (voice_only && !voice_task) || smoke_requested() {
                 agent::DesktopContext::default()
             } else {
@@ -813,23 +865,9 @@ pub async fn propose(
             if let Some(grant) = &speech_window {
                 grant.check(obs.as_ref())?;
             }
+            let mut inspection = None;
             let mut plan = if smoke_requested() {
-                // Fixed provider responses. No OS discovery or network.
-                match input.as_str() {
-                    "open a new doc in pages" => Plan::CreateDocument {
-                        app: "Pages".into(),
-                    },
-                    "open Pages" => Plan::OpenApp {
-                        app: "Pages".into(),
-                    },
-                    "open notion" => Plan::OpenApp {
-                        app: "Notion".into(),
-                    },
-                    "open /tmp" => return Err("Invalid app name."),
-                    _ => Plan::Answer {
-                        text: "Smoke planner verified.".into(),
-                    },
-                }
+                agent::smoke_proposal(&input)?
             } else {
                 if !cfg.ready() {
                     return Err(
@@ -841,13 +879,66 @@ pub async fn propose(
                     (true,false)=>format!("Return answer only. Clarify unclear speech without proposing an action. The user's words are: {input}"),
                     _=>input,
                 };
-                agent::plan(&cfg,&prompt,&history,&context,obs.as_ref(),image.as_deref(),|preview| {
-                    if let Some(correlation)=preview_id {
-                        if lock_session(&result_rt).current(id) && matches!(preview,Plan::GuideElement{..}|Plan::GuideRegion{..}|Plan::Answer{..}|Plan::Clarify{..}){
+                let preview = |preview: &Plan| {
+                    if let Some(correlation) = preview_id {
+                        if lock_session(&result_rt).current(id)
+                            && matches!(
+                                preview,
+                                Plan::GuideElement { .. }
+                                    | Plan::GuideRegion { .. }
+                                    | Plan::Answer { .. }
+                                    | Plan::Clarify { .. }
+                            )
+                        {
                             let _=event_app.emit_to("main","session:preview",serde_json::json!({"id":correlation,"text":summarize_plan(preview)}));
                         }
                     }
-                }).await?
+                };
+                let first = agent::plan(
+                    &cfg,
+                    &prompt,
+                    &history,
+                    &context,
+                    obs.as_ref(),
+                    image.as_deref(),
+                    preview,
+                )
+                .await?;
+                if let Plan::InspectControl { element_id } = first {
+                    if (voice_only && !voice_task)
+                        || has_image
+                        || !lock_session(&result_rt).current(id)
+                    {
+                        return Err("No approval to inspect this control.");
+                    }
+                    let snapshot = obs
+                        .clone()
+                        .ok_or("Choose a window before inspecting a control.")?;
+                    let read = tauri::async_runtime::spawn_blocking(move || {
+                        agent::Inspection::read(&snapshot, &element_id, native::review_control)
+                    })
+                    .await
+                    .map_err(|_| "Inspection interrupted.")??;
+                    if !lock_session(&result_rt).current(id) {
+                        return Err("Request superseded.");
+                    }
+                    let follow_up = read.follow_up(&prompt);
+                    let next = agent::plan(
+                        &cfg,
+                        &follow_up,
+                        &history,
+                        &context,
+                        obs.as_ref(),
+                        None,
+                        |_| {},
+                    )
+                    .await?;
+                    read.check(&next)?;
+                    inspection = Some(read);
+                    next
+                } else {
+                    first
+                }
             };
             if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
@@ -895,7 +986,9 @@ pub async fn propose(
                     _ => {}
                 }
             }
-            if let (Some(grant), Plan::GuideElement { element_id, .. }) = (&speech_window, &plan) {
+            if let (Some(grant), Plan::GuideElement { element_id, .. }) =
+                (speech_window.as_ref().filter(|_| !voice_task), &plan)
+            {
                 let scope = grant.check(obs.as_ref())?;
                 if !lock_session(&result_rt).current(id) {
                     return Err("Request superseded.");
@@ -918,12 +1011,49 @@ pub async fn propose(
                     return Err("That control moved or changed. Ask for a new guide.");
                 }
             }
-            // A provider never supplies action parameters. Only a final text
-            // proposal is eligible for a read-only check on a blocking worker.
-            let review = if !voice_only
+            let mut row = None;
+            if let Some(o) = obs.as_ref().filter(|_| !has_image && contextual) {
+                let target = match &plan {
+                    Plan::WindowAction {
+                        tool: agent::WindowTool::SelectRow { element_id },
+                    }
+                    | Plan::GuideElement { element_id, .. } => Some(element_id),
+                    _ => None,
+                };
+                if let Some(id) =
+                    target.filter(|id| o.elements.iter().any(|e| e.id == **id && e.role == "AXRow"))
+                {
+                    let id = id.clone();
+                    let copy = o.clone();
+                    let proof = tauri::async_runtime::spawn_blocking(move || {
+                        assist::Reference::capture(&copy, &id, &rows, native::review_row)
+                    })
+                    .await
+                    .map_err(|_| "Row inspection interrupted.")??;
+                    if matches!(plan, Plan::WindowAction { .. })
+                        && guided
+                            .as_ref()
+                            .is_some_and(|prior| !proof.matches_prior(prior))
+                    {
+                        return Err(
+                            "The guided item changed. Review a fresh guide before selecting.",
+                        );
+                    }
+                    row = Some(proof);
+                }
+            }
+            // Bind the completed proposal to a fresh native control and state.
+            let review = if contextual
                 && !has_image
                 && cfg!(target_os = "macos")
-                && matches!(plan, Plan::GuideElement { .. })
+                && matches!(
+                    plan,
+                    Plan::GuideElement { .. }
+                        | Plan::WindowAction {
+                            tool: agent::WindowTool::Toggle { .. }
+                                | agent::WindowTool::SelectTab { .. }
+                        }
+                )
                 && lock_session(&result_rt).current(id)
             {
                 let review_plan = plan.clone();
@@ -938,7 +1068,16 @@ pub async fn propose(
                         &review_plan,
                         review_obs.as_ref(),
                         has_image,
-                        native::review_control,
+                        |w, id| {
+                            let (el, state) = native::review_control(w, id)?;
+                            if inspection
+                                .as_ref()
+                                .is_some_and(|read| !read.unchanged(id, state))
+                            {
+                                return Err("Control changed during planning.");
+                            }
+                            Ok((el, state))
+                        },
                     )
                 })
                 .await
@@ -947,7 +1086,7 @@ pub async fn propose(
             } else {
                 None
             };
-            Ok((plan, obs, review))
+            Ok((plan, obs, review, row))
         });
         s.in_flight = Some((id, h.abort_handle()));
         h
@@ -955,7 +1094,7 @@ pub async fn propose(
     let plan_result = handle
         .await
         .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs, review) = match plan_result {
+    let (plan, fresh_obs, review, row) = match plan_result {
         Ok(p) => p,
         Err(e) => {
             let mut s = lock_session(&state);
@@ -966,7 +1105,7 @@ pub async fn propose(
         }
     };
 
-    let (marks, assist_hint, target_app) = {
+    let (marks, assist_hint, target_app, action_label) = {
         let mut s = lock_session(&state);
         if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
             s.in_flight = None;
@@ -981,9 +1120,8 @@ pub async fn propose(
         let (marks, tracked_region) =
             build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
 
-        if matches!(&plan, Plan::WindowAction { command, .. } if command == "select it") {
-            s.guided = guided;
-        }
+        s.guided = row;
+        let mut action_label = None;
         let mut target_app = None;
         match &plan {
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
@@ -1010,9 +1148,32 @@ pub async fn propose(
                     },
                 );
             }
-            Plan::WindowAction { command, .. } if s.selected_window.is_none() => {
-                if let Some(cand) = saved_candidate {
-                    target_app = s.suggest_with_candidate(cand, command.clone());
+            Plan::WindowAction { tool } => {
+                let label = tool.describe(s.last_observation.as_ref())?;
+                match tool {
+                    agent::WindowTool::Toggle { .. } | agent::WindowTool::SelectTab { .. }
+                        if review.is_none() =>
+                    {
+                        return Err(
+                            "This control cannot be changed safely. Ask for a guide instead.",
+                        )
+                    }
+                    agent::WindowTool::SelectRow { .. } if s.guided.is_none() => {
+                        return Err("This row cannot be verified.")
+                    }
+                    _ => {}
+                }
+                if s.selected_window.is_none() {
+                    if let Some(cand) = saved_candidate {
+                        target_app = s.suggest_with_candidate(cand, tool.clone());
+                    }
+                }
+                action_label = Some(review.as_ref().map(|r| r.hint().effect).unwrap_or(label));
+                if s.selected_window.is_some() || target_app.is_some() {
+                    s.pending_tool = Some(assist::PendingTool {
+                        tool: tool.clone(),
+                        expires: Instant::now() + Duration::from_secs(30),
+                    });
                 }
             }
             _ => {}
@@ -1022,12 +1183,25 @@ pub async fn propose(
         if tracked_region.is_none() {
             s.active_marks = marks.clone();
         }
-        s.control_review = review.filter(|_| s.capture.is_none() && marks.len() == 1);
+        s.control_review = review
+            .filter(|_| s.capture.is_none() && (marks.len() == 1 || s.pending_tool.is_some()));
         let assist_hint = s.control_review.as_ref().map(assist::ControlReview::hint);
-        if !voice_only {
-            s.push_history(&task, summarize_plan(&plan));
+        if contextual {
+            let summary = match &plan {
+                Plan::GuideElement { element_id, .. } => s
+                    .last_observation
+                    .as_ref()
+                    .and_then(|o| o.elements.iter().find(|e| &e.id == element_id))
+                    .map(|e| format!("Guided observed {:?} ({})", e.label, e.id))
+                    .unwrap_or_else(|| summarize_plan(&plan)),
+                _ => action_label
+                    .as_ref()
+                    .map(|label| format!("Proposed {label}"))
+                    .unwrap_or_else(|| summarize_plan(&plan)),
+            };
+            s.push_history(&task, summary);
         }
-        (marks, assist_hint, target_app)
+        (marks, assist_hint, target_app, action_label)
     };
     let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
     Ok(ProposalReply {
@@ -1037,6 +1211,7 @@ pub async fn propose(
         overlay_shown,
         assist_hint,
         target_app,
+        action_label,
     })
 }
 
@@ -1243,12 +1418,13 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
         s.revision+=1;
         let after=View{revision:s.revision,..view};
         let outcome=s.controller.observe(id,after,evidence);
-        requested?;
-        if outcome == Decision::Verified {
+        let result=if let Err(reason)=requested {Err(reason)} else if outcome == Decision::Verified {
             Ok(format!("{} is open.", goal::display_name(&name)))
         } else {
             Err("I couldn’t verify the app window. Check whether it opened before continuing. I won’t launch it again.")
-        }
+        };
+        s.record_tool_result(id,&result);
+        result
     }).await.map_err(|_|"Launch interrupted. Check its outcome before retrying.")?
 }
 
@@ -1547,6 +1723,20 @@ mod tests {
         assert!(approval.check(Some(&obs)).is_err());
     }
 
+    #[test]
+    fn native_receipts_only_update_the_originating_turn_once() {
+        let mut s = Session::new();
+        let id = s.begin_turn().unwrap();
+        s.push_history("open browser", "proposed launch".into());
+        s.record_tool_result(id + 1, &Ok("wrong turn".into()));
+        assert_eq!(s.history.last().unwrap().content, "proposed launch");
+        s.record_tool_result(id, &Err("unverified"));
+        s.record_tool_result(id, &Ok("late duplicate".into()));
+        assert_eq!(
+            s.history.last().unwrap().content,
+            "proposed launch · Native result: unverified"
+        );
+    }
     #[test]
     fn assist_cannot_restart_from_an_ipc_request_superseded_by_stop_or_a_new_turn() {
         let mut s = Session::new();

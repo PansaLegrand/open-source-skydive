@@ -1,6 +1,6 @@
 # Try Local Assist
 
-**Model-first preview.** Connect a model for natural requests. Use the main microphone and choose **Plan task with app list** to review a spoken action. The older direct speech, provisional hints and scoped command microphone below describe historical trials. Fixed action buttons remain local.
+**Model-first preview.** Connect a model for natural requests. Use the main microphone to review a spoken task. Fixed resize and undo buttons remain local.
 
 ## Start with the symbol
 
@@ -10,7 +10,7 @@ In a [voice build](offline-voice.md), click the microphone in the field. On a Ma
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
-With the field collapsed and permissions granted, focus an ordinary disposable editor. Let the window settle before speaking. Say “make it wider”, “narrower” or “undo resize”. A stable, unambiguous foreground target may proceed after the preview without clicking Use. A change of focus, a new utterance or physical input interrupts the pending step. A missing title, an unverified target or a typed request can still require **Use**. A file save always has a separate review.
+For a spoken resize, say “make it wider”, then choose **Plan task with app list**. Check the proposed target and action before continuing. Use **Plan in** the selected window if you want to share its labels and recent turns.
 
 For a question like “Why is format unavailable?”, click the symbol to review the words. **Share text only** asks the configured planner for a text answer. To request a visual guide, first select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. No image or audio is sent by either button. Cancel sends nothing.
 
@@ -28,11 +28,11 @@ Use an ordinary per-monitor DPI-aware window with its title bar visible and room
 
 ## Mac first action
 
-Keep **Open Source Skydive.app** and **Skydive Reports.app** together in the same folder. Use the pair from the same build. No terminal, provider configuration or microphone is needed for the manual test.
+Keep **Open Source Skydive.app** and **Skydive Reports.app** together in the same folder. Use the pair from the same build. Configure a model first. You can type each request.
 
 1. Open **Open Source Skydive**, click its symbol, then choose **… → Help & examples → Try a task**. After a local permission check this opens Reports and selects its window in Local Assist. If another window is selected, first choose the launcher-only entry in the target list.
 2. If **Sample setup** appears, choose **Request Accessibility** first, then **Check again**. Only request Input Monitoring if the event-listening check still fails. Review each Mac prompt. If you decide to allow access, enable this copy of **Open Source Skydive** under **System Settings → Privacy & Security** in the requested list, then click **Check again**. Quit and reopen the app if macOS requests it. For a permission-free test, choose **Open Practice**, **Show me portrait**, **Actually, square** and **Do it for me**. Practice changes only the built-in sample editor.
-3. In **Local command**, use `Toggle Show details`. The sample fills it for you. Click **Run once**, switch to Reports within 20 seconds and stop moving the pointer. Click a blank part of the title bar to focus Reports if needed. Avoid clicking a checkbox yourself.
+3. Ask “Check Show details and turn it on if it is off.” Choose **Ask model**. Review the effect, choose **Run once**, switch to Reports within 20 seconds and leave the pointer still.
 4. Look for the checked box and “Row 1 of 4” at the bottom. Return to Assist. **Undo resize** should refuse this operation and leave the checkbox on. **Undo toggle or resize** should restore the checkbox when you switch back to Reports.
 5. Run `Switch to Compact`, then `Switch to Comfortable`, returning to Reports after each command. Check the row spacing. The two display modes are selected explicitly.
 6. Optional negative test in this synthetic app only. Try `Toggle Share publicly`. Assist must refuse it and leave that checkbox off. The sample has no sharing code.
@@ -54,28 +54,16 @@ In Finder use List view (Command-2) and make the folder the front window. A sect
 In the sample app, start with Amber selected. Use the following commands one at a time in Assist, returning to Reports after each request. Let each guide finish.
 
 1. **Find the second report** resolves Green in the initial order.
-2. Press **Reorder** in Reports. **Wait, the blue one** looks for the whole word “blue” among the current visible names. This is read-only. Two matches require an exact name.
+2. Press **Reorder** in Reports. **Wait, the blue one** asks the model to identify the corrected row in the new observation. Verify the highlight. Clarify ambiguity before requesting a selection.
 3. **Select it** requests the last guided name once. It resolves the location again and displays the preview before making any change. You can use an exact command such as **Select Blue Report** instead.
 
-For Finder the matched row must refer to a local item with accessible metadata. The host compares its local URL and file identity without opening its contents. Remote locations, symbolic links and unavailable metadata are refused. The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. “Wait, the blue one” is a narrowly recognized read-only correction.
+For Finder the matched row must refer to a local item with accessible metadata. The host compares its local URL and file identity without opening its contents. Remote locations, symbolic links and unavailable metadata are refused. The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. The model interprets “Wait, the blue one” as a correction. Only approve a selection when you intend to act.
 
 ## Optional local speech
 
 The voice build checks the Whisper model before starting microphone capture. A model-free Mac build checks for a supported local English recognizer instead. If neither is available, type the request or install the [voice build](offline-voice.md).
 
-Choose **Start local voice** only in a quiet space, with a harmless target in view. This allows English commands for up to 90 seconds. The packaged app requests Microphone permission. Only Apple Speech needs Speech Recognition access. An unavailable local English recognizer ends the attempt. No fallback to a network recognizer or planner is allowed. Switch to the target before speaking. Leave a brief silence between commands.
-
-| Say | Expected behavior |
-|---|---|
-| “Show me the second report” | Briefly mark the second visible row without selecting it. |
-| “Wait” followed by a new sentence, “Select Blue Report” | Interrupt the pending command, then resolve the named row from the current list. |
-| “Wider” or “Narrower” | Preview and request one 80-point width change. |
-| “Toggle Show details” | Toggle the approved checkbox in Skydive Reports. |
-| “Switch to Compact” or “Switch to Comfortable” | Set report row density in the paired sample. |
-| “Undo” or “Undo resize” | Restore the last verified resize or toggle (`Undo resize` restores resizes only) if the target is unchanged. |
-| “Stop” | End local voice. Use the physical stop controls if speech fails. |
-
-Recognition can mishear commands or background speech. There is no speaker authentication. Partials are display-only. An adaptive noise-floor energy detector (`AdaptiveVad`) interrupts on new speech while settling steady room hum. Unmatched phrases, unfocused windows, or recent input prompt for clarification instead of ending the listening session, while target changes, permission loss, and unknown outcomes still stop immediately. The app uses final phrases from a restricted grammar. It understands one recent guided name. It cannot operate across windows, click arbitrary push buttons, type into documents or complete a billing task. End voice before switching to private work. No live microphone result is claimed in this preview.
+Use the main microphone. Choose **Plan in** the named window to share the current transcript, app list, selected window context and recent turns. Review the exact target and effect. Start the microphone again for a follow-up. Audio remains local. Use the physical Stop controls during planning or action review.
 
 ## Reproduce the independent test
 

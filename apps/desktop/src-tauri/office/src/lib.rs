@@ -1,4 +1,4 @@
-//! Parse local document requests and prepare Word or PowerPoint copies in memory.
+//! Prepare Word or PowerPoint copies in memory.
 //! The host owns file selection, user review, write authority and publication.
 //! This library accepts text and bytes. It never opens a file or a network connection.
 #![forbid(unsafe_code)]
@@ -12,7 +12,7 @@ mod create;
 mod request;
 mod xml;
 pub use create::docx;
-pub use request::{parse, safe_name as safe_file_name, Request};
+pub use request::{safe_name as safe_file_name, Request};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "This is not a supported Word or PowerPoint package.";

@@ -348,6 +348,24 @@ fn binding(node: &CfOwned, name: &str, finder: bool) -> Result<u64> {
     }
     file_key(&url)
 }
+// Preflight while the composer is focused. This grants no write authority.
+// File identity stays native. Only visible labels enter the approved observation.
+pub(crate) fn review_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
+    Ok(rows(window, check_scope(window, false)?)?
+        .rows
+        .into_iter()
+        .map(|row| (row.name, row.bounds))
+        .collect())
+}
+pub(crate) fn review_row(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
+    let list = rows(window, check_scope(window, false)?)?;
+    let row = list.resolve(name)?;
+    if row.name != name {
+        return Err(REFRESH);
+    }
+    Ok((row.bounds, binding(&row.node, &row.name, list.finder)?))
+}
+
 pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
     let list = rows(window, check_scope(window, true)?)?;
     let row = list.resolve(name)?;

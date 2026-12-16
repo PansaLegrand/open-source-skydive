@@ -28,7 +28,7 @@ Check the content, choose **Save document** or **Save blank .docx**, then select
 
 Use ordinary, trusted .docx or .pptx files of at most 16 MiB. Legacy .doc and .ppt, macro-enabled formats, signed or encrypted packages, embedded objects and tracked edits are unsupported. A complex package can be refused even when a full Office editor can open it. Existing files may contain links and personal metadata. This is not a document sanitizer.
 
-Use double quotes or curly quotes for phrases. Unquoted single words also work, for example `replace Draft with Final in my deck`. A replacement phrase is limited to 512 UTF-8 bytes. New documents take one title up to 100 bytes and one paragraph up to 2,800 bytes. Longer replacement text can overflow a shape. Always check the rendered layout.
+Quote literal replacements and check the returned text carefully. A replacement phrase is limited to 512 UTF-8 bytes. The model can also propose multi-paragraph content for a new Word document. Always inspect the rendered layout.
 
 Review and picker choices expire after five minutes per stage. Opening a picker ends any local listening session. An expired, interrupted or changed request needs a fresh review. A system picker may stay visible after Stop. Cancel it to return. Stop cannot retract an already published file. In case of an uncertain outcome, inspect the folder before resuming. The host never retries a write automatically.
 
@@ -36,7 +36,7 @@ Processing is local. Your system may download a cloud-backed original or sync a 
 
 ## Reproduce the benchmark
 
-From the repository root run `npm run bench:documents`. The native tests exercise the same router, preview, one-use permit and write path as the application. A temporary directory stands in for the system pickers. Python 3.9+ checks the output independently. Separate WebView tests simulate picker responses and check the review controls.
+From the repository root run `npm run bench:documents`. The native tests exercise typed proposal fixtures, preview, one-use permit and write path as the application. A temporary directory stands in for the system pickers. Python 3.9+ checks the output independently. Separate WebView tests simulate picker responses and check the review controls.
 
 To repeat the native picker trial in an empty test directory run the following command.
 

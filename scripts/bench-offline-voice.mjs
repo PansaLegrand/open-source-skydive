@@ -15,7 +15,6 @@ const phrases = {
   pages: "open a new doc in pages",
   "long-pages": "open a new document in pages",
   stop: "Stop.",
-  preview: "Show me the Save button please while I am editing the current presentation.",
   wider: "Make it wider.",
   replace: "Replace Draft with Final in my presentation.",
 };
@@ -77,7 +76,7 @@ function generate(directory) {
     });
     for (const [name, pcm] of samples)
       writeFileSync(join(directory, name + ".pcm"), pcm, { flag: "wx", mode: 0o600 });
-    console.log("Generated six command fixtures and one paced preview fixture with Samantha at 170 words per minute.");
+    console.log("Generated six speech fixtures with Samantha at 170 words per minute.");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

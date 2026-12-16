@@ -18,22 +18,6 @@ pub struct AppCatalog {
     pub default_browser: Option<String>,
 }
 
-#[cfg(test)]
-pub(crate) fn parse(input: &str) -> Result<String, &'static str> {
-    if input.len() > 256 || input.chars().any(char::is_control) {
-        return Err(SYNTAX);
-    }
-    let mut parts = input.split_whitespace();
-    let verb = parts.next().ok_or(SYNTAX)?;
-    if !["open", "launch", "start"]
-        .iter()
-        .any(|v| verb.eq_ignore_ascii_case(v))
-    {
-        return Err(SYNTAX);
-    }
-    validate_name(&parts.collect::<Vec<_>>().join(" "))
-}
-
 pub(crate) fn validate_name(input: &str) -> Result<String, &'static str> {
     if input.len() > 250 || input.chars().any(char::is_control) {
         return Err(SYNTAX);
@@ -52,48 +36,30 @@ pub(crate) fn validate_name(input: &str) -> Result<String, &'static str> {
     Ok(name)
 }
 
-// The planner selects an exact inventory entry or the reserved OS browser role.
+// Only an exact installed name can be proposed. The model resolves app roles.
 pub(crate) fn resolve_in_catalog(requested: &str, catalog: &AppCatalog) -> Option<String> {
     let name = validate_name(requested).ok()?;
-    if name == "browser" {
-        return validate_name(catalog.default_browser.as_ref()?).ok();
-    }
     let mut matches = catalog
         .apps
         .iter()
         .filter(|a| a.eq_ignore_ascii_case(&name));
-    let first = matches.next()?;
-    matches.next().is_none().then(|| first.clone())
+    match matches.next() {
+        Some(first) => matches.next().is_none().then(|| first.clone()),
+        None => catalog
+            .default_browser
+            .as_ref()
+            .filter(|entry| entry.eq_ignore_ascii_case(&name))
+            .cloned(),
+    }
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn match_windows_browser(prog_id: &str, apps: &[String]) -> Option<String> {
-    let lower = prog_id.trim().to_ascii_lowercase();
-    let candidates: &[&str] = if lower.starts_with("chromehtml") || lower.contains("chrome") {
-        &["Google Chrome", "Chromium"]
-    } else if lower.starts_with("msedgehtm") || lower.contains("edge") {
-        &["Microsoft Edge"]
-    } else if lower.starts_with("firefoxurl") || lower.contains("firefox") {
-        &["Firefox", "Mozilla Firefox"]
-    } else if lower.starts_with("bravehtml") || lower.contains("brave") {
-        &["Brave", "Brave Browser"]
-    } else if lower.contains("vivaldi") {
-        &["Vivaldi"]
-    } else if lower.contains("opera") {
-        &["Opera", "Opera Browser", "Opera GX"]
-    } else if lower.contains("arc") {
-        &["Arc"]
-    } else if lower.contains("duckduckgo") {
-        &["DuckDuckGo"]
-    } else {
-        &[]
-    };
-    for candidate in candidates {
-        if let Some(found) = apps.iter().find(|a| a.eq_ignore_ascii_case(candidate)) {
-            return Some(found.clone());
-        }
-    }
-    None
+fn match_windows_browser(registered_name: &str, apps: &[String]) -> Option<String> {
+    let mut matches = apps
+        .iter()
+        .filter(|app| app.eq_ignore_ascii_case(registered_name));
+    let first = matches.next()?;
+    matches.next().is_none().then(|| first.clone())
 }
 
 #[cfg(target_os = "macos")]
@@ -282,7 +248,11 @@ mod platform {
             if let Ok(path_str) = std::str::from_utf8(&buf[..len as usize]) {
                 let bundle = PathBuf::from(path_str);
                 if let Some(name) = bundle_display_name(&bundle) {
-                    if exists(&name) {
+                    if resolve(&name, default_roots()).ok().is_some_and(|path| {
+                        path.canonicalize()
+                            .ok()
+                            .is_some_and(|path| Some(path) == bundle.canonicalize().ok())
+                    }) {
                         return Some(name);
                     }
                 }
@@ -359,7 +329,10 @@ exit 0
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $prog = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice').ProgId
-Write-Output "PROGID:$prog"
+if ($prog -and !$prog.Contains('\') -and !$prog.Contains('/')) {
+  $registered = (Get-ItemProperty -LiteralPath "Registry::HKEY_CLASSES_ROOT\$prog\Application").ApplicationName
+  if ($registered) { Write-Output "DEFAULT:$registered" }
+}
 $folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder')
 if ($null -ne $folder) {
   $counts = @{}
@@ -423,12 +396,12 @@ if ($null -ne $folder) {
             return AppCatalog::default();
         };
         let text = String::from_utf8_lossy(&out.stdout);
-        let mut prog_id = String::new();
+        let mut registered_name = String::new();
         let mut apps = Vec::new();
         for line in text.lines() {
             let line = line.trim();
-            if let Some(p) = line.strip_prefix("PROGID:") {
-                prog_id = p.trim().to_owned();
+            if let Some(p) = line.strip_prefix("DEFAULT:") {
+                registered_name = p.trim().to_owned();
             } else if let Some(app) = line.strip_prefix("APP:") {
                 let app = app.trim();
                 if let Ok(valid) = super::validate_name(app) {
@@ -439,7 +412,7 @@ if ($null -ne $folder) {
             }
         }
         apps.sort_by_key(|a| a.to_lowercase());
-        let default_browser = super::match_windows_browser(&prog_id, &apps);
+        let default_browser = super::match_windows_browser(&registered_name, &apps);
         apps.truncate(220);
         AppCatalog {
             apps,
@@ -524,7 +497,7 @@ pub fn resolve_installed(input: &str, smoke: bool) -> Result<String, &'static st
             return Ok(resolved);
         }
     }
-    if name != "browser" && platform::exists(&name) {
+    if platform::exists(&name) {
         return Ok(name);
     }
     Err(MISSING)
@@ -662,36 +635,31 @@ mod tests {
     }
 
     #[test]
-    fn sample_launch_cannot_come_from_text() {
-        assert!(parse(&format!("open {REPORTS_REQUEST}")).is_err());
-    }
-    #[test]
-    fn open_notion_and_multiword_names() {
-        assert_eq!(parse("open notion").unwrap(), "notion");
-        assert_eq!(
-            parse("  LAUNCH   Visual Studio Code ").unwrap(),
-            "Visual Studio Code"
-        );
-        assert_eq!(parse("start 计算器").unwrap(), "计算器");
-    }
-
-    #[test]
-    fn never_accept_paths_urls_arguments_or_chained_shell_input() {
-        for s in [
-            "open",
-            "open /Applications/Notion.app",
-            "open https://example.org",
-            "open ..",
-            "open -a Notion",
-            "open Notion --flag",
-            "open Notion; echo",
-            "open Notion & Safari",
-            "open Notion\nopen Mail",
-            "open $(echo)",
-            "delete files",
-            "open Open Source Skydive",
+    fn installed_names_are_data() {
+        for name in [
+            "Notion",
+            "Visual Studio Code",
+            "计算器",
+            "Send Anywhere",
+            "Save and Share",
         ] {
-            assert!(parse(s).is_err(), "{s}");
+            assert_eq!(validate_name(name).unwrap(), name);
+        }
+        for invalid in [
+            REPORTS_REQUEST,
+            "",
+            "/Applications/X",
+            "https://example.org",
+            "..",
+            "-a Notion",
+            "Notion --flag",
+            "Notion; echo",
+            "Notion & Safari",
+            "Notion\nMail",
+            "$(echo)",
+            "Open Source Skydive",
+        ] {
+            assert!(validate_name(invalid).is_err(), "{invalid}");
         }
     }
 
@@ -739,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn catalog_resolves_only_exact_names_or_os_browser() {
+    fn catalog_resolves_only_exact_names() {
         let catalog = AppCatalog {
             apps: vec![
                 "Adobe Acrobat".into(),
@@ -756,10 +724,7 @@ mod tests {
             default_browser: Some("Google Chrome".into()),
         };
 
-        assert_eq!(
-            resolve_in_catalog("browser", &catalog),
-            Some("Google Chrome".into())
-        );
+        assert_eq!(resolve_in_catalog("browser", &catalog), None);
         assert_eq!(
             resolve_in_catalog("google chrome", &catalog),
             Some("Google Chrome".into())
@@ -775,20 +740,22 @@ mod tests {
     }
 
     #[test]
-    fn windows_prog_id_maps_to_installed_default_browser() {
+    fn windows_registered_browser_requires_exact_installed_name() {
         let apps = vec![
             "Calculator".to_string(),
             "Google Chrome".to_string(),
             "Microsoft Edge".to_string(),
         ];
         assert_eq!(
-            match_windows_browser("MSEdgeHTM", &apps),
+            match_windows_browser("Microsoft Edge", &apps),
             Some("Microsoft Edge".into())
         );
         assert_eq!(
-            match_windows_browser("ChromeHTML.ABC123", &apps),
+            match_windows_browser("Google Chrome", &apps),
             Some("Google Chrome".into())
         );
         assert_eq!(match_windows_browser("", &apps), None);
+        assert_eq!(match_windows_browser("ChromeHTML.ABC123", &apps), None);
+        assert_eq!(match_windows_browser("Edge", &apps), None);
     }
 }

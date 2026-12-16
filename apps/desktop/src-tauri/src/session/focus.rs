@@ -118,30 +118,17 @@ impl Candidate {
 
 pub(super) struct Suggestion {
     candidate: Candidate,
-    command: String,
+    command: super::agent::WindowTool,
 }
 
 impl Session {
-    pub(super) fn bound_suggestion(&self, turn: u64, text: &str, onset: Instant) -> bool {
-        self.current(turn)
-            && can_monitor(self)
-            && self.handsfree.as_ref().and_then(|run| run.onset()) == Some(onset)
-            && self.suggestion.as_ref().is_some_and(|s| {
-                s.command == text
-                    && s.candidate
-                        .speech
-                        .as_ref()
-                        .is_some_and(|proof| proof.onset == onset)
-            })
-    }
-
     pub(super) fn clear_suggestion(&mut self) {
         self.candidate = None;
         self.suggestion = None;
     }
 
     #[cfg(test)]
-    pub(super) fn suggest(&mut self, command: String) -> Answer<(u64, String)> {
+    pub(super) fn suggest(&mut self, command: super::agent::WindowTool) -> Answer<(u64, String)> {
         let candidate = self.candidate.take().ok_or(CHANGED)?;
         if candidate.captured.elapsed() >= LIFETIME {
             return Err(EXPIRED);
@@ -155,7 +142,7 @@ impl Session {
     pub(super) fn suggest_with_candidate(
         &mut self,
         candidate: Candidate,
-        command: String,
+        command: super::agent::WindowTool,
     ) -> Option<String> {
         if candidate.captured.elapsed() >= LIFETIME || self.scope().is_some() {
             return None;
@@ -168,13 +155,13 @@ impl Session {
     pub(super) fn accept_suggestion(
         &mut self,
         turn: u64,
-        command: Option<&str>,
+        command: &super::agent::WindowTool,
     ) -> Answer<Candidate> {
         if !self.current(turn) || self.scope().is_some() {
             return Err(CHANGED);
         }
         let suggestion = self.suggestion.take().ok_or(CHANGED)?;
-        if Some(suggestion.command.as_str()) != command {
+        if &suggestion.command != command {
             return Err(CHANGED);
         }
         Ok(suggestion.candidate)
@@ -478,15 +465,6 @@ impl Candidate {
         )
     }
 
-    pub(super) fn confirm_foreground(&self) -> Answer<Instant> {
-        let since = Instant::now();
-        let windows = native::list_windows();
-        if self.revalidate(&windows, false, false, since)? != Focus::Target {
-            return Err(CHANGED);
-        }
-        Ok(since)
-    }
-
     pub(super) fn yield_focus(
         &self,
         window: &WebviewWindow,
@@ -681,7 +659,7 @@ mod tests {
         let mut s = Session::new();
         for mode in 0..5 {
             s.candidate = Candidate::capture(&[window(2, 10, true)], OWN, Instant::now());
-            let (id, label) = s.suggest("wider".into()).unwrap();
+            let (id, label) = s.suggest(crate::agent::WindowTool::Wider).unwrap();
             assert_eq!(label, "Editor");
             assert!(s.scope().is_none() && s.last_observation.is_none());
             match mode {
@@ -690,16 +668,25 @@ mod tests {
                 2 => {
                     s.begin_turn().unwrap();
                 }
-                3 => assert!(s.accept_suggestion(id, Some("narrower")).is_err()),
+                3 => assert!(s
+                    .accept_suggestion(id, &crate::agent::WindowTool::Narrower)
+                    .is_err()),
                 _ => {
-                    assert!(s.accept_suggestion(id - 1, Some("wider")).is_err());
+                    assert!(s
+                        .accept_suggestion(id - 1, &crate::agent::WindowTool::Wider)
+                        .is_err());
                     assert_eq!(
-                        s.accept_suggestion(id, Some("wider")).unwrap().window().id,
+                        s.accept_suggestion(id, &crate::agent::WindowTool::Wider)
+                            .unwrap()
+                            .window()
+                            .id,
                         2
                     );
                 }
             }
-            assert!(s.accept_suggestion(id, Some("wider")).is_err());
+            assert!(s
+                .accept_suggestion(id, &crate::agent::WindowTool::Wider)
+                .is_err());
             assert!(s.scope().is_none() && s.last_observation.is_none());
         }
     }

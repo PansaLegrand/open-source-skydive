@@ -194,7 +194,7 @@
         <div class="row" id="assist-actions">
           <button data-do="wider">Wider +80</button>
           <button data-do="narrower">Narrower −80</button>
-          <button id="undo-resize" data-do="undo resize">Undo resize</button>
+          <button id="undo-resize" data-do="undo_resize">Undo resize</button>
           <button id="undo-change" data-do="undo">Undo toggle or resize</button>
         </div>
         <p>
@@ -203,19 +203,7 @@
           <span id="assist-example">Try “Find the second report”, “Wait, the blue one”, then “Select it”.</span>
         </p>
         <hr id="assist-divider" />
-        <h2 id="assist-voice-title">On-device voice · 90 seconds</h2>
-        <p id="voice-reason" role="status">Checking on-device speech support…</p>
-        <p id="voice-ready" hidden>
-          Allow English commands for supported rows and window width.
-          Only Skydive Reports supports changing Show details and its display mode.
-          The microphone stays local. After starting, focus the target and say
-          “Select Blue Report”, “Toggle Show details”, “Switch to Comfortable”, “Wider” or “Undo”.
-        </p>
-        <p id="voice-stop-hint" hidden>
-          New speech interrupts a pending change. Press Escape twice to end.
-        </p>
         <div class="row">
-          <button id="listen-local" class="primary" disabled>Start local voice</button>
           <button id="assist-back">Back</button>
         </div>
       </section>
@@ -294,7 +282,7 @@
           <p>
             The host keeps this connection in memory for this session. Changing
             the API origin drops the previous key. Sending a request includes
-            installed app names, default browser, recent turns and any selected window’s control text. Connecting
+            installed app names, default browser, recent turns and any selected window’s control text and visible row names. Connecting
             clears the selected window.
           </p>
           <div class="row">

@@ -278,10 +278,6 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                     }
 
                     4 => show(&host, "settings"),
-                    8 if !OPEN.load(Ordering::Acquire) => {
-                        session::handsfree::approve(&host, &control, turn)
-                    }
-
                     _ => {}
                 }
             }

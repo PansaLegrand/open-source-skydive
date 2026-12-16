@@ -354,3 +354,18 @@ Both trials left A1 and A2 pending and read back a simulated reminder for 09:00 
 | gpt-6-1-terra | 6.30 s | 8.04 s | 6.95 s | 7.09 s |
 
 Keep the configured Sol profile. One pass per prompt provides little evidence of a speed difference. Sol also passed the two synthetic `live_correction` turns in 7.02 and 7.81 seconds. These measurements preceded final prompt and validation adjustments. The offline WebView replay uses fixture proposals and tests review, cancellation and disclosure. Legacy parser replays are historical controls. Neither suite establishes microphone accuracy, OS default discovery, app launch, document creation or the M1 release gate.
+
+## Typed desktop tools
+
+16 December 2026 · Kie Responses · `gpt-6-sol` · synthetic controls and image only. These are single runs of the ignored Rust provider probes. No private window, physical input or application mutation was used.
+
+| Probe | Observed result | Elapsed |
+|---|---|---:|
+| `live_row_tools` | Two guide IDs followed the second report and the corrected Blue Report after reordering. Only the third request proposed `select_row` for Blue. | 20.29 s across 3 calls |
+| `live_inspect_tool` | Requested `inspect_control` for the observed checkbox. A synthetic off result led to a toggle on the same ID. An on result led to a text answer. | 19.93 s across 3 calls |
+| `live_vision` | Export PDF estimate centered at (882, 141) on the 0–1000 grid inside the synthetic target. | 22.58 s |
+| `live_intent` | Returned the exact synthetic default Safari, a Pages document goal and Google Chrome for a Chinese request. | 15.93 s across 3 calls |
+
+The Mac Samantha and Whisper replay matched 5 of 6 normalized transcripts. The short Pages request differed. Five finals reached the disclosure boundary and Stop latched locally. A fixed document proposal saved and reopened successfully. These separate checks do not demonstrate a spoken task completed by a live agent. The older grammar and provisional ink scores are historical.
+
+Run `npm run bench:offline-voice` for synthetic recognition and `npm run bench:b10` for the effects-disabled desktop replay. Paid tests require an explicit private process profile and consent. The conditional control test supplies synthetic states, so a real paired Reports run remains open.

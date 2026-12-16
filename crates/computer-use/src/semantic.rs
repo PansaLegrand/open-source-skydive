@@ -75,6 +75,28 @@ impl<F: Fn() -> bool> InputActuator for SemanticDriver<F> {
     }
 }
 
+pub fn review_row(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::review_row(window, name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, name);
+        Err("Row selection unavailable.")
+    }
+}
+pub fn review_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>, &'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::review_rows(window)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Err("Row lookup unavailable.")
+    }
+}
 pub fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'static str> {
     #[cfg(target_os = "macos")]
     {

@@ -1,15 +1,19 @@
 use super::*;
 use std::{fs, path::Path, process::Command};
 
-fn request(rt: &Runtime, phrase: &str) -> u64 {
-    let turn = current_turn(rt);
-    let route = tauri::async_runtime::block_on(goal::route(rt, phrase.into(), turn, None)).unwrap();
-    let goal::Route::Document { id, .. } = route else {
-        panic!("not a local document request")
-    };
-    let session = lock_session(rt);
-    assert!(session.pending_action.is_none() && session.in_flight.is_none());
+fn request(rt: &Runtime, request: Request) -> u64 {
+    let mut s = lock_session(rt);
+    let id = s.begin_turn().unwrap();
+    s.arm_copy_for_turn(id, request);
+    assert!(s.pending_action.is_none() && s.in_flight.is_none());
     id
+}
+fn replace(kind: Option<&'static str>) -> Request {
+    Request::Replace {
+        from: "Draft".into(),
+        to: "Final".into(),
+        kind,
+    }
 }
 
 fn fixtures(action: &str, path: &Path) {
@@ -45,10 +49,10 @@ fn real_word_and_presentation_copies_pass_independent_package_checks() {
     fixtures("create", path);
     let rt = build_runtime();
     for (noun, name, copy, affected) in [
-        ("presentation", "Deck.pptx", "Deck-edited.pptx", 2),
-        ("document", "Memo.docx", "Memo-edited.docx", 1),
+        ("pptx", "Deck.pptx", "Deck-edited.pptx", 2),
+        ("docx", "Memo.docx", "Memo-edited.docx", 1),
     ] {
-        let id = request(&rt, &format!("Replace “Draft” with “Final” in my {noun}"));
+        let id = request(&rt, replace(Some(noun)));
         assert!(claim(&rt, id, false).is_err());
         let preview = review(&rt, id, &path.join(name)).unwrap();
         assert_eq!(preview.count, 3);
@@ -59,7 +63,13 @@ fn real_word_and_presentation_copies_pass_independent_package_checks() {
         assert!(write(&rt, id, path).is_err());
     }
     fixtures("check", path);
-    let id = request(&rt, "Create a blank Word document");
+    let id = request(
+        &rt,
+        Request::Create {
+            title: None,
+            body: String::new(),
+        },
+    );
     let new = write(&rt, id, path).unwrap();
     fixtures("check-blank", &path.join(new));
     assert_eq!(lock_session(&rt).controller.state(), ControllerState::Idle);
@@ -71,7 +81,10 @@ fn typed_document_text_is_literal_and_escaped() {
     let rt = build_runtime();
     let id = request(
         &rt,
-        "Create a document titled “Notes & plans” with text “Budget < 400. Save and share later.”",
+        Request::Create {
+            title: Some("Notes & plans".into()),
+            body: "Budget < 400. Save and share later.".into(),
+        },
     );
     assert_eq!(write(&rt, id, dir.path()).unwrap(), "Notes & plans.docx");
     let path = dir.path().join("Notes & plans.docx");
@@ -91,7 +104,13 @@ fn stop_supersession_and_expiry_reject_delayed_picker_returns() {
     let dir = tempfile::tempdir().unwrap();
     for case in 0..3 {
         let rt = build_runtime();
-        let id = request(&rt, "Create a blank Word document");
+        let id = request(
+            &rt,
+            Request::Create {
+                title: None,
+                body: String::new(),
+            },
+        );
         if case == 0 {
             lock_session(&rt).begin_turn().unwrap();
             assert!(claim(&rt, id, false).is_err());
@@ -120,16 +139,19 @@ fn changed_original_or_existing_output_never_gets_overwritten() {
     let rt = build_runtime();
     let id = request(
         &rt,
-        "create a document titled \"Review\" with text \"Status Draft\"",
+        Request::Create {
+            title: Some("Review".into()),
+            body: "Status Draft".into(),
+        },
     );
     let original = dir.path().join(write(&rt, id, dir.path()).unwrap());
     let copy = dir.path().join("Review-edited.docx");
-    let id = request(&rt, "replace Draft with Final");
+    let id = request(&rt, replace(None));
     review(&rt, id, &original).unwrap();
     fs::write(&copy, b"other project").unwrap();
     assert!(write(&rt, id, dir.path()).is_err());
     assert_eq!(fs::read(&copy).unwrap(), b"other project");
-    let id = request(&rt, "replace Draft with Final");
+    let id = request(&rt, replace(None));
     review(&rt, id, &original).unwrap();
     fs::write(&original, b"user changed the file").unwrap();
     let other = tempfile::tempdir().unwrap();

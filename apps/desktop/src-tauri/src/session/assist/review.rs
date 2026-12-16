@@ -7,8 +7,8 @@ pub(super) const STALE: &str = "Review changed or expired. Request a new guide."
 
 #[derive(Clone, Serialize)]
 pub struct ReviewHint {
-    command: String,
-    effect: String,
+    element_id: String,
+    pub(crate) effect: String,
 }
 
 pub(crate) struct ControlReview {
@@ -32,8 +32,12 @@ impl ControlReview {
         if has_image {
             return None;
         }
-        let Plan::GuideElement { element_id, .. } = plan else {
-            return None;
+        let element_id = match plan {
+            Plan::GuideElement { element_id, .. } => element_id,
+            Plan::WindowAction {
+                tool: WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id },
+            } => element_id,
+            _ => return None,
         };
         let obs = observation.filter(|o| o.semantic_available)?;
         let mut hits = obs.elements.iter().filter(|e| e.id == *element_id);
@@ -41,7 +45,9 @@ impl ControlReview {
         if hits.next().is_some() {
             return None;
         }
-        let command = hint_for_element(original)?;
+        if !native::has_binary_control_shape(original) {
+            return None;
+        }
         // The activation policy, full identity and readable state come from
         // the local driver. Ignore the provider's suggested label and prose.
         let (control, before) = lookup(&obs.window, element_id).ok()?;
@@ -62,8 +68,19 @@ impl ControlReview {
             before,
             after,
             expires: Instant::now() + LIFETIME,
-            hint: ReviewHint { command, effect },
+            hint: ReviewHint {
+                element_id: element_id.clone(),
+                effect,
+            },
         })
+    }
+
+    pub(super) fn tool(&self) -> WindowTool {
+        let element_id = self.control.id.clone();
+        match control_kind(&self.control.role) {
+            Some(ControlKind::Toggle) => WindowTool::Toggle { element_id },
+            _ => WindowTool::SelectTab { element_id },
+        }
     }
 
     pub(crate) fn hint(&self) -> ReviewHint {
@@ -102,7 +119,7 @@ impl Session {
     pub(super) fn take_control_review(
         &mut self,
         review_turn: Option<u64>,
-        command: Option<&str>,
+        element_id: Option<&str>,
     ) -> Answer<Option<ControlReview>> {
         let review = match (review_turn, self.control_review.take()) {
             (None, None) => return Ok(None),
@@ -111,7 +128,7 @@ impl Session {
         };
         if self.capture.is_some()
             || self.scope() != Some(Scope::from(&review.window))
-            || command != Some(review.hint.command.as_str())
+            || element_id != Some(review.hint.element_id.as_str())
             || !review.fresh(Instant::now())
         {
             return Err(STALE);
@@ -183,7 +200,7 @@ mod tests {
         )))
         .is_none());
         let hint = review().hint();
-        assert_eq!(hint.command, "toggle Show details");
+        assert_eq!(hint.element_id, "ax:original");
         assert_eq!(hint.effect, "Show details · Off → On");
     }
 
@@ -192,7 +209,7 @@ mod tests {
         let mut s = Session::new();
         s.active_id = 7;
         s.selected_window = Some(Scope::from(&target()));
-        let run = Some("toggle Show details");
+        let run = Some("ax:original");
         for (turn, cmd) in [
             (None, run),
             (Some(6), run),

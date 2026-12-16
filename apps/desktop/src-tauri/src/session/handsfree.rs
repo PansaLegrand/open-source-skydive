@@ -102,12 +102,6 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
-    pub(super) fn listening(&self) -> bool {
-        self.current()
-            && self.signal.active()
-            && self.signal.ready.load(Ordering::Acquire)
-            && !self.signal.muted.load(Ordering::Acquire)
-    }
     pub(crate) fn current(&self) -> bool {
         // Explicit mute can leave an already accepted operation running.
         // A pending Stop, dropped audio or a newer onset always wins.
@@ -164,6 +158,7 @@ impl Run {
     pub(crate) fn listening(&self) -> bool {
         self.lease.signal.ready.load(Ordering::Acquire) && self.lease.signal.active()
     }
+    #[cfg(test)]
     pub(crate) fn lease(&self) -> Lease {
         self.lease.clone()
     }
@@ -199,10 +194,7 @@ pub struct Card {
 impl Card {
     pub(super) fn hint(&self) -> &'static str {
         match self.route {
-            goal::Route::Document { .. } => "Click to review document",
             goal::Route::Ask => "Click to review request",
-            goal::Route::Offer { .. } | goal::Route::Target { .. } => "Click to review",
-            goal::Route::Permission { .. } => "Click to review access",
             _ => "On device · Click for details",
         }
     }
@@ -215,10 +207,7 @@ impl Session {
             return None;
         }
         match card.route {
-            goal::Route::Ask | goal::Route::Target { .. } | goal::Route::Offer { .. } => {
-                self.reviewed_voice(card.turn)
-            }
-            goal::Route::Document { .. } if self.copy.is_none() => None,
+            goal::Route::Ask => self.reviewed_voice(card.turn),
             _ => Some(card),
         }
     }
@@ -269,25 +258,6 @@ impl Session {
         self.speech_card = None;
         Ok(())
     }
-
-    fn native_target(&self, turn: u64) -> Option<(&str, &str)> {
-        let c = self.reviewed_voice(turn)?;
-        let goal::Route::Target { app, id } = &c.route else {
-            return None;
-        };
-        if *id != turn
-            || self.suggestion.is_none()
-            || app.chars().count() > 45
-            || c.text.chars().count() > 60
-            || app.trim().is_empty()
-            || !app
-                .chars()
-                .all(|ch| ch.is_alphanumeric() || " -_+.'()".contains(ch))
-        {
-            return None;
-        }
-        Some((app, &c.text))
-    }
 }
 
 pub(crate) fn panel_target(rt: &Runtime) -> Option<(u64, String, String)> {
@@ -302,8 +272,7 @@ pub(crate) fn panel_target(rt: &Runtime) -> Option<(u64, String, String)> {
             .collect();
         return Some((0, "Listening · Preview".into(), preview));
     }
-    let (app, text) = s.native_target(s.active_id)?;
-    Some((s.active_id, format!("Listening · {app}"), text.to_owned()))
+    None
 }
 
 fn present(app: &AppHandle, rt: &Runtime, turn: u64, text: String, route: goal::Route) {
@@ -330,23 +299,14 @@ pub(super) fn result(
     present(app, rt, turn, text, goal::Route::Reply { message });
 }
 
-pub(crate) fn approve(app: &AppHandle, rt: &Runtime, turn: u64) {
-    let Some(command) = lock_session(rt)
-        .native_target(turn)
-        .map(|(_, text)| text.to_owned())
-    else {
-        return;
-    };
-    if let Err(reason) = assist::start_local(app, rt, None, Some(command.clone()), turn, None) {
-        result(app, rt, turn, command, Err(reason));
-    }
-}
-
 // The listener never waits for a WebView or an OS launch. Receipt ownership
 // and the generation checks remain with the same native session as typed input.
+fn timely(arrived: Instant) -> bool {
+    arrived.elapsed() < MAX_DELAY
+}
 async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant) {
     let Update { turn, text, .. } = update;
-    if arrived.elapsed() > MAX_DELAY {
+    if !timely(arrived) {
         return;
     }
     match goal::speech_route(&text) {
@@ -672,23 +632,9 @@ mod tests {
     async fn native_final_routes_without_a_webview_and_rejects_a_late_or_superseded_turn() {
         let (s, signal, question) = final_question();
         let rt = Arc::new(Mutex::new(s));
-        let route = goal::route(
-            &rt,
-            question.text.clone(),
-            question.turn,
-            Some(Instant::now()),
-        )
-        .await
-        .unwrap();
+        let route = goal::speech_route(&question.text).unwrap();
         assert_eq!(route, goal::Route::Ask);
-        assert!(goal::route(
-            &rt,
-            question.text.clone(),
-            question.turn,
-            Some(Instant::now() - MAX_DELAY)
-        )
-        .await
-        .is_err());
+        assert!(!timely(Instant::now() - MAX_DELAY));
         let mut s = lock_session(&rt);
         assert!(s.record_voice(question.turn, question.text.clone(), route));
         assert!(s.pending_action.is_none() && s.in_flight.is_none() && s.history.is_empty());
@@ -728,26 +674,6 @@ mod tests {
         assert!(!signal.active());
         assert!(s.handsfree.is_none() && s.speech_card.is_none());
         assert!(s.accept_spoken_question(turn, &text, false).is_err());
-    }
-
-    #[test]
-    fn native_use_is_bound_to_a_live_suggestion_and_never_authorizes_a_planner() {
-        let (mut s, signal) = fixture();
-        signal.ready.store(true, Ordering::Release);
-        let mut w = assist::tests::target();
-        w.is_focused = true;
-        s.candidate = focus::Candidate::capture(&[w.clone()], std::process::id(), Instant::now());
-        let (id, app) = s.suggest("wider".to_string()).unwrap();
-        assert!(s.record_voice(id, "wider".into(), goal::Route::Target { app, id }));
-        assert_eq!(s.native_target(id), Some((w.app_name.as_str(), "wider")));
-        assert!(s.accept_spoken_question(id, "wider", false).is_err());
-        assert!(s.native_target(id + 1).is_none());
-        assert!(s.accept_suggestion(id, Some("wider")).is_ok());
-        assert!(s.native_target(id).is_none());
-        assert!(s.accept_suggestion(id, Some("wider")).is_err());
-        s.stop_all();
-        assert!(s.speech_card.is_none());
-        assert!(!signal.active());
     }
 
     #[test]

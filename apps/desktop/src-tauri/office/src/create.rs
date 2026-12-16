@@ -4,7 +4,7 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 
 const CREATE: &str = "Could not prepare a new document.";
 
-/// Encode the literal fields of a parsed `Request::Create`. An absent title
+/// Encode the literal fields of a typed `Request::Create`. An absent title
 /// identifies the explicit blank-document request.
 pub fn docx(title: Option<&str>, body: &str) -> Result<Vec<u8>> {
     // Only these three standard OOXML parts, with no stylesheets, external

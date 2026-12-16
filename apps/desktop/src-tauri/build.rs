@@ -18,7 +18,6 @@ fn main() {
         "shell_action",
         "is_smoke",
         "list_desktop_windows",
-        "local_voice_status",
         "live_status",
         "next_step",
         "observe_step",
