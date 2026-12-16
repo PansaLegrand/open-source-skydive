@@ -38,6 +38,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Step 4 is under test.** The symbol now takes a one-time foreground hint for local window actions. A named confirmation can dismiss the composer. The native host must verify that the OS returned focus to the same window before acting. Manual selection and its timed switch remain available under **…**. See [focus evidence](docs/benchmarks.md#07-compact-desktop-entry). Leave the checkbox open until the normal path works on both hosts.
 
+**Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.
+
 ## TODOs for human and hardware review
 
 Keep a check open until it has an observation, date, device, build and failure count in the [evidence log](docs/benchmarks.md). A missing device, language pack or participant defers that check only. Use synthetic, disposable data throughout.
@@ -46,6 +48,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 |---|---|---|
 | [ ] 0.7 · First use | Give ten new testers a goal without explaining any modes. Test microphone off, permission denial, local-only use and an unfamiliar app. | Proposed pilot targets are 9/10 finding how to ask within ten seconds, 10/10 locating Stop within two seconds of a cue and 10/10 identifying what is shared. |
 | [ ] 0.7 · Focus return | With access granted, use `wider` and `undo resize` in a disposable editor on Mac and Windows. Try a second display, changed title, denied access, app switch and a late Stop. | Record automatic returns, wrong-window effects, manual selections and permission prompts. Test a fresh build with the OS speech asset missing. |
+| [ ] 0.7 · Launch timing | Repeat cold and warm starts on both systems, including a slow app and a focus interruption. | Record time to a matching visible window and unresolved results separately. Include a user takeover before verification. |
 | [ ] 0.8 · Pages | Run B10 with cold and warm starts, two existing untitled documents, a nonblank default template and a changed target. Use disposable profiles only. | Record app version, document identities, evidence of editability, observed side effects and the full attempt count. Include cancellations and ambiguous results. |
 | [ ] 0.9 · Comprehension | Have a person shift between voice and typing mid-task without opening settings. Include missing speech support and display cutouts. | Record focus mistakes, lost corrections, hidden active indicators, time to first verified result and how many participants needed help. |
 | [ ] M1 · Voice | On a Mac with local US English available, grant microphone and speech access voluntarily. Try the correction below, interrupt during a change, undo, then repeat with permission denied. | First correct ink, mistaken selection, stop and teardown, 50 attempts including failures. |

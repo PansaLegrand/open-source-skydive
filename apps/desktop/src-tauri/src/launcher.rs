@@ -252,8 +252,55 @@ pub struct Receipt(std::path::PathBuf);
 #[cfg(not(target_os = "macos"))]
 pub struct Receipt(String);
 
+// The launch itself is single-shot. Recheck only independent window evidence.
+// Probe quickly at first, then back off through slow application startup.
+// A late observation cannot prove what happened within the time budget.
+fn await_visible(
+    mut elapsed: impl FnMut() -> std::time::Duration,
+    mut current: impl FnMut() -> bool,
+    mut visible: impl FnMut() -> bool,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> Option<u64> {
+    use std::time::Duration;
+    const LIMIT: Duration = Duration::from_secs(5);
+    loop {
+        if !current() || elapsed() >= LIMIT {
+            return None;
+        }
+        if visible() {
+            return (elapsed() < LIMIT).then_some(1);
+        }
+        let now = elapsed();
+        let interval = match now.as_millis() {
+            0..500 => 50,
+            500..1500 => 100,
+            _ => 250,
+        };
+        let mut wait = Duration::from_millis(interval).min(LIMIT.saturating_sub(now));
+        while !wait.is_zero() && current() {
+            let slice = wait.min(Duration::from_millis(25));
+            sleep(slice);
+            wait -= slice;
+        }
+    }
+}
+
 impl Receipt {
-    pub fn verified(
+    pub fn observe(
+        &self,
+        before: &[crate::native::WindowInfo],
+        current: impl FnMut() -> bool,
+    ) -> Option<u64> {
+        let start = std::time::Instant::now();
+        await_visible(
+            || start.elapsed(),
+            current,
+            || self.verified(before, &crate::native::list_windows()),
+            std::thread::sleep,
+        )
+    }
+
+    fn verified(
         &self,
         before: &[crate::native::WindowInfo],
         after: &[crate::native::WindowInfo],
@@ -280,6 +327,56 @@ pub fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_window_is_observed_without_a_second_dispatch() {
+        use std::{cell::Cell, time::Duration};
+        for (appears, stop, expected) in [
+            (0, 6000, Some(1)),
+            (50, 6000, Some(1)),
+            (3200, 6000, Some(1)),
+            (5000, 6000, None),
+            (9000, 6000, None),
+            (3200, 2070, None),
+            (0, 0, None),
+        ] {
+            let now = Cell::new(Duration::ZERO);
+            let mut reads = 0;
+            let result = await_visible(
+                || now.get(),
+                || now.get().as_millis() < stop,
+                || {
+                    reads += 1;
+                    assert!(now.get().as_millis() < stop);
+                    now.get().as_millis() >= appears
+                },
+                |delay| now.set(now.get() + delay),
+            );
+            assert_eq!(result, expected);
+            assert!(reads <= 35 && now.get().as_millis() <= 5000.min(stop + 25));
+            if stop == 0 {
+                assert_eq!(reads, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn slow_observation_after_the_deadline_is_inconclusive() {
+        use std::{cell::Cell, time::Duration};
+        let now = Cell::new(Duration::ZERO);
+        assert_eq!(
+            await_visible(
+                || now.get(),
+                || true,
+                || {
+                    now.set(Duration::from_secs(6));
+                    true
+                },
+                |_| panic!("No retry after timeout")
+            ),
+            None
+        );
+    }
 
     #[test]
     fn sample_launch_cannot_come_from_text() {

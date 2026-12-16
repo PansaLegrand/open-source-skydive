@@ -22,6 +22,8 @@ Hosted builds of 8212f02 passed on macOS and Windows. The Windows smoke check at
 
 Foreground tests on 16 December 2026 cover ambiguity, stale turns, changed title, reused ID, target motion, bystanders, input takeover, expiration, command substitution and repeated confirmation. The WebView checks that setup and cancellation preserve the draft with zero actions or outbound attempts. These are synthetic checks. Automatic focus return and real spoken input still need device trials.
 
+The [hosted run for bd8806f](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49722866220) passed the Mac and Windows jobs, including the native popup lifecycle check. On Apple Silicon the packaged app displayed the small symbol, microphone off. Typing `wider` with Accessibility unavailable showed only the relevant access review. Cancel retained the request and left system access unchanged. The Pages offer and cancellation also worked in this build. A separate on-device availability check reported the US English recognizer configured but local recognition unavailable. No audio was captured.
+
 ## 0.6 control and media checks
 
 The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.
@@ -220,6 +222,8 @@ The packaged Practice smoke test intermittently lost window visibility during th
 The test directly exercises the WebView's JavaScript and native IPC. It checks the presence of drawn paths and state transitions. It does not perform pixel matching, drive an external mouse, interpret speech or test a real third-party app. Smoke mode uses a shortened practice delay. The source development bundle also passed signature verification after extraction and a local native smoke run on Apple Silicon. Windows evidence is from a hosted x64 runner. Personal hardware, installer UX, publisher signatures and consumer release remain separate milestones.
 
 ## B05 · Launch routing and application isolation
+
+On 16 December 2026 the first manual `open Calculator` trial in bd8806f resulted in an unresolved launch. A separate check found a running Calculator with a real window. The operator checked it and resumed. A second, warm attempt returned a verified launch. The first miss could reflect timing or foreground changes. Neither cause was established. The previous loop tried 20 observations separated by 100 ms waits. The revised code checks the same receipt for up to five seconds, with more frequent early observations and cancellation checks during waits. It never resends the launch. A blocking OS query can itself overrun that budget. A late result keeps the outcome unresolved. Synthetic tests include a window arriving at 3.2 seconds, no window, a late query, and Stop during backoff. These tests do not measure real startup latency.
 
 Run `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml`. Tests cover exact command parsing, mixed case, multiword names, blocked paths and shell-shaped input. A macOS-only fixture checks absent, matching and duplicate bundle names. No actual app is launched by these tests. The WebView smoke test submits invalid input and a simulated “open notion” request before opening the separate practice editor. Failures in either step fail the smoke test.
 

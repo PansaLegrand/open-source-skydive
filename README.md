@@ -24,7 +24,7 @@ Use **…** for preferences, an explicit target, attachments or optional hosted 
 
 ### Try it
 
-1. Click the symbol and type `open Calculator`. This local command needs no endpoint or microphone.
+1. Click the symbol and type `open Calculator`. This local command needs no endpoint or microphone. If verification times out, check whether the app opened before resuming. Skydive issues the launch once.
 2. Try `open a new doc in pages`. Check the offer and press **Cancel**. If you explicitly choose **Open Pages only**, the verified outcome is an application launch.
 3. With window permissions already granted, focus a disposable window, click the symbol and type `wider`. Check the suggested app before choosing **Use**. The handoff is experimental. If focus changes, the app should pause.
 4. On Mac use **… → Help & examples → Try a task** to exercise the [paired Reports app](docs/local-assist.md). **Practice** opens a private sample editor and requires no global permissions.

@@ -1016,26 +1016,21 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
         let _guard=IssuingGuard{rt:rt.clone()};
         let name=permit.operation().clone();
         let requested=Launcher{session:&rt,id}.execute(permit);
-        let mut evidence=None;
-        if let Ok(receipt)=&requested{
-            for _ in 0..20{
-                if receipt.verified(&before,&Desktop.windows()){
-                    evidence=Some(1);break
-                }
-                if !lock_session(&rt).current(id){break}
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }else{
+        let evidence = match &requested {
+            Ok(receipt) => receipt.observe(&before, || lock_session(&rt).current(id)),
             // A locally rejected request was never accepted by the launcher.
-            evidence=Some(0);
-        }
+            Err(_) => Some(0),
+        };
         let mut s=lock_session(&rt);
         s.revision+=1;
         let after=View{revision:s.revision,..view};
         let outcome=s.controller.observe(id,after,evidence);
         requested?;
-        if outcome==Decision::Verified{Ok(format!("Observed a new or focused {name} window."))}
-        else{Err("Launch requested. No matching new or focused window observed. Inspect the app and reconcile.")}
+        if outcome == Decision::Verified {
+            Ok(format!("{} is open.", goal::display_name(&name)))
+        } else {
+            Err("I couldn’t verify the app window. Check whether it opened before continuing. I won’t launch it again.")
+        }
     }).await.map_err(|_|"Launch interrupted. Check its outcome before retrying.")?
 }
 
