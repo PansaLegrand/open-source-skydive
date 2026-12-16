@@ -10,13 +10,17 @@ With the new router the same desktop smoke test requires a retained draft, **Ope
 
 An independent [document checker](../crates/computer-use/src/document.rs) compares the baseline, observed process, new document identity and untouched existing work. Its fake desktop exercises a separate action log, launch-only failure, restored editors, duplicate effects, tabs, stale observation, wrong focus and controller reconciliation. These simulations use synthetic identities and no user documents. They do not demonstrate that any specific OS adapter can yet supply the required evidence.
 
- The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
+The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
 
 ## 0.7 compact desktop entry
 
 On this Mac the first non-smoke startup exposed a missing Swift concurrency runtime search path. The build now links the system Swift runtime and the Mac smoke test constructs the real panel before exposing the composer. A manual packaged run displayed one accessible request button. Clicking it opened a 460 × 66 point field. Entering the original B10 sentence produced the explicit partial choice. Cancel preserved the sentence, issued no launch and collapsed back to the symbol on request.
 
 Synthetic speech tests cover final-only delivery, duplicate and stale events, onset revocation, full queues and mute. These results do not measure speech accuracy, hardware latency or an actual voice session.
+
+Hosted builds of 8212f02 passed on macOS and Windows. The Windows smoke check at that revision skipped the native popup. The next check constructs the Win32 symbol, verifies visibility, hides it and requires a 44 DIP square after restoration. The keyboard shortcut now makes its Stop decision from the native session even when the symbol is hidden.
+
+Foreground tests on 16 December 2026 cover ambiguity, stale turns, changed title, reused ID, target motion, bystanders, input takeover, expiration, command substitution and repeated confirmation. The WebView checks that setup and cancellation preserve the draft with zero actions or outbound attempts. These are synthetic checks. Automatic focus return and real spoken input still need device trials.
 
 ## 0.6 control and media checks
 

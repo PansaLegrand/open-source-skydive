@@ -201,6 +201,9 @@ fn main() {
     let cleanup = runtime.clone();
     tauri::Builder::default()
         .on_window_event(move |win, event| {
+            if win.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
+                session::focus::forget(&cleanup);
+            }
             if win.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 symbol::close();
                 session::shutdown(&cleanup);

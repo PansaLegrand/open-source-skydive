@@ -23,13 +23,14 @@ use ::windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-                GetCursorPos, GetMessageW, LoadCursorW, PostMessageW, PostQuitMessage,
-                RegisterClassW, SetWindowDisplayAffinity, SetWindowPos, SetWindowTextW, ShowWindow,
-                UnregisterClassW, HWND_TOPMOST, IDC_HAND, MA_NOACTIVATE, MSG, SWP_NOACTIVATE,
-                SWP_SHOWWINDOW, SW_HIDE, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_CLOSE, WM_DESTROY,
-                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN,
-                WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                GetCursorPos, GetMessageW, GetWindowRect, IsWindowVisible, LoadCursorW,
+                PostMessageW, PostQuitMessage, RegisterClassW, SetWindowDisplayAffinity,
+                SetWindowPos, SetWindowTextW, ShowWindow, UnregisterClassW, HWND_TOPMOST, IDC_HAND,
+                MA_NOACTIVATE, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE,
+                WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
+                WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -39,7 +40,7 @@ use std::{
         mpsc::{self, Sender},
         Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const REFRESH: u32 = WM_APP + 1;
@@ -123,16 +124,54 @@ pub(super) fn update(state: u8, title: &str, detail: &str) {
     if p.view == view {
         return;
     }
-    p.view = view;
     if !p.posted {
         // SAFETY: the UI thread retires the handle under this lock on shutdown.
         p.posted =
             unsafe { PostMessageW(Some(HWND(p.hwnd as *mut _)), REFRESH, WPARAM(0), LPARAM(0)) }
                 .is_ok();
-        if !p.posted && p.view.active() {
-            let _ = p.events.send(3);
+        if !p.posted {
+            // Keep the previous view so an identical request can retry.
+            // The host must stop active work and surface its fallback.
+            let _ = p.events.send(7);
+            return;
         }
     }
+    p.view = view;
+}
+
+/// Check real USER32 visibility instead of trusting the last requested view.
+/// The popup's independent message loop processes hide/show while we wait.
+pub(super) fn smoke_visible(visible: bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        let Some((handle, state, posted)) =
+            panel().as_ref().map(|p| (p.hwnd, p.view.state, p.posted))
+        else {
+            return false;
+        };
+        if !posted && state == if visible { 0 } else { HIDE } {
+            let hwnd = HWND(handle as *mut _);
+            let mut rect = RECT::default();
+            // SAFETY: read-only queries against the registered popup. A closed
+            // window is a test failure even when checking the hidden state.
+            unsafe {
+                let dpi = GetDpiForWindow(hwnd);
+                if dpi != 0
+                    && GetWindowRect(hwnd, &raw mut rect).is_ok()
+                    && IsWindowVisible(hwnd).as_bool() == visible
+                {
+                    let side = px(44, dpi);
+                    if !visible
+                        || (rect.right - rect.left == side && rect.bottom - rect.top == side)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
 }
 
 pub(super) fn close() {
@@ -190,13 +229,14 @@ fn run(events: Sender<u8>, ready: &mpsc::SyncSender<bool>) -> bool {
             return false;
         };
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        let shortcut = RegisterHotKey(
-            Some(hwnd),
-            HOTKEY,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            u32::from(VK_SPACE.0),
-        )
-        .is_ok();
+        let shortcut = !crate::smoke_requested()
+            && RegisterHotKey(
+                Some(hwnd),
+                HOTKEY,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                u32::from(VK_SPACE.0),
+            )
+            .is_ok();
         *panel() = Some(Panel {
             hwnd: hwnd.0 as isize,
             events,
@@ -483,14 +523,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             let _ = events.send(4);
         }
         WM_HOTKEY if wp.0 == HOTKEY as usize => {
-            let _ = events.send(if view.active() { 3 } else { 1 });
+            // Hidden while typing does not imply idle. The host knows whether
+            // a command must be stopped, even with the composer open.
+            let _ = events.send(6);
         }
         REFRESH | WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE if !place(hwnd, &view) => {
-            // Never leave a task running without a visible Stop affordance.
-            if view.active() {
-                let _ = events.send(3);
-            }
-            let _ = events.send(1);
+            let _ = events.send(7);
         }
         _ => {}
     }

@@ -8,6 +8,8 @@ The [native symbol](../apps/desktop/src-tauri/src/symbol.rs) uses an AppKit nona
 
 The [local listener](../apps/desktop/src-tauri/src/session/handsfree.rs) leases one microphone session. Only one final per current onset can become a request. The [goal classifier](../apps/desktop/src-tauri/src/session/goal.rs) receives typed requests and local transcripts. Model launch and document proposals use the same validated goal types and remain subject to human review. Existing launch, controller, Guide and sample boundaries remain below.
 
+The [foreground hint](../apps/desktop/src-tauri/src/session/focus.rs) lives separately from the explicit shared window. It cannot become a provider input, a capture target or an action permit. A local window command can convert it into a single-use suggestion. The host binds confirmation to the command and generation, checks the composer and target, yields focus and verifies the returned window. Stop, intervening focus loss and scope changes invalidate the hint. Uncertain return fails closed. The regular semantic preview, input guard, controller and readback checks still apply.
+
 ## Implemented boundary · 0.6.0-dev.0
 
 The desktop is a host for three separate windows. The main window chooses a target and requests work. Practice can only use a simulation state. The overlay can listen and fetch the most recent read-only marks. [AppManifest](../apps/desktop/src-tauri/build.rs), [capability lists](../apps/desktop/src-tauri/capabilities/) and native checks work together. Listening does not imply permission to emit or launch. The custom command manifest matters because [Tauri permits registered commands by default](https://v2.tauri.app/security/capabilities/).
@@ -125,7 +127,7 @@ The v0.2.1 preview prototyped a hardcoded Notion REST integration inside `agent.
 
 ### ADR 05 · One request across speech and text
 
-**Target for 0.7–0.9.** This is a migration plan. The [0.6 boundary](#implemented-boundary--060-dev0) above remains the shipped behavior. See [the product brief](product.md) for interaction rules and [B10](first-task.md) for acceptance.
+**Target for 0.7–0.9.** This is a migration plan. The [0.7 preview](#compact-desktop-entry--07-preview) builds on the [0.6 boundary](#implemented-boundary--060-dev0). See [the product brief](product.md) for interaction rules and [B10](first-task.md) for acceptance.
 
 **One native session owns the request.** It records a task ID, turn generation, the intended outcome, candidate app, authorized scope and provider, granted data classes, the current operation if any and the last verified observation. A correction replaces a generation and retires unissued authority. Retain only the context needed to resume or settle a receipt. A task can span apps and still have only one active authorized surface at a time.
 

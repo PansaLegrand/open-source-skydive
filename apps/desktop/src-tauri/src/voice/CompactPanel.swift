@@ -501,6 +501,18 @@ public func skydivePanelClose() {
   }
 }
 
+// Yield only our own activation after hiding the composer. Never bring
+// another process to the front, including when a bystander takes focus.
+@_cdecl("skydive_yield_composer")
+public func skydiveYieldComposer() {
+  DispatchQueue.main.async {
+    if NSApp.isActive && NSApp.keyWindow == nil &&
+        skydiveForegroundPid() == ProcessInfo.processInfo.processIdentifier {
+      NSApp.deactivate()
+    }
+  }
+}
+
 // One point-in-time foreground check. Includes Skydive's own PID when the
 // composer is active. No activation, permission request or window enumeration.
 @_cdecl("skydive_foreground_pid")

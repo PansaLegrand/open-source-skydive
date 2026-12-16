@@ -51,6 +51,54 @@ fn normal(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+fn document_noun(word: &str) -> bool {
+    matches!(
+        word,
+        "doc" | "document" | "file" | "spreadsheet" | "presentation" | "fichier"
+    )
+}
+
+// A document noun can modify a tool noun. Match the entire object so a
+// filename, location or further instruction can never be dropped.
+fn tool_name(object: &[&str]) -> bool {
+    match object {
+        [kind, "browser" | "editor" | "explorer" | "manager" | "reader" | "viewer"] => {
+            document_noun(kind)
+        }
+        ["explorateur" | "gestionnaire" | "lecteur", "de", "fichiers" | "documents"] => true,
+        _ => false,
+    }
+}
+
+fn references_item(word: &str) -> bool {
+    const REFERENCES: &[&str] = &[
+        "my",
+        "existing",
+        "recent",
+        "previous",
+        "that",
+        "this",
+        "it",
+        "mon",
+        "ma",
+        "mes",
+        "ce",
+        "cette",
+        "fichiers",
+        "documents",
+        "files",
+    ];
+    const EXTENSIONS: &[&str] = &[
+        "pdf", "doc", "docx", "odt", "pages", "txt", "rtf", "xls", "xlsx", "numbers", "ppt",
+        "pptx", "key",
+    ];
+    REFERENCES.contains(&word)
+        || (!word.contains(['/', '\\', ':'])
+            && word
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| EXTENSIONS.contains(&ext)))
+}
+
 pub(crate) fn display_name(name: &str) -> String {
     if name.chars().any(char::is_uppercase) {
         return name.to_owned();
@@ -93,11 +141,23 @@ impl Goal {
                     | "no"
                     | "ne"
                     | "pas"
+                    | "jamais"
             )
         }) {
             return Ok(Stop);
         }
         let instruction = lower.strip_prefix("please ").unwrap_or(&lower);
+        let instruction = [
+            "actually, ",
+            "actually ",
+            "please ",
+            "can you ",
+            "could you ",
+            "would you ",
+        ]
+        .iter()
+        .find_map(|p| instruction.strip_prefix(p))
+        .unwrap_or(instruction);
         let how = [
             "how do ",
             "how can ",
@@ -112,14 +172,9 @@ impl Goal {
         ]
         .iter()
         .any(|p| instruction.starts_with(p));
-        let document = words.iter().any(|w| {
-            matches!(
-                *w,
-                "doc" | "document" | "file" | "spreadsheet" | "presentation"
-            )
-        });
+        let document = words.iter().position(|w| document_noun(w));
         if how {
-            return Ok(if document { Explain } else { Other });
+            return Ok(if document.is_some() { Explain } else { Other });
         }
         if words.iter().any(|w| {
             matches!(
@@ -130,6 +185,9 @@ impl Goal {
                     | "but"
                     | "or"
                     | "et"
+                    | "ou"
+                    | "puis"
+                    | "ensuite"
                     | "send"
                     | "email"
                     | "publish"
@@ -142,51 +200,22 @@ impl Goal {
         }) {
             return Ok(Compound);
         }
-        let instruction = [
-            "actually, ",
-            "actually ",
-            "please ",
-            "can you ",
-            "could you ",
-            "would you ",
-        ]
-        .iter()
-        .find_map(|p| instruction.strip_prefix(p))
-        .unwrap_or(instruction);
         let raw = &phrase[lower.len() - instruction.len()..];
-        let creating = matches!(
-            instruction.split_whitespace().next(),
-            Some(
-                "new"
-                    | "open"
-                    | "make"
-                    | "create"
-                    | "start"
-                    | "launch"
-                    | "ouvre"
-                    | "crée"
-                    | "creer"
-                    | "créer"
-            )
-        );
+        let start = words.len() - instruction.split_whitespace().count();
+        let Some((&verb, object)) = words[start..].split_first() else {
+            return Err(UNSAFE);
+        };
+        let launch = matches!(verb, "open" | "start" | "launch" | "ouvre");
+        let creating =
+            launch || matches!(verb, "new" | "make" | "create" | "crée" | "creer" | "créer");
         let new = words
             .iter()
             .any(|w| matches!(*w, "new" | "blank" | "nouveau" | "vierge"))
             || instruction.starts_with("create ")
             || instruction.starts_with("make ");
-        if creating && document && new {
+        if let Some(noun) = document.filter(|_| creating && new) {
             // Bound the application slot to a whole phrase. Unknown templates,
             // destinations and existing documents must never be discarded.
-            let noun = words
-                .iter()
-                .position(|w| {
-                    matches!(
-                        *w,
-                        "document" | "doc" | "file" | "spreadsheet" | "presentation"
-                    )
-                })
-                .unwrap();
-            let start = words.len() - instruction.split_whitespace().count();
             if noun <= start {
                 return Ok(NeedApp);
             }
@@ -224,20 +253,12 @@ impl Goal {
             });
         }
         if creating
-            && ((document && !instruction.starts_with("open file explorer"))
-                || words.iter().any(|w| {
-                    matches!(
-                        *w,
-                        "my" | "existing" | "recent" | "previous" | "that" | "this" | "it"
-                    )
-                }))
+            && !tool_name(object)
+            && (document.is_some() || object.iter().any(|w| references_item(w)))
         {
             return Ok(ExistingDocument);
         }
-        if ["open ", "start ", "launch "]
-            .iter()
-            .any(|p| instruction.starts_with(p))
-        {
+        if launch && !object.is_empty() {
             if input.trim_end().ends_with('?')
                 && !lower.starts_with("can you ")
                 && !lower.starts_with("could you ")
@@ -275,6 +296,8 @@ pub enum Route {
     Offer { app: String, id: u64 },
     Reply { message: String },
     Control,
+    Target { app: String, id: u64 },
+    Permission { permission: &'static str },
     Stop,
     Ask,
 }
@@ -291,20 +314,30 @@ impl Session {
             return Err("Request superseded.");
         }
         match goal {
-            Goal::Stop=>Ok(Route::Stop),
-            Goal::Compound=>Ok(reply("I can’t complete all those steps safely. Ask for one step at a time. Nothing was sent or changed.")),
-            Goal::NeedApp=>Ok(reply("Which app and template did you mean? I can open an installed app, but can’t create the document yet.")),
-            Goal::ExistingDocument=>Ok(reply("Which existing document do you mean? Open it in its app first. I haven’t created or changed anything.")),
-            Goal::Explain if !self.settings.ready()=>Ok(reply("To create a document, open your editor, choose File → New, then choose a blank template if asked. I haven’t opened anything.")),
-            Goal::Explain | Goal::Other=>Ok(Route::Ask),
-            Goal::LocalControl=>Ok(Route::Control),
-            Goal::OpenApp { app } | Goal::CreateDocument { app } if !installed =>
-                Ok(reply(format!("I couldn’t find one installed app called {}. Check the app name. Nothing was opened.",display_name(&app)))),
-            Goal::OpenApp{app}=>Ok(Route::Launch{app}),
-            Goal::CreateDocument{app}=>{
-                let id=self.begin_turn()?;
-                self.arm_launch(id,app.clone())?;
-                Ok(Route::Offer{app:display_name(&app),id})
+            Goal::Stop => Ok(Route::Stop),
+            Goal::Compound => Ok(reply(
+                "Ask for one step at a time. Nothing was sent or changed."
+            )),
+            Goal::NeedApp => Ok(reply(
+                "Which app did you mean? I can open an installed app, but can’t create a document yet."
+            )),
+            Goal::ExistingDocument => Ok(reply(
+                "Open the existing document in its app first. I haven’t created or changed anything."
+            )),
+            Goal::Explain => Ok(reply(
+                "To open an app, type “open” followed by its name. In the app, use File → Open for an existing file or File → New for a blank document. I haven’t opened anything."
+            )),
+            Goal::Other => Ok(Route::Ask),
+            Goal::LocalControl => Ok(Route::Control),
+            Goal::OpenApp { app } | Goal::CreateDocument { app } if !installed => Ok(reply(format!(
+                "I couldn’t find one installed app called {}. Check the app name. Nothing was opened.",
+                display_name(&app)
+            ))),
+            Goal::OpenApp { app } => Ok(Route::Launch { app }),
+            Goal::CreateDocument { app } => {
+                let id = self.begin_turn()?;
+                self.arm_launch(id, app.clone())?;
+                Ok(Route::Offer { app: display_name(&app), id })
             }
         }
     }
@@ -333,6 +366,27 @@ pub async fn route_request(
     if s.capture.is_some() {
         return Err("Clear the image first.");
     }
+    if !s.current(expected_turn) {
+        return Err("Request superseded.");
+    }
+    if goal == Goal::LocalControl && s.scope().is_none() && !smoke_requested() {
+        let caps = native::capabilities();
+        if caps.platform == "macos" && (!caps.accessibility || !caps.global_stop) {
+            s.clear_suggestion();
+            return Ok(Route::Permission {
+                permission: if !caps.accessibility {
+                    "accessibility"
+                } else {
+                    "input"
+                },
+            });
+        }
+        if s.candidate.is_some() {
+            let (id, app) = s.suggest(text)?;
+            return Ok(Route::Target { app, id });
+        }
+    }
+    s.clear_suggestion();
     s.decide(goal, installed, expected_turn)
 }
 
@@ -382,6 +436,52 @@ mod tests {
             assert!(Goal::from_final(bad).is_err());
         }
     }
+
+    #[test]
+    fn a_tool_name_must_fill_the_entire_app_slot() {
+        for (input, name) in [
+            ("open File Explorer", "File Explorer"),
+            ("Please launch file manager.", "file manager"),
+            ("Start Document Viewer", "Document Viewer"),
+            ("Ouvre Explorateur de fichiers", "Explorateur de fichiers"),
+        ] {
+            let goal = Goal::OpenApp { app: name.into() };
+            assert_eq!(Goal::from_final(input), Ok(goal.clone()), "{input}");
+            assert_eq!(goal.clone().validated(), Ok(goal));
+        }
+        for input in [
+            "open the file in File Explorer",
+            "open File Explorer in Downloads",
+            "open File Explorer Budget.pdf",
+            "open file named Budget",
+            "open Budget.PDF",
+            "open my recent spreadsheet",
+            "ouvre mon fichier dans Pages",
+            "ouvre le fichier Budget dans Explorateur de fichiers",
+        ] {
+            assert_eq!(
+                Goal::from_final(input),
+                Ok(Goal::ExistingDocument),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn qualifiers_take_precedence_over_a_tool_name() {
+        for (input, goal) in [
+            ("Don't open File Explorer", Goal::Stop),
+            ("N’ouvre pas le fichier", Goal::Stop),
+            ("How do I open File Explorer?", Goal::Explain),
+            ("Can you show me how to open a file?", Goal::Explain),
+            ("Comment ouvrir un fichier ?", Goal::Explain),
+            ("Open File Explorer and open Budget.pdf", Goal::Compound),
+            ("Ouvre Pages puis ouvre le fichier", Goal::Compound),
+        ] {
+            assert_eq!(Goal::from_final(input), Ok(goal), "{input}");
+        }
+    }
+
     #[test]
     fn fallback_is_a_proposal_bound_to_the_current_turn() {
         let mut s = Session::new();

@@ -4,6 +4,7 @@
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
+pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
 use crate::{
@@ -98,6 +99,9 @@ pub struct Session {
     revision: u64,
     issuing: bool,
     selected_window: Option<Scope>,
+    candidate: Option<focus::Candidate>,
+    suggestion: Option<focus::Suggestion>,
+    feedback: Option<(Instant, bool)>,
     capture: Option<(Scope, String)>,
     pub(crate) live_config: live::Config,
     pub(crate) live: Option<listening::Running>,
@@ -161,6 +165,9 @@ impl Session {
             control_review: None,
             capture: None,
             selected_window: None,
+            candidate: None,
+            suggestion: None,
+            feedback: None,
             last_observation: None,
             last_window_bounds: None,
             active_marks: Vec::new(),
@@ -219,6 +226,8 @@ impl Session {
                 "Previous action outcome is unknown. Reconcile before starting a new step.",
             );
         }
+        self.clear_suggestion();
+        self.feedback = None;
         self.guided = None;
         self.control_review = None;
         self.abort_in_flight();
@@ -232,6 +241,8 @@ impl Session {
     }
 
     fn stop_all(&mut self) {
+        self.clear_suggestion();
+        self.feedback = None;
         self.handsfree.take();
         self.guided = None;
         self.control_review = None;
@@ -1112,7 +1123,7 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     if s.in_flight.is_some() {
         return (1, "Thinking", "Planner request");
     }
-    if s.pending_action.is_some() || s.control_review.is_some() {
+    if s.pending_action.is_some() || s.control_review.is_some() || s.suggestion.is_some() {
         return (3, "Review request", "Click to review");
     }
     if s.controller_status().1.is_some() {
@@ -1120,6 +1131,11 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     }
     if !s.active_marks.is_empty() {
         return (1, "Guiding", "Selected window");
+    }
+    if let Some((when, ok)) = s.feedback {
+        if when.elapsed() < Duration::from_secs(4) {
+            return (4, if ok { "Done" } else { "Paused" }, "Click for details");
+        }
     }
     (0, "", "")
 }

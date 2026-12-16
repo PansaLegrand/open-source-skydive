@@ -8,6 +8,12 @@ On a Mac, hover to reveal the microphone or try Command Shift Space when availab
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
+## Try the previous window
+
+With window access already available, focus a disposable, resizable window. Click the symbol, type `wider` and check the suggested app. **Cancel** keeps the draft. **Use** dismisses the field for this one local operation. Leave the pointer and keyboard alone. Skydive checks whether focus returned, shows the preview and checks the width after the operation. Click the symbol again for the result. To reverse a verified resize, invoke the symbol from the same window and type `undo resize`.
+
+This path is experimental. A suggestion expires 30 seconds after invocation. If you switch apps, move the window or open system settings, start again from the intended window. Skydive never forces an unrelated app to the front. When no unique target is available, use the manual picker in **…**. On Mac, review Accessibility first. A separate Input Monitoring request appears only if global Stop is still unavailable. Reviewing permission does not run the command.
+
 ## Windows resize
 
 Select a disposable resizable window. Use **Window actions** and type `wider`, `narrower` or `undo resize`, or choose the corresponding button. Return to the selected window within 20 seconds, then hold still. Confirm that the visible width changes by 80 physical pixels. The driver checks both window frames and the selected foreground app. It will refuse a changed window or a new input during the preview.

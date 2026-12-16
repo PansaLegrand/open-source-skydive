@@ -299,8 +299,8 @@ async function enterAssist(review = null, sample = false) {
   }
 }
 
-async function beginAssist(command, inline = false, expectedTurn = session.turn_id) {
-  if (assisting || (!inline && $("assist-panel").hidden) || !session.selected_window) return;
+async function beginAssist(command, inline = false, expectedTurn = session.turn_id, suggested = false) {
+  if (assisting || (!inline && $("assist-panel").hidden) || (!suggested && !session.selected_window)) return;
   inlineAction = inline;
   if (assistDraft && command !== assistDraft.command)
     return stopAll("Review changed. Request a new guide.");
@@ -310,7 +310,8 @@ async function beginAssist(command, inline = false, expectedTurn = session.turn_
   assisting = true;
   assistToken = null;
   status(
-    command
+    suggested ? "Checking the original window…"
+    : command
       ? "Switch to the selected window within 20 seconds, then hold still."
       : "Starting on-device recognition…",
   );
@@ -355,7 +356,9 @@ async function assistUpdate({ payload }) {
     inlineAction = false; controls();
   }
   status(payload.message, payload.phase === "error");
-  if (payload.phase === "error") revealDecision();
+  // When a handoff fails, keep the user's new foreground window in front.
+  // The symbol offers the error details without stealing focus.
+  if (payload.phase === "error" && !hiddenComposer) revealDecision();
 }
 
 function sampleSetup(caps) {
@@ -1050,6 +1053,45 @@ async function launchDirect(text, expectedTurn) {
   }
 }
 
+function showTarget(id, app, task) {
+  cleanReview();
+  proposalId = id;
+  $("review").hidden = false;
+  $("heading").textContent = "Use the previous window in " + app + "?";
+  $("body").textContent = "“" + task + "” will run once on this device. Skydive will return focus and check the window first.";
+  choice("Use " + app, () => {
+    if (proposalId !== id || $("request").value.trim() !== task || session.turn_id !== id) return;
+    cleanReview();
+    void beginAssist(task, true, id, true);
+  }, true);
+  choice("Cancel", () => stopAll("Cancelled. Nothing was changed."));
+  status("No window contents will be shared.");
+  controls();
+  resize();
+}
+
+function showPermission(permission) {
+  cleanReview();
+  const access = permission === "accessibility";
+  const name = access ? "Accessibility" : "Input Monitoring";
+  $("review").hidden = false;
+  $("heading").textContent = "Allow " + name + " for window actions?";
+  $("body").textContent = access
+    ? "Skydive needs Accessibility to identify the active window and use its controls. You can open apps without it."
+    : "The global Stop check is still unavailable. Skydive uses Input Monitoring to detect double Escape and pause for your input. You can open apps without it.";
+  choice("Review " + name, async () => {
+    await stopAll("");
+    try {
+      await invoke("request_assist_permission", { permission });
+      status("After reviewing access, focus the app, click the symbol and retry your request.");
+    } catch (err) { status(err, true); }
+  }, true);
+  choice("Cancel", () => stopAll("Access unchanged. Your request is still here."));
+  status("No window action will run while you review access.");
+  controls();
+  resize();
+}
+
 function showOpenOnly(id, app) {
   cleanReview();
   proposalId = id;
@@ -1211,6 +1253,19 @@ async function submit(plannerOnly = false, speechTurn = null) {
       if (generation === epoch && $("result").dataset.error !== "true")
         $("request").value = "";
       resize();
+      return;
+    }
+    if (route.kind === "permission") {
+      showPermission(route.permission);
+      revealDecision();
+      return;
+    }
+    if (route.kind === "target") {
+      const fresh = await invoke("session_status");
+      if (generation !== epoch || fresh.turn_id !== route.id) return;
+      session = fresh;
+      showTarget(route.id, route.app, task);
+      revealDecision();
       return;
     }
     if (route.kind === "control") {
@@ -1555,6 +1610,10 @@ async function init() {
   }
   if (listen) {
     await listen("symbol:open", ({payload}) => showComposer(payload));
+    await listen("symbol:yielded", ({payload}) => {
+      if (assisting && payload > assistStartedAt && (assistToken === null || assistToken === payload))
+        hiddenComposer = true;
+    });
     await listen("symbol:notice", ({payload}) => status(payload,true));
     await listen("handsfree:update", speechUpdate);
     await listen("assist:update", assistUpdate);
@@ -1692,6 +1751,24 @@ async function init() {
       controls();
       if ($("mic").hidden !== (session.capabilities.platform !== "macos"))
         throw Error("A voice affordance was offered on an unsupported platform.");
+      // An inferred app is local until reviewed. Both setup and refusal
+      // must leave the draft intact, without opening settings or dispatching.
+      $("request").value = "wider";
+      replay = {actions: [], outbound: 0};
+      showTarget(session.turn_id, "Editor <demo>", "wider");
+      if ($("actions").firstElementChild?.textContent !== "Use Editor <demo>" ||
+          !$("heading").textContent.includes("Editor <demo>"))
+        throw Error("The window suggestion was missing or treated as markup.");
+      await stopAll("");
+      for (const permission of ["accessibility", "input"]) {
+        showPermission(permission);
+        if ($("actions").lastElementChild?.textContent !== "Cancel")
+          throw Error("Setup did not offer an exit.");
+        await stopAll("");
+      }
+      if ($("request").value !== "wider" || replay.outbound || replay.actions.length)
+        throw Error("Target or access review lost the draft or acted early.");
+      replay = null;
       // B10.02 exercises the same submission path as a person typing.
       const original = "open a new doc in pages";
       $("request").value = original;

@@ -406,6 +406,7 @@ struct Host {
     rt: Runtime,
     token: u64,
     target: WindowInfo,
+    handoff: Option<(focus::Candidate, WebviewWindow)>,
     review: Option<ControlReview>,
     guard: Guard,
     color: String,
@@ -431,6 +432,27 @@ impl Host {
             .ok_or(CHANGED)
     }
     fn wait_focus(&self, g: u64) -> Answer<WindowInfo> {
+        if let Some((candidate, composer)) = &self.handoff {
+            if !self.guard.valid(g) {
+                return Err(STOPPED);
+            }
+            let since = Instant::now();
+            candidate.yield_focus(composer)?;
+            let _ = self.app.emit_to("main", "symbol:yielded", self.token);
+            // One bounded OS handoff. Never ask for a timed app switch and
+            // never wait for the user to bring back a changed target.
+            for _ in 0..8 {
+                if !self.guard.valid(g) {
+                    return Err(STOPPED);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let w = candidate.returned(since)?;
+            if !self.guard.valid(g) {
+                return Err(STOPPED);
+            }
+            return Ok(w);
+        }
         let deadline = Instant::now() + WAIT_FOCUS;
         let mut first_focus = None;
         loop {
@@ -953,6 +975,9 @@ impl Host {
             return;
         }
         s.assist.take();
+        if self.handoff.is_some() {
+            s.feedback = Some((Instant::now(), result.is_ok()));
+        }
         if result.is_err() || self.guard.voice {
             s.guided = None;
         }
@@ -1028,12 +1053,12 @@ pub async fn start_assist(
     {
         return Err("End the other session and clear any captured image first.");
     }
-    let target = s
-        .last_observation
-        .as_ref()
-        .ok_or("Select a window first.")?
-        .window
-        .clone();
+    let (target, handoff) = if let Some(observation) = &s.last_observation {
+        (observation.window.clone(), None)
+    } else {
+        let candidate = s.accept_suggestion(expected_turn, command.as_deref())?;
+        (candidate.window().clone(), Some((candidate, window)))
+    };
     let token = s.begin_assist_turn(expected_turn)?;
     let guard = Guard {
         alive: Arc::new(AtomicBool::new(true)),
@@ -1046,6 +1071,7 @@ pub async fn start_assist(
         rt: Arc::clone(&state),
         token,
         target,
+        handoff,
         review,
         guard: guard.clone(),
         color: s.ink_color.clone(),

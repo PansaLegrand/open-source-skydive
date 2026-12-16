@@ -189,7 +189,14 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         } else {
             None
         };
+        // Only the first uninterrupted utterance can use the original hint.
+        let candidate = if run.lease.generation == 0 && packet.generation == 1 {
+            session.candidate.take()
+        } else {
+            None
+        };
         session.stop_all();
+        session.candidate = candidate;
         session.guided = guided;
         run.lease.generation = packet.generation;
         run.pending = Some(session.active_id);
@@ -332,7 +339,9 @@ pub(crate) fn start(app: &AppHandle, rt: &Runtime, expected_turn: u64) -> Answer
         if !s.current(expected_turn) || s.handsfree.is_some() || s.capture.is_some() {
             return Err("The request changed. Check the selected app and try again.");
         }
+        let candidate = s.candidate.take();
         let turn = s.begin_turn()?;
+        s.candidate = candidate;
         s.handsfree = Some(Run::new(signal.clone()));
         turn
     };

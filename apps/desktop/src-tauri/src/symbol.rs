@@ -105,15 +105,43 @@ pub fn close() {
     platform::close();
 }
 
+// The popup can be intentionally hidden while the composer is focused.
+// The Windows hotkey must consult the actual session, never that hidden view.
+fn shortcut(phase: u8) -> u8 {
+    if matches!(phase, 1..=3 | 6) {
+        3
+    } else {
+        1
+    }
+}
+
+#[test]
+fn shortcut_stops_work_even_with_a_visible_composer() {
+    for phase in [1, 2, 3, 6] {
+        assert_eq!(shortcut(phase), 3);
+    }
+    for phase in [0, 4] {
+        assert_eq!(shortcut(phase), 1);
+    }
+}
+
 pub fn install(app: &AppHandle, rt: Runtime) {
     if smoke_requested() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let (tx, _rx) = mpsc::channel();
-            assert!(
-                platform::install(tx),
-                "Native Mac panel did not become visible"
-            );
+            assert!(platform::install(tx), "Native symbol could not start");
+            #[cfg(target_os = "windows")]
+            {
+                assert!(platform::smoke_visible(true), "Cold-start symbol missing");
+                platform::update(5, "", "");
+                assert!(platform::smoke_visible(false), "Symbol did not hide");
+                platform::update(0, "", "");
+                assert!(
+                    platform::smoke_visible(true),
+                    "Wrong collapsed symbol bounds"
+                );
+            }
             platform::update(5, "", "");
         }
         show(app, "type");
@@ -136,7 +164,16 @@ pub fn install(app: &AppHandle, rt: Runtime) {
         .name("skydive-stop".into())
         .spawn(move || {
             while let Ok(event) = rx.recv() {
-                if event == 3 {
+                let event = if event == 6 {
+                    shortcut(session::panel_status(&priority_rt).0)
+                } else {
+                    event
+                };
+                if event == 7 {
+                    session::panel_stop(&priority_host, &priority_rt);
+                    AVAILABLE.store(false, Ordering::Release);
+                    let _ = normal.try_send((7, session::current_turn(&priority_rt)));
+                } else if event == 3 {
                     session::panel_stop(&priority_host, &priority_rt);
                 } else if event == 5 {
                     session::shutdown(&priority_rt);
@@ -151,8 +188,24 @@ pub fn install(app: &AppHandle, rt: Runtime) {
         .name("skydive-control".into())
         .spawn(move || {
             while let Ok((event, turn)) = events.recv() {
+                if event == 7 {
+                    close();
+                    show(&host, "type");
+                    let _ = host.emit_to(
+                        "main",
+                        "symbol:notice",
+                        "The symbol stopped responding. Keeping the request field open.",
+                    );
+                    continue;
+                }
                 if turn != session::current_turn(&control) {
                     continue;
+                }
+                if matches!(event, 1 | 2) && !OPEN.load(Ordering::Acquire) {
+                    session::focus::remember(&control, turn);
+                    if turn != session::current_turn(&control) {
+                        continue;
+                    }
                 }
                 match event {
                     1 => show(&host, "type"),

@@ -21,8 +21,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
 <key>CFBundleShortVersionString</key><string>0.7.0</string>
 <key>CFBundleVersion</key><string>10</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Recognize English commands locally during your selected-window Assist session. No cloud fallback.</string>
-<key>NSMicrophoneUsageDescription</key><string>Use the microphone after you start on-device Assist or approve a hosted Live Guide session.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Recognize English requests on this Mac while you are listening hands-free or using Window actions.</string>
+<key>NSMicrophoneUsageDescription</key><string>Use the microphone when you start local listening or approve voice and screen sharing.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
