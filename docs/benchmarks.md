@@ -373,3 +373,9 @@ Run `npm run bench:offline-voice` for synthetic recognition and `npm run bench:b
 ## Selected window return
 
 The native test `selected_return_needs_the_exact_invocation_and_current_review` covers a selected foreground window, a consumed review, a changed process, handle, title, application, geometry and a revoked handoff. Geometry can change for read-only observation. Returning focus requires the original bounds. The original candidate stays in the session during planning so a blur can retire it. The foreground checker revalidates the target after the composer yields. A manual switch remains available when no eligible foreground match was captured. These are deterministic tests. Verify actual focus return with a disposable editor on both hosts.
+
+## Verified launch continuation
+
+The synthetic Kie Responses probe `live_sales_launch` used the original browser → sales report → Word request. The first call chose Safari from the fixture inventory. With a synthetic verified launch and two report controls, the second chose yesterday’s ID for guidance. Both calls took 12.66 seconds combined. No browser was launched, no report was fetched and no Word file was written in this probe.
+
+The native continuation tests reject ambiguous or absent windows, missing or unknown results, stale turns, expiry, duplicate approvals, changed requests and a second effect. The WebView smoke test checks that the named review transmits nothing until clicked, rejects an edited draft and submits only once on double-click. The follow-up rechecks the process, handle, app and title before disclosure and validates the controls again before presenting guidance. Pinned OSWorld scoring remains separate.

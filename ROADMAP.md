@@ -52,6 +52,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 step 4 · Selected window return.** Selected windows can now use the reviewed foreground handoff. Composer blur revokes the pending handoff. A changed process, window, app or title blocks sharing. [ ] Test both platforms with a bystander window, a changed browser tab and physical takeover before closing step 4. [Evidence](docs/benchmarks.md#selected-window-return)
 
+**M1 step 4 · Verified launch continuation.** The original task survives one verified app launch. A 60-second consent review can start a read-only follow-up in the identified window. [ ] Check a cold browser, multiple profiles, a renamed tab, revoked access and Stop on Mac and Windows. This does not close Pages creation or general browser navigation. [Evidence](docs/benchmarks.md#verified-launch-continuation)
+
 **Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

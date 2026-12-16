@@ -1292,8 +1292,34 @@ async function refreshWindows() {
   }
 }
 
-async function applyLaunch(id) {
+// A verified launch grants no disclosure. A separate turn-bound choice
+// shares only this request and the exact window named by the native host.
+function showContinuation(id, draft) {
+  const win = session.continuation_window;
+  if (!win || session.turn_id !== id || draft !== $("request").value) return false;
+  cleanReview();
+  proposalId = id;
+  $("review").hidden = false;
+  $("heading").textContent = "Continue in " + windowTitle(win) + "?";
+  $("body").textContent = draft;
+  $("details").textContent = "Share the original request, app, title, layout, cursor and accessible control labels and states with " +
+    session.model + ". This selects the window for follow-up. No screenshot or prior messages. Review expires after 60 seconds.";
+  choice("Continue with labels", () => {
+    if (id !== proposalId || session.turn_id !== id || draft !== $("request").value ||
+        hasVoice() || image || planning || issuing || busy) return;
+    const task = voiceDraft || draft.trim();
+    cleanReview();
+    return requestPlan(task, ++epoch, id);
+  }, true);
+  choice("Stop here", () => stopAll("App opened. Nothing else shared."));
+  status("App opened. The rest of your request is pending.");
+  return true;
+}
+
+async function applyLaunch(id, forTask = false) {
   if (issuing || busy || id !== proposalId) return;
+  const draft = $("request").value;
+  const generation = epoch;
   proposalId = null;
   issuing = true;
   controls();
@@ -1301,9 +1327,13 @@ async function applyLaunch(id) {
   status("Requesting the app launch…");
   try {
     const result = await invoke("apply_proposal", { id });
-    session = await invoke("session_status");
+    const next = await invoke("session_status");
+    if (generation !== epoch || next.turn_id !== id) return;
+    session = next;
     renderStatus();
-    status(result);
+    if (!forTask) status(result);
+    else if (!showContinuation(id, draft))
+      status(result + " I couldn’t verify a unique window to continue. Select it in More.");
   } catch (e) {
     session = await invoke("session_status").catch(() => session);
     renderStatus();
@@ -1558,6 +1588,12 @@ function showProposal(reply) {
     }
   } else if (plan.kind === "create_document") {
     return showOpenOnly(id, plan.app);
+  } else if (plan.kind === "open_for_task") {
+    heading.textContent = "Open " + plan.app + " first?";
+    body.textContent = $("request").value;
+    details.textContent = "This opens the app only. You can review the window before sharing its labels for guidance.";
+    choice("Open " + plan.app, () => applyLaunch(id, true), true);
+    status("The rest of the task will stay pending.");
   } else if (plan.kind === "open_app") {
     heading.textContent = `Open ${plan.app}?`;
     body.textContent = "Check the app name before launching.";
@@ -1614,10 +1650,18 @@ async function submit() {
     return;
   }
 
+  return requestPlan(task, generation);
+}
+
+async function requestPlan(task, generation, continueTurn = null) {
   planning = true;
   controls();
+  if (continueTurn !== null) {
+    $("sharing").hidden = false;
+    $("sharing").textContent = "Planner input · original request and approved window labels, title, layout and cursor";
+  }
   status(
-    session.selected_window
+    continueTurn !== null ? "Checking the verified window and planning…" : session.selected_window
       ? `Observing ${session.selected_window.app_name} and planning…`
       : "Planning…",
   );
@@ -1626,6 +1670,7 @@ async function submit() {
     const reply = await invoke("propose", {
       task,
       image,
+      continueTurn,
       previewId: generation,
     });
     if (generation !== epoch) return;
@@ -2414,6 +2459,30 @@ async function init() {
       if ($("mic").hidden !== !voiceEngine())
         throw Error("A voice affordance was offered without a local engine.");
       await smokeDocumentReviews();
+      const sales = "Open my browser, find yesterday’s sales report and summarize it in Word.";
+      const launchTurn = session.turn_id + 1;
+      const launched = { id: 41, pid: 21, title: "Sales <sample>", app_name: "Browser" };
+      session = { ...session, turn_id: launchTurn, continuation_window: launched, model:"Test planner" };
+      $("request").value = sales;
+      replay = {snapshot:session,actions:[],outbound:0,unexpected:[],answer:{kind:"answer",text:"Choose the report."}};
+      if (!showContinuation(launchTurn, sales) || replay.outbound || $("heading").childElementCount ||
+          !$("heading").textContent.includes(launched.title))
+        throw Error("Launch did not wait for an explicit window review.");
+      const resume = $("actions").firstElementChild;
+      $("request").value = "Different task";
+      await resume.onclick();
+      if (replay.outbound) throw Error("An edited request reused a launch review.");
+      $("request").value = sales;
+      await Promise.all([resume.onclick(),resume.onclick()]);
+      if (replay.outbound !== 1 || replay.actions.length || replay.unexpected.length ||
+          replay.shared.continueTurn !== launchTurn || replay.shared.task !== sales || replay.shared.image ||
+          $("body").textContent !== replay.answer.text)
+        throw Error("The launch review must preserve the request and allow one read only.");
+      replay = null;
+      session = initial;
+      cleanReview();
+      renderStatus();
+      controls();
       // An inferred app is local until reviewed. Both setup and refusal
       // must leave the draft intact, without opening settings or dispatching.
       $("request").value = "wider";

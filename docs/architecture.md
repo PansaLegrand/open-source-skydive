@@ -86,6 +86,8 @@ Stop, new speech and loss of audio integrity invalidate pending work. Stop retir
 
 ### Launcher
 
+For an app-first search, `open_for_task` retains the original task in the [native continuation](../apps/desktop/src-tauri/src/session/continuation.rs). A verified receipt may identify a single focused window. The title is shown locally for approval. **Continue with labels** consumes that review, checks the same process, window, application and title and runs one read-only model turn. It cannot relaunch, inspect a binary state or write. Unknown launch outcomes remain locked. Simple launches and Pages launch-only fallbacks never arm this continuation.
+
 An exact match and an explicitly reviewed launch both arm an operation in the controller. The worker consumes a non-cloneable permit, calls the platform launcher and independently reads the frontmost bundle path and visible owner PID on macOS. Windows checks for a new or focused visible matching application window. A successful OS launch request without matching evidence leaves the controller in reconciliation. Aliases, background-only apps and identical process names can limit what a name match proves. This checks application visibility only. It never proves a document opened or an edit occurred.
 
 

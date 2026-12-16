@@ -541,37 +541,90 @@ fn await_visible(
     }
 }
 
+// A successful app launch and a safe window to share are separate facts.
+fn focused_target(
+    windows: &[crate::native::WindowInfo],
+    belongs: impl Fn(&crate::native::WindowInfo) -> bool,
+) -> Option<crate::native::WindowInfo> {
+    let mut focused = windows.iter().filter(|w| w.is_focused);
+    let w = focused.next()?;
+    (focused.next().is_none()
+        && w.id != 0
+        && w.pid != 0
+        && w.bounds.is_valid()
+        && !w.title.trim().is_empty()
+        && !w.app_name.trim().is_empty()
+        && windows.iter().filter(|other| other.id == w.id).count() == 1
+        && belongs(w))
+    .then(|| w.clone())
+}
 impl Receipt {
     pub fn observe(
         &self,
         before: &[crate::native::WindowInfo],
         current: impl FnMut() -> bool,
-    ) -> Option<u64> {
-        let start = std::time::Instant::now();
-        await_visible(
+    ) -> (Option<u64>, Option<crate::native::WindowInfo>) {
+        let start = Instant::now();
+        let mut target = None;
+        let evidence = await_visible(
             || start.elapsed(),
             current,
-            || self.verified(before, &crate::native::list_windows()),
+            || {
+                let after = crate::native::list_windows();
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = before;
+                    let Some(pid) = crate::native::frontmost_bundle_pid(&self.0) else {
+                        return false;
+                    };
+                    target = focused_target(&after, |w| w.pid == pid);
+                    after.iter().any(|w| w.pid == pid && w.bounds.is_valid())
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    target = focused_target(&after, |w| w.app_name.eq_ignore_ascii_case(&self.0));
+                    crate::native::observed_launch(&self.0, before, &after)
+                }
+            },
             std::thread::sleep,
-        )
+        );
+        (evidence, target.filter(|_| evidence == Some(1)))
     }
-
-    fn verified(
-        &self,
-        before: &[crate::native::WindowInfo],
-        after: &[crate::native::WindowInfo],
-    ) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            let _ = before;
-            crate::native::frontmost_bundle_pid(&self.0)
-                .is_some_and(|pid| after.iter().any(|w| w.pid == pid && w.bounds.is_valid()))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            crate::native::observed_launch(&self.0, before, after)
-        }
-    }
+}
+#[test]
+fn only_one_identified_foreground_window_can_be_offered() {
+    let w = crate::native::WindowInfo {
+        id: 3,
+        pid: 5,
+        title: "Reports".into(),
+        app_name: "Browser".into(),
+        bounds: crate::native::Rect {
+            x: 0.,
+            y: 0.,
+            width: 500.,
+            height: 300.,
+        },
+        is_focused: true,
+    };
+    let check =
+        |ws: &[crate::native::WindowInfo]| focused_target(ws, |candidate| candidate.pid == 5);
+    assert_eq!(check(std::slice::from_ref(&w)), Some(w.clone()));
+    assert!(check(&[crate::native::WindowInfo {
+        pid: 9,
+        ..w.clone()
+    }])
+    .is_none());
+    assert!(check(&[w.clone(), w.clone()]).is_none());
+    assert!(check(&[crate::native::WindowInfo {
+        title: String::new(),
+        ..w.clone()
+    }])
+    .is_none());
+    assert!(check(&[crate::native::WindowInfo {
+        is_focused: false,
+        ..w
+    }])
+    .is_none());
 }
 
 pub fn execute(
