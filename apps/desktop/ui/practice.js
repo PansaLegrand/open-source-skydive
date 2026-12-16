@@ -210,6 +210,7 @@ const invoke = window.__TAURI__?.core?.invoke;
 const preview = location.protocol === "file:" && !invoke;
 let revision = 1,
   smoke = false,
+  smokeArmed,
   verifiedCount = 0,
   sequence = Promise.resolve(),
   wake;
@@ -249,6 +250,8 @@ async function play(token) {
       await new Promise((resolve) => {
         wake = resolve;
         timer = setTimeout(resolve, smoke ? 90 : 1350);
+        // Signal the smoke test only after Rust armed this step and Stop can wake it.
+        if (smoke) smokeArmed?.();
       });
     wake = undefined;
     const currentTarget = () =>
@@ -453,8 +456,13 @@ $("#words").oninput = () => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") pause();
 });
+function visibilityChanged(hidden) {
+  if (hidden && mode === "drive" && !done) pause();
+}
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && mode === "drive" && !done) pause();
+  // Only the isolated --smoke-test editor uses scripted visibility below.
+  // Desktop effects are disabled in that process. A user's editor always pauses.
+  if (!smoke) visibilityChanged(document.hidden);
 });
 new ResizeObserver(() => {
   note.style.maxWidth = "";
@@ -467,45 +475,67 @@ window.addEventListener("resize", () => {
 reset();
 
 async function selfTest() {
-  const check = (condition) => {
-    if (!condition) throw Error("Practice assertion failed");
+  const check = (label, condition) => {
+    if (!condition)
+      throw Error(
+        `Practice failed at ${label} (verified=${verifiedCount}, paused=${paused}, hidden=${document.hidden})`,
+      );
   };
   try {
     smoke = true;
     check(
+      "isolation",
       await invoke("session_status").then(
         () => false,
         () => true,
       ),
     );
     check(
+      "first mark",
       !note.hidden && current() === $("#format") && ink.querySelector("path"),
     );
     $("#format").click();
-    check(current().dataset.id === "portrait");
+    check("format", current().dataset.id === "portrait");
     $("#move").click();
-    check($(".bar").classList.contains("flip"));
-    $("#drive").click();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    $("#stop").click();
-    await sequence;
-    check(paused && pending === "wide" && verifiedCount === 0);
+    check("move", $(".bar").classList.contains("flip"));
+    // Stop and visibility loss must both interrupt an armed operation before
+    // dispatch. Inject the visibility transition at a deterministic point.
+    for (const [label, interrupt] of [
+      ["stop", () => $("#stop").click()],
+      ["visibility loss", () => visibilityChanged(true)],
+    ]) {
+      const armed = new Promise((ready) => {
+        smokeArmed = ready;
+      });
+      $("#drive").click();
+      await Promise.race([
+        armed,
+        sequence.then(() => {
+          throw Error("Practice stopped before the controller armed a step.");
+        }),
+      ]);
+      smokeArmed = undefined;
+      interrupt();
+      await sequence;
+      check(label, paused && pending === "wide" && verifiedCount === 0);
+    }
     command("Show me portrait. Actually, square.");
-    check(goal === "square" && mode === "guide");
+    check("correction", goal === "square" && mode === "guide");
     $("#drive").click();
     await sequence;
     check(
+      "square",
       done &&
         value === "square" &&
         $("#ratio").textContent === "1:1" &&
         verifiedCount === 2,
     );
     $("#undo").click();
-    check(value === "wide");
+    check("undo", value === "wide");
     reset();
     $("#drive").click();
     await sequence;
-    check(done && value === "portrait" && verifiedCount === 5);
+    check("portrait", done && value === "portrait" && verifiedCount === 5);
     await invoke("complete_smoke", { passed: true });
   } catch (err) {
     await invoke("complete_smoke", {
