@@ -4,7 +4,7 @@
 
 **An open-source computer-use copilot for macOS and Windows.** The goal is to talk while the assistant works in the app you already use, see which control it means and take over at any moment.
 
-**Next design · planned.** One small symbol at the top of the desktop opens a single conversation for typing, speaking and interrupting. The [roadmap](ROADMAP.md) starts with [“open a new doc in pages”](docs/first-task.md). Today `open Pages` can launch the app. Creating and verifying the document is still planned. [See the proposed interaction](docs/product.md).
+**First task.** Type [“open a new doc in pages”](docs/first-task.md). If Pages is installed, the local router offers **Open Pages only** or **Cancel** and keeps the full request. No document is created by Skydive. See the [roadmap](ROADMAP.md) and [interaction design](docs/product.md).
 
 ## 0.6.0-dev.0 · Developer preview
 

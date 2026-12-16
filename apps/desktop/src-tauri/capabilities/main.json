@@ -17,7 +17,7 @@
     "allow-set-ink-color",
     "allow-emergency-stop",
     "allow-reconcile-ack",
-    "allow-can-launch-local",
+    "allow-route-request",
     "allow-propose",
     "allow-apply-proposal",
     "allow-expand-launcher",

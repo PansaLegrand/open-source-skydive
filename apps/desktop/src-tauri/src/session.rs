@@ -4,6 +4,7 @@
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
+pub(crate) mod goal;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -105,7 +106,7 @@ pub struct Session {
     last_window_bounds: Option<Rect>,
     active_marks: Vec<OverlayMark>,
 
-    pending_action: Option<(u64, Armed<String>, View)>,
+    pending_action: Option<(u64, Armed<String>, View, Instant)>,
     in_flight: Option<(u64, AbortHandle)>,
     history: Vec<Turn>,
     ink_color: String,
@@ -331,6 +332,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
             candidates,
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
+        Plan::CreateDocument { app } => format!("Offered to open {app} only"),
         Plan::Answer { text } => text.clone(),
     }
 }
@@ -408,7 +410,7 @@ fn build_marks(
                 tracked_region = Some(TrackedRegion);
             }
         }
-        Plan::OpenApp { .. } | Plan::Answer { .. } => {}
+        Plan::OpenApp { .. } | Plan::CreateDocument { .. } | Plan::Answer { .. } => {}
     }
     (marks, tracked_region)
 }
@@ -599,15 +601,6 @@ pub fn reconcile_ack(
 }
 
 #[tauri::command]
-pub async fn can_launch_local(window: WebviewWindow, text: String) -> Answer<bool> {
-    check_main(&window)?;
-    let smoke = smoke_requested();
-    tauri::async_runtime::spawn_blocking(move || launcher::matches_installed(&text, smoke))
-        .await
-        .map_err(|_| "Launcher check interrupted.")
-}
-
-#[tauri::command]
 pub async fn propose(
     app: AppHandle,
     window: WebviewWindow,
@@ -679,13 +672,15 @@ pub async fn propose(
                 }
                 agent::plan(&cfg,&input,&history,obs.as_ref(),image.as_deref(),|preview| {
                     if let Some(correlation)=preview_id {
-                        if lock_session(&result_rt).current(id) && !matches!(preview,Plan::OpenApp{..}){
+                        if lock_session(&result_rt).current(id) && !matches!(preview,Plan::OpenApp{..}|Plan::CreateDocument{..}){
                             let _=event_app.emit_to("main","session:preview",serde_json::json!({"id":correlation,"text":summarize_plan(preview)}));
                         }
                     }
                 }).await?
             };
-            if selected_window.is_some() && matches!(plan, Plan::OpenApp { .. }) {
+            if selected_window.is_some()
+                && matches!(plan, Plan::OpenApp { .. } | Plan::CreateDocument { .. })
+            {
                 return Err(
                     "Window observations cannot authorize a launch. Deselect the window first.",
                 );
@@ -752,7 +747,7 @@ pub async fn propose(
         let (marks, tracked_region) =
             build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
 
-        if let Plan::OpenApp { ref app } = plan {
+        if let Plan::OpenApp { ref app } | Plan::CreateDocument { ref app } = plan {
             s.arm_launch(id, app.clone())?;
         }
         // Pixel estimates are drawn only on the exact frozen thumbnail.
@@ -786,7 +781,7 @@ impl Session {
             .controller
             .arm_action(id, Mode::Act, view, 1, name)
             .ok_or("Controller busy. Reconcile before launching.")?;
-        self.pending_action = Some((id, ticket, view));
+        self.pending_action = Some((id, ticket, view, Instant::now() + Duration::from_secs(30)));
         Ok(())
     }
 }
@@ -809,14 +804,20 @@ pub async fn launch_application(
     window: WebviewWindow,
     state: State<'_, Runtime>,
     text: String,
+    expected_turn: u64,
 ) -> Answer<String> {
     check_main(&window)?;
-    let name = launcher::parse(&text)?;
+    let goal::Goal::OpenApp { app: name } = goal::Goal::from_final(&text)? else {
+        return Err("This is not a single app launch.");
+    };
     if smoke_requested() {
         return Ok(format!("Simulated {name}"));
     }
     let id = {
         let mut s = lock_session(&state);
+        if !s.current(expected_turn) || s.capture.is_some() {
+            return Err("Launch cancelled or superseded.");
+        }
         let id = s.begin_turn()?;
         s.arm_launch(id, name)?;
         id
@@ -980,7 +981,8 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
         let (permit,view)={
             let mut s=lock_session(&rt);
             if s.issuing || !s.current(id){return Err("Launch cancelled or superseded.")}
-            let Some((_,ticket,view))=s.pending_action.take() else{return Err("Proposal expired.")};
+            let Some((issued,ticket,view,expires))=s.pending_action.take() else{return Err("Proposal expired.")};
+            if issued!=id || Instant::now()>=expires{s.controller.cancel_through(id);return Err("Proposal expired. Ask again.");}
             let current=View{revision:s.revision,..view};
             let permit=s.controller.authorize(ticket,current).map_err(|d|d.as_str())?;
             s.issuing=true;

@@ -135,6 +135,10 @@ pub(crate) fn hint_for_element(el: &UiElement) -> Option<String> {
     }
 }
 
+pub(super) fn accepts(text: &str) -> bool {
+    matches!(parse(text), Ok(intent) if !matches!(intent, Intent::Stop|Intent::Wait))
+}
+
 fn parse(text: &str) -> Answer<Intent> {
     if text.len() > 192 || text.chars().any(char::is_control) {
         return Err(NO_MATCH);
@@ -887,6 +891,20 @@ impl Host {
                         return Err("Stale speech ignored.");
                     }
                     let since = turns.finish(g)?;
+                    // Final speech follows the same whole-request classification as typing.
+                    // Scoped speech never silently launches a different app.
+                    use super::goal::Goal;
+                    if let Ok(
+                        Goal::OpenApp { .. }
+                        | Goal::CreateDocument { .. }
+                        | Goal::ExistingDocument
+                        | Goal::Compound,
+                    ) = Goal::from_final(&text)
+                    {
+                        self.clear_guide();
+                        self.tell("clarify", "That needs a different app. No change was made.");
+                        continue;
+                    }
                     let intent = match parse(&text) {
                         Ok(intent) => intent,
                         Err(msg) => {

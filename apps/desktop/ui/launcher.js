@@ -871,7 +871,7 @@ async function applyLaunch(id) {
   proposalId = null;
   issuing = true;
   controls();
-  $("actions").replaceChildren();
+  cleanReview();
   status("Requesting the app launch…");
   try {
     const result = await invoke("apply_proposal", { id });
@@ -895,7 +895,7 @@ async function launchDirect(text) {
   controls();
   status("Looking for the installed app…");
   try {
-    status(await invoke("launch_application", { text }));
+    status(await invoke("launch_application", { text, expectedTurn: session.turn_id }));
   } catch (e) {
     status(e, true);
   } finally {
@@ -905,6 +905,19 @@ async function launchDirect(text) {
     controls();
     resize();
   }
+}
+
+function showOpenOnly(id, app) {
+  cleanReview();
+  proposalId = id;
+  $("review").hidden = false;
+  $("heading").textContent = "Open " + app + " only?";
+  $("body").textContent = "I can open " + app + ". I can’t create a document yet.";
+  choice("Open " + app + " only", () => applyLaunch(id), true);
+  choice("Cancel", () => stopAll("Cancelled. Nothing was opened."));
+  status("Nothing has been opened.");
+  controls();
+  resize();
 }
 
 function showProposal(reply) {
@@ -962,6 +975,8 @@ function showProposal(reply) {
       ? "Return to the selected window to see numbered choices."
       : "Pick a numbered option or type a correction.";
     status("Choose a numbered control to clarify the target.");
+  } else if (plan.kind === "create_document") {
+    return showOpenOnly(id, plan.app);
   } else if (plan.kind === "open_app") {
     heading.textContent = `Open ${plan.app}?`;
     body.textContent = "Check the app name before launching.";
@@ -1002,21 +1017,16 @@ async function submit(plannerOnly = false) {
   cleanReview();
   const generation = ++epoch;
 
-  if (
-    !plannerOnly &&
-    !image &&
-    !session.selected_window &&
-    /^(open|start|launch)\s+/i.test(task)
-  ) {
+  if (!plannerOnly && !image) {
     planning = true;
     controls();
-    status("Checking installed apps locally…");
-    let local;
+    let route;
     try {
-      local = await invoke("can_launch_local", { text: task });
-    } catch {
-      if (generation === epoch)
-        status("Could not check installed apps. Nothing was sent.", true);
+      route = await invoke("route_request", {
+        text: task, expectedTurn: session.turn_id,
+      });
+    } catch (error) {
+      if (generation === epoch) status(error, true);
       return;
     } finally {
       if (generation === epoch) {
@@ -1025,29 +1035,41 @@ async function submit(plannerOnly = false) {
       }
     }
     if (generation !== epoch) return;
-    if (local || !session.planner_connected) {
+    if (route.kind === "stop") return stopAll("Stopped. No new action will run.");
+    if (route.kind === "reply") {
+      status(route.message);
+      return;
+    }
+    if (route.kind === "offer") {
+      session = await invoke("session_status");
+      if (generation !== epoch || session.turn_id !== route.id) return;
+      showOpenOnly(route.id, route.app);
+      return;
+    }
+    if (route.kind === "launch") {
       await launchDirect(task);
       if (generation === epoch && $("result").dataset.error !== "true")
         $("request").value = "";
       resize();
       return;
     }
-    // Do not send a failed local command to a remote model without consent.
-    $("review").hidden = false;
-    $("heading").textContent = "No exact app match";
-    status("This request stayed on your computer.");
-    choice("Ask planner instead", () => submit(true), true);
-    choice("Clear", () => stopAll());
-    resize();
-    return;
+    if (route.kind === "control") {
+      if (!session.selected_window) {
+        status("Which window should I use? Choose it, then repeat the request.");
+        return;
+      }
+      await enterAssist();
+      if (!$("assist-panel").hidden && !assistDraft) {
+        $("assist-entry").value = task;
+        await beginAssist(task);
+      }
+      return;
+    }
+    if (route.kind !== "ask") return status("I couldn’t confirm this request.", true);
   }
 
   if (!session.planner_connected && task !== "smoke guide") {
-    toggleSettings(true);
-    status(
-      "Connect a trusted API root and model in Settings to guide windows. Local app launches need no setup.",
-      true,
-    );
+    status("I can open installed apps locally. Ask for a specific action, or connect a planner in Settings for more help.");
     return;
   }
 
@@ -1463,27 +1485,33 @@ async function init() {
       await submit();
       const observed = replay;
       replay = null;
-      // 0.6 characterization. Invert this assertion with the routing change.
-      if (observed.outbound || observed.actions.join() !== "launch_application" ||
-          $("result").textContent !== "Simulated a new doc in pages")
-        throw Error("B10.02 launcher baseline changed. Check the full goal.");
+      if (observed.outbound || observed.actions.length || $("request").value !== original ||
+          $("actions").firstElementChild?.textContent !== "Open Pages only" ||
+          $("actions").lastElementChild?.textContent !== "Cancel" ||
+          !$("body").textContent.includes("can’t create"))
+        throw Error("B10.02 compound request was not preserved as a choice.");
+      const offer = proposalId;
+      await stopAll("");
+      await applyLaunch(offer);
+      if (proposalId !== null || !$("review").hidden)
+        throw Error("B10 cancelled offer survived.");
       for (const [text, action] of [
         ["open Pages", "launch_application"],
-        ["open my Pages document", "launch_application"],
+        ["open my Pages document", ""],
         ["How do I open a new doc in Pages?", ""],
         ["Don't open Pages", ""],
         ["Wait", ""],
+        ["create it and email it", ""],
         ["Actually, create a blank document in Pages", ""],
       ]) {
         $("request").value = text;
         replay = {actions: [], outbound: 0};
         await submit();
         if (replay.outbound || replay.actions.join() !== action)
-          throw Error("B10 baseline route changed for " + text);
+          throw Error("Unexpected B10 action or disclosure for " + text);
         replay = null;
-        toggleSettings(false);
+        await stopAll("");
       }
-      await stopAll("");
       $("request").value = "open /tmp";
       await submit();
       if ($("result").dataset.error !== "true")

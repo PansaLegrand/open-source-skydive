@@ -208,7 +208,7 @@ fn main() {
             session::set_ink_color,
             session::emergency_stop,
             session::reconcile_ack,
-            session::can_launch_local,
+            session::goal::route_request,
             session::propose,
             session::apply_proposal,
             expand_launcher,
