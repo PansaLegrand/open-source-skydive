@@ -647,3 +647,9 @@ The native test checks the next speech onset, Stop, mute, changed process and ti
 The controller builds with `#![no_std]` and `#![forbid(unsafe_code)]`. The [dependency checks](../benchmarks/boundaries.test.mjs) reject unauthorized direct packages, including aliases, build dependencies and inactive target entries. A media replay can consume the fake desktop as a development dependency. A runtime dependency on it is rejected.
 
 The shared driver test type-checks the native and fake surfaces and confirms that duplicate window identities cannot select a row. It does not require desktop input or establish full fake coverage. See the [audit table](architecture.md#five-module-boundaries) for the remaining manual checks.
+
+## Typed permit policy
+
+The controller requires a native `ActionPolicy` implementation for each operation passed to `arm_action`. Only `RiskTier::Bounded` in Act mode may proceed. The controller checks again at authorization. The lower-level practice state machine cannot construct an `ActionPermit`.
+
+The [scenario tests](../crates/controller/tests/scenarios.rs) reject read-only and consequential requests, Guide mode, a risk change after arming, replay and new operations during an unknown outcome. A compile-fail example checks that raw strings cannot be armed. The launch adapter now accepts a typed launch operation. These checks do not enable Tier 2 or replace the native target and permission checks.

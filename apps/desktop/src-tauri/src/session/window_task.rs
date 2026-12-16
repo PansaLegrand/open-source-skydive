@@ -4,6 +4,17 @@ use super::*;
 use agent::WindowTool;
 use serde_json::json;
 
+#[cfg(any(test, debug_assertions))]
+#[derive(Debug)]
+pub(super) struct SimulatedResize;
+
+#[cfg(any(test, debug_assertions))]
+impl skydive_controller::ActionPolicy for SimulatedResize {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        skydive_controller::RiskTier::Bounded
+    }
+}
+
 const LIMIT: usize = 3;
 const STALE: &str = "The task changed or expired. Review the current window and ask again.";
 const BLOCKED: &str = "This step exceeds the approved window task. No further action ran.";
@@ -75,7 +86,7 @@ impl Task {
         };
         let ticket = session
             .controller
-            .arm_action(action, Mode::Act, before, 1, WindowTool::Wider)
+            .arm_action(action, Mode::Act, before, 1, SimulatedResize)
             .unwrap();
         let permit = session.controller.authorize(ticket, before).unwrap();
         assert!(!session.next_ready());
@@ -90,7 +101,7 @@ impl Task {
         session.advance_verified(
             turn,
             approved,
-            permit.into_operation(),
+            WindowTool::Wider,
             decision,
             "Verified width 800 → 880.",
         );
@@ -269,7 +280,7 @@ mod tests {
         };
         let ticket = s
             .controller
-            .arm_action(action, Mode::Act, view, 1, WindowTool::Wider)
+            .arm_action(action, Mode::Act, view, 1, SimulatedResize)
             .unwrap();
         let permit = s.controller.authorize(ticket, view).unwrap();
         s.stop_all();
@@ -292,7 +303,7 @@ mod tests {
             Some(1),
         );
         assert_eq!(late, Decision::Verified);
-        s.advance_verified(turn, task, permit.into_operation(), late, "Late result");
+        s.advance_verified(turn, task, WindowTool::Wider, late, "Late result");
         assert!(!s.next_ready());
         assert!(s.take_next(turn, GOAL).is_err());
     }

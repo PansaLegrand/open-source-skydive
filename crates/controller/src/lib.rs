@@ -10,6 +10,35 @@ pub struct View {
     pub target: u64,
 }
 
+/// Classification belongs to the trusted operation type. No classification
+/// is inferred from a tool name, model response or renderer flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RiskTier {
+    ReadOnly,
+    Bounded,
+    Consequential,
+}
+
+impl RiskTier {
+    /// Tier 2 has no approval mechanism in this release. A future confirmed
+    /// operation must bind both the destination and the final payload.
+    pub const fn permits_action(self) -> bool {
+        matches!(self, Self::Bounded)
+    }
+}
+
+/// Every actuator operation must explicitly classify all supported effects.
+/// An unclassified payload cannot be armed.
+///
+/// ```compile_fail
+/// use skydive_controller::{Controller, Mode, View};
+/// let view = View {window: 1, revision: 1, target: 1};
+/// Controller::default().arm_action(1, Mode::Act, view, 1, "arbitrary command");
+/// ```
+pub trait ActionPolicy {
+    fn risk_tier(&self) -> RiskTier;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Guide,
@@ -136,7 +165,7 @@ impl Controller {
         true
     }
 
-    pub fn arm_action<T>(
+    pub fn arm_action<T: ActionPolicy>(
         &mut self,
         id: u64,
         mode: Mode,
@@ -144,7 +173,10 @@ impl Controller {
         expected: u64,
         operation: T,
     ) -> Option<Armed<T>> {
-        if !self.arm(id, mode, view, expected) {
+        if mode != Mode::Act
+            || !operation.risk_tier().permits_action()
+            || !self.arm(id, mode, view, expected)
+        {
             return None;
         }
         Some(Armed {
@@ -154,12 +186,16 @@ impl Controller {
         })
     }
     /// Resolve the target first, then call immediately before the native effect.
-    pub fn authorize<T>(
+    pub fn authorize<T: ActionPolicy>(
         &mut self,
         ticket: Armed<T>,
         current: View,
     ) -> Result<ActionPermit<T>, Decision> {
         if self.active.is_none_or(|p| p.nonce != ticket.nonce) {
+            return Err(Decision::Cancelled);
+        }
+        if !ticket.operation.risk_tier().permits_action() {
+            self.cancel_through(ticket.id);
             return Err(Decision::Cancelled);
         }
         match self.dispatch(ticket.id, current) {

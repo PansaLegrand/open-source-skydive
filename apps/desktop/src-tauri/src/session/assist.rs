@@ -944,7 +944,7 @@ pub(super) mod tests {
                 revision: id,
             };
             let ticket = controller
-                .arm_action(id, Mode::Act, view, 1, "resize")
+                .arm_action(id, Mode::Act, view, 1, window_task::SimulatedResize)
                 .unwrap();
             let session = Run {
                 guard: g.clone(),

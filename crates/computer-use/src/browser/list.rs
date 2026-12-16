@@ -19,6 +19,14 @@ pub enum ListTool {
     ScrollDown,
 }
 
+impl skydive_controller::ActionPolicy for ListTool {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        match self {
+            Self::Filter { .. } | Self::ScrollDown => skydive_controller::RiskTier::Bounded,
+        }
+    }
+}
+
 impl ListTool {
     pub fn available(&self, source: &Page) -> bool {
         let Some(view) = source.viewport.as_ref() else {

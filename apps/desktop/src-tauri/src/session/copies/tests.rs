@@ -162,14 +162,22 @@ fn changed_original_or_existing_output_never_gets_overwritten() {
 
 #[test]
 fn uncertain_result_remains_locked_after_stop() {
+    let folder = tempfile::tempdir().unwrap();
+    let operation = Output::create(Some("Trial"), "Example")
+        .unwrap()
+        .bind(folder.path().to_owned())
+        .unwrap();
     let mut s = Session::new();
     let view = View {
         window: 0,
         revision: 1,
-        target: 1,
+        target: operation.target(),
     };
     let id = s.alloc_id();
-    let ticket = s.controller.arm_action(id, Mode::Act, view, 1, ()).unwrap();
+    let ticket = s
+        .controller
+        .arm_action(id, Mode::Act, view, 1, operation)
+        .unwrap();
     let _issued = s.controller.authorize(ticket, view).unwrap();
     s.stop_all();
     assert_eq!(settle(&mut s, id, view, Outcome::Unknown), Err(UNCERTAIN));

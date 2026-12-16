@@ -180,6 +180,16 @@ mod tests {
         ChooseBlank,
     }
 
+    impl skydive_controller::ActionPolicy for Action {
+        fn risk_tier(&self) -> skydive_controller::RiskTier {
+            match self {
+                Self::Launch | Self::New | Self::ChooseBlank => {
+                    skydive_controller::RiskTier::Bounded
+                }
+            }
+        }
+    }
+
     // Separate the application state from the history of dispatched actions.
     // Neither a log entry nor an app acknowledgement supplies readback.
     struct FakeDesktop {

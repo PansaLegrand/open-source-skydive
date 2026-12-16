@@ -59,7 +59,7 @@ pub trait OverlaySurface {
 /// Native implementations must never substitute a different operation after approval.
 /// Acknowledgement alone does not verify the postcondition.
 pub trait InputActuator {
-    type Op;
+    type Op: skydive_controller::ActionPolicy;
     type Receipt;
     fn execute(&mut self, permit: ActionPermit<Self::Op>) -> Self::Receipt;
 }
@@ -161,6 +161,12 @@ pub struct Select {
     pub scope: Scope,
     pub element: String,
 }
+impl skydive_controller::ActionPolicy for Select {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        skydive_controller::RiskTier::Bounded
+    }
+}
+
 impl InputActuator for FakeBackend {
     type Op = Select;
     type Receipt = bool;

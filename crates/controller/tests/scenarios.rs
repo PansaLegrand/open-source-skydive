@@ -157,21 +157,85 @@ fn deterministic_mixed_replay() {
     assert_eq!(verified, 2500);
 }
 
+#[derive(Debug)]
+struct Example(&'static str);
+impl skydive_controller::ActionPolicy for Example {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        skydive_controller::RiskTier::Bounded
+    }
+}
+
 #[test]
 fn permit_binds_operation_and_controller_and_is_consumed_once() {
     let mut a = Controller::default();
     let mut b = Controller::default();
-    let wrong = a.arm_action(1, Mode::Act, BEFORE, 1, "left").unwrap();
-    let right = b.arm_action(1, Mode::Act, BEFORE, 1, "right").unwrap();
+    let wrong = a
+        .arm_action(1, Mode::Act, BEFORE, 1, Example("left"))
+        .unwrap();
+    let right = b
+        .arm_action(1, Mode::Act, BEFORE, 1, Example("right"))
+        .unwrap();
     assert_eq!(b.authorize(wrong, BEFORE).unwrap_err(), Cancelled);
     let permit = b.authorize(right, BEFORE).unwrap();
     assert_eq!(permit.id(), 1);
-    assert_eq!(permit.into_operation(), "right");
+    assert_eq!(permit.into_operation().0, "right");
     assert_eq!(b.dispatch(1, BEFORE), Pending);
     a.cancel_through(1);
-    let stale = a.arm_action(2, Mode::Act, BEFORE, 1, "old").unwrap();
+    let stale = a
+        .arm_action(2, Mode::Act, BEFORE, 1, Example("old"))
+        .unwrap();
     assert_eq!(a.authorize(stale, AFTER).unwrap_err(), Refresh);
-    let stopped = a.arm_action(3, Mode::Act, BEFORE, 1, "old").unwrap();
+    let stopped = a
+        .arm_action(3, Mode::Act, BEFORE, 1, Example("old"))
+        .unwrap();
     a.cancel_through(3);
     assert_eq!(a.authorize(stopped, BEFORE).unwrap_err(), Cancelled);
+}
+
+#[test]
+fn only_bounded_operations_can_receive_a_permit_and_risk_is_rechecked() {
+    use skydive_controller::{ActionPolicy, RiskTier};
+    use std::cell::Cell;
+    #[derive(Debug)]
+    struct Change<'a>(&'a Cell<RiskTier>);
+    impl ActionPolicy for Change<'_> {
+        fn risk_tier(&self) -> RiskTier {
+            self.0.get()
+        }
+    }
+
+    let mut c = Controller::default();
+    for tier in [
+        RiskTier::ReadOnly,
+        RiskTier::Bounded,
+        RiskTier::Consequential,
+    ] {
+        let risk = Cell::new(tier);
+        assert!(c
+            .arm_action(1, Mode::Guide, BEFORE, 1, Change(&risk))
+            .is_none());
+        if tier != RiskTier::Bounded {
+            assert!(c
+                .arm_action(1, Mode::Act, BEFORE, 1, Change(&risk))
+                .is_none());
+        }
+        assert_eq!(c.state(), ControllerState::Idle);
+        assert_eq!(c.last_id(), 0);
+    }
+    let risk = Cell::new(RiskTier::Bounded);
+    let ticket = c
+        .arm_action(1, Mode::Act, BEFORE, 1, Change(&risk))
+        .unwrap();
+    risk.set(RiskTier::Consequential);
+    assert_eq!(c.authorize(ticket, BEFORE).unwrap_err(), Cancelled);
+    assert_eq!(c.state(), ControllerState::Idle);
+    risk.set(RiskTier::Bounded);
+    let ticket = c
+        .arm_action(2, Mode::Act, BEFORE, 1, Change(&risk))
+        .unwrap();
+    let permit = c.authorize(ticket, BEFORE).unwrap();
+    assert_eq!(c.observe(permit.id(), AFTER, None), Unknown);
+    assert!(c
+        .arm_action(3, Mode::Act, BEFORE, 1, Change(&risk))
+        .is_none());
 }

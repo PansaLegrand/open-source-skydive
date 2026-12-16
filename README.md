@@ -130,7 +130,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 ## How it works
 
-Contributors can check the [five module boundaries](docs/architecture.md#five-module-boundaries) before adding a tool, driver, provider or voice adapter. Run `npm run check:contract` to check direct dependencies and desktop command permissions. [Evidence](docs/benchmarks.md#module-boundary-checks)
+Contributors can check the [five module boundaries](docs/architecture.md#five-module-boundaries) before adding a tool, driver, provider or voice adapter. Run `npm run check:contract` to check direct dependencies and desktop command permissions. [Boundary checks](docs/benchmarks.md#module-boundary-checks) · [Permit policy](docs/benchmarks.md#typed-permit-policy)
 
 **Pi Agent Core** now runs the desktop planner’s model turns and control inspections in a bundled worker. Rust keeps the configured provider connection, permissions, Stop, action validation and verification. For a supported sequence in one window, Pi waits for the verified desktop result before requesting the next model decision. [How resumption works](docs/benchmarks.md#pi-and-verified-window-steps). [Seven matched cases](docs/benchmarks.md#pi-desktop-comparison) [Integration plan](ROADMAP.md#next-commits-in-order) · [Worker tests](docs/benchmarks.md#embedded-pi-worker)
 

@@ -31,6 +31,12 @@ pub struct Review {
     ticket: Armed<Link>,
 }
 
+impl skydive_controller::ActionPolicy for Link {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        skydive_controller::RiskTier::Bounded
+    }
+}
+
 impl Page {
     pub fn resolve(&self, id: &str) -> Option<&Link> {
         let mut seen = HashSet::new();

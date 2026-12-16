@@ -54,6 +54,16 @@ pub struct SemanticAction {
     pub window: WindowInfo,
     pub op: SemanticOp,
 }
+impl skydive_controller::ActionPolicy for SemanticAction {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        match &self.op {
+            SemanticOp::SelectRow { .. }
+            | SemanticOp::Resize { .. }
+            | SemanticOp::InvokeElement { .. } => skydive_controller::RiskTier::Bounded,
+        }
+    }
+}
+
 pub struct SemanticDriver<F>(pub F);
 impl<F: Fn() -> bool> InputActuator for SemanticDriver<F> {
     type Op = SemanticAction;

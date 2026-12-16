@@ -43,6 +43,12 @@ pub(super) struct WriteCopy {
     output: Output,
 }
 
+impl skydive_controller::ActionPolicy for WriteCopy {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        skydive_controller::RiskTier::Bounded
+    }
+}
+
 pub(super) enum Outcome {
     Saved(String),
     Refused(&'static str),

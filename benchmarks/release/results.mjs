@@ -4,6 +4,8 @@ import { journeys } from "../interaction/cases.mjs";
 export const schema = 1;
 export const required = {
   core: [
+    "only_bounded_operations_can_receive_a_permit_and_risk_is_rechecked",
+    "permit_binds_operation_and_controller_and_is_consumed_once",
     "driver::tests::native_and_fake_share_observation_contracts_and_reject_ambiguous_scope",
     "browser::list::tests::list_input_requires_fresh_target_and_readback_and_stop_wins",
     "browser::list::tests::bounded_scroll_and_non_submitting_filter_cannot_expand_scope",

@@ -142,7 +142,7 @@ pub struct Session {
 
     launch_task: Option<continuation::LaunchTask>,
     window_task: Option<window_task::Progress>,
-    pending_action: Option<(u64, Armed<String>, View, Instant)>,
+    pending_action: Option<(u64, Armed<launcher::Launch>, View, Instant)>,
     in_flight: Option<(u64, AbortHandle)>,
     pi: Option<pi::Waiting>,
     history: Vec<Turn>,
@@ -1560,7 +1560,7 @@ impl Session {
         };
         let ticket = self
             .controller
-            .arm_action(id, Mode::Act, view, 1, name)
+            .arm_action(id, Mode::Act, view, 1, launcher::Launch(name))
             .ok_or("Controller busy. Reconcile before launching.")?;
         self.pending_action = Some((id, ticket, view, Instant::now() + Duration::from_secs(30)));
         Ok(())
@@ -1572,9 +1572,9 @@ struct Launcher<'a> {
     id: u64,
 }
 impl InputActuator for Launcher<'_> {
-    type Op = String;
+    type Op = launcher::Launch;
     type Receipt = Answer<launcher::Receipt>;
-    fn execute(&mut self, permit: ActionPermit<String>) -> Self::Receipt {
+    fn execute(&mut self, permit: ActionPermit<launcher::Launch>) -> Self::Receipt {
         launcher::execute(permit, || lock_session(self.session).current(self.id))
     }
 }
@@ -1743,7 +1743,7 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
             (permit,view)
         };
         let _guard=IssuingGuard{rt:rt.clone()};
-        let name=permit.operation().clone();
+        let name=permit.operation().0.clone();
         let requested=Launcher{session:&rt,id}.execute(permit);
         let (evidence,observed_target) = match &requested {
             Ok(receipt) => receipt.observe(&before, || lock_session(&rt).current(id)),

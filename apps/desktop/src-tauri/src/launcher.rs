@@ -664,11 +664,20 @@ fn only_one_identified_foreground_window_can_be_offered() {
     .is_none());
 }
 
+#[derive(Debug)]
+pub(crate) struct Launch(pub(crate) String);
+
+impl skydive_controller::ActionPolicy for Launch {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        skydive_controller::RiskTier::Bounded
+    }
+}
+
 pub fn execute(
-    permit: skydive_controller::ActionPermit<String>,
+    permit: skydive_controller::ActionPermit<Launch>,
     current: impl FnOnce() -> bool,
 ) -> Result<Receipt, &'static str> {
-    platform::open(&permit.into_operation(), current)
+    platform::open(&permit.into_operation().0, current)
 }
 #[cfg(test)]
 mod tests {

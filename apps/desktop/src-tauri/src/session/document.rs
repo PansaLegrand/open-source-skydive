@@ -56,6 +56,16 @@ struct Observation {
     blank_item: Option<u64>,
 }
 
+impl skydive_controller::ActionPolicy for Operation {
+    fn risk_tier(&self) -> skydive_controller::RiskTier {
+        match self.step {
+            Step::Launch | Step::Focus | Step::New | Step::CreateBlank => {
+                skydive_controller::RiskTier::Bounded
+            }
+        }
+    }
+}
+
 impl Observation {
     fn next(&self, first: bool) -> Option<(Step, View)> {
         if !self.safe || !self.docs.complete {
