@@ -1,6 +1,8 @@
 name: Benchmarks
 on:
   push:
+    branches: ['**']
+    tags: ['v*', '[0-9]*']
     paths-ignore: ['docs/**', '**/*.md']
   pull_request:
     paths-ignore: ['docs/**', '**/*.md']
@@ -57,12 +59,25 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=2 --fetch-timeout=35000
       - name: Enforce command isolation and runtime documentation
         run: node scripts/check-contract.mjs --head
+      - name: Collect release evidence on version tags and manual runs
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        run: npm run bench:release
+      - name: Archive versioned results even on a failed check
+        if: always() && (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: skydive-benchmarks-${{ matrix.os }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: local-results/releases/**/report.*
+          if-no-files-found: error
+          retention-days: 90
       - run: npm test
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
       - run: cargo fmt --all --check
       - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
       - name: Inspect one disposable Windows window and reject the decoy
         if: runner.os == 'Windows'
         timeout-minutes: 3
@@ -79,8 +94,10 @@ jobs:
           if ($receipt.Count -ne 1) { throw "Missing unique native test result" }
           "Windows $($receipt[0])" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Compile the desktop app
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
         run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Test desktop adapters, planner and launcher
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
         run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Reconcile interrupted synthetic requests using generated PDF evidence
         if: runner.os == 'macOS'
@@ -94,6 +111,7 @@ jobs:
           swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice/LocalSpeech.swift scripts/voice-readiness.swift -o "$RUNNER_TEMP/voice-readiness"
           "$RUNNER_TEMP/voice-readiness"
       - name: Exercise the native WebView and Rust controller
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
         run: node scripts/native-smoke.mjs
       - if: runner.os == 'macOS'
         run: sh scripts/package-mac.sh

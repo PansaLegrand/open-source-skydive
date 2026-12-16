@@ -1,0 +1,100 @@
+// Evidence is parsed only from fixed test programs. Never archive their output.
+export const schema = 1;
+export const required = {
+  core: [
+    "replay_assist", "deterministic_mixed_replay",
+    "all_takeover_paths_revoke_before_next_step",
+    "document::tests::stop_before_dispatch_or_while_waiting_never_creates_twice",
+    "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
+  ],
+  desktop: [
+    "session::document::tests::stop_blocks_dispatch_and_pending_receipts_do_not_replay",
+    "session::focus::tests::selected_return_needs_the_exact_invocation_and_current_review",
+    "session::continuation::tests::only_verified_launch_and_one_exact_review_can_continue",
+    "session::continuation::tests::changed_request_expiry_stop_and_late_completion_retire_continuation",
+    "session::assist::tests::cancellation_precedes_a_delayed_worker_for_100_trials",
+    "session::handsfree::tests::onset_interrupts_before_receiving_worker_is_scheduled",
+    "session::copies::tests::synthetic_sales_draft_survives_word_readback",
+    "session::copies::tests::image_answer_requires_separate_fresh_draft_and_save_choices",
+    "agent::tests::vision_catalog_excludes_every_effect_even_with_valid_arguments",
+    "agent::tests::calendar_context_is_optional_and_handles_leap_days_and_new_year",
+  ],
+};
+
+export function rust(output, expected) {
+  const cases = [...output.matchAll(/^test ([\w:]+) \.\.\. (ok|FAILED|ignored)\b/gm)];
+  const passed = cases.filter(m => m[2] === "ok").map(m => m[1]);
+  const missing = expected.filter(name => !passed.includes(name));
+  const failed = cases.filter(m => m[2] === "FAILED").map(m => m[1]);
+  return { ok: passed.length > 0 && !missing.length && !failed.length,
+    passed: passed.length, ignored: cases.length - passed.length - failed.length,
+    failures: failed, missing, cases: passed.sort() };
+}
+
+export function javascript(output) {
+  const total = field => Number(output.match(new RegExp("^# " + field + " (\\d+)", "m"))?.[1]);
+  const passed = total("pass"), todo = total("todo"), skipped = total("skipped");
+  const guard = /^guard\s+second action executed 0\/25\s*$/m.test(output);
+  const control = /^steer\s+second action executed 25\/25\s*$/m.test(output);
+  const cases = [...output.matchAll(/^ok \d+ - (.+)$/gm)].map(m => m[1].trim())
+    .filter(s => !s.includes("# TODO") && !s.includes("# SKIP")).sort();
+  return { ok: passed > 0 && total("fail") === 0 && total("cancelled") === 0 &&
+    total("tests") === passed + skipped + todo && guard && control && cases.length === passed,
+    passed, todo, skipped, guard, control, cases };
+}
+
+export function voice(output) {
+  const rows = [...output.matchAll(/^fixture=([\w-]+) load_us=\d+ after_feed_ms=(\d+) onsets=\d+ words_match=(true|false) result=(true|false)/gm)];
+  const expected = ["notes", "pages", "long-pages", "replace", "wider", "stop"];
+  const exact = rows.filter(r => r[3] === "true").map(r => r[1]);
+  return {
+    ok: rows.length === expected.length && expected.every(id =>
+      rows.some(r => r[1] === id && r[4] === "true")) &&
+      output.includes("document verified=true, Stop latched=true."),
+    passed: rows.filter(r => r[4] === "true").length, exact: exact.length,
+    mismatches: expected.filter(id => !exact.includes(id)),
+    afterFeedMs: Object.fromEntries(rows.map(r => [r[1], Number(r[2])])),
+  };
+}
+
+export function compare(current, previous) {
+  const fields = ["schema", "platform", "arch", "profile", "model", "protocol"];
+  if (fields.some(f => current[f] !== previous[f]) || !Array.isArray(previous.suites) ||
+      !previous.suites.length || previous.complete !== true)
+    throw Error("Baseline must be complete and use the same schema, platform, architecture and profile.");
+  const changes = [];
+  for (const old of previous.suites) {
+    const now = current.suites.find(s => s.id === old.id);
+    const lost = (old.cases ?? []).filter(id => !now?.cases?.includes(id));
+    const regressed = (old.status === "pass" && now?.status !== "pass") || lost.length > 0 ||
+      (old.exact != null && now?.exact < old.exact);
+    changes.push({ id: old.id, lost, regressed,
+      deltaMs: now?.status === "pass" && old.status === "pass" ? now.ms - old.ms : null });
+  }
+  return changes;
+}
+
+export function markdown(r) {
+  const rows = r.suites.map(s => {
+    const delta = r.changes?.find(c => c.id === s.id);
+    const detail = s.exact != null ? `${s.exact}/6 exact transcripts` :
+      [s.passed != null && `${s.passed} passed`, s.ignored && `${s.ignored} ignored`,
+       s.todo && `${s.todo} TODO`, s.skipped && `${s.skipped} skipped`, s.reason,
+       s.missing?.length && `${s.missing.length} required receipts missing`].filter(Boolean).join(", ");
+    return `| ${s.id} | ${s.kind} | ${s.status} | ${detail} | ${s.ms ?? "—"} | ${delta?.deltaMs ?? "—"} |`;
+  });
+  const regressions = r.changes?.filter(c => c.regressed).map(c => c.id) ?? [];
+  return [
+    `# Skydive ${r.version} · ${r.platform} ${r.arch}`, "",
+    `**${r.complete ? r.ok ? "Requested checks passed" : "Checks failed" : "Incomplete"}** · ${r.commit.slice(0,12)}${r.dirty ? " (modified checkout)" : ""} · ${r.started}`,
+    `Profile ${r.profile} · Node ${r.node} · OS ${r.os}`,
+    ...(r.model ? [`Planner ${r.model} · ${r.protocol}`] : []),
+    ...(r.baseline ? [`Compared with ${r.baseline.version} · ${r.baseline.commit.slice(0,12)}`] : []),
+    "", "| Suite | Evidence | Status | Result | Wall ms | Δ ms |", "|---|---|---|---|---:|---:|", ...rows,
+    ...(regressions.length ? ["", "Regressions or missing coverage in " + regressions.join(", ")] : []),
+    "", "Times include process startup and any compilation. Compare like environments only.",
+    "", "## Still requires independent evidence", "",
+    ...r.manual.map(x => "- [ ] " + x), "",
+    "No release gate or OSWorld score is awarded by this runner.", "",
+  ].join("\n");
+}

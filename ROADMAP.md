@@ -60,6 +60,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 · Read-only vision.** Both planner protocols now use a separate visual instruction set. Dated sales and visual localization probes passed after the change. [ ] Test real browser capture and a held-out report layout with an ambiguous or missing day before treating this as reliable. [Evidence](docs/benchmarks.md#read-only-vision-planning)
 
+**M1–M3 · Version benchmarks.** Run the offline suite for version tags and manual CI dispatches. Compare matched versions, archive the report and keep hardware and official evaluation open. [ ] Inspect the first hosted Mac and Windows reports before claiming parity. [Evidence](docs/benchmarks.md#version-benchmark-reports)
+
 **Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.
