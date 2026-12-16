@@ -30,6 +30,8 @@ On this Mac a read-only check found 13 English regions advertised by the speech 
 
 The handoff regression allows a single pointer movement of at most one point in the first 110 ms of a Mac confirmation, only while the composer still owns the review. A click, key, scroll, drag, larger motion or additional movement cancels. After the composer yields the host checks the original target for up to 1.2 seconds and requires 350 ms of quiet input. Tests cover the initial transition, a bystander, secondary input, lost focus, missing monitoring and timeout. These limits are implementation choices. Real trackpad and focus timing remain unmeasured.
 
+The native voice replay routes a final question with no renderer, rejects a stale final and invalidates the sharing choice on a newer speech onset. A synthetic foreground confirmation binds one command and cannot authorize a planner request. The Mac button test uses offscreen events to check release outside, token replacement, withdrawal and replay. WebView smoke checks restore a hidden decision, reject automatic focus and remote calls, then count one explicitly approved text request against a fake planner. The tests use no microphone or real provider.
+
 ## 0.6 control and media checks
 
 The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.

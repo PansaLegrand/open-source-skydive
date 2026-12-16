@@ -431,7 +431,8 @@ struct Host {
     rt: Runtime,
     token: u64,
     target: WindowInfo,
-    handoff: Option<(focus::Candidate, WebviewWindow)>,
+    handoff: Option<(focus::Candidate, Option<WebviewWindow>)>,
+    spoken: Option<String>,
     review: Option<ControlReview>,
     guard: Guard,
     color: String,
@@ -462,8 +463,15 @@ impl Host {
                 return Err(STOPPED);
             }
             let valid = || self.guard.valid(g) && lock_session(&self.rt).current(self.token);
-            let since = candidate.yield_focus(composer, valid)?;
-            let _ = self.app.emit_to("main", "symbol:yielded", self.token);
+            let since = if let Some(composer) = composer {
+                let since = candidate.yield_focus(composer, valid)?;
+                let _ = self.app.emit_to("main", "symbol:yielded", self.token);
+                since
+            } else {
+                // The native Use button never takes keyboard focus. Refuse
+                // any mismatch instead of bringing a different window forward.
+                candidate.confirm_foreground()?
+            };
             return candidate.returned(since, valid);
         }
         let deadline = Instant::now() + WAIT_FOCUS;
@@ -991,11 +999,15 @@ impl Host {
         if self.handoff.is_some() {
             s.feedback = Some((Instant::now(), result.is_ok()));
         }
-        if result.is_err() || self.guard.voice {
+        if result.is_err() || (self.guard.voice && self.spoken.is_none()) {
             s.guided = None;
         }
         drop(s);
         overlay::hide(&self.app);
+        if let Some(text) = self.spoken {
+            handsfree::result(&self.app, &self.rt, self.token, text, result);
+            return;
+        }
         match result {
             Ok(msg) => tell(&self.app, self.token, "done", &msg),
             Err(msg) => tell(&self.app, self.token, "error", msg),
@@ -1041,12 +1053,34 @@ pub async fn start_assist(
     review_turn: Option<u64>,
 ) -> Answer<u64> {
     check_main(&window)?;
+    start_local(
+        &app,
+        &state,
+        Some(window),
+        command,
+        expected_turn,
+        review_turn,
+    )
+}
+
+pub(super) fn start_local(
+    app: &AppHandle,
+    state: &Runtime,
+    window: Option<WebviewWindow>,
+    command: Option<String>,
+    expected_turn: u64,
+    review_turn: Option<u64>,
+) -> Answer<u64> {
     if smoke_requested() {
         return Err("Assist is disabled during smoke checks.");
     }
     let caps = native::capabilities();
     let typed = command.as_deref().map(parse).transpose();
-    let mut s = lock_session(&state);
+    let native_voice = window.is_none();
+    let mut s = lock_session(state);
+    if native_voice && (s.handsfree.is_none() || command.is_none()) {
+        return Err(STOPPED);
+    }
     if !s.current(expected_turn) {
         return Err(STOPPED);
     }
@@ -1077,14 +1111,15 @@ pub async fn start_assist(
         alive: Arc::new(AtomicBool::new(true)),
         gate: InterruptGate::default(),
         started: Instant::now(),
-        voice: typed.is_none(),
+        voice: typed.is_none() || native_voice,
     };
     let host = Host {
         app: app.clone(),
-        rt: Arc::clone(&state),
+        rt: Arc::clone(state),
         token,
         target,
         handoff,
+        spoken: if native_voice { command } else { None },
         review,
         guard: guard.clone(),
         color: s.ink_color.clone(),
@@ -1092,13 +1127,13 @@ pub async fn start_assist(
     s.assist = Some(Run { guard, token });
     trace("started", token);
     drop(s);
-    overlay::hide(&app);
+    overlay::hide(app);
     if std::thread::Builder::new()
         .name("local-assist".into())
         .spawn(move || host.run(typed))
         .is_err()
     {
-        let mut s = lock_session(&state);
+        let mut s = lock_session(state);
         if s.current(token) {
             s.assist.take();
         }
@@ -1108,9 +1143,9 @@ pub async fn start_assist(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    pub(super) fn target() -> WindowInfo {
+    pub(in crate::session) fn target() -> WindowInfo {
         WindowInfo {
             id: 5,
             pid: 9,

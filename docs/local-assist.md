@@ -8,6 +8,10 @@ On a Mac, hover to reveal the microphone or try Command Shift Space when availab
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
+With the field collapsed, say `wider` from a disposable window on a supported Mac. For a suggested window the symbol displays the request and the app. Click **Use** to confirm that one step or **Stop** to cancel. This button stays outside the typing field. Only the previously selected or confirmed window can receive a supported change.
+
+For a question like “Why is format unavailable?”, click the symbol to inspect the words. If a planner is connected, **Share text only** ends local listening and sends that one question for a text answer. Cancel sends nothing. The separate **Voice & screen sharing** feature requires its own review.
+
 ## Try the previous window
 
 With window access already available, focus a disposable, resizable window. Click the symbol, type `wider` and check the suggested app. **Cancel** keeps the draft. **Use** dismisses the field for this one local operation. Leave the pointer and keyboard alone. Skydive checks whether focus returned, shows the preview and checks the width after the operation. Click the symbol again for the result. To reverse a verified resize, invoke the symbol from the same window and type `undo resize`.

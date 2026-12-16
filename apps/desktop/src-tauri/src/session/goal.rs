@@ -327,7 +327,7 @@ impl Goal {
     }
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Route {
     Launch { app: String },
@@ -389,7 +389,24 @@ pub async fn route_request(
     expected_turn: u64,
 ) -> Answer<Route> {
     check_main(&window)?;
+    route(&state, text, expected_turn, None).await
+}
+
+// Both sources enter here. The caller never supplies a goal or launch permit.
+pub(super) async fn route(
+    state: &Runtime,
+    text: String,
+    expected_turn: u64,
+    speech_arrival: Option<Instant>,
+) -> Answer<Route> {
+    let spoken = speech_arrival.is_some();
     let goal = Goal::from_final(&text)?;
+    {
+        let s = lock_session(state);
+        if !s.current(expected_turn) || spoken != s.handsfree.is_some() {
+            return Err("Request superseded. Mute before typing.");
+        }
+    }
     let installed = if let Goal::OpenApp { app } | Goal::CreateDocument { app } = &goal {
         let cmd = format!("open {app}");
         tauri::async_runtime::spawn_blocking(move || {
@@ -400,12 +417,15 @@ pub async fn route_request(
     } else {
         false
     };
-    let mut s = lock_session(&state);
+    if speech_arrival.is_some_and(|when| when.elapsed() > handsfree::MAX_DELAY) {
+        return Err("Speech arrived late. Please repeat the request.");
+    }
+    let mut s = lock_session(state);
+    if !s.current(expected_turn) || spoken != s.handsfree.is_some() {
+        return Err("Request superseded.");
+    }
     if s.capture.is_some() {
         return Err("Clear the image first.");
-    }
-    if !s.current(expected_turn) {
-        return Err("Request superseded.");
     }
     if goal == Goal::LocalControl && s.scope().is_none() && !smoke_requested() {
         let caps = native::capabilities();

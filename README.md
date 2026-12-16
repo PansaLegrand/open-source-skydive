@@ -26,6 +26,8 @@ Questions like “Why is format not available?” and “Point to the Save butto
 
 ### Try it
 
+**Mac voice preview.** On a supported Mac, say “wider” from a disposable window. Check the app name and click **Use** on the symbol. When a question needs an optional planner, **Share text only** stops listening and sends just the reviewed question. [See the checks and limitations](docs/benchmarks.md#07-compact-desktop-entry).
+
 1. Click the symbol and type `open Calculator`. This local command needs no endpoint or microphone. If verification times out, check whether the app opened before resuming. Skydive issues the launch once.
 2. Try `open a new doc in pages`. Check the offer and press **Cancel**. If you explicitly choose **Open Pages only**, the verified outcome is an application launch.
 3. With window permissions already granted, focus a disposable window, click the symbol and type `wider`. Check the suggested app before choosing **Use**. The handoff is experimental. Skydive checks focus after dismissing the field. It pauses on a different window, lost focus or new input.

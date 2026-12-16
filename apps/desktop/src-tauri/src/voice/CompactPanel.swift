@@ -4,6 +4,7 @@ import AppKit
 import Carbon.HIToolbox
 
 public typealias SkydivePanelAction = @convention(c) (Int32) -> Void
+public typealias SkydivePanelApproval = @convention(c) (UInt64) -> Void
 private enum Action: Int32 { case type = 1, voice, stop, settings, quit }
 private enum Phase: Int32 {
   case idle, working, listening, question, finished, hidden, stopping
@@ -66,8 +67,8 @@ private final class Pill: NSView {
   }
 }
 
-private final class PanelButton: NSButton {
-  enum Glyph { case mark, microphone, mute, more, stop, dismiss }
+private class PanelButton: NSButton {
+  enum Glyph { case mark, microphone, mute, more, use, stop, dismiss }
   var glyph: Glyph = .mark { didSet { needsDisplay = true } }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -119,6 +120,12 @@ private final class PanelButton: NSButton {
         path.line(to: NSPoint(x: 10, y: 10))
       }
       path.stroke()
+    case .use:
+      if isHighlighted { NSColor.white.setFill() }
+      NSBezierPath(roundedRect: NSRect(x: -27, y: -17, width: 54, height: 34),
+                   xRadius: 17, yRadius: 17).fill()
+      ("Use" as NSString).draw(at: NSPoint(x: -12, y: -8),
+        withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink])
     case .stop:
       NSColor(srgbRed: 1, green: 0.93, blue: 0.89, alpha: 1).setFill()
       NSBezierPath(roundedRect: NSRect(x: -36, y: -17, width: 72, height: 34),
@@ -136,6 +143,47 @@ private final class PanelButton: NSButton {
       path.line(to: NSPoint(x: 5, y: -5))
       path.stroke()
     }
+  }
+}
+
+private final class UseButton: PanelButton {
+  private(set) var token: UInt64 = 0
+  private var latest: UInt64 = 0
+  private var pressed: UInt64 = 0
+
+  func suggest(_ next: UInt64) {
+    guard next != token else { return }
+    pressed = 0
+    isHighlighted = false
+    // Rust issues strictly increasing identifiers. A delayed refresh must
+    // never restore a consumed or withdrawn suggestion.
+    token = next > latest ? next : 0
+    latest = max(latest, next)
+    isHidden = token == 0
+    if isHidden { setAccessibilityHelp(nil) }
+  }
+
+  // Avoid a nested tracking loop. AppKit can deliver replacements, Stop
+  // and withdrawals while the mouse is held down.
+  override func mouseDown(with event: NSEvent) {
+    pressed = token
+    isHighlighted = pressed != 0
+  }
+
+  private func contains(_ event: NSEvent) -> Bool {
+    event.window === window && bounds.contains(convert(event.locationInWindow, from: nil))
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    isHighlighted = pressed != 0 && contains(event)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    let captured = pressed
+    pressed = 0
+    isHighlighted = false
+    guard captured != 0, captured == token, contains(event) else { return }
+    sendAction(action, to: target)
   }
 }
 
@@ -165,11 +213,13 @@ private func hotKeyHandler(
   private let mark = PanelButton()
   private let more = PanelButton()
   private let mic = PanelButton()
+  private let use = UseButton()
   private let stop = PanelButton()
   private let closeButton = PanelButton()
   private let title = NSTextField(labelWithString: "")
   private let detail = NSTextField(labelWithString: "")
   private let event: SkydivePanelAction
+  private let approve: SkydivePanelApproval
   private var phase: Phase = .idle
   private var expanded = false
   private var display: NSNumber?
@@ -178,8 +228,9 @@ private func hotKeyHandler(
   private var handler: EventHandlerRef?
   private var keyDown = false
 
-  init(action: @escaping SkydivePanelAction) {
+  init(action: @escaping SkydivePanelAction, approval: @escaping SkydivePanelApproval) {
     event = action
+    approve = approval
     super.init()
     panel.isFloatingPanel = true
     panel.level = .floating
@@ -201,6 +252,7 @@ private func hotKeyHandler(
     button(mark, .mark, "Open request field", #selector(compose))
     button(more, .more, "Skydive menu", #selector(menu))
     button(mic, .microphone, "Start hands-free listening", #selector(voice))
+    button(use, .use, "Use the suggested window for this request", #selector(useNow))
     button(stop, .stop, "Stop task and sharing", #selector(stopNow))
     stop.sendAction(on: .leftMouseDown)
     button(closeButton, .dismiss, "Dismiss result", #selector(dismiss))
@@ -279,11 +331,24 @@ private func hotKeyHandler(
     }
   }
 
-  @objc private func compose() { event(Action.type.rawValue) }
+  @objc private func compose() {
+    use.suggest(0)
+    event(Action.type.rawValue)
+  }
   @objc private func voice() {
+    use.suggest(0)
     if phase != .stopping { event(Action.voice.rawValue) }
   }
-  @objc private func stopNow() { event(Action.stop.rawValue) }
+  @objc private func useNow() {
+    let token = use.token
+    guard token != 0, phase == .listening, panel.isVisible, Surface.current === self else { return }
+    use.suggest(0)
+    approve(token)
+  }
+  @objc private func stopNow() {
+    use.suggest(0)
+    event(Action.stop.rawValue)
+  }
   @objc private func settings() { event(Action.settings.rawValue) }
   @objc private func quit() { event(Action.quit.rawValue) }
   @objc private func dismiss() { update(.idle, "", "") }
@@ -340,21 +405,26 @@ private func hotKeyHandler(
     reflow()
   }
 
-  func update(_ newPhase: Phase, _ status: String, _ scope: String) {
+  func update(_ newPhase: Phase, _ status: String, _ scope: String, _ token: UInt64 = 0) {
     let changed = phase != newPhase
+    let previous = use.token
+    use.suggest(newPhase == .listening ? token : 0)
     phase = newPhase
     panel.sharingType = newPhase == .idle ? .readOnly : .none
     if changed { expanded = false }
     title.stringValue = status.isEmpty ? phase.label : status
     detail.stringValue = scope
+    let suggested = use.token != 0 && previous != use.token
+    if suggested { use.setAccessibilityHelp("\(title.stringValue). \(scope)") }
     if changed || pill.menu == nil {
       pill.menu?.cancelTracking()
       pill.menu = buildMenu()
     }
     reflow()
-    if changed && phase != .hidden && phase != .idle {
+    if (changed || suggested) && phase != .hidden && phase != .idle {
       NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
-        .announcement: [title.stringValue, scope].filter { !$0.isEmpty }.joined(separator: ". "),
+        .announcement: [title.stringValue, scope, suggested ? "Use the suggested window?" : ""]
+          .filter { !$0.isEmpty }.joined(separator: ". "),
         .priority: NSAccessibilityPriorityLevel.medium.rawValue,
       ])
     }
@@ -393,7 +463,8 @@ private func hotKeyHandler(
     let listening = phase == .listening
     let micVisible = (idle && expanded) || listening
     let trailing: CGFloat = phase.cancellable ? 82 : 44
-    let fixed: CGFloat = 60 + (listening ? 44 : 0) + trailing
+    let useWidth: CGFloat = use.token == 0 ? 0 : 62
+    let fixed: CGFloat = 60 + (listening ? 44 : 0) + useWidth + trailing
     let available = min(frame.width - fixed - 16, 260)
     guard frame.width >= 150, frame.height >= 70, idle || available >= 68 else {
       if phase.cancellable { stopNow() }
@@ -436,6 +507,8 @@ private func hotKeyHandler(
       + (registration == nil ? "" : " (⌘⇧Space)")
     mic.frame = NSRect(x: idle ? 88 : width-trailing-44, y: row, width: 44, height: 44)
     mic.isHidden = !micVisible
+    use.frame = NSRect(x: mic.frame.minX-useWidth, y: row, width: useWidth, height: 44)
+    use.isHidden = use.token == 0
     stop.frame = NSRect(x: width-trailing, y: row, width: trailing, height: 44)
     stop.isHidden = !phase.cancellable
     closeButton.frame = NSRect(x: width-46, y: row, width: 44, height: 44)
@@ -451,6 +524,7 @@ private func hotKeyHandler(
   }
 
   func close() {
+    use.suggest(0)
     if let registration { UnregisterEventHotKey(registration) }
     if let handler { RemoveEventHandler(handler) }
     NotificationCenter.default.removeObserver(self)
@@ -462,11 +536,12 @@ private func hotKeyHandler(
 }
 
 @_cdecl("skydive_panel_start")
-public func skydivePanelStart(_ action: @escaping SkydivePanelAction) -> Bool {
+public func skydivePanelStart(_ action: @escaping SkydivePanelAction,
+                              _ approval: @escaping SkydivePanelApproval) -> Bool {
   guard Thread.isMainThread else { return false }
   return MainActor.assumeIsolated {
     guard Surface.current == nil, !NSScreen.screens.isEmpty else { return false }
-    let surface = Surface(action: action)
+    let surface = Surface(action: action, approval: approval)
     Surface.current = surface
     surface.update(.idle, "", "")
     guard surface.visible else {
@@ -486,11 +561,12 @@ private func panelText(_ pointer: UnsafePointer<CChar>?) -> String {
 }
 
 @_cdecl("skydive_panel_update")
-public func skydivePanelUpdate(_ state: Int32, _ status: UnsafePointer<CChar>?, _ scope: UnsafePointer<CChar>?) {
+public func skydivePanelUpdate(_ state: Int32, _ status: UnsafePointer<CChar>?,
+                               _ scope: UnsafePointer<CChar>?, _ token: UInt64) {
   guard let phase = Phase(rawValue: state) else { return }
   let label = panelText(status)
   let secondary = panelText(scope)
-  DispatchQueue.main.async { Surface.current?.update(phase, label, secondary) }
+  DispatchQueue.main.async { Surface.current?.update(phase, label, secondary, token) }
 }
 
 @_cdecl("skydive_panel_close")

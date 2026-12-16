@@ -10,6 +10,19 @@ const invoke = nativeInvoke && ((command, args) => {
     if (command === "propose" || command === "start_live") replay.outbound++;
     if (command === "launch_application" || command === "apply_proposal" || command === "start_assist")
       replay.actions.push(command);
+    // The speech smoke fixture supplies snapshots only. Fail closed on any
+    // routing, focus, sharing or effect request from a presentation event.
+    if (replay.snapshot && command !== "expand_launcher") {
+      if (command === "session_status") return Promise.resolve(replay.snapshot);
+      if (command === "propose" && replay.answer) {
+        replay.shared = args;
+        const id = replay.snapshot.turn_id + 1;
+        replay.snapshot = { ...replay.snapshot, turn_id: id, listening: false, speech_card: null };
+        return Promise.resolve({ id, plan: replay.answer, marks: [] });
+      }
+      replay.unexpected.push(command);
+      return Promise.reject("Unexpected IPC during speech replay.");
+    }
   }
   return nativeInvoke(command, args);
 });
@@ -81,7 +94,8 @@ async function shell(action, expectedTurn = session.turn_id) {
   if (action === "collapse" && (planning || issuing || session.controller_state === "issuing"))
     return false;
   try {
-    await invoke("shell_action", { action, expectedTurn });
+    const requested = action === "collapse" && hasLocalDraft() ? "collapse_protected" : action;
+    await invoke("shell_action", { action: requested, expectedTurn });
     if (action === "collapse") hiddenComposer = true;
     return true;
   } catch (err) {
@@ -90,8 +104,20 @@ async function shell(action, expectedTurn = session.turn_id) {
   }
 }
 
-function showComposer(kind) {
+async function showComposer(kind) {
   hiddenComposer = false;
+  // A sleeping WebView may have missed every intermediate speech event.
+  // Only a user opening the symbol may move focus to the composer.
+  const revision = speechRevision;
+  const generation = epoch;
+  const current = await invoke("session_status").catch(() => null);
+  if (hiddenComposer || revision !== speechRevision || generation !== epoch) return;
+  if (current && current.turn_id >= session.turn_id) {
+    session = current;
+    renderSpeechCard();
+    renderStatus();
+    controls();
+  }
   if (kind === "settings" && !busy && !assisting && !hasVoice() && livePhase === "idle") {
     menu(false);
     toggleSettings(true);
@@ -111,29 +137,134 @@ function acceptsSpeech(phase, turn) {
   return !["onset", "partial", "final", "listening"].includes(phase) || turn > lastVoiceFinal;
 }
 
+function currentSpeechCard(snapshot) {
+  const card = snapshot?.speech_card;
+  if (!card || !snapshot.listening || !Number.isSafeInteger(card.turn) || card.turn !== snapshot.turn_id ||
+      typeof card.text !== "string" || !card.text.trim() || !card.route) return null;
+  if (["offer", "target"].includes(card.route.kind) && card.route.id !== card.turn) return null;
+  return card;
+}
+
+function hasLocalDraft() {
+  return typedDraft || takingOver || image || livePhase !== "idle" ||
+    !$("config").hidden || !$("assist-panel").hidden || !$("sample-setup").hidden;
+}
+
+function renderSpeechCard() {
+  const card = currentSpeechCard(session);
+  if (!card || hasLocalDraft() || planning || issuing || busy || assisting ||
+      card.turn < lastVoiceOnset || card.turn < lastVoiceFinal) return false;
+  const { turn, text, route } = card;
+  lastVoiceOnset = lastVoiceFinal = turn;
+  cleanReview();
+  voiceDraft = text;
+  $("request").value = text;
+  switch (route.kind) {
+    case "offer":
+      showOpenOnly(turn, route.app);
+      break;
+    case "target":
+      showTarget(turn, route.app, text);
+      break;
+    case "permission":
+      showPermission(route.permission);
+      break;
+    case "reply":
+      status(route.message);
+      break;
+    case "ask":
+      if (!session.planner_connected) {
+        status("I can’t answer that locally. Your words stayed on this device.");
+        break;
+      }
+      proposalId = turn;
+      $("review").hidden = false;
+      $("heading").textContent = "Share this text with " + session.model + "?";
+      $("body").textContent = "“" + text + "”";
+      $("details").textContent = "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
+      choice("Share text only", () => shareSpeech(card), true);
+      choice("Cancel", () => stopAll("Nothing was sent."));
+      status("Your words are still on this device.");
+      break;
+    default:
+      status("This voice result is unavailable. Try again.", true);
+  }
+  return true;
+}
+
+async function shareSpeech(card) {
+  const { turn, text } = card;
+  if (hiddenComposer || issuing || busy || assisting || planning || hasLocalDraft() ||
+      proposalId !== turn || session.turn_id !== turn || voiceDraft !== text ||
+      $("request").value !== text || card.route.kind !== "ask") return;
+  const generation = ++epoch;
+  const revision = speechRevision;
+  const model = session.model;
+  cleanReview();
+  planning = true;
+  controls();
+  resize();
+  try {
+    const fresh = await invoke("session_status");
+    if (generation !== epoch) return;
+    const current = currentSpeechCard(fresh);
+    if (revision !== speechRevision || hiddenComposer || hasLocalDraft() ||
+        current?.turn !== turn || current.text !== text || current.route.kind !== "ask" ||
+        !fresh.planner_connected || fresh.model !== model || voiceDraft !== text ||
+        $("request").value !== text) {
+      status("This voice request changed. Nothing was sent.");
+      return;
+    }
+    status("Stopping listening and asking for a text reply…");
+    renderStatus();
+    // The host checks the exact text and turn, ends listening and omits
+    // history, window observations, screenshots and action capabilities.
+    const reply = await invoke("propose", {
+      task: text, image: null, previewId: null, speechTurn: turn,
+    });
+    if (generation !== epoch) return;
+    const next = await invoke("session_status");
+    if (generation !== epoch || next.turn_id < session.turn_id) return;
+    session = next;
+    if (reply.id !== next.turn_id || voiceDraft !== text || $("request").value !== text) return;
+    if (reply.plan?.kind !== "answer" || typeof reply.plan.text !== "string" ||
+        reply.assist_hint || reply.marks?.length || reply.overlay_shown)
+      throw Error("Unexpected planner action");
+    showProposal(reply);
+  } catch {
+    const next = await invoke("session_status").catch(() => null);
+    if (generation !== epoch) return;
+    if (next && next.turn_id >= session.turn_id) session = next;
+    status("I couldn’t get a text reply. Nothing was run.", true);
+  } finally {
+    if (generation === epoch) {
+      planning = false;
+      renderStatus();
+      controls();
+      resize();
+    }
+  }
+}
+
 async function speechUpdate({ payload }) {
   if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
   const { phase, turn, text } = payload;
   const incoming = ["onset", "partial", "final"].includes(phase);
-  // Tauri event listeners can overlap while fetching a snapshot. Seal a final
-  // synchronously, before a late partial or onset can reset its draft.
-  if (phase === "final") lastVoiceFinal = turn;
+  // Seal the transcript before awaiting a snapshot. Native Rust has already
+  // routed the turn, so even a duplicate final must remain display-only.
+  if (phase === "final" || phase === "resolved") lastVoiceFinal = turn;
   const revision = ++speechRevision;
   const next = await invoke("session_status").catch(() => null);
   if (revision !== speechRevision || !next || next.turn_id !== turn ||
       next.turn_id < session.turn_id || (incoming && !next.listening)) return;
   session = next;
-  if (hasVoice() && (typedDraft || image || livePhase !== "idle" || !$("config").hidden)) {
-    // The registered shortcut may fire while a local draft or image is open.
-    // Mute is one-way, even if another control already stopped this listener.
+  if (hasLocalDraft()) {
     controls();
-    await shell("mute", turn);
-    if (revision !== speechRevision) return;
-    status("Keep your draft. Clear it before starting voice.");
-    revealDecision();
+    if (hasVoice() && await shell("mute", turn) && revision === speechRevision)
+      status("Keep your draft. Clear it before starting voice.");
     return;
   }
-  if (incoming && turn > lastVoiceOnset) {
+  if ((incoming || phase === "resolved") && turn > lastVoiceOnset) {
     lastVoiceOnset = turn;
     ++epoch;
     ++assistTicket;
@@ -148,11 +279,14 @@ async function speechUpdate({ payload }) {
   } else if (phase === "final") {
     voiceDraft = text;
     $("request").value = text;
-    await submit(false, turn);
+    status("Checking on this device…");
+  } else if (phase === "resolved") {
+    if (!renderSpeechCard() && !planning) status(text || "");
   } else if (phase === "error") {
+    cleanReview();
     status(text, true);
-    revealDecision();
   } else {
+    if (voiceDraft && !currentSpeechCard(session) && !planning) cleanReview();
     status(text || "Listening on this device. Say Stop to finish.");
   }
   renderStatus();
@@ -170,7 +304,7 @@ $("mic").onclick = async () => {
   if (!current || current.turn_id < session.turn_id || (!muting && revision !== speechRevision)) return;
   session = current;
   if (muting !== !!hasVoice()) { controls(); return; }
-  if (!muting && (typedDraft || image)) {
+  if (!muting && hasLocalDraft()) {
     status("Send or clear your draft before starting voice.");
     return;
   }
@@ -791,11 +925,13 @@ function renderStatus() {
     ? "Window capture unavailable. Check OS permissions or attach a static image."
     : "Preview the selected window before sending";
   $("context").textContent = win ? "Using " + windowTitle(win) : "";
-  $("context").hidden = !win || !$("assist-panel").hidden || livePhase !== "idle";
+  const textOnly = planning && !!voiceDraft;
+  $("context").hidden = textOnly || !win || !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = !session.planner_connected || (!image && !planning);
   const included = win ? "window title, control text, cursor" : "";
-  $("sharing").textContent =
-    "Planner input · " +
+  $("sharing").textContent = textOnly
+    ? "Planner input · current transcript only"
+    : "Planner input · " +
     ["request", "recent turns", included, image ? "image" : ""]
       .filter(Boolean)
       .join(", ");
@@ -858,14 +994,16 @@ function controls() {
     ? "Live microphone guidance requires macOS."
     : "Review what is shared before starting.";
   for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
-  $("submit").disabled = locked;
+  const uneditedSpeech = !!voiceDraft && !planning;
+  $("submit").disabled = locked || uneditedSpeech;
   $("disconnect").disabled = busy || issuing;
   $("connect").disabled = busy || issuing;
   $("submit").textContent = planning ? "Stop" : "↑";
   $("submit").setAttribute("aria-label", planning ? "Stop" : "Send request");
-  $("submit").title = planning ? "Stop" : "Send request";
+  $("submit").title = uneditedSpeech ? "Edit the transcript to start a new request" : planning ? "Stop" : "Send request";
   $("mic").hidden = session.capabilities.platform !== "macos";
-  $("mic").disabled = $("mic").hidden || (!hasVoice() && (locked || planning || !!image));
+  $("mic").disabled = $("mic").hidden || (planning && !!voiceDraft) ||
+    (!hasVoice() && (locked || planning || !!image));
   $("collapse").disabled = planning || issuing || session.controller_state === "issuing";
   $("collapse").hidden = !hasSymbol;
   $("more").disabled = hasVoice() || planning || locked || assisting;
@@ -1060,7 +1198,8 @@ function showTarget(id, app, task) {
   $("heading").textContent = "Use the previous window in " + app + "?";
   $("body").textContent = "“" + task + "” will run once on this device. Skydive will return focus and check the window first.";
   choice("Use " + app, () => {
-    if (proposalId !== id || $("request").value.trim() !== task || session.turn_id !== id) return;
+    const draft = $("request").value;
+    if (proposalId !== id || (voiceDraft ? draft : draft.trim()) !== task || session.turn_id !== id) return;
     cleanReview();
     void beginAssist(task, true, id, true);
   }, true);
@@ -1178,14 +1317,7 @@ function showProposal(reply) {
   resize();
 }
 
-async function submit(plannerOnly = false, speechTurn = null) {
-  const localOnly = speechTurn !== null || hasVoice() ||
-    (!!voiceDraft && $("request").value === voiceDraft);
-  if (localOnly && (plannerOnly || image)) {
-    status("This voice request stays on your device. Type a new request to share an image.");
-    revealDecision();
-    return;
-  }
+async function submit(plannerOnly = false) {
   if (assisting || !$("assist-panel").hidden) return;
   if (
     issuing ||
@@ -1200,7 +1332,12 @@ async function submit(plannerOnly = false, speechTurn = null) {
     await stopAll("Stopped the pending request.");
     return;
   }
-  if (speechTurn !== null && speechTurn !== session.turn_id) return;
+  // A transcript never re-enters the typed router, including after Mute or
+  // Stop. Only editing the field creates a new, independently typed request.
+  if (hasVoice() || voiceDraft) {
+    status("Edit the text to start a new request.");
+    return;
+  }
   menu(false);
   const task = $("request").value.trim();
   if (!task) return status("Enter an app command or describe a task.", true);
@@ -1211,7 +1348,7 @@ async function submit(plannerOnly = false, speechTurn = null) {
   cleanReview();
   typedDraft = false;
   const generation = ++epoch;
-  const expectedTurn = speechTurn ?? session.turn_id;
+  const expectedTurn = session.turn_id;
 
   if (!plannerOnly && !image) {
     planning = true;
@@ -1280,7 +1417,7 @@ async function submit(plannerOnly = false, speechTurn = null) {
       return;
     }
     if (route.kind !== "ask") return status("I couldn’t confirm this request.", true);
-    if (localOnly || hasVoice()) {
+    if (voiceDraft || hasVoice()) {
       status("I can’t do that locally. Your words stayed on this device.");
       revealDecision();
       return;
@@ -1298,7 +1435,7 @@ async function submit(plannerOnly = false, speechTurn = null) {
   }
 
   // Every path to remote inference crosses this boundary, including images.
-  if (localOnly || hasVoice()) return;
+  if (voiceDraft || hasVoice()) return;
   if (!session.planner_connected && task !== "smoke guide") {
     status("I can open installed apps locally. Ask for a specific action, or connect a planner in Settings for more help.");
     return;
@@ -1350,9 +1487,11 @@ $("command").onsubmit = async (e) => {
   if ($("request").value === draft) await submit();
 };
 $("request").oninput = () => {
+  if (voiceDraft && $("request").value.trim() === voiceDraft.trim()) return;
   ++speechRevision;
   typedDraft = !!$("request").value;
   voiceDraft = "";
+  controls();
   if (!takingOver && (hasVoice() || assisting || planning || proposalId || !$("review").hidden)) {
     takingOver = stopAll("Previous request cleared.").finally(() => { takingOver = null; });
   }
@@ -1610,6 +1749,11 @@ async function init() {
   }
   if (listen) {
     await listen("symbol:open", ({payload}) => showComposer(payload));
+    await listen("symbol:voice-request", ({ payload }) => {
+      if (payload !== session.turn_id || hiddenComposer || document.hidden || hasVoice()) return;
+      if (hasLocalDraft()) return status("Finish or clear your draft before starting voice.");
+      $("mic").click();
+    });
     await listen("symbol:yielded", ({payload}) => {
       if (assisting && payload > assistStartedAt && (assistToken === null || assistToken === payload))
         hiddenComposer = true;
@@ -1729,25 +1873,84 @@ async function init() {
       ) {
         throw Error("Launcher could access the isolated practice controller.");
       }
-      // A native hotkey bypasses the webview microphone button. A final must
-      // never route an existing attachment or a local transcript to a provider.
+      // Voice events are presentation-only. Replay them against an isolated
+      // snapshot, including a hidden target and an explicit text-only grant.
       const initial = session;
-      session = { ...session, planner_connected: true, listening: true };
-      $("request").value = "open Pages";
-      replay = { actions: [], outbound: 0 };
-      image = "synthetic";
-      await submit(false, session.turn_id);
-      image = null;
-      await submit(true, session.turn_id);
-      if (replay.outbound || replay.actions.length)
-        throw Error("Voice escaped the local-only route.");
-      replay = null;
-      lastVoiceFinal = session.turn_id;
+      const wasHidden = hiddenComposer;
+      const hadSymbol = hasSymbol;
+      hiddenComposer = hasSymbol = true;
+      let turn = session.turn_id + 1;
+      replay = {
+        actions: [], outbound: 0, unexpected: [],
+        snapshot: { ...session, turn_id: turn, planner_connected: true,
+          model: "Test planner", listening: true, speech_card: null },
+      };
+      const speech = (phase, text = "") => speechUpdate({payload: {phase, turn, text}});
+      const card = (text, route) => {
+        ++turn;
+        replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: true,
+          speech_card: { turn, text, route } };
+      };
+      await speech("listening", "Listening on this device · fr-FR");
+      if (!$("result").textContent.includes("fr-FR"))
+        throw Error("The on-device speech locale was lost.");
+      await speech("final", "open Pages");
       for (const phase of ["partial", "onset", "final"])
-        if (acceptsSpeech(phase, session.turn_id))
+        if (acceptsSpeech(phase, turn))
           throw Error("A late or duplicate transcript could replace a completed request.");
-      lastVoiceFinal = -1;
+      if ($("request").value !== "open Pages" || !hiddenComposer)
+        throw Error("Final speech did not stay in the background.");
+      image = "synthetic";
+      await submit();
+      image = null;
+      await submit(true);
+      card("wider", { kind: "target", id: turn + 1, app: "Editor" });
+      await speech("resolved");
+      if (!hiddenComposer || $("request").value !== "wider")
+        throw Error("A target card stole focus or lost its transcript.");
+      cleanReview();
+      await showComposer("type");
+      if ($("actions").firstElementChild?.textContent !== "Use Editor")
+        throw Error("Opening the symbol did not restore the native target.");
+      card("open a new doc in Pages", { kind: "offer", id: turn + 1, app: "Pages" });
+      await speech("resolved");
+      if ($("actions").firstElementChild?.textContent !== "Open Pages only")
+        throw Error("The native launch fallback was not reviewable.");
+      card("Why is Format unavailable?", { kind: "ask" });
+      await speech("resolved");
+      const staleShare = $("actions").firstElementChild;
+      if (staleShare?.textContent !== "Share text only" ||
+          $("actions").lastElementChild?.textContent !== "Cancel")
+        throw Error("Voice disclosure requires a specific choice.");
+      replay.snapshot = { ...replay.snapshot, listening: false, speech_card: null };
+      await staleShare.onclick();
+      await speech("muted", "Microphone off.");
+      await submit();
+      await submit(true);
+      if (!$("review").hidden || !voiceDraft || replay.outbound || replay.actions.length ||
+          replay.unexpected.length)
+        throw Error("A native card, stale share or unedited transcript requested a second action.");
+      const question = "Why is the ruler missing?";
+      card(question, { kind: "ask" });
+      await speech("resolved");
+      replay.answer = { kind: "answer", text: "Text reply" };
+      const approve = $("actions").firstElementChild;
+      await approve.onclick();
+      await approve.onclick();
+      if (replay.outbound !== 1 || replay.unexpected.length || replay.actions.length ||
+          replay.shared?.task !== question || replay.shared.speechTurn !== turn ||
+          replay.shared.image !== null || replay.shared.previewId !== null ||
+          $("body").textContent !== "Text reply" || $("actions").childElementCount !== 1 ||
+          $("actions").firstElementChild?.textContent !== "Clear")
+        throw Error("Text-only consent did not stay bound to the one reviewed question.");
+      replay = null;
       session = initial;
+      hiddenComposer = wasHidden;
+      hasSymbol = hadSymbol;
+      lastVoiceOnset = lastVoiceFinal = -1;
+      voiceDraft = "";
+      cleanReview();
+      renderStatus();
       controls();
       if ($("mic").hidden !== (session.capabilities.platform !== "macos"))
         throw Error("A voice affordance was offered on an unsupported platform.");

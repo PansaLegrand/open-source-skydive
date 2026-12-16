@@ -254,7 +254,41 @@ impl ReturnCheck {
     }
 }
 
+// Reacquire only a hint for a later phrase. It needs a new, named Use
+// decision and can never replace an explicitly selected window.
+pub(super) fn remember_utterance(rt: &Runtime, turn: u64) {
+    let eligible = |s: &Session| {
+        s.current(turn)
+            && s.handsfree.is_some()
+            && s.scope().is_none()
+            && s.candidate.is_none()
+            && !s.issuing
+    };
+    if !eligible(&lock_session(rt)) || smoke_requested() {
+        return;
+    }
+    let caps = native::capabilities();
+    if !caps.accessibility || !caps.global_stop {
+        return;
+    }
+    let then = Instant::now();
+    let candidate = Candidate::capture(&native::list_windows(), std::process::id(), then);
+    let mut s = lock_session(rt);
+    if eligible(&s) {
+        s.candidate = candidate;
+    }
+}
+
 impl Candidate {
+    pub(super) fn confirm_foreground(&self) -> Answer<Instant> {
+        let since = Instant::now();
+        let windows = native::list_windows();
+        if self.revalidate(&windows, false, false, since)? != Focus::Target {
+            return Err(CHANGED);
+        }
+        Ok(since)
+    }
+
     pub(super) fn yield_focus(
         &self,
         window: &WebviewWindow,

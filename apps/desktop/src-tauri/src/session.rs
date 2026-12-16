@@ -71,6 +71,7 @@ pub struct SessionStatus {
     pub assisting: bool,
     pub listening: bool,
     pub starting_voice: bool,
+    pub speech_card: Option<handsfree::Card>,
     pub capabilities: CapabilityReport,
 }
 
@@ -107,6 +108,7 @@ pub struct Session {
     pub(crate) live: Option<listening::Running>,
     assist: Option<assist::Run>,
     pub(crate) handsfree: Option<handsfree::Run>,
+    speech_card: Option<handsfree::Card>,
     undo: Option<assist::Inverse>,
     guided: Option<assist::Reference>,
     control_review: Option<assist::ControlReview>,
@@ -160,6 +162,7 @@ impl Session {
             live: None,
             assist: None,
             handsfree: None,
+            speech_card: None,
             undo: None,
             guided: None,
             control_review: None,
@@ -227,6 +230,7 @@ impl Session {
             );
         }
         self.clear_suggestion();
+        self.speech_card = None;
         self.feedback = None;
         self.guided = None;
         self.control_review = None;
@@ -244,6 +248,7 @@ impl Session {
         self.clear_suggestion();
         self.feedback = None;
         self.handsfree.take();
+        self.speech_card = None;
         self.guided = None;
         self.control_review = None;
         self.capture = None;
@@ -310,6 +315,7 @@ impl Session {
                 .as_ref()
                 .is_some_and(handsfree::Run::listening),
             starting_voice: self.handsfree.as_ref().is_some_and(|v| !v.listening()),
+            speech_card: self.speech_card.clone().filter(|c| self.current(c.turn)),
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
             model: if self.settings.ready() {
@@ -630,13 +636,17 @@ pub async fn propose(
     task: String,
     image: Option<String>,
     preview_id: Option<u64>,
+    speech_turn: Option<u64>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
     overlay::hide(&app);
 
+    let voice_only = speech_turn.is_some();
     let (id, cfg, history, selected_window, rev) = {
         let mut s = lock_session(&state);
-        if s.handsfree.is_some() {
+        if let Some(turn) = speech_turn {
+            s.accept_spoken_question(turn, &task, image.is_some() || preview_id.is_some())?;
+        } else if s.handsfree.is_some() {
             return Err("Mute local speech before sharing anything with a planner.");
         }
         if let (Some(target), Some(data)) = (s.scope(), image.as_ref()) {
@@ -655,8 +665,12 @@ pub async fn propose(
         (
             id,
             s.settings.clone(),
-            s.history.clone(),
-            s.selected_window,
+            if voice_only {
+                Vec::new()
+            } else {
+                s.history.clone()
+            },
+            if voice_only { None } else { s.selected_window },
             s.revision,
         )
     };
@@ -703,6 +717,9 @@ pub async fn propose(
                     }
                 }).await?
             };
+            if voice_only && !matches!(plan, Plan::Answer { .. }) {
+                return Err("This question allows a text answer only. No action was taken.");
+            }
             if selected_window.is_some()
                 && matches!(plan, Plan::OpenApp { .. } | Plan::CreateDocument { .. })
             {
@@ -782,7 +799,9 @@ pub async fn propose(
         }
         s.control_review = review.filter(|_| s.capture.is_none() && marks.len() == 1);
         let assist_hint = s.control_review.as_ref().map(assist::ControlReview::hint);
-        s.push_history(&task, summarize_plan(&plan));
+        if !voice_only {
+            s.push_history(&task, summarize_plan(&plan));
+        }
         (marks, assist_hint)
     };
     let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
@@ -1100,7 +1119,9 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
         if !h.listening() {
             return (1, "Starting microphone", "On device");
         }
-        let detail = if s.pending_action.is_some() {
+        let detail = if s.speech_card.is_some() {
+            "On device · Click for details"
+        } else if s.pending_action.is_some() {
             "On device · Review"
         } else if s.assist.is_some() || s.issuing {
             "On device · Working"

@@ -9,7 +9,7 @@ use std::sync::{
 };
 
 const LIMIT: Duration = Duration::from_secs(90);
-const MAX_DELAY: Duration = Duration::from_secs(2);
+pub(super) const MAX_DELAY: Duration = Duration::from_secs(2);
 const LOST: &str = "Speech input interrupted. Type your request or restart the microphone.";
 
 #[derive(Clone, Copy)]
@@ -155,6 +155,178 @@ struct Update {
     text: String,
 }
 
+// A native decision remains available even if the hidden renderer misses an
+// event. This record is session-only and never goes to planner history.
+#[derive(Clone, Serialize)]
+pub struct Card {
+    pub(super) turn: u64,
+    text: String,
+    route: goal::Route,
+    #[serde(skip)]
+    created: Instant,
+}
+
+impl Session {
+    fn record_voice(&mut self, turn: u64, text: String, route: goal::Route) -> bool {
+        if !self.current(turn) || self.handsfree.is_none() {
+            return false;
+        }
+        self.speech_card = Some(Card {
+            turn,
+            text,
+            route,
+            created: Instant::now(),
+        });
+        true
+    }
+
+    fn reviewed_voice(&self, turn: u64) -> Option<&Card> {
+        self.speech_card.as_ref().filter(|card| {
+            self.current(turn)
+                && card.turn == turn
+                && self.handsfree.as_ref().is_some_and(Run::listening)
+                && card.created.elapsed() < Duration::from_secs(30)
+        })
+    }
+
+    pub(super) fn accept_spoken_question(
+        &mut self,
+        turn: u64,
+        text: &str,
+        extra: bool,
+    ) -> Answer<()> {
+        if extra
+            || !self.settings.ready()
+            || self.capture.is_some()
+            || !self
+                .reviewed_voice(turn)
+                .is_some_and(|c| c.route == goal::Route::Ask && c.text == text)
+        {
+            return Err("Review the current question and choose Share text only.");
+        }
+        // Retire the exact generation before leaving the local session. A
+        // stopped mic cannot be restarted by a late renderer acknowledgment.
+        let run = self.handsfree.take().ok_or(LOST)?;
+        if !run.current() {
+            self.stop_all();
+            return Err(LOST);
+        }
+        self.speech_card = None;
+        Ok(())
+    }
+
+    fn native_target(&self, turn: u64) -> Option<(&str, &str)> {
+        let c = self.reviewed_voice(turn)?;
+        let goal::Route::Target { app, id } = &c.route else {
+            return None;
+        };
+        if *id != turn
+            || self.suggestion.is_none()
+            || app.chars().count() > 45
+            || c.text.chars().count() > 60
+            || app.trim().is_empty()
+            || !app
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || " -_+.'()".contains(ch))
+        {
+            return None;
+        }
+        Some((app, &c.text))
+    }
+}
+
+pub(crate) fn panel_target(rt: &Runtime) -> Option<(u64, String, String)> {
+    let s = lock_session(rt);
+    let (app, text) = s.native_target(s.active_id)?;
+    Some((s.active_id, format!("Listening · {app}"), text.to_owned()))
+}
+
+fn present(app: &AppHandle, rt: &Runtime, turn: u64, text: String, route: goal::Route) {
+    if lock_session(rt).record_voice(turn, text, route) {
+        let _ = notify(
+            app,
+            Update {
+                phase: "resolved",
+                turn,
+                text: String::new(),
+            },
+        );
+    }
+}
+
+pub(super) fn result(
+    app: &AppHandle,
+    rt: &Runtime,
+    turn: u64,
+    text: String,
+    result: Answer<String>,
+) {
+    let message = result.unwrap_or_else(str::to_owned);
+    present(app, rt, turn, text, goal::Route::Reply { message });
+}
+
+pub(crate) fn approve(app: &AppHandle, rt: &Runtime, turn: u64) {
+    let Some(command) = lock_session(rt)
+        .native_target(turn)
+        .map(|(_, text)| text.to_owned())
+    else {
+        return;
+    };
+    if let Err(reason) = assist::start_local(app, rt, None, Some(command.clone()), turn, None) {
+        result(app, rt, turn, command, Err(reason));
+    }
+}
+
+// The listener never waits for a WebView or an OS launch. Receipt ownership
+// and the generation checks remain with the same native session as typed input.
+async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant) {
+    let Update { turn, text, .. } = update;
+    let route = goal::route(&rt, text.clone(), turn, Some(arrived)).await;
+    match route {
+        Ok(goal::Route::Launch { app: name }) => {
+            let accepted = {
+                let mut s = lock_session(&rt);
+                if !s.current(turn) || s.handsfree.is_none() || arrived.elapsed() > MAX_DELAY {
+                    return;
+                }
+                s.begin_turn()
+                    .and_then(|id| s.arm_launch(id, name).map(|()| id))
+            };
+            match accepted {
+                Ok(id) => {
+                    let response = execute_launch(&app, &rt, id).await;
+                    result(&app, &rt, id, text, response);
+                }
+                Err(reason) => result(&app, &rt, turn, text, Err(reason)),
+            }
+        }
+        Ok(goal::Route::Control) => {
+            if lock_session(&rt).scope().is_none() {
+                result(
+                    &app,
+                    &rt,
+                    turn,
+                    text,
+                    Err("Focus a window and ask again, or choose one in More."),
+                );
+            } else if let Err(reason) =
+                assist::start_local(&app, &rt, None, Some(text.clone()), turn, None)
+            {
+                result(&app, &rt, turn, text, Err(reason));
+            }
+        }
+        Ok(goal::Route::Stop) => {} // Stop is latched synchronously at the speech callback.
+        Ok(route) => {
+            let id = match &route {
+                goal::Route::Target { id, .. } | goal::Route::Offer { id, .. } => *id,
+                _ => turn,
+            };
+            present(&app, &rt, id, text, route);
+        }
+        Err(reason) => result(&app, &rt, turn, text, Err(reason)),
+    }
+}
+
 fn notify(app: &AppHandle, update: Update) -> Answer<()> {
     app.emit_to("main", "handsfree:update", update)
         .map_err(|_| "The speech controls are unavailable.")
@@ -250,14 +422,14 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             s.last_observation.as_ref().map(|obs| obs.window.clone()),
         )
     };
-    notify(
+    let _ = notify(
         app,
         Update {
             phase: "listening",
             turn,
             text: format!("Listening on this device · {}", mic.locale()),
         },
-    )?;
+    );
     let mut check = Instant::now();
     while signal.active() {
         if check.elapsed() >= Duration::from_millis(500) {
@@ -275,6 +447,7 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(LOST),
         };
+        let arrived = packet.arrived;
         let update = apply(&mut lock_session(rt), signal, packet);
         let Some(update) = update else { continue };
         let valid = {
@@ -282,10 +455,15 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             owns(&s, signal) && s.current(update.turn)
         };
         if valid {
+            if update.phase == "final" {
+                tauri::async_runtime::spawn(dispatch(app.clone(), rt.clone(), update, arrived));
+                continue;
+            }
             if update.phase == "onset" {
                 overlay::hide(app);
+                focus::remember_utterance(rt, update.turn);
             }
-            notify(app, update)?;
+            let _ = notify(app, update);
         }
     }
     Ok(())
@@ -364,6 +542,7 @@ pub(crate) fn start(app: &AppHandle, rt: &Runtime, expected_turn: u64) -> Answer
 pub(crate) fn mute(rt: &Runtime) -> u64 {
     let mut s = lock_session(rt);
     if let Some(run) = s.handsfree.take() {
+        s.speech_card = None;
         // Retire any queued transcript. Mute does not cancel a distinct turn
         // already accepted by the router. Stop always invalidates everything.
         if !run.current()
@@ -393,6 +572,99 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         signal.receive(&tx, event);
         rx.try_recv().unwrap()
+    }
+
+    fn final_question() -> (Session, Arc<Signal>, Update) {
+        let (mut s, signal) = fixture();
+        signal.ready.store(true, Ordering::Release);
+        s.settings = Arc::new(Settings {
+            model: "local-test".into(),
+            base: "http://localhost:9876/v1".into(),
+            ..Settings::default()
+        });
+        apply(&mut s, &signal, packet(&signal, CommandEvent::Onset)).unwrap();
+        let final_text = apply(
+            &mut s,
+            &signal,
+            packet(
+                &signal,
+                CommandEvent::Final("Why is format not available?".into()),
+            ),
+        )
+        .unwrap();
+        (s, signal, final_text)
+    }
+
+    #[tokio::test]
+    async fn native_final_routes_without_a_webview_and_rejects_a_late_or_superseded_turn() {
+        let (s, signal, question) = final_question();
+        let rt = Arc::new(Mutex::new(s));
+        let route = goal::route(
+            &rt,
+            question.text.clone(),
+            question.turn,
+            Some(Instant::now()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(route, goal::Route::Ask);
+        assert!(goal::route(
+            &rt,
+            question.text.clone(),
+            question.turn,
+            Some(Instant::now() - MAX_DELAY)
+        )
+        .await
+        .is_err());
+        let mut s = lock_session(&rt);
+        assert!(s.record_voice(question.turn, question.text.clone(), route));
+        assert!(s.pending_action.is_none() && s.in_flight.is_none() && s.history.is_empty());
+        assert_eq!(s.speech_card.as_ref().unwrap().text, question.text);
+        // The onset is on the callback thread, the worker has not seen it yet.
+        let _ = packet(&signal, CommandEvent::Onset);
+        assert!(s
+            .accept_spoken_question(question.turn, &question.text, false)
+            .is_err());
+        assert!(!s.record_voice(question.turn, question.text, goal::Route::Ask));
+    }
+
+    #[test]
+    fn one_shot_question_requires_the_exact_reviewed_transcript_and_no_attachments() {
+        let (mut s, signal, question) = final_question();
+        let turn = question.turn;
+        let text = question.text;
+        assert!(s.accept_spoken_question(turn, &text, false).is_err());
+        s.record_voice(turn, text.clone(), goal::Route::Ask);
+        assert!(s
+            .accept_spoken_question(turn, "another question", false)
+            .is_err());
+        assert!(s.accept_spoken_question(turn, &text, true).is_err());
+        assert!(s.accept_spoken_question(turn + 1, &text, false).is_err());
+        assert!(signal.active());
+        s.accept_spoken_question(turn, &text, false).unwrap();
+        assert!(!signal.active());
+        assert!(s.handsfree.is_none() && s.speech_card.is_none());
+        assert!(s.accept_spoken_question(turn, &text, false).is_err());
+    }
+
+    #[test]
+    fn native_use_is_bound_to_a_live_suggestion_and_never_authorizes_a_planner() {
+        let (mut s, signal) = fixture();
+        signal.ready.store(true, Ordering::Release);
+        let mut w = assist::tests::target();
+        w.is_focused = true;
+        s.candidate = focus::Candidate::capture(&[w.clone()], std::process::id(), Instant::now());
+        let (id, app) = s.suggest("wider".to_string()).unwrap();
+        assert!(s.record_voice(id, "wider".into(), goal::Route::Target { app, id }));
+        assert_eq!(s.native_target(id), Some((w.app_name.as_str(), "wider")));
+        assert!(s.accept_spoken_question(id, "wider", false).is_err());
+        assert!(s.native_target(id + 1).is_none());
+        assert!(s.accept_suggestion(id, Some("wider")).is_ok());
+        assert!(s.native_target(id).is_none());
+        assert!(s.accept_suggestion(id, Some("wider")).is_err());
+        s.stop_all();
+        assert!(s.speech_card.is_none());
+        assert!(!signal.active());
     }
 
     #[test]
