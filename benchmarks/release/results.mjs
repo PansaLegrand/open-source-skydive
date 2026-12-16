@@ -14,6 +14,7 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "launcher::tests::windows_indirect_browser_names_need_a_registered_family_and_unique_install",
     "session::continuation::tests::launch_waiter_is_retired_on_stop_mismatch_or_denied_scope",
     "agent::functions::tests::function_calls_require_one_complete_offered_item_and_strict_arguments",
     "agent::chat::tests::metadata_and_formatting_changes_cannot_change_a_proposal",

@@ -62,6 +62,39 @@ fn match_windows_browser(registered_name: &str, apps: &[String]) -> Option<Strin
     matches.next().is_none().then(|| first.clone())
 }
 
+// Only HTTPS registration metadata enters this function, never user text.
+// An indirect ApplicationName can be a resource reference rather than an
+// installed display name. Do not expand a resource path or launch a ProgID.
+#[cfg(any(target_os = "windows", test))]
+fn registered_browser(name: &str, prog_id: &str, apps: &[String]) -> Option<String> {
+    let name = name.trim();
+    if !name.is_empty() && !name.starts_with('@') {
+        return match_windows_browser(name, apps);
+    }
+    if prog_id.is_empty() || prog_id.len() > 128 {
+        return None;
+    }
+    let (family, suffix) = prog_id
+        .split_once(['.', '-'])
+        .map_or((prog_id, None), |(a, b)| (a, Some(b)));
+    if suffix.is_some_and(|s| {
+        s.is_empty()
+            || !s.bytes().all(|b| b.is_ascii_alphanumeric())
+            || ["dev", "beta", "canary", "nightly", "esr"]
+                .iter()
+                .any(|v| s.eq_ignore_ascii_case(v))
+    }) {
+        return None;
+    }
+    let expected = match family.to_ascii_lowercase().as_str() {
+        "chromehtml" => "Google Chrome",
+        "msedgehtm" => "Microsoft Edge",
+        "firefoxurl" => "Firefox",
+        _ => return None,
+    };
+    match_windows_browser(expected, apps)
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{AppCatalog, AMBIGUOUS, FAILED, MISSING};
@@ -329,9 +362,10 @@ exit 0
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $prog = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice').ProgId
-if ($prog -and !$prog.Contains('\') -and !$prog.Contains('/')) {
+if ($prog -and !$prog.Contains('\') -and !$prog.Contains('/') -and $prog -notmatch '[\r\n]') {
+  Write-Output "PROGID:$prog"
   $registered = (Get-ItemProperty -LiteralPath "Registry::HKEY_CLASSES_ROOT\$prog\Application").ApplicationName
-  if ($registered) { Write-Output "DEFAULT:$registered" }
+  if ($registered -and $registered -notmatch '[\r\n]') { Write-Output "DEFAULT:$registered" }
 }
 $folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder')
 if ($null -ne $folder) {
@@ -339,7 +373,7 @@ if ($null -ne $folder) {
   $canonical = @{}
   foreach ($item in $folder.Items()) {
     $n = $item.Name
-    if (![string]::IsNullOrWhiteSpace($n)) {
+    if (![string]::IsNullOrWhiteSpace($n) -and $n -notmatch '[\r\n]') {
       $trimmed = $n.Trim()
       $key = $trimmed.ToLowerInvariant()
       if ($counts.ContainsKey($key)) {
@@ -397,10 +431,13 @@ if ($null -ne $folder) {
         };
         let text = String::from_utf8_lossy(&out.stdout);
         let mut registered_name = String::new();
+        let mut prog_id = String::new();
         let mut apps = Vec::new();
         for line in text.lines() {
             let line = line.trim();
-            if let Some(p) = line.strip_prefix("DEFAULT:") {
+            if let Some(p) = line.strip_prefix("PROGID:") {
+                prog_id = p.trim().to_owned();
+            } else if let Some(p) = line.strip_prefix("DEFAULT:") {
                 registered_name = p.trim().to_owned();
             } else if let Some(app) = line.strip_prefix("APP:") {
                 let app = app.trim();
@@ -412,7 +449,7 @@ if ($null -ne $folder) {
             }
         }
         apps.sort_by_key(|a| a.to_lowercase());
-        let default_browser = super::match_windows_browser(&registered_name, &apps);
+        let default_browser = super::registered_browser(&registered_name, &prog_id, &apps);
         apps.truncate(220);
         AppCatalog {
             apps,
@@ -790,6 +827,47 @@ mod tests {
         assert_eq!(resolve_in_catalog("adobe", &catalog), None);
         assert_eq!(resolve_in_catalog("../Chrome", &catalog), None);
         assert_eq!(resolve_in_catalog("https://google.com", &catalog), None);
+    }
+
+    #[test]
+    fn windows_indirect_browser_names_need_a_registered_family_and_unique_install() {
+        let mut apps = vec![
+            "Google Chrome".into(),
+            "Microsoft Edge".into(),
+            "Firefox".into(),
+        ];
+        for (id, expected) in [
+            ("MSEdgeHTM", "Microsoft Edge"),
+            ("ChromeHTML.ABC123", "Google Chrome"),
+            ("firefoxurl-308046B0AF4A39CB", "Firefox"),
+            ("msedgehtm.1223", "Microsoft Edge"),
+        ] {
+            for name in ["", "@{Browser_resource}", r"@C:\App\app.exe,-7"] {
+                assert_eq!(
+                    registered_browser(name, id, &apps).as_deref(),
+                    Some(expected)
+                );
+            }
+        }
+        assert_eq!(
+            registered_browser("Firefox", "MSEdgeHTM", &apps).as_deref(),
+            Some("Firefox")
+        );
+        assert_eq!(registered_browser("Unlisted", "MSEdgeHTM", &apps), None);
+        for id in [
+            "MSEdgeHTMDev",
+            "ChromeHTML.",
+            "ChromeHTML-X/Y",
+            "ChromeHTML-beta",
+            "FirefoxURL-Nightly",
+            "AppX.1",
+            "open browser",
+        ] {
+            assert_eq!(registered_browser("@resource", id, &apps), None);
+        }
+        apps.push("google chrome".into());
+        assert_eq!(registered_browser("", "ChromeHTML", &apps), None);
+        assert_eq!(registered_browser("", "MSEdgeHTM", &[]), None);
     }
 
     #[test]

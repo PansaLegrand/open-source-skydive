@@ -146,6 +146,8 @@ In isolated Chrome, Skydive can fill a local filter, scroll to results, open an 
 
 When a task starts by opening an app, the original Pi conversation can resume in that window. Review the named window before sharing its labels. The follow-up can point something out, ask a question or answer. [Evidence](docs/benchmarks.md#pi-across-an-app-launch)
 
+On Windows, an indirect default-browser name can now resolve through the HTTPS registration if one matching browser is installed. This is covered by synthetic tests. [Evidence](docs/benchmarks.md#windows-browser-registration)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

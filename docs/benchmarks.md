@@ -631,3 +631,7 @@ The host launched Chrome and preauthorized the synthetic archive and a new local
 Compound launch requests now park a Pi tool until the controller verifies the app and the user chooses the named window. The original worker receives the receipt on the new native turn. The follow-up can use only read-only decisions and must recheck the view. The one-window sharing choice is still required. It is separate from authorization to launch the app.
 
 A Chrome launcher test checked that the same worker ticket spanned two native turns and that no follow-up occurred while the receipt was withheld. JavaScript tests rejected cancellation, a missing receipt and a second launch. Rust separately verified expiry, mismatched destinations, superseded requests, Stop and one-use consumption. The app launch and consent were simulated. These tests confer no hardware credit.
+
+## Windows browser registration
+
+A cross-platform unit test covers direct application names, empty and indirect resource strings, common ProgID families, missing programs and duplicates. The fallback accepts only the known family with an optional bounded suffix and a unique installed display name. An ordinary unmatched name does not fall back. Registry paths and ProgIDs stay local and never become launch commands. The Windows PowerShell discovery and foreground result still require device testing.
