@@ -3,6 +3,8 @@ export const journeys = Object.freeze({
   "piResume": "resume one Pi conversation on a fresh native turn after verification",
   "piGuide": "a changed launch view makes Pi discard the old guide and recheck once",
   "piLaunch": "the original Pi ticket spans launch verification and a read-only guide",
+  "voiceConsent": "one explicit choice covers later speech in the same selected window until Stop",
+  "voiceChange": "a changed window or model requires a fresh speech review",
   "piStop": "retire a running Pi worker during a read and reject its delayed reply",
   "previous": "select the exact previous window locally without sending the draft",
   "staleHint": "a stale previous-window choice never falls back to another window",

@@ -14,6 +14,7 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::handsfree::tests::voice_window_consent_survives_onset_but_never_stop_or_retargeting",
     "launcher::tests::windows_indirect_browser_names_need_a_registered_family_and_unique_install",
     "session::continuation::tests::launch_waiter_is_retired_on_stop_mismatch_or_denied_scope",
     "agent::functions::tests::function_calls_require_one_complete_offered_item_and_strict_arguments",

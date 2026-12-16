@@ -350,7 +350,11 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         } else {
             None
         };
+        // Retire pending work on speech onset without cancelling the
+        // explicit sharing choice. A true Stop or Mute clears both.
+        let sharing = session.voice_scope.take();
         session.stop_all();
+        session.voice_scope = sharing;
         session.candidate = candidate;
         session.guided = guided;
         run.lease.generation = packet.generation;
@@ -562,6 +566,7 @@ pub(crate) fn start(app: &AppHandle, rt: &Runtime, expected_turn: u64) -> Answer
 
 pub(crate) fn mute(rt: &Runtime) -> u64 {
     let mut s = lock_session(rt);
+    s.voice_scope = None;
     if let Some(run) = s.handsfree.take() {
         s.speech_card = None;
         // Retire any queued transcript. Mute does not cancel a distinct turn
@@ -769,6 +774,43 @@ mod tests {
                 }
             }
             assert!(s.guided.is_none() && s.pending_tool.is_none());
+        }
+    }
+
+    #[test]
+    fn voice_window_consent_survives_onset_but_never_stop_or_retargeting() {
+        for mode in 0..6 {
+            let (mut s, turn) = completed_report();
+            let w = s.last_observation.as_ref().unwrap().window.clone();
+            s.voice_scope = Some(VoiceScope {
+                id: turn,
+                planner: Arc::downgrade(&s.settings),
+                window: SpeechWindow {
+                    id: w.id,
+                    pid: w.pid,
+                    title: w.title,
+                    app_name: w.app_name,
+                },
+            });
+            let signal = Signal::new();
+            signal.ready.store(true, Ordering::Release);
+            begin_listening(&mut s, turn, signal.clone()).unwrap();
+            apply(&mut s, &signal, packet(&signal, CommandEvent::Onset)).unwrap();
+            assert_eq!(s.voice_grant(), Some(turn));
+            match mode {
+                0 => s.stop_all(),
+                1 => s.selected_window = None,
+                2 => s.last_observation.as_mut().unwrap().window.title.push('!'),
+                3 => s.settings = Arc::new(Settings::default()),
+                4 => s.last_observation.as_mut().unwrap().window.pid += 1,
+                _ => {
+                    let rt = Arc::new(Mutex::new(s));
+                    mute(&rt);
+                    assert!(lock_session(&rt).voice_grant().is_none());
+                    continue;
+                }
+            }
+            assert!(s.voice_grant().is_none());
         }
     }
 

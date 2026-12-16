@@ -360,7 +360,7 @@ body[data-live="starting"] #live-stage { color: var(--danger); }
   .swatch[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
 
-#previous-window, #detach-window {
+#previous-window, #detach-window, #end-voice-window {
   background: var(--wash);
   color: var(--accent);
   font-size: 13px;

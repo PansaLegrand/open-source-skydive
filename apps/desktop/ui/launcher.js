@@ -261,7 +261,16 @@ function validSpeechReply(reply, target) {
     mark.label === plan.label && mark.instruction === plan.instruction;
 }
 
-function renderSpeechCard() {
+// A choice is bound to one exact, already selected window and planner.
+// Keep it in memory only. A stale native receipt cannot silently arm the UI.
+let voiceScope = null;
+function approvedVoiceWindow(snapshot) {
+  return !!voiceScope && snapshot.voice_window_grant === voiceScope.id &&
+    snapshot.planner_connected && snapshot.model === voiceScope.model &&
+    snapshot.protocol === voiceScope.protocol && sameSpeechWindow(voiceScope.target, snapshot);
+}
+
+function renderSpeechCard(newFinal = false) {
   const card = currentSpeechCard(session);
   if (!card || hasLocalDraft() || planning || issuing || busy || assisting ||
       card.turn < lastVoiceOnset || card.turn < lastVoiceFinal) return false;
@@ -314,9 +323,15 @@ function renderSpeechCard() {
         " selects “" + target.title + "” and adds its title, layout, cursor, control labels, visible rows and up to three control states. It starts without history and can refresh this window after each verified step.";
       else if (target) $("details").textContent += " Plan in " + target.app_name +
         " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. A sequence can update this window context after each verified step.";
+      if (target && !target.token) {
+        choice("Plan here until Stop", () => shareSpeech(review, true, true, {kind:"begin"}));
+        $("details").textContent += " Plan here until Stop also shares future final requests with this same window context while the composer is open. Start the mic for each turn.";
+      }
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
-      if ($("voice-plan").checked && !hiddenComposer && !document.hidden)
+      if (newFinal && approvedVoiceWindow(session) && !hiddenComposer && !document.hidden)
+        void shareSpeech(review, true, true, {kind:"continue",id:voiceScope.id});
+      else if ($("voice-plan").checked && !hiddenComposer && !document.hidden)
         void shareSpeech(review, false, true);
       break;
     }
@@ -326,7 +341,7 @@ function renderSpeechCard() {
   return true;
 }
 
-async function shareSpeech(review, withLabels = false, planTask = false) {
+async function shareSpeech(review, withLabels = false, planTask = false, sharing = null) {
   const { card, model } = review;
   const { turn, text } = card;
   const target = withLabels ? review.target : null;
@@ -348,10 +363,13 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
     if (generation !== epoch) return;
     const current = currentSpeechCard(fresh);
     if (revision !== speechRevision || hiddenComposer || hasLocalDraft() ||
+        (sharing && document.hidden) ||
+        (sharing?.kind === "continue" && !approvedVoiceWindow(fresh)) ||
         current?.turn !== turn || current.text !== text || current.route.kind !== "ask" ||
         (target && !sameSpeechWindow(target, fresh)) ||
         !fresh.planner_connected || fresh.model !== model || voiceDraft !== text ||
         $("request").value !== text) {
+      voiceScope = null;
       status(target ? "The window or request changed. Nothing was sent." :
         "This voice request changed. Nothing was sent.");
       return;
@@ -365,6 +383,7 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
       task: text, image: null, previewId: null, speechTurn: turn, expectedTurn: turn,
       ...(target?.token ? { speechPrevious: target.token } : target ? { speechWindow: target } : {}),
       ...(planTask ? { speechPlan: true } : {}),
+      ...(sharing ? { speechSharing: sharing } : {}),
     });
     if (generation !== epoch) return;
     const next = await invoke("session_status");
@@ -374,11 +393,16 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
     if ((target && (!sameSpeechWindow(target, next, true) || !next.planner_connected || next.model !== model)) ||
         (!planTask && !validSpeechReply(reply, target)))
       throw Error("Unexpected planner action");
+    if (sharing?.kind === "begin" && next.voice_window_grant === reply.id && Number.isSafeInteger(reply.id)) {
+      voiceScope = { id:reply.id, model, protocol:next.protocol, target };
+      $("voice-plan").checked = false;
+    }
     await showProposal(reply);
   } catch {
     const next = await invoke("session_status").catch(() => null);
     if (generation !== epoch) return;
     if (next && next.turn_id >= session.turn_id) session = next;
+    voiceScope = null;
     status(target?.token ? "I couldn’t verify the window task. Nothing was run. Select the window or try again." :
       target ? "I couldn’t verify guidance for this window. Nothing was run." :
       "I couldn’t get a text reply. Nothing was run.", true);
@@ -425,7 +449,7 @@ async function speechUpdate({ payload }) {
     $("request").value = text;
     status("Checking on this device…");
   } else if (phase === "resolved") {
-    if (!renderSpeechCard() && !planning) status(text || "");
+    if (!renderSpeechCard(true) && !planning) status(text || "");
   } else if (phase === "error") {
     cleanReview();
     voiceError(text);
@@ -504,7 +528,7 @@ $("mic").onclick = async () => {
     renderStatus();
     controls();
     resize();
-    if (!muting && hasVoice() && hasSymbol && !$("voice-plan").checked) await shell("collapse");
+    if (!muting && hasVoice() && hasSymbol && !approvedVoiceWindow(session) && !$("voice-plan").checked) await shell("collapse");
   }
 };
 $("more").onclick = () => menu($("options").hidden);
@@ -1116,7 +1140,11 @@ $("detach-window").onclick = async () => {
   if (await changeScope(null)) $("request").focus();
 };
 
+$("end-voice-window").onclick = () => stopAll("Voice sharing ended.");
 function renderStatus() {
+  if (!approvedVoiceWindow(session)) voiceScope = null;
+  $("end-voice-window").hidden = !voiceScope;
+  $("end-voice-window").textContent = voiceScope ? "End voice sharing · " + windowTitle(voiceScope.target) : "";
   renderPrevious();
   void awaitReceipt();
   const win = session.selected_window;
@@ -1216,7 +1244,7 @@ function renderTranscript() {
 
 function controls() {
   const activeWork =
-    switchingToVoice || hasVoice() || issuing || session.controller_state === "issuing" ||
+    voiceScope || switchingToVoice || hasVoice() || issuing || session.controller_state === "issuing" ||
     assisting ||
     busy ||
     planning ||
@@ -1333,6 +1361,7 @@ async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
   editingTurn = null,
 ) {
+  voiceScope = null;
   nextGrant = null;
   ++speechRevision;
   clearInterim();
@@ -2305,6 +2334,7 @@ async function init() {
     await listen("live:update", liveUpdate);
     await listen("session:preview", showPreview);
     await listen("session:stopped", async (event) => {
+      voiceScope = null;
       nextGrant = null;
       ++speechRevision;
       clearInterim();

@@ -60,6 +60,8 @@ Measure completion against the original request. For “update the deck”, coun
 
 **M1 · Windows browser registration.** [ ] Check actual Edge, Chrome and Firefox registrations with indirect application names, different languages and side-by-side installs. [Evidence](docs/benchmarks.md#windows-browser-registration)
 
+**M1 · Voice permission for one window.** One explicit choice can cover subsequent final speech in the visible composer. [ ] Verify real microphone denial, interruption, UI fit, focus return and grant revocation in packaged builds on both platforms. [Evidence](docs/benchmarks.md#voice-permission-for-one-window)
+
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.
 
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.

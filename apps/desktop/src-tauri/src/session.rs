@@ -84,6 +84,7 @@ pub struct SessionStatus {
     pub starting_voice: bool,
     pub voice_engine: Option<&'static str>,
     pub speech_card: Option<handsfree::Card>,
+    pub voice_window_grant: Option<u64>,
     pub speech_partial: Option<String>,
     pub capabilities: CapabilityReport,
 }
@@ -128,6 +129,7 @@ pub struct Session {
     assist: Option<assist::Run>,
     pub(crate) handsfree: Option<handsfree::Run>,
     speech_card: Option<handsfree::Card>,
+    voice_scope: Option<VoiceScope>,
     copy: Option<copies::Pending>,
     image_answer: Option<copies::ImageAnswer>,
     undo: Option<assist::Inverse>,
@@ -189,6 +191,7 @@ impl Session {
             assist: None,
             handsfree: None,
             speech_card: None,
+            voice_scope: None,
             copy: None,
             image_answer: None,
             undo: None,
@@ -310,6 +313,7 @@ impl Session {
     }
 
     fn stop_all(&mut self) {
+        self.voice_scope = None;
         self.launch_task = None;
         self.window_task = None;
         self.copy = None;
@@ -406,6 +410,7 @@ impl Session {
             voice_engine: crate::voice::LocalSpeech::engine(),
             starting_voice: self.handsfree.as_ref().is_some_and(|v| !v.listening()),
             speech_card: self.visible_voice().cloned(),
+            voice_window_grant: self.voice_grant(),
             speech_partial: self
                 .handsfree
                 .as_ref()
@@ -765,7 +770,32 @@ pub fn reconcile_ack(
 
 /// Independent consent to disclose semantic context. The renderer can only
 /// echo a selection already held by the host, never introduce a target.
+struct VoiceScope {
+    id: u64,
+    window: SpeechWindow,
+    planner: std::sync::Weak<Settings>,
+}
+
+impl Session {
+    fn voice_grant(&self) -> Option<u64> {
+        let grant = self.voice_scope.as_ref()?;
+        let w = grant.window.check(self.last_observation.as_ref()).ok()?;
+        (self.scope() == Some(w)
+            && grant.planner.ptr_eq(&Arc::downgrade(&self.settings))
+            && self.capture.is_none()
+            && self.live.is_none())
+        .then_some(grant.id)
+    }
+}
+
 #[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpeechSharing {
+    Begin {},
+    Continue { id: u64 },
+}
+
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SpeechWindow {
     id: u64,
@@ -824,6 +854,7 @@ pub async fn propose(
     speech_window: Option<SpeechWindow>,
     speech_previous: Option<u64>,
     speech_plan: Option<bool>,
+    speech_sharing: Option<SpeechSharing>,
     continue_turn: Option<u64>,
     task_turn: Option<u64>,
 ) -> Answer<ProposalReply> {
@@ -857,6 +888,9 @@ pub async fn propose(
     if speech_previous.is_some() && (!voice_task || speech_window.is_some() || smoke_requested()) {
         return Err("Review one spoken window task first.");
     }
+    if speech_sharing.is_some() && (!voice_task || speech_window.is_none() || smoke_requested()) {
+        return Err("Choose a spoken task in the selected window first.");
+    }
     if voice_task && (!voice_only || image.is_some()) {
         return Err("Review the spoken task first.");
     }
@@ -884,6 +918,11 @@ pub async fn propose(
         let mut s = lock_session(&state);
         if !s.current(expected_turn) {
             return Err("This request was stopped or superseded. Nothing was sent.");
+        }
+        if let Some(SpeechSharing::Continue { id }) = &speech_sharing {
+            if s.voice_grant() != Some(*id) {
+                return Err("Voice window sharing ended. Review this request again.");
+            }
         }
         let progress = task_turn.map(|turn| s.take_next(turn, &task)).transpose()?;
         if let Some(run) = &progress {
@@ -939,6 +978,17 @@ pub async fn propose(
             None
         };
         let id = s.begin_turn()?;
+        // Explicit, in-memory choice for this exact connection and window.
+        // An ordinary later request never inherits additional disclosure.
+        if let (Some(SpeechSharing::Begin {}), Some(target)) = (&speech_sharing, &speech_window) {
+            s.voice_scope = Some(VoiceScope {
+                id,
+                window: target.clone(),
+                planner: Arc::downgrade(&s.settings),
+            });
+        } else if speech_sharing.is_none() && !advancing {
+            s.voice_scope = None;
+        }
         // Keep this revocable on focus loss while inference is pending.
         s.candidate = prior_candidate;
         s.revision += 1;
@@ -1350,6 +1400,7 @@ pub async fn propose(
             if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
                 s.in_flight = None;
                 s.pi = None;
+                s.voice_scope = None;
                 s.candidate = None;
             }
             return Err(e);

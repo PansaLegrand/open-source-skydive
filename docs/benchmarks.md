@@ -635,3 +635,9 @@ A Chrome launcher test checked that the same worker ticket spanned two native tu
 ## Windows browser registration
 
 A cross-platform unit test covers direct application names, empty and indirect resource strings, common ProgID families, missing programs and duplicates. The fallback accepts only the known family with an optional bounded suffix and a unique installed display name. An ordinary unmatched name does not fall back. Registry paths and ProgIDs stay local and never become launch commands. The Windows PowerShell discovery and foreground result still require device testing.
+
+## Voice permission for one window
+
+An optional button appears only for an already selected window. The host binds the grant to the current planner connection and exact app, window, process and title. Each transcript must still be current and the host checks the fresh observation before transmission. Partial speech remains local. A suggested window cannot opt in until it has become the selected window. Mute, Stop, switching the target or changing connections cancels reuse. The grant is in memory. A later speech request still needs a microphone gesture.
+
+The native test checks the next speech onset, Stop, mute, changed process and title, missing selection and a new provider configuration. Two Chrome journeys used simulated final speech. The second turn skipped repeated review only for the exact grant. A changed title, planner or grant brought back the choice. Ending sharing during a delayed proposal prevented the stale action. Real speech quality and physical intervention remain separate gates.

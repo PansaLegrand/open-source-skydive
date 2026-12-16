@@ -148,6 +148,8 @@ When a task starts by opening an app, the original Pi conversation can resume in
 
 On Windows, an indirect default-browser name can now resolve through the HTTPS registration if one matching browser is installed. This is covered by synthetic tests. [Evidence](docs/benchmarks.md#windows-browser-registration)
 
+**Fewer interruptions during a conversation.** With a window already selected, review the transcript and choose **Plan here until Stop**. Later final speech can use that same window while the composer is open. Press **End voice sharing** to revoke it. [Evidence](docs/benchmarks.md#voice-permission-for-one-window)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

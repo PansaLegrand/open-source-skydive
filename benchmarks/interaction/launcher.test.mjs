@@ -105,6 +105,9 @@ async function fixture(t, permission=true, previous=null) {
         state.listening=false;
         state.speech_card=null;
         const id=++state.turn_id;
+        if(args.speechSharing?.kind==="begin")state.voice_window_grant=id;
+        if(args.speechSharing?.kind==="continue" && args.speechSharing.id!==state.voice_window_grant)
+          errors.push("Stale consent");
         state.next_step_ready=false;
         return new Promise(resolve=>plans.push({id,args,resolve}));
       }
@@ -112,6 +115,7 @@ async function fixture(t, permission=true, previous=null) {
         if (args.editingTurn != null) edits.push(args.editingTurn);
         state.active_mark_count=0;
         ++stops;
+        state.voice_window_grant=null;
         retire();
         if (audio.missingStop) return null;
         if (audio.stopDelay && stops===1) {
@@ -188,7 +192,7 @@ async function fixture(t, permission=true, previous=null) {
     }
     await notify("assist:update",{token,phase,message:phase==="done"?"Verified.":"Unverified."});
   }
-  async function speak(text) {
+  async function speak(text,auto=false) {
     const prior=plans.length;
     const turn=++state.turn_id;
     state.speech_card=null;
@@ -201,7 +205,8 @@ async function fixture(t, permission=true, previous=null) {
     await notify("handsfree:update",{phase:"final",turn,text});
     state.speech_card={turn,text,route:{kind:"ask"}};
     await notify("handsfree:update",{phase:"resolved",turn});
-    await button("Share text only").waitFor();
+    if(auto) await eventually(()=>plans.length===prior+1);
+    else await button("Share text only").waitFor();
     return turn;
   }
   return {state,page,plans,starts,permissions,effects,audio,edits,pi,notify,input,button,submit,deliver,request,complete,retire,speak,
@@ -782,4 +787,49 @@ test(journeys.piLaunch,{timeout:10000},async t=>{
   assert.equal(f.pi.calls[2].call.menu.profile,"launch");
   assert.equal(f.pi.calls[2].call.after,2);
   assert.equal(f.effects.length+f.starts.length,0);
+});
+
+async function grantWindow(t) {
+  const f=await fixture(t);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  await f.speak("Find the second report");
+  assert.equal(f.plans.length,0);
+  await f.button("Plan here until Stop").click();
+  await eventually(()=>f.plans.length===1);
+  assert.deepEqual(f.plans[0].args.speechSharing,{kind:"begin"});
+  await f.deliver(0,{plan:{kind:"guide_element",label:"Red",instruction:"Look here.",element_id:"red"}});
+  await f.page.locator("#end-voice-window").waitFor();
+  assert.ok((await f.page.locator("#end-voice-window").textContent()).includes(win.title));
+  return f;
+}
+test(journeys.voiceConsent,async t=>{
+  const f=await grantWindow(t);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  const turn=await f.speak("Wait, the blue one.",true);
+  const call=f.plans[1].args;
+  assert.deepEqual(call.speechSharing,{kind:"continue",id:f.plans[0].id});
+  assert.equal(call.speechTurn,turn);
+  assert.equal(call.speechWindow.id,win.id);
+  assert.equal(call.image,null);
+  await f.page.locator("#end-voice-window").click();
+  await f.stopped();
+  await f.deliver(1,first);
+  assert.equal(f.starts.length,0);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  await f.speak("Select it.");
+  assert.equal(f.plans.length,2);
+});
+test(journeys.voiceChange,async t=>{
+  for(const change of [{selected_window:{...win,title:"Another report"}},{model:"Other planner"},{voice_window_grant:999}]) {
+    const f=await grantWindow(t);
+    Object.assign(f.state,change);
+    await f.page.locator("#mic").click();
+    await eventually(()=>f.state.listening);
+    await f.speak("Show me the total");
+    assert.equal(f.plans.length,1);
+    assert.equal(await f.page.locator("#end-voice-window").isVisible(),false);
+  }
 });
