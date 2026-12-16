@@ -85,7 +85,7 @@ const server = createServer(async (req, res) => {
       const tools = body.tools.map(t=>chat ? t.function : t);
       const {kind, ...args} = replies[i];
       const names = tools.map(t=>t.name);
-      if (body.stream !== false || body.parallel_tool_calls !== false || body.tool_choice !== "required" ||
+      if (body.stream !== true || body.parallel_tool_calls !== false || body.tool_choice !== "required" ||
           body.model !== "loopback-functions" || !names.includes(kind) ||
           !tools.every(t=>t.strict && t.parameters.additionalProperties === false) ||
           messages.length !== [2,2,4,6,2,2,2,2][i] || messages.at(-1).role !== "user" ||
@@ -96,8 +96,19 @@ const server = createServer(async (req, res) => {
       const response = chat ? {choices:[{finish_reason:"tool_calls", message:{role:"assistant",content:null,
         tool_calls:[{type:"function",id,function:tool}]}}]} :
         {status:"completed",output:[{type:"function_call",call_id:id,status:"completed",...tool}]};
-      res.writeHead(200,{"content-type":"application/json"});
-      res.end(JSON.stringify(response));
+      res.writeHead(200,{"content-type":"text/event-stream"});
+      const emit = event => res.write("data: "+JSON.stringify(event)+"\n\n");
+      if(chat){
+        emit({choices:[{index:0,delta:{role:"assistant",tool_calls:[{index:0,type:"function",id,function:{name:kind,arguments:tool.arguments.slice(0,4)}}]}}]});
+        emit({choices:[{index:0,delta:{tool_calls:[{index:0,function:{arguments:tool.arguments.slice(4)}}]}}]});
+        emit({choices:[{index:0,delta:{},finish_reason:"tool_calls"}]});
+        res.write("data: [DONE]\n\n");
+      }else{
+        emit({type:"response.output_item.added",output_index:0,item:{type:"function_call",name:kind,call_id:id,arguments:""}});
+        emit({type:"response.function_call_arguments.delta",output_index:0,delta:tool.arguments});
+        emit({type:"response.completed",response});
+      }
+      res.end();
       return;
     }
     const { input, model, stream } = body;

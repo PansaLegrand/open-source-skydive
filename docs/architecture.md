@@ -62,7 +62,7 @@ The desktop is a host for three separate windows. The main window chooses a targ
 
 ### Scoped functions and walkthroughs
 
-The desktop [function schemas](../apps/desktop/src-tauri/src/agent/desktop_tools.rs) come from the locally verified Pi menu. Both protocols use one complete call and strict native arguments. The native function adapter converts the proposal into the existing typed plan and retains the actual target and permissions. The isolated browser registry remains distinct. The old structured-text path is available to comparison tests.
+The desktop [function schemas](../apps/desktop/src-tauri/src/agent/registry/desktop.rs) come from the locally verified Pi menu. Both protocols use one complete call and strict native arguments. The native function adapter converts the proposal into the existing typed plan and retains the actual target and permissions. The isolated browser and desktop scopes share the native registration contract. Their executors and grants stay separate. Both desktop protocols stream completed function calls. Validated read-only arguments can update the preview before the terminal event. The old structured-text path is available to comparison tests.
 
 [Follow steps](../apps/desktop/src-tauri/src/session/pi/walk.rs) binds a short-lived grant to an existing semantic guide. The host observes a button press and release inside the mark and requires two stable observations with changed controls. It rechecks the window after inference. If controls change during planning, a structured mismatch can request one refreshed guide within the same four-request budget. A mismatch after a write never triggers automatic replay.
 

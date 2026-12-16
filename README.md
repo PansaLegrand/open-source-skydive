@@ -146,7 +146,7 @@ Pi narrows the model’s choices to the current task. **Share text only** offers
 
 **Try the agent benchmark.** Run `npm run bench:pi` with a graphical desktop. The bundled Pi worker exercises the Responses adapter with sample data and a local server. The first hosted run passed two of six cases. A separate correction and selection diagnostic passed both cases. [Evidence](docs/benchmarks.md#pi-provider-benchmark)
 
-The main planner uses completed tool calls on Responses and Chat Completions. Run `npm run bench:pi:tools` for both local transports. The streaming comparison path also accepts Kie heartbeats. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
+The main planner streams Responses and Chat Completions tool calls. A read-only preview can appear while the host waits for verified completion. Run `npm run bench:pi:tools` for both local transports. The streaming comparison path also accepts Kie heartbeats. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
 
 In isolated Chrome, Skydive can fill a local filter, scroll to results, open an observed link and read the verified destination. The developer trial uses sample data in a disposable profile. [Evidence](docs/benchmarks.md#isolated-browser-primitives)
 

@@ -698,3 +698,7 @@ The foreground Mac editor fixture classified all six transitions as expected. Th
 | Distribution | Release preflight refused missing real-app evidence. | No distribution signing identity, notarization, Windows installer or external evaluator run. |
 
 Reproduce with `npm run bench:languages`, `npm run bench:offline-voice`, `npm run bench:excerpt -- --capture --track`, `npm run test:companion`, `npm run test:interaction` and the [charter checks](../AGENT.md#4-verify-before-committing). The language test uses installed macOS voices. The explicitly ignored `vault::ephemeral_vault_roundtrip` test writes a temporary synthetic credential and removes it. See the [preview guide](desktop-preview.md) and [independent scorecards](../benchmarks/leaderboard/README.md).
+
+## Core tool stream checks
+
+The two local `npm run bench:pi:tools` paths send SSE function events through the real desktop worker. The Responses decoder matches the final call to the observed identity and argument fragments. Chat requires a single tool index, a tool finish reason and the terminal marker. The tests reject conflicting completions, truncation, multiple calls and effect previews. The [real desktop scorer](../benchmarks/core/README.md) accepts one provider per run, inferred or explicitly required. These checks supply no physical trial rows.

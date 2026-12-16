@@ -53,3 +53,17 @@ test("installers require the tested commit, independent evidence and safety clea
   ledger[28].wrongTarget=true;
   assert.throws(()=>preflight(ledger,commit,review));
 });
+
+test("provider can be pinned or inferred and never mixed",()=>{
+  for(const provider of ["openai","anthropic","gemini","local","kie.ai"]){
+    const ledger=build(250).map(row=>({...row,provider}));
+    assert.equal(score(ledger).provider,provider);
+    assert.equal(score(ledger,{provider}).thresholdMet,true);
+    assert.throws(()=>score(ledger,{provider:"unexpected"}));
+    ledger.at(-1).provider="different";
+    assert.throws(()=>score(ledger));
+  }
+  for(const v of [undefined,null,"","https://example.invalid","two words"]){
+    assert.throws(()=>score([{...build(1)[0],provider:v}]));
+  }
+});

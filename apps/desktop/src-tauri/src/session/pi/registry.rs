@@ -9,13 +9,7 @@ use std::{collections::HashSet, sync::OnceLock};
 const INVALID: &str = "Invalid or unavailable scoped tool.";
 const DEFINITIONS: &str = include_str!("../../../../pi/functions.json");
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Registration {
-    tier: u8,
-    executor: Executor,
-    schema: Value,
-}
+type Registration = crate::agent::registry::Registration<Executor>;
 
 #[derive(Clone, Copy, Deserialize, Hash, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -74,6 +68,7 @@ fn parse(data: &str) -> Answer<Vec<Registration>> {
         return Err(INVALID);
     }
     for entry in &entries {
+        entry.validate()?;
         let schema = &entry.schema;
         let name = schema["name"].as_str().ok_or(INVALID)?;
         let fields = entry.executor.fields();
@@ -86,6 +81,12 @@ fn parse(data: &str) -> Answer<Vec<Registration>> {
                 .as_str()
                 .is_none_or(|d| d.trim().is_empty())
             || entry.tier != 1
+            || !matches!(
+                (entry.executor, name),
+                (Executor::Filter, "type_text")
+                    | (Executor::ScrollDown, "scroll")
+                    | (Executor::FollowLink, "click_element")
+            )
             || name.is_empty()
             || !names.insert(name)
             || !executors.insert(entry.executor)
@@ -155,7 +156,7 @@ pub(super) fn bind(page: &Page, name: &str, raw: &str) -> Answer<(Value, Operati
         Operation::Link(id) => page.resolve(id).ok_or(INVALID)?.risk_tier(),
         _ => return Err(INVALID),
     };
-    if !tier.permits_action() {
+    if !entry.allows(tier) || !tier.permits_action() {
         return Err(INVALID);
     }
     Ok((args, op))

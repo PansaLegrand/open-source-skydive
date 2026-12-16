@@ -17,7 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 mod catalog;
-mod desktop_tools;
+pub(crate) mod registry;
+use registry::desktop as desktop_tools;
 pub(crate) mod functions;
 pub use catalog::{Menu, Profile};
 mod chat;
@@ -28,6 +29,7 @@ mod reasoning;
 pub use reasoning::reason;
 pub use reasoning::{Evidence, Fact, Inspection};
 mod responses;
+mod tool_stream;
 
 #[derive(Default, Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -900,7 +902,7 @@ pub async fn plan_with_menu(
     image: Option<&str>,
     menu: Menu,
     native_tools: bool,
-    on_preview: impl FnMut(&Plan) + Send,
+    mut on_preview: impl FnMut(&Plan) + Send,
 ) -> Answer<Plan> {
     if task.trim().is_empty() || task.chars().count() > 4096 {
         return Err("Enter a shorter, specific task.");
@@ -990,7 +992,29 @@ pub async fn plan_with_menu(
 
     if native_tools {
         let schemas = menu.offered(observation)?;
-        let plan = functions::desktop(s, body, &schemas, desktop_tools::bind).await?;
+        let plan = functions::desktop(s, body, &schemas, desktop_tools::bind, |name, args| {
+            if !schemas.iter().any(|s| s["name"] == name) {
+                return;
+            }
+            if let Ok((_, p)) = desktop_tools::bind(name, args) {
+                if let Ok(read) =
+                    validate_with_context(p, observation, Some(context), image.is_some())
+                {
+                    if menu.contains(&read)
+                        && matches!(
+                            read,
+                            Plan::Answer { .. }
+                                | Plan::GuideElement { .. }
+                                | Plan::GuideRegion { .. }
+                                | Plan::Clarify { .. }
+                        )
+                    {
+                        on_preview(&read);
+                    }
+                }
+            }
+        })
+        .await?;
         if !menu.contains(&plan) {
             return Err("Tool outside the current Pi menu.");
         }

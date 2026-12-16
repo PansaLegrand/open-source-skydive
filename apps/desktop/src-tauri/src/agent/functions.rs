@@ -157,7 +157,7 @@ pub(crate) async fn infer<Op>(
 }
 
 fn function_body(protocol: Protocol, mut body: Value, offered: &[Value]) -> Value {
-    body["stream"] = json!(false);
+    body["stream"] = json!(true);
     body["tool_choice"] = json!("required");
     body["parallel_tool_calls"] = json!(false);
     body["tools"] = Value::Array(
@@ -205,6 +205,7 @@ pub(super) async fn desktop(
     body: Value,
     offered: &[Value],
     bind: impl FnOnce(&str, &str) -> BindResult<Plan>,
+    mut preview: impl FnMut(&str, &str) + Send,
 ) -> Answer<Plan> {
     if offered.is_empty() {
         return Err(BAD);
@@ -213,6 +214,10 @@ pub(super) async fn desktop(
     let mut request = transport(cfg)?
         .post(cfg.protocol.endpoint(&cfg.base)?)
         .timeout(Duration::from_secs(if visual { 90 } else { 45 }))
+        .header(
+            reqwest::header::ACCEPT,
+            "text/event-stream, application/json",
+        )
         .json(&function_body(cfg.protocol, body, offered));
     if !cfg.key.is_empty() {
         request = request.bearer_auth(&cfg.key);
@@ -226,14 +231,32 @@ pub(super) async fn desktop(
     if !response.status().is_success() {
         return Err("Planner rejected the tool request. Check model and tool support.");
     }
+    let sse = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("text/event-stream"));
+    let mut stream = tool_stream::Stream::new(cfg.protocol);
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| BAD)? {
-        if bytes.len() + chunk.len() > 1_048_576 {
-            return Err(BAD);
+    let reply: Value = loop {
+        let Some(chunk) = response.chunk().await.map_err(|_| BAD)? else {
+            if sse {
+                return Err(chat::INTERRUPTED);
+            }
+            break serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+        };
+        if sse {
+            if let Some(reply) = stream.feed(&chunk, &mut preview)? {
+                break reply;
+            }
+        } else {
+            if bytes.len() + chunk.len() > 1_048_576 {
+                return Err(BAD);
+            }
+            bytes.extend_from_slice(&chunk);
         }
-        bytes.extend_from_slice(&chunk);
-    }
-    let reply: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+    };
     #[cfg(debug_assertions)]
     crate::session::pi::trial::usage(&reply);
     let f = match cfg.protocol {

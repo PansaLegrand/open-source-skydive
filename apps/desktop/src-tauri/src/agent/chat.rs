@@ -92,7 +92,7 @@ pub(super) fn output_text(response: &Value) -> Answer<&str> {
     }
     result.ok_or(INVALID)
 }
-fn inert_metadata(name: &str, msg: &Value) -> bool {
+pub(super) fn inert_metadata(name: &str, msg: &Value) -> bool {
     (name.starts_with("response.metadata.")
         || name.starts_with("rate_limits.")
         || matches!(

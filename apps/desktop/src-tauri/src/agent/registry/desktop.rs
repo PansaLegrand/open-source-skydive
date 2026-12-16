@@ -1,7 +1,7 @@
 //! Generate the offered function set from the verified Pi menu. The function
 //! name binds the executor, never a caller-supplied "kind" in the arguments.
 use super::*;
-use serde_json::Value;
+
 const INVALID: &str = "Invalid desktop function or arguments. No action ran.";
 
 fn object(props: Value) -> Value {
@@ -9,7 +9,85 @@ fn object(props: Value) -> Value {
     json!({"type":"object","properties":props,"required":keys,"additionalProperties":false})
 }
 
-pub(super) fn schema(name: &str, definition: &str) -> Answer<Value> {
+pub(crate) fn schema(name: &str, definition: &str) -> Answer<Value> {
+    register(name, definition).map(|r| r.schema)
+}
+
+type Execute = fn(&str) -> Answer<Plan>;
+fn risk(plan: &Plan) -> RiskTier {
+    match plan {
+        Plan::Answer { .. }
+        | Plan::DraftMessage { .. }
+        | Plan::GuideElement { .. }
+        | Plan::GuideRegion { .. }
+        | Plan::Clarify { .. }
+        | Plan::InspectControl { .. } => RiskTier::ReadOnly,
+        Plan::OpenApp { .. }
+        | Plan::OpenForTask { .. }
+        | Plan::CreateDocument { .. }
+        | Plan::WriteDocument { .. }
+        | Plan::EditDocumentCopy { .. }
+        | Plan::WindowAction { .. }
+        | Plan::WindowStep { .. }
+        | Plan::FollowLink { .. } => RiskTier::Bounded,
+    }
+}
+
+fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
+    // Decode the original argument string directly. No synthetic kind field
+    // or map merge can hide duplicate keys, change an executor or elevate a read.
+    macro_rules! typed {
+        ($variant:ident, $($field:ident : $ty:ty),+ ) => {
+            |raw:&str| {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Args { $($field:$ty),+ }
+                let Args{$($field),+}=serde_json::from_str(raw).map_err(|_|INVALID)?;
+                Ok(Plan::$variant{$($field),+})
+            }
+        };
+    }
+    let (tier, executor): (u8, Execute) = match name {
+        "answer" => (0, typed!(Answer,text:String)),
+        "draft_message" => (0, typed!(DraftMessage,text:String)),
+        "guide_element" => (
+            0,
+            typed!(GuideElement,element_id:String,label:String,instruction:String),
+        ),
+        "guide_region" => (
+            0,
+            typed!(GuideRegion,label:String,instruction:String,rect:[u16;4]),
+        ),
+        "clarify" => (0, typed!(Clarify,question:String,candidates:Vec<String>)),
+        "inspect_control" => (0, typed!(InspectControl,element_id:String)),
+        "open_app" => (1, typed!(OpenApp,app:String)),
+        "open_for_task" => (1, typed!(OpenForTask,app:String)),
+        "create_document" => (1, typed!(CreateDocument,app:String,body:Option<String>)),
+        "write_document" => (1, typed!(WriteDocument,title:Option<String>,body:String)),
+        "edit_document_copy" => (1, |raw| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                from: String,
+                to: String,
+                file_type: Option<String>,
+            }
+            let Args {
+                from,
+                to,
+                file_type,
+            } = serde_json::from_str(raw).map_err(|_| INVALID)?;
+            Ok(Plan::EditDocumentCopy {
+                from,
+                to,
+                kind: file_type,
+            })
+        }),
+        "window_action" => (1, typed!(WindowAction,tool:WindowTool)),
+        "window_step" => (1, typed!(WindowStep,tool:WindowTool)),
+        "follow_link" => (1, typed!(FollowLink,element_id:String)),
+        _ => return Err(INVALID),
+    };
     let string = json!({"type":"string"});
     let nullable = json!({"type":["string","null"]});
     let props = match name {
@@ -36,15 +114,19 @@ pub(super) fn schema(name: &str, definition: &str) -> Answer<Value> {
         .split_once('\n')
         .map(|(_, d)| d.trim())
         .unwrap_or(definition);
-    Ok(
-        json!({"type":"function","strict":true,"name":name,"parameters":object(props),"description":desc}),
-    )
+    let entry = Registration {
+        tier,
+        executor,
+        schema: json!({"type":"function","strict":true,"name":name,"parameters":object(props),"description":desc}),
+    };
+    entry.validate()?;
+    Ok(entry)
 }
 
 // Offer only unread binary controls. A checked turn can change at most
 // the last inspected ID, even when the original window had many controls.
 // Native evidence and role checks still run independently after decoding.
-pub(super) fn restrict(
+pub(crate) fn restrict(
     tools: &mut Vec<Value>,
     obs: Option<&WindowObservation>,
     checked: &[String],
@@ -89,13 +171,13 @@ pub(super) fn restrict(
     });
 }
 
-pub(super) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
-    // Keep duplicate keys visible to serde's deny_unknown_fields and enum
-    // decoder. Do not merge untrusted maps into a nominally trusted call.
-    let fields = raw.trim().strip_prefix('{').ok_or(INVALID)?;
-    let tagged = format!("{{\"kind\":{},{}", json!(name), fields);
-    let plan: Plan = serde_json::from_str(&tagged).map_err(|_| INVALID)?;
-    if plan.decision() != name {
+pub(crate) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
+    let entry = register(name, "Typed desktop operation")?;
+    if !raw.trim_start().starts_with('{') {
+        return Err(INVALID);
+    }
+    let plan = (entry.executor)(raw)?;
+    if plan.decision() != name || !entry.allows(risk(&plan)) {
         return Err(INVALID);
     }
     Ok((serde_json::from_str(raw).map_err(|_| INVALID)?, plan))
@@ -104,9 +186,10 @@ pub(super) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::{Fact, Menu, Profile};
     #[test]
     fn last_checked_id_and_role_narrow_the_wire_schema() {
-        let mut obs = super::super::tests::checkbox();
+        let mut obs = crate::agent::tests::checkbox();
         obs.elements.truncate(1);
         let id = obs.elements[0].id.clone();
         let mut menu = Menu::reference(Profile::Checked).with_checks(&[Fact {
