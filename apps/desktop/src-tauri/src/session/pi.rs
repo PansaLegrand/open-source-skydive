@@ -19,6 +19,7 @@ pub enum Call {
         after: Option<u64>,
     },
     AwaitStep {},
+    Observe {},
     Inspect {
         element_id: String,
     },
@@ -34,6 +35,7 @@ pub enum Reply {
     InspectControl { element_id: String },
     State { on: bool },
     WindowStep,
+    Observed { stable: bool },
     Verified { turn: u64, receipt: u64 },
     Proposed { decision: &'static str },
     Closed,
@@ -117,6 +119,7 @@ pub(super) struct Bridge<'a> {
     after: Option<u64>,
     can_step: bool,
     profile: agent::Profile,
+    launched: Option<&'a mut WindowObservation>,
     parked: bool,
 }
 impl<'a> Bridge<'a> {
@@ -133,12 +136,19 @@ impl<'a> Bridge<'a> {
             after: None,
             can_step: false,
             profile: agent::Profile::Task,
+            launched: None,
             parked: false,
         }
     }
 
     pub(super) fn scoped(mut self, profile: agent::Profile) -> Self {
         self.profile = profile;
+        self
+    }
+
+    pub(super) fn launched(mut self, frame: &'a mut WindowObservation) -> Self {
+        self.profile = agent::Profile::Launch;
+        self.launched = Some(frame);
         self
     }
 
@@ -216,7 +226,7 @@ impl Bridge<'_> {
         mut self,
         task: &str,
         can_inspect: bool,
-        mut infer: impl FnMut(String, agent::Menu) -> P,
+        mut infer: impl FnMut(String, agent::Menu, Option<WindowObservation>) -> P,
         mut read: impl FnMut(String) -> R,
         mut progress: impl FnMut(&[String]),
     ) -> Answer<(Plan, agent::Evidence, Option<Paused>)>
@@ -225,6 +235,8 @@ impl Bridge<'_> {
         R: std::future::Future<Output = Answer<agent::Inspection>>,
     {
         let mut gate = Gate::default();
+        let mut refreshed = false;
+        let mut stable = false;
         let mut call = match self.after {
             None => self.exchange(Some((task, can_inspect)), None).await?,
             Some(receipt) => {
@@ -261,7 +273,8 @@ impl Bridge<'_> {
                         can_inspect,
                         self.can_step,
                     )?;
-                    let proposal = infer(query, menu.clone()).await?;
+                    let proposal =
+                        infer(query, menu.clone(), self.launched.as_deref().cloned()).await?;
                     if !menu.contains(&proposal) {
                         return Err(STALE);
                     }
@@ -284,6 +297,31 @@ impl Bridge<'_> {
                     progress(&gate.facts.labels());
                     Reply::State { on }
                 }
+                Call::Observe {} => {
+                    let before = self.launched.as_deref_mut().ok_or(STALE)?;
+                    let proposal = gate.pending.as_ref().filter(|_| !stable).ok_or(STALE)?;
+                    continuation::check(proposal)?;
+                    let scope = Scope::from(&before.window);
+                    let revision = before.revision;
+                    let after = tauri::async_runtime::spawn_blocking(move || {
+                        Desktop.snapshot(scope, revision)
+                    })
+                    .await
+                    .map_err(|_| "Window inspection interrupted.")??;
+                    if !current() {
+                        return Err(STALE);
+                    }
+                    stable = continuation::unchanged(before, &after, proposal)?;
+                    if !stable {
+                        if refreshed {
+                            return Err(continuation::CHANGED);
+                        }
+                        refreshed = true;
+                        gate.pending = None;
+                    }
+                    *before = after;
+                    Reply::Observed { stable }
+                }
                 Call::AwaitStep {} => {
                     let plan = gate
                         .pending
@@ -299,6 +337,9 @@ impl Bridge<'_> {
                     return Ok((plan, gate.facts, Some(paused)));
                 }
                 Call::Finish { decision } => {
+                    if self.profile == agent::Profile::Launch && !stable {
+                        return Err(STALE);
+                    }
                     let outcome = gate.finish()?;
                     if outcome.0.decision() != decision {
                         return Err(STALE);

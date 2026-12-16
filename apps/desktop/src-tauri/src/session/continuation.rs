@@ -73,6 +73,7 @@ impl Session {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn prompt(request: &str) -> String {
     format!("VERIFIED_LAUNCH. The app is open. This is a read-only follow-up to the original request. Use only current observed IDs. Return guide_element or clarify for the next visible step, or answer with a precise blocker. No new launch, inspection, change or claim of reading an unseen report. Original request: {request}")
 }
@@ -84,8 +85,45 @@ pub(crate) fn check(plan: &Plan) -> Answer<()> {
     }
 }
 
+pub(super) const CHANGED: &str = "The window kept changing. Check it and ask for a fresh guide.";
+
+// The host only compares granted observations. Pi decides whether to
+// request another model turn within the single refresh budget.
+pub(super) fn unchanged(
+    before: &WindowObservation,
+    after: &WindowObservation,
+    proposal: &Plan,
+) -> Answer<bool> {
+    check(proposal)?;
+    focus::check_identity(&before.window, &after.window)?;
+    if before.window.bounds != after.window.bounds
+        || before.semantic_available != after.semantic_available
+        || after.captured_at_ms < before.captured_at_ms
+    {
+        return Err(CHANGED);
+    }
+    if before.elements != after.elements {
+        return Ok(false);
+    }
+    let unique = |id: &str| {
+        let mut hits = after.elements.iter().filter(|e| e.id == id);
+        after.semantic_available
+            && hits.next().is_some_and(|e| {
+                e.enabled && e.bounds.is_valid() && e.bounds.intersects(after.window.bounds)
+            })
+            && hits.next().is_none()
+    };
+    match proposal {
+        Plan::GuideElement { element_id, .. } if !unique(element_id) => Err(CHANGED),
+        Plan::Clarify { candidates, .. } if !candidates.iter().all(|id| unique(id)) => Err(CHANGED),
+        _ => Ok(true),
+    }
+}
+
+// Standalone probes replay the legacy flow without a WebView.
 // Only completed, read-only planning is repeatable. A missing response or a
 // changed window ends the turn. Do not carry an ID or a preview to the next view.
+#[cfg(test)]
 pub(crate) async fn stable_guidance<P, Observe>(
     mut before: WindowObservation,
     current: impl Fn() -> bool,
@@ -96,7 +134,6 @@ where
     P: std::future::Future<Output = Answer<Plan>>,
     Observe: std::future::Future<Output = Answer<WindowObservation>>,
 {
-    const CHANGED: &str = "The window kept changing. Check it and ask for a fresh guide.";
     let scope = Scope::from(&before.window);
     for _ in 0..2 {
         if !current() {
@@ -111,32 +148,10 @@ where
         if !current() {
             return Err(EXPIRED);
         }
-        focus::check_identity(&before.window, &after.window)?;
-        if before.window.bounds != after.window.bounds
-            || before.semantic_available != after.semantic_available
-            || after.captured_at_ms < before.captured_at_ms
-        {
-            return Err(CHANGED);
+        if unchanged(&before, &after, &proposal)? {
+            return Ok((proposal, after));
         }
-        if before.elements != after.elements {
-            before = after;
-            continue;
-        }
-        let unique = |id: &str| {
-            let mut hits = after.elements.iter().filter(|e| e.id == id);
-            after.semantic_available
-                && hits.next().is_some_and(|e| {
-                    e.enabled && e.bounds.is_valid() && e.bounds.intersects(after.window.bounds)
-                })
-                && hits.next().is_none()
-        };
-        match &proposal {
-            Plan::GuideElement { element_id, .. } if !unique(element_id) => return Err(CHANGED),
-            Plan::Clarify { candidates, .. } if !candidates.iter().all(|id| unique(id)) => {
-                return Err(CHANGED)
-            }
-            _ => return Ok((proposal, after)),
-        }
+        before = after;
     }
     Err(CHANGED)
 }

@@ -134,6 +134,8 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 Pi narrows the model’s choices to the current task. **Share text only** offers an answer. A screenshot allows read-only guidance. After a control read, the model can finish, inspect further within the grant or propose a supported change to the last checked target. [Evidence](docs/benchmarks.md#pi-decision-catalog)
 
+**When a results page changes**, Pi asks the host to check the guide against the same window and can try once with the new controls. A second change, a lost target or Stop ends that request. [Evidence](docs/benchmarks.md#pi-launch-recovery)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

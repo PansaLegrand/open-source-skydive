@@ -46,6 +46,8 @@ Measure completion against the original request. For “update the deck”, coun
 
 **M1 · Pi decision catalog.** A single catalog now drives text, guidance, vision, ordinary planning, checked controls, verified steps, launch follow-ups and the isolated browser benchmark. The model interprets language. [ ] Validate these scopes with Kie and independent desktop trials. [Evidence](docs/benchmarks.md#pi-decision-catalog)
 
+**M1 · Pi launch recovery.** Pi now controls the read-only follow-up and retry. [ ] Repeat with a changing real page on Mac and Windows and measure stale visible marks and model requests. [Evidence](docs/benchmarks.md#pi-launch-recovery)
+
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.
 
 Each row lands with its regression tests and an updated evidence entry. [B10 results](docs/benchmarks.md#b10-document-request) distinguish routing from creation.

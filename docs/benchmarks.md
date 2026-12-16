@@ -544,3 +544,9 @@ The [Pi worker](../apps/desktop/pi/decisions.mjs) builds a decision list from it
 On Mac the WebView matched the original seven scripted cases and resumed a verified synthetic resize. `npm run test:pi` exercises English and Chinese phrases, unavailable actions, the inspection budget and changed window state. Native tests reject a forged profile, duplicate decision and attempt to add a tool. The isolated link profile is for the browser benchmark.
 
 At `42e5cc3`, the general system instructions used 7,408 UTF-8 bytes even for a text-only spoken question. The new text-only instructions use 657 bytes, compared with 6,157 for a fully scoped initial task. These are instruction lengths only. They exclude user input, model tokens, tool results, quota and latency.
+
+## Pi launch recovery
+
+The production launch path now uses a single Pi conversation. `reobserve_window` has no target arguments. It asks Rust to compare the already approved window against a fresh observation. A different app, process, title, geometry or access level cannot trigger a second disclosure. The native host withholds a final result until the last observation is stable. The earlier Rust retry loop runs only in standalone test builds.
+
+The JavaScript trial covers stable results, a changed first view, repeated drift, a missing read and cancellation. The Chrome interaction case runs the bundled worker against a simulated changing window. Its first guide was discarded, the refreshed answer was checked and no action was dispatched. The Rust tests separately verify window identity and reject ambiguous or disabled marks. These checks use synthetic observations.

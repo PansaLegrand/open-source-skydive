@@ -48,18 +48,47 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     },
   };
 
+  // A verified launch permits one fresh look if the controls change.
+  // The native host holds both views and refuses a changed scope.
+  const observe = {
+    name: "reobserve_window",
+    label: "Check guide",
+    description: "Compare the current window with the one used for this guide.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      const result = await call({ op: "observe" });
+      if (result.kind !== "observed" || typeof result.stable !== "boolean")
+        throw Error("Missing window check");
+      return {
+        content: [text(result.stable ? "Current" : "Changed")],
+        details: { stable: result.stable },
+        terminate: result.stable,
+      };
+    },
+  };
+
   // Convert the host's validated structured response into Pi's message format.
   // A terminal response refers to the proposal held natively. No JS message
   // can specify an action, a destination, an endpoint or an alternate prompt.
   let finalDecision;
   const stream = async (_model, { messages }) => {
     const results = messages.filter((m) => m.role === "toolResult");
-    if (results.some((m) => m.isError || !m.details || ![name, stepName].includes(m.toolName)))
+    if (
+      results.some(
+        (m) => m.isError || !m.details || ![name, stepName, observe.name].includes(m.toolName),
+      )
+    )
       throw Error("Unverified tool result");
     // A verified effect starts a fresh observation. Keep Pi's transcript
     // while scoping control evidence to the current desktop state.
     const lastStep = results.findLastIndex((m) => m.toolName === stepName);
-    const checks = results.slice(lastStep + 1).map((m) => m.details);
+    const views = results.filter((m) => m.toolName === observe.name);
+    if (views.length && (scope !== "launch" || views.length > 1 || views[0].details.stable !== false))
+      throw Error("The window kept changing");
+    const checks = results
+      .slice(lastStep + 1)
+      .filter((m) => m.toolName === name)
+      .map((m) => m.details);
     const after = lastStep < 0 ? {} : { after: results[lastStep].details.receipt };
     const menu = decisionsFor({ scope, canInspect, canStep }, checks, after.after);
     const next = await call({ op: "infer", checks, menu, ...after });
@@ -86,8 +115,13 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
       stopReason = "toolUse";
     } else if (next.kind === "proposed" && !["inspect_control", "window_step"].includes(decision)) {
       finalDecision = decision;
-      content = [text(decision)];
-      stopReason = "stop";
+      if (scope === "launch") {
+        content = [{ type: "toolCall", name: observe.name, id: "view-" + views.length, arguments: {} }];
+        stopReason = "toolUse";
+      } else {
+        content = [text(decision)];
+        stopReason = "stop";
+      }
     } else {
       throw Error("Unexpected native reply");
     }
@@ -106,7 +140,14 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
   };
   const completed = await runAgentLoop(
     [{ role: "user", content: [text(task)], timestamp: Date.now() }],
-    { messages: [], tools: [...(canInspect ? [inspect] : []), ...(canStep ? [step] : [])] },
+    {
+      messages: [],
+      tools: [
+        ...(canInspect ? [inspect] : []),
+        ...(canStep ? [step] : []),
+        ...(scope === "launch" ? [observe] : []),
+      ],
+    },
     {
       model,
       convertToLlm: (messages) => messages,
@@ -122,6 +163,13 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     signal,
     stream,
   );
-  if (completed.at(-1)?.stopReason !== "stop") throw Error("Pi turn interrupted");
+  const last = completed.at(-1);
+  if (
+    !finalDecision ||
+    (scope === "launch"
+      ? last?.toolName !== observe.name || last.details?.stable !== true
+      : last?.stopReason !== "stop")
+  )
+    throw Error("Pi turn interrupted");
   await call({ op: "finish", decision: finalDecision });
 }

@@ -741,3 +741,21 @@ test(journeys.piResume,{timeout:10000},async t=>{
   assert.deepEqual(inference,{op:"infer",after:4,checks:[]});
   assert.equal(f.starts.length+f.effects.length,0);
 });
+
+test(journeys.piGuide,{timeout:10000},async t=>{
+  const f=await fixture(t);
+  const done=Promise.withResolvers();
+  f.pi.respond=async ({seq,call})=>{
+    if (call.op==="infer") return {kind:"proposed",decision:seq===0?"guide_element":"answer"};
+    if (call.op==="observe") return {kind:"observed",stable:seq===3};
+    if (call.op==="finish") done.resolve();
+    return {kind:"closed"};
+  };
+  await f.notify("pi:start",{task:"Show yesterday's report",turn:2,ticket:8,scope:"launch"});
+  await done.promise;
+  assert.deepEqual(f.pi.calls.map(c=>c.call.op),["infer","observe","infer","observe","finish"]);
+  assert.deepEqual(f.pi.calls.at(-1).call,{op:"finish",decision:"answer"});
+  for (const {call} of f.pi.calls.filter(c=>c.call.op==="infer"))
+    assert.deepEqual(call.menu.decisions,["answer","guide_element","clarify"]);
+  assert.equal(f.starts.length+f.effects.length,0);
+});

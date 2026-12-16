@@ -117,7 +117,7 @@ async fn trial(case: Case, worker: Option<Bridge<'_>>) -> Trial {
     };
     let result = if let Some(worker) = worker {
         worker
-            .run(TASK, true, |q, _| ask(q), sensor, |_| {})
+            .run(TASK, true, |q, _, _| ask(q), sensor, |_| {})
             .await
             .map(|(plan, facts, _)| (plan, facts))
     } else {
@@ -180,7 +180,7 @@ async fn resume_trial(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
         .run(
             goal,
             false,
-            |_, _| ready(Ok(proposal.clone())),
+            |_, _, _| ready(Ok(proposal.clone())),
             no_read,
             |_| {},
         )
@@ -214,7 +214,7 @@ async fn resume_trial(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
         .run(
             &verified.prompt(),
             false,
-            |query, _| {
+            |query, _, _| {
                 ready(
                     if query.contains(goal) && query.contains("Verified width") {
                         Ok(answer.clone())

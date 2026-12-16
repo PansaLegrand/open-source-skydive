@@ -174,12 +174,12 @@ test("Pi scopes answers, visual guidance and launch follow-ups independently of 
         { task: phrase, scope },
         async (call) => {
           calls.push(call);
-          return proposed;
+          return call.op === "observe" ? { kind: "observed", stable: true } : proposed;
         },
         new AbortController().signal,
       );
       assert.deepEqual(calls[0].menu, { profile: scope, decisions: names });
-      assert.deepEqual(calls[1], { op: "finish", decision: "answer" });
+      assert.deepEqual(calls.at(-1), { op: "finish", decision: "answer" });
     }
     await assert.rejects(
       runDesktopTurn(
@@ -214,4 +214,47 @@ test("Pi removes unrelated decisions after inspecting a control and retires read
     assert.ok(!m.decisions.includes("open_app") && !m.decisions.includes("draft_message"));
   }
   assert.deepEqual(menus[3].decisions, ["answer", "window_action"]);
+});
+
+test("Pi discards a superseded guide and resolves one fresh view", async () => {
+  for (const mode of ["changed", "drift", "lost", "cancel", "stable"]) {
+    const abort = new AbortController(),
+      trace = [];
+    let observed = 0;
+    const result = runDesktopTurn(
+      { task: "Find yesterday's report", scope: "launch" },
+      async (call) => {
+        trace.push(call);
+        if (call.op === "infer")
+          return { kind: "proposed", decision: observed === 0 ? "guide_element" : "clarify" };
+        if (call.op === "observe") {
+          observed++;
+          if (mode === "cancel") abort.abort();
+          if (mode === "lost") throw Error("Window lost");
+          return {
+            kind: "observed",
+            stable: mode === "stable" || (mode === "changed" && observed === 2),
+          };
+        }
+      },
+      abort.signal,
+    );
+    if (mode === "stable" || mode === "changed") {
+      await result;
+      assert.deepEqual(trace.at(-1), {
+        op: "finish",
+        decision: mode === "stable" ? "guide_element" : "clarify",
+      });
+    } else {
+      await assert.rejects(result);
+      assert.equal(trace.at(-1).op, "observe");
+    }
+    const expected = mode === "changed" || mode === "drift" ? 2 : 1;
+    assert.equal(observed, expected);
+    assert.equal(trace.filter((c) => c.op === "infer").length, expected);
+    for (const call of trace.filter((c) => c.op === "infer")) {
+      assert.deepEqual(call.checks, []);
+      assert.equal(call.menu.profile, "launch");
+    }
+  }
 });

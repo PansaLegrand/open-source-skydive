@@ -9,6 +9,7 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Select and remove the previous window | Retain the draft with no planner call or dispatch. |
 | Reuse a stale window hint | Reject the changed window without transferring the draft. |
 | Request a window action without access | Explain the relevant grant and allow cancellation without a prompt. |
+| Let launch results reorder during the first model call | The real Pi worker discards the stale guide, requests a second read and publishes only the stable answer. |
 | Resume a Pi conversation | The same worker ticket carries the verified receipt into a new native turn. |
 | Retire a Pi worker during a control read | Ignore the old result. A new worker can finish a separate task. |
 | Press Escape during planning | Keep the request editable. A delayed answer cannot open a review. |

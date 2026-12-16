@@ -1055,50 +1055,34 @@ pub async fn propose(
             let mut paused = None;
             let mut evidence = agent::Evidence::default();
             let mut plan = if continuing {
-                let first = obs.take().ok_or("The launched window is unavailable.")?;
-                let prompt = continuation::prompt(&input);
-                let (result, verified) = continuation::stable_guidance(
-                    first,
-                    || lock_session(&result_rt).current(id),
-                    |frame| {
-                        let (cfg, prompt, context) = (&cfg, &prompt, &context);
-                        let bridge = pi::Bridge::new(&result_rt, &event_app, id)
-                            .scoped(agent::Profile::Launch);
-                        async move {
-                            let frame = &frame;
-                            bridge
-                                .run(
-                                    prompt,
-                                    false,
-                                    |query, menu| async move {
-                                        agent::plan_with_menu(
-                                            cfg,
-                                            &query,
-                                            &[],
-                                            context,
-                                            Some(frame),
-                                            None,
-                                            menu,
-                                            |_| {},
-                                        )
-                                        .await
-                                    },
-                                    pi::no_read,
+                let frame = obs.as_mut().ok_or("The launched window is unavailable.")?;
+                pi::Bridge::new(&result_rt, &event_app, id)
+                    .launched(frame)
+                    .run(
+                        &input,
+                        false,
+                        |query, menu, observed| {
+                            let (cfg, context) = (&cfg, &context);
+                            async move {
+                                let current = observed.ok_or("Missing window observation.")?;
+                                agent::plan_with_menu(
+                                    cfg,
+                                    &query,
+                                    &[],
+                                    context,
+                                    Some(&current),
+                                    None,
+                                    menu,
                                     |_| {},
                                 )
                                 .await
-                                .map(|(plan, _, _)| plan)
-                        }
-                    },
-                    |scope| async move {
-                        tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
-                            .await
-                            .map_err(|_| "Window inspection interrupted.")?
-                    },
-                )
-                .await?;
-                obs = Some(verified);
-                result
+                            }
+                        },
+                        pi::no_read,
+                        |_| {},
+                    )
+                    .await?
+                    .0
             } else {
                 if !cfg.ready() && !smoke_requested() {
                     return Err(
@@ -1150,7 +1134,7 @@ pub async fn propose(
                     .await
                     .map_err(|_| "Inspection interrupted.")?
                 };
-                let infer = |query: String, menu: agent::Menu| {
+                let infer = |query: String, menu: agent::Menu, _| {
                     let (cfg, history, context, image, rt) =
                         (&cfg, &history, &context, image.as_deref(), &result_rt);
                     async move {
