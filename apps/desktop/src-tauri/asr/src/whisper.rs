@@ -14,11 +14,24 @@ const RATE: usize = 16_000;
 const FRAME: usize = RATE / 50;
 const TOKEN_LIMIT: i32 = 120;
 
-pub(crate) struct Decoder(WhisperContext);
+pub struct Decoder(WhisperContext);
 
 impl Decoder {
-    /// Only pass the bytes returned by voice::model::read, after SHA-256 verification.
-    pub(crate) fn load(bytes: &[u8]) -> Result<Self, &'static str> {
+    /// Check cancellation before reading, after integrity verification and
+    /// again before giving the caller an initialized model.
+    pub fn open(current: impl Fn() -> bool) -> Result<Self, &'static str> {
+        if !current() {
+            return Err("Stopped.");
+        }
+        let bytes = super::model::read()?;
+        if !current() {
+            return Err("Stopped.");
+        }
+        let decoder = Self::load(&bytes)?;
+        current().then_some(decoder).ok_or("Stopped.")
+    }
+
+    fn load(bytes: &[u8]) -> Result<Self, &'static str> {
         if bytes.len() != super::model::SIZE || !bytes.starts_with(b"lmgg") {
             return Err(LOAD);
         }
@@ -34,7 +47,7 @@ impl Decoder {
         Ok(Self(context))
     }
 
-    pub(crate) fn transcribe(
+    pub fn transcribe(
         &mut self,
         pcm: &[i16],
         current: impl Fn() -> bool + Send + Sync + 'static,

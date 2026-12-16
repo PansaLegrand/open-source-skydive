@@ -48,7 +48,7 @@ fn candidate(path: &Path, size: usize) -> bool {
 }
 
 /// Cheap readiness hint only. Recheck the exact bytes on every model load.
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     path().is_some_and(|p| candidate(&p, SIZE))
 }
 

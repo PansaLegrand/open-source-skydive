@@ -19,6 +19,8 @@ The practice baseline dates to 15 December 2026. Later tests identify the input,
 
 One six-case run after enabling optimized model hashing measured 490–957 ms for verification and decoder startup and 103–157 ms from feeding the final synthetic block through result processing. The earlier development run measured 1,351–1,833 ms for startup. These measurements exclude live microphone startup, speaking time and wall-clock silence detection. They do not establish real-time response or end-to-end task latency.
 
+The first Windows build of 00ee39a failed at compile time because pre-generated Whisper bindings assumed incompatible C structure layouts. The build now generates target-specific bindings. The standalone decoder package contains no desktop, microphone or network client dependencies.
+
 The detector tests check noise, clicks, the initial block, silence, bounded memory and recovery after overflow. The worker tests hold back a recognition result across a new onset, reject stale words and errors, and retire stalled capture. Windows conversion and queue tests use synthetic input. Real microphone permission, accent, noise, device loss, timing, visual feedback and takeover still require [hardware trials](../ROADMAP.md#todos-for-human-and-hardware-review).
 
 ## Local document copies

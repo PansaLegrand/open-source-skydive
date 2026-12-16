@@ -95,7 +95,7 @@ If the target changes or you press Stop before dispatch, Skydive cancels the pen
 
 ## Build from source
 
-Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and stable Rust. On Mac use Xcode with the macOS 14.2+ SDK. Whisper compilation needs CMake and the platform C++ toolchain. The voice build commands use Node.js 22.19+ and curl to download and verify the pinned model once. The app never downloads weights at launch.
+Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and stable Rust. On Mac use Xcode with the macOS 14.2+ SDK. Whisper compilation needs CMake, LLVM with libclang and the platform C++ toolchain. The [voice components](docs/offline-voice.md) build and test separately from the desktop. The voice build commands use Node.js 22.19+ and curl to download and verify the pinned model once. The app never downloads weights at launch.
 
 ~~~sh
 git clone https://github.com/PansaLegrand/open-source-skydive.git

@@ -46,7 +46,7 @@ fn unavailable_reason(status: i32) -> Option<&'static str> {
 
 impl LocalSpeech {
     pub fn engine() -> Option<&'static str> {
-        if cfg!(any(target_os = "macos", windows)) && super::model::available() {
+        if cfg!(any(target_os = "macos", windows)) && skydive_local_asr::available() {
             Some("Whisper Base")
         } else if cfg!(target_os = "macos") {
             Some("Apple Speech")

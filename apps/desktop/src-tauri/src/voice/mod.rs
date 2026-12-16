@@ -1,14 +1,11 @@
 //! Microphone owned by one explicit user-initiated listening session.
 //! Start from a blocking worker so a system permission prompt cannot block the UI.
 
-pub(crate) mod model;
 pub(crate) mod offline;
-mod whisper;
 
 /// Packaging diagnostic. Never requests audio or starts a desktop session.
 pub(crate) fn verify_bundled_model() -> Result<(), &'static str> {
-    let bytes = model::read()?;
-    whisper::Decoder::load(&bytes).map(drop)
+    skydive_local_asr::Decoder::open(|| true).map(drop)
 }
 
 #[cfg(windows)]

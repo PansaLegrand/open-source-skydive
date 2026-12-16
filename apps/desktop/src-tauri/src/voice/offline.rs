@@ -2,8 +2,6 @@
 //! inference. A new onset revokes both the decoder and the command it replaces.
 use super::{
     local::events::{Gate, Output},
-    model,
-    whisper::Decoder,
     CommandEvent,
 };
 use skydive_realtime_session::{UtteranceEvent, UtteranceStream};
@@ -122,15 +120,9 @@ impl Pipeline {
         deadline: Instant,
         send: Output,
     ) -> Answer<Self> {
-        if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
-            return Err("Stopped.");
-        }
-        let bytes = model::read()?;
-        if !accepting.load(Ordering::Acquire) || Instant::now() >= deadline {
-            return Err("Stopped.");
-        }
-        let mut decoder = Decoder::load(&bytes)?;
-        drop(bytes);
+        let mut decoder = skydive_local_asr::Decoder::open(|| {
+            accepting.load(Ordering::Acquire) && Instant::now() < deadline
+        })?;
         Self::spawn(accepting, deadline, send, move |pcm, current| {
             decoder.transcribe(pcm, current)
         })

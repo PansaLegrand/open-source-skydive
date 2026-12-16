@@ -1,4 +1,4 @@
 # Compile the pinned whisper.cpp dependency reproducibly on both desktop hosts.
 [env]
-WHISPER_DONT_GENERATE_BINDINGS = "1"
+# Generate target-specific C bindings. Pre-generated Linux layouts fail on Windows.
 GGML_NATIVE = "OFF"

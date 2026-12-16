@@ -59,7 +59,7 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Document copies · 0.7.1.** A person can choose an input file and review the requested edit before publishing one new copy. This exercises real document handling while the Pages-specific identity and template checks remain open. It earns no credit for unsaved Pages creation.
 
-**Step 6 · Offline voice.** Capture, speech activity detection, transcription, intent routing and document writing now have independently runnable checks. One offline synthetic replay produced five of six expected outcomes. “Doc” was misheard as “dock”. Keep the spoken B10 gate open. Do not treat a synthetic voice or a file write with simulated consent as a completed human trial.
+**Step 6 · Offline voice.** The detector and ASR library have separate headless jobs. Host integration and the audio-to-document replay remain independent checks. Capture, speech activity detection, transcription, intent routing and document writing now have independently runnable checks. One offline synthetic replay produced five of six expected outcomes. “Doc” was misheard as “dock”. Keep the spoken B10 gate open. Do not treat a synthetic voice or a file write with simulated consent as a completed human trial.
 
 ## TODOs for human and hardware review
 

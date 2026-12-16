@@ -66,6 +66,9 @@ for (const name of ["controller", "computer-use", "realtime-session"]) {
     "Keep UI and transport dependencies out of " + name,
   );
 }
+const asr = read(app + "/asr/Cargo.toml");
+assert.doesNotMatch(asr, /^(?:tauri|reqwest|cpal|tokio|skydive-controller|skydive-computer-use)\s*=/m,
+  "Local recognition must build without a desktop, microphone, client or controller");
 const plan = read(rust + "/agent.rs");
 assert.doesNotMatch(plan, /reqwest::blocking/);
 assert.doesNotMatch(read(rust + "/session.rs"), /reqwest::blocking|notion::/);

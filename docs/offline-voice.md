@@ -22,12 +22,13 @@ A Mac build without bundled weights uses Apple Speech when a supported offline E
 
 ## Build and verify
 
-Node.js 22.19+, curl, CMake and the [desktop prerequisites](../CONTRIBUTING.md#setup) are required for the developer commands below. The packaged app does not require those tools.
+Node.js 22.19+, curl, CMake, LLVM with libclang and the [desktop prerequisites](../CONTRIBUTING.md#setup) are required for the developer commands below. The packaged app does not require those tools.
 
 - Run `npm run build:voice:mac` on a Mac or `npm.cmd run build:voice:windows` on Windows. A one-time build step downloads the pinned [model](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin) over HTTPS and verifies its length and SHA-256. It is cached under ignored `models/`. The app never downloads a model by itself.
 - On Mac, keep the application bundle intact. On Windows keep `open-source-skydive.exe`, `ggml-base.bin` and `whisper-license.txt` together in the same folder. See the [model and runtime notices](whisper-license.txt). Windows CPU builds target modern x64 hardware. Physical devices still need qualification.
 - Run `npm run voice:check` to verify the cache offline. Running the app executable with `--verify-voice-model` checks the installed model and loads the decoder without a microphone. Model setup is separate from any paid service probe.
-- Use `npm run test:vad` for the activity detector and `npm run test:asr` for native decoder, queue, device and cancellation tests. These checks require no weights or microphone.
+- Use `npm run test:vad` for the standalone activity detector and `npm run test:asr` for the separate decoder and model library. They can run concurrently in headless jobs. Use `npm run test:voice-host` for the integration with capture, queues, cancellation and device conversion. These checks require no weights or microphone.
+- A Windows source build needs libclang on PATH or `LIBCLANG_PATH` pointing at its directory. Generate bindings for the target instead of setting `WHISPER_DONT_GENERATE_BINDINGS`. Cached bindings built with the latter option may require `cargo clean --manifest-path apps/desktop/src-tauri/Cargo.toml -p whisper-rs-sys` once.
 - On a Mac with the Samantha system voice, run `npm run bench:offline-voice` after model setup and a locked build. The tool synthesizes six prompts in a temporary directory, feeds PCM to the actual local recognizer, tests a fresh document with a simulated confirmation, checks Stop and removes the test data. It reports recognition misses. The separate `bench:voice` command uses external services.
 
 [Results and outstanding hardware tests](benchmarks.md#offline-voice-replay) · [Roadmap](../ROADMAP.md#todos-for-human-and-hardware-review)

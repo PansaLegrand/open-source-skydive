@@ -1,3 +1,8 @@
+[workspace]
+members = ["asr"]
+default-members = [".", "asr"]
+resolver = "2"
+
 [package]
 name = "open-source-skydive"
 version = "0.7.2-dev.0"
@@ -20,7 +25,7 @@ skydive-realtime-session = { path = "../../../crates/realtime-session" }
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "native-tls"] }
 
-whisper-rs = { version = "=0.16.0", default-features = false }
+skydive-local-asr = { path = "asr" }
 quick-xml = "0.42.0"
 zip = { version = "=6.0.0", default-features = false, features = ["deflate"] }
 sha2 = "0.11"
