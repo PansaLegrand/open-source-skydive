@@ -1,10 +1,12 @@
 //! Developer-only, read-only AX inventory. Never returns an operation handle,
 //! application data, labels, filenames, field contents or document identity.
 use super::*;
+mod transition;
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
+pub use transition::{document_transition, SurfaceChange};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct DocumentReadiness {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { journeys } from "../interaction/cases.mjs";
-import { compare, interactions, javascript, rust, voice, markdown } from "./results.mjs";
+import { compare, editor, interactions, javascript, rust, voice, markdown } from "./results.mjs";
 
 test("release evidence rejects empty filters, ignored cases and a missing guard", () => {
   for (const proof of ["running 0 tests", "test abc ... ignored", "test abc ... FAILED"])
@@ -36,4 +36,24 @@ test("user journey evidence rejects missing, duplicate, skipped and incomplete r
   assert.equal(interactions(proof([...receipts.slice(1), receipts[1]])).ok, false);
   assert.equal(interactions(proof(receipts).replace("# skipped 0", "# skipped 1")).ok, false);
   assert.equal(interactions(receipts.join("\n")).ok, false);
+});
+
+test("editor evidence preserves unknown enablement and rejects false positives", () => {
+  const rows = [
+    "b10_observe=blank result=EmptySettableUnknownEnablement",
+    "b10_observe=unchanged result=NoNewWindow",
+    "b10_observe=populated result=Nonempty",
+    "b10_observe=duplicate result=MultipleNewWindows",
+    "b10_observe=replace result=PriorSurfaceChanged",
+    "b10_observe=readonly result=NotWritable",
+  ];
+  const proof = rows.join("\r\n");
+  assert.equal(editor(proof).ok, true);
+  assert.equal(editor(proof).blankEvidence, "EmptySettableUnknownEnablement");
+  assert.equal(editor(proof.replace("UnknownEnablement", "Candidate")).ok, true);
+  for (const bad of [proof + "\n" + rows[0], rows.slice(1).join("\n"), proof + "\nunknown",
+    proof.replace("UnknownEnablement", "Unknown"), proof.replace("NotWritable", "EmptySettableCandidate"),
+    proof.replace("populated", "blank"), proof.replace("PriorSurfaceChanged", "NoNewWindow")]) {
+    assert.equal(editor(bad).ok, false);
+  }
 });

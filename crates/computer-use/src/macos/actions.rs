@@ -117,7 +117,7 @@ fn text(el: &CfOwned, key: &str) -> Option<String> {
     unsafe { ax_string(el.as_ptr(), key) }
 }
 
-fn same_node(a: &CfOwned, b: &CfOwned) -> bool {
+pub(super) fn same_node(a: &CfOwned, b: &CfOwned) -> bool {
     unsafe { CFEqual(a.as_ptr(), b.as_ptr()) != 0 }
 }
 

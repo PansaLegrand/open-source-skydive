@@ -22,6 +22,11 @@ fn main() -> Result<(), &'static str> {
         return Ok(());
     };
     let path = std::path::Path::new(&bundle);
+    let compare = match args.next() {
+        None => false,
+        Some(flag) if flag == "--compare" => true,
+        _ => return Err("Use --compare after the application path."),
+    };
     if args.next().is_some()
         || !path.is_absolute()
         || path.extension().is_none_or(|ext| ext != "app")
@@ -43,6 +48,26 @@ fn main() -> Result<(), &'static str> {
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.12, 0);
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    if compare {
+        let pid = frontmost_bundle_pid(path).ok_or("Foreground editor changed.")?;
+        let result = skydive_computer_use::document_transition(path, || {
+            println!("Baseline ready. Observe the same foreground app for five seconds.");
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < end {
+                // SAFETY: service the main run loop so foreground PID information stays fresh.
+                unsafe {
+                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.08, 0);
+                }
+                if frontmost_bundle_pid(path) != Some(pid) {
+                    return false;
+                }
+            }
+            true
+        })?;
+        println!("surface_change={result:?}");
+        println!("No action issued. Structural evidence alone cannot verify creation.");
+        return Ok(());
     }
     println!("{:#?}", document_readiness(path)?);
     println!("No action issued. These counts cannot verify a document.");

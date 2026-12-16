@@ -74,6 +74,33 @@ export function interactions(output) {
   return {ok, passed: names.length - missing.length, missing, cases:names.filter(n => !missing.includes(n))};
 }
 
+export const editorCases = {
+  blank: ["EmptySettableUnknownEnablement", "EmptySettableCandidate"],
+  unchanged: ["NoNewWindow"],
+  populated: ["Nonempty"],
+  duplicate: ["MultipleNewWindows"],
+  replace: ["PriorSurfaceChanged"],
+  readonly: ["NotWritable"],
+};
+
+export function editor(output) {
+  const rows = output.split(/\r?\n/).filter(line => line.trim());
+  const cases = [];
+  let blankEvidence = null;
+  for (const [id, allowed] of Object.entries(editorCases)) {
+    const prefix = `b10_observe=${id} result=`;
+    const matches = rows.filter(line => line.startsWith(prefix));
+    const value = matches[0]?.slice(prefix.length);
+    if (matches.length === 1 && allowed.includes(value)) {
+      cases.push(id);
+      if (id === "blank") blankEvidence = value;
+    }
+  }
+  const missing = Object.keys(editorCases).filter(id => !cases.includes(id));
+  return { ok: !missing.length && rows.length === cases.length, passed: cases.length,
+    missing, cases, blankEvidence };
+}
+
 export function voice(output) {
   const rows = [...output.matchAll(/^fixture=([\w-]+) load_us=\d+ after_feed_ms=(\d+) onsets=\d+ words_match=(true|false) result=(true|false)/gm)];
   const expected = ["notes", "pages", "long-pages", "replace", "wider", "stop"];
@@ -109,7 +136,7 @@ export function markdown(r) {
   const rows = r.suites.map(s => {
     const delta = r.changes?.find(c => c.id === s.id);
     const detail = s.exact != null ? `${s.exact}/6 exact transcripts` :
-      [s.passed != null && `${s.passed} passed`, s.ignored && `${s.ignored} ignored`,
+      [s.passed != null && `${s.passed} passed`, s.blankEvidence, s.ignored && `${s.ignored} ignored`,
        s.todo && `${s.todo} TODO`, s.skipped && `${s.skipped} skipped`, s.reason,
        s.missing?.length && `${s.missing.length} required receipts missing`].filter(Boolean).join(", ");
     return `| ${s.id} | ${s.kind} | ${s.status} | ${detail} | ${s.ms ?? "—"} | ${delta?.deltaMs ?? "—"} |`;

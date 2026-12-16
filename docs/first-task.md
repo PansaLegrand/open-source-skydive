@@ -50,6 +50,10 @@ Bring that editor forward within 15 seconds. The [reader](../crates/computer-use
 
 This inventory is deliberately shallow and bounded. A limited scan can miss controls. Even a successful scan cannot identify a unique new document, prove that it is blank, choose a safe template or rule out cloud storage. Do not convert counts into a grant. See the [evidence log](benchmarks.md#b10-document-request).
 
+For a before-and-after comparison, append `--compare` to the command. Start with a foreground window containing synthetic text in a disposable profile. When the baseline is ready, manually open one blank editor window within five seconds, keeping the same app in front. The observer samples foreground identity during the interval. It never invokes New. A missing editor or changed foreground can end the run without a result. A new settable text area with zero characters is a candidate only. Check identity, prior contents, storage and template state independently.
+
+For repeatable [sample cases](benchmarks.md#mac-editor-transitions), run `npm run bench:b10:observe` from an interactive Mac with existing Accessibility access. A throwaway app brings its own windows forward six times and exits. It does not open Pages.
+
 ## Acceptance matrix
 
 The release suite must run on the actual desktop in a disposable profile. A deterministic replay of these cases is the first development milestone. Count failures, refusals, unsupported configurations and manual interventions separately.

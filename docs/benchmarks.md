@@ -461,3 +461,20 @@ The live Kie probe used three synthetic requests in 18.28 seconds. A request to 
 ## Previous window selection
 
 On Mac, 21 Chrome launcher journeys passed against simulated native IPC. Three new cases covered a one-click local selection and removal, rejecting a changed hint, and declining contextual access without opening an OS prompt. The native focus tests separately checked a stale token, expiry, Stop, focus loss, changed geometry, process, title and window. The real foreground shortcut still needs a packaged desktop trial. No permission or action can be obtained by supplying a window ID as a hint.
+
+## Mac editor transitions
+
+On a Mac with existing Accessibility access, `npm run bench:b10:observe` built a disposable AppKit app and ran six foreground trials. Each began with a populated text area. After the observer took its baseline the fixture changed its own views. Every window had the same title. The observer compared retained window and editor references, PID, focus, a zero-character flag and editability attributes. It neither read text nor posted input.
+
+| Fixture change | Observed result |
+|---|---|
+| Add one empty editable window | Settable, enabled state unknown |
+| Leave the original alone | No new window |
+| Add a populated window | Nonempty |
+| Add two windows | Multiple new windows |
+| Replace the original | Prior surface changed |
+| Add a read-only window | Not writable |
+
+The first implementation misclassified the editable view as read-only because AppKit omitted AXEnabled. The revised observer records unknown enablement separately even when AXValue is settable. The [release runner](../benchmarks/release/README.md) retains that distinction. A missing character count, ambiguous editor, sheet, tab group or observed focus change cannot establish a candidate.
+
+Two nonempty documents can have different contents. Window identity and the empty flag cannot establish content preservation, origin, a local destination or an unsaved Pages document. No real Pages trial, planner call or creation grant was involved. See the [manual protocol](first-task.md#read-only-mac-inventory).

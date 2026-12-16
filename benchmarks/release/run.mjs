@@ -6,13 +6,15 @@ import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile, testBinary } from "./planner.mjs";
-import { compare, interactions, javascript, markdown, required, rust, schema, voice } from "./results.mjs";
+import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
 const { values } = parseArgs({ options: {
-  browser: { type: "boolean" }, live: { type: "boolean" }, voice: { type: "boolean" }, baseline: { type: "string" },
+  editor: { type: "boolean" }, browser: { type: "boolean" }, live: { type: "boolean" }, voice: { type: "boolean" }, baseline: { type: "string" },
 }});
+if (values.editor && (process.platform !== "darwin" || process.env.CI))
+  throw Error("--editor requires an interactive Mac desktop outside CI.");
 const { version } = JSON.parse(readFileSync("package.json"));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
 function execute(cmd, args, extra = {}, timeout = 900_000) {
@@ -29,7 +31,7 @@ function git(...args) {
   return r.output.trim();
 }
 const live = values.live ? plannerProfile() : {};
-const profile = ["offline", values.browser && "browser", values.voice && "voice", values.live && "live"].filter(Boolean).join("+");
+const profile = ["offline", values.browser && "browser", values.voice && "voice", values.editor && "editor", values.live && "live"].filter(Boolean).join("+");
 const report = {
   schema, version, commit: git("rev-parse", "HEAD"),
   dirty: Boolean(git("status","--porcelain","--untracked-files=no")),
@@ -88,6 +90,9 @@ if (values.browser) {
 if (values.voice) {
   run("speech", "synthetic audio", process.execPath, ["scripts/bench-offline-voice.mjs"], voice);
 } else skip("speech", "synthetic audio", "opt in on Mac");
+if (values.editor) {
+  run("editor", "native AppKit, synthetic windows", process.execPath, ["scripts/b10/observe.mjs"], editor, {}, 240_000);
+} else skip("editor", "synthetic windows", "requires --editor on Mac");
 const probes = ["intent", "correction", "row_tools", "inspect_tool", "conditional_controls", "critical_boundaries", "window_sequence", "vision", "sales_launch", "sales_summary"];
 let binary;
 if ((values.live || values.browser) && report.suites.every(s => s.status !== "fail")) {

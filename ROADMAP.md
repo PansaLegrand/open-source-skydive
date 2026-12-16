@@ -82,6 +82,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 step 4 · Previous window selection.** The composer can attach the original foreground window without opening the picker. A missing Mac grant is explained at the point of use. [ ] Verify the button with real app switching, a renamed tab and revoked access on both platforms. Keep the no-selection fallback available. [Evidence](docs/benchmarks.md#previous-window-selection)
 
+**M1 step 5 · Mac editor observation.** Six AppKit scenarios passed on Mac. The blank text area was settable but its enabled state was unknown. [ ] In a disposable Pages profile, establish document identity, local storage, template state and unchanged prior work. Retain **Open Pages only**. [Evidence](docs/benchmarks.md#mac-editor-transitions)
+
 **Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.
