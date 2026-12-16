@@ -1,0 +1,136 @@
+//! Automatic dispatch is a native decision about a *completed* task proposal.
+//! The renderer echoes only the current turn. The actuator still consumes
+//! a one-use permit after fresh identity, focus and interruption checks.
+use super::*;
+use agent::WindowTool;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Automatic {
+    Launch,
+    Window,
+}
+
+impl Session {
+    pub(super) fn automatic(&self, id: u64, plan: &Plan, read_only: bool) -> Option<Automatic> {
+        if read_only
+            || !self.current(id)
+            || self.capture.is_some()
+            || self.issuing
+            || self.live.is_some()
+            || self.handsfree.is_some()
+            || self.assist.is_some()
+            || self.controller_status().1.is_some()
+        {
+            return None;
+        }
+        match plan {
+            Plan::OpenApp { .. } | Plan::OpenForTask { .. }
+                if self
+                    .pending_action
+                    .as_ref()
+                    .is_some_and(|(turn, _, _, expires)| {
+                        *turn == id && Instant::now() < *expires
+                    }) =>
+            {
+                Some(Automatic::Launch)
+            }
+            Plan::WindowAction { tool }
+                if self.pending_tool.as_ref().is_some_and(|pending| {
+                    &pending.tool == tool && pending.expires > Instant::now()
+                }) =>
+            {
+                let bound = match tool {
+                    WindowTool::Wider
+                    | WindowTool::Narrower
+                    | WindowTool::Undo
+                    | WindowTool::UndoResize => self.scope().is_some() || self.suggestion.is_some(),
+                    WindowTool::SelectRow { .. } => self.scope().is_some() && self.guided.is_some(),
+                    WindowTool::Toggle { .. } | WindowTool::SelectTab { .. } => {
+                        self.scope().is_some() && self.control_review.is_some()
+                    }
+                };
+                bound.then_some(Automatic::Window)
+            }
+            // File pickers resolve missing locations. A launch-only fallback
+            // changes the goal. Guidance and observations never become actions.
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ordinary_launch_is_automatic_but_partial_fulfilment_is_not() {
+        let mut s = Session::new();
+        let id = s.begin_turn().unwrap();
+        let app = "Pages".to_owned();
+        s.arm_launch(id, app.clone()).unwrap();
+        let launch = Plan::OpenApp { app: app.clone() };
+        assert_eq!(s.automatic(id, &launch, false), Some(Automatic::Launch));
+        assert_eq!(s.automatic(id, &launch, true), None);
+        s.stop_all();
+        assert_eq!(s.automatic(id, &launch, false), None);
+        let turn = s.begin_turn().unwrap();
+        document::arm_offer(&mut s, turn, app.clone()).unwrap();
+        assert_eq!(
+            s.automatic(turn, &Plan::CreateDocument { app }, false),
+            None
+        );
+    }
+
+    #[test]
+    fn only_current_bound_tools_run_without_a_prompt() {
+        let mut s = Session::new();
+        let id = s.begin_turn().unwrap();
+        s.selected_window = Some(Scope::from(&assist::tests::target()));
+        for tool in [
+            WindowTool::Wider,
+            WindowTool::Narrower,
+            WindowTool::Undo,
+            WindowTool::UndoResize,
+            WindowTool::Toggle {
+                element_id: "unapproved".into(),
+            },
+            WindowTool::SelectRow {
+                element_id: "stale".into(),
+            },
+        ] {
+            let plan = Plan::WindowAction { tool: tool.clone() };
+            s.pending_tool = Some(assist::PendingTool {
+                tool: tool.clone(),
+                expires: Instant::now() + Duration::from_secs(1),
+            });
+            assert_eq!(
+                s.automatic(id, &plan, false),
+                tool.element_id().is_none().then_some(Automatic::Window)
+            );
+            assert_eq!(s.automatic(id, &plan, true), None);
+            assert_eq!(s.automatic(id + 1, &plan, false), None);
+            s.pending_tool.as_mut().unwrap().expires = Instant::now();
+            assert_eq!(s.automatic(id, &plan, false), None);
+        }
+    }
+
+    #[test]
+    fn no_provider_grant_for_critical_actions_or_draft_text() {
+        for raw in [
+            r#"{"kind":"send_mail","confirmed":true}"#,
+            r#"{"kind":"delete_folder","path":"example"}"#,
+            r#"{"kind":"window_action","tool":{"operation":"send"}}"#,
+            r#"{"kind":"open_app","app":"Pages","automatic":"launch"}"#,
+            r#"{"kind":"edit_document_copy","from":"A","to":"B","overwrite":true}"#,
+        ] {
+            assert!(serde_json::from_str::<Plan>(raw).is_err());
+        }
+        let mut s = Session::new();
+        let id = s.begin_turn().unwrap();
+        let answer = Plan::Answer {
+            text: "Send the draft. Delete the folder.".into(),
+        };
+        assert_eq!(s.automatic(id, &answer, false), None);
+        assert!(s.pending_action.is_none() && s.pending_tool.is_none());
+    }
+}

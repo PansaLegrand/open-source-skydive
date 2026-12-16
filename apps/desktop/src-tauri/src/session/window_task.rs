@@ -12,11 +12,12 @@ pub(crate) struct Task {
     goal: String,
     window: WindowInfo,
     date: Option<time::Date>,
+    last_effect: Option<Instant>,
     verified: Vec<(WindowTool, String)>,
 }
 
 pub(super) enum Progress {
-    Review {
+    Pending {
         turn: u64,
         task: Task,
         tool: WindowTool,
@@ -41,6 +42,7 @@ impl Task {
             goal: goal.into(),
             window: window.clone(),
             date,
+            last_effect: None,
             verified: vec![],
         })
     }
@@ -51,14 +53,12 @@ impl Task {
         let goal = self.goal.clone();
         session.selected_window = Some(Scope::from(&window));
         let id = session.begin_turn().unwrap();
-        session.window_task = Some(Progress::Review {
+        session.window_task = Some(Progress::Pending {
             turn: id,
             task: self,
             tool: WindowTool::Wider,
         });
-        let approved = session
-            .approve_next(id, &WindowTool::Wider, &window)
-            .unwrap();
+        let approved = session.take_step(id, &WindowTool::Wider, &window).unwrap();
         let turn = session.begin_assist_turn(id).unwrap();
         let action = session.alloc_id();
         let before = View {
@@ -94,6 +94,16 @@ impl Task {
     pub(super) fn date(&self) -> Option<time::Date> {
         self.date
     }
+    pub(super) fn check_takeover(&self, age: Option<u64>) -> Answer<()> {
+        if self
+            .last_effect
+            .is_some_and(|at| age.is_none_or(|ms| u128::from(ms) <= at.elapsed().as_millis()))
+        {
+            return Err("Input changed during the task. Stopped before the next action.");
+        }
+        Ok(())
+    }
+
     pub(super) fn check_window(&self, w: &WindowInfo, caps: &CapabilityReport) -> Answer<()> {
         focus::check_identity(&self.window, w)?;
         if !caps.global_stop
@@ -133,7 +143,7 @@ impl Task {
 }
 
 impl Session {
-    pub(super) fn approve_next(
+    pub(super) fn take_step(
         &mut self,
         turn: u64,
         tool: &WindowTool,
@@ -142,7 +152,7 @@ impl Session {
         if !self.current(turn) || self.scope() != Some(Scope::from(w)) {
             return Err(STALE);
         }
-        let Some(Progress::Review {
+        let Some(Progress::Pending {
             turn: expected,
             task,
             tool: reviewed,
@@ -173,6 +183,7 @@ impl Session {
             && self.controller.state() == ControllerState::Idle
             && self.window_task.is_none()
         {
+            task.last_effect = Some(Instant::now());
             task.verified.push((tool, message.to_owned()));
             self.window_task = Some(Progress::Ready {
                 turn,
@@ -221,7 +232,7 @@ mod tests {
         let w = assist::tests::target();
         let turn = s.begin_turn().unwrap();
         s.selected_window = Some(Scope::from(&w));
-        s.window_task = Some(Progress::Review {
+        s.window_task = Some(Progress::Pending {
             turn,
             task: Task::new(GOAL, &w, None).unwrap(),
             tool: WindowTool::Wider,
@@ -241,7 +252,7 @@ mod tests {
     #[test]
     fn denied_readback_stays_locked_even_if_a_late_completion_arrives() {
         let (mut s, id, w) = setup();
-        let task = s.approve_next(id, &WindowTool::Wider, &w).unwrap();
+        let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
         let turn = s.begin_assist_turn(id).unwrap();
         let action = s.alloc_id();
         let view = View {
@@ -280,10 +291,29 @@ mod tests {
     }
 
     #[test]
+    fn follow_up_stops_on_physical_input_or_unavailable_monitor() {
+        let (mut s, id, w) = setup();
+        let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
+        let turn = s.begin_assist_turn(id).unwrap();
+        s.advance_verified(
+            turn,
+            task,
+            WindowTool::Wider,
+            Decision::Verified,
+            "Width verified",
+        );
+        let mut next = s.take_next(turn, GOAL).unwrap();
+        next.last_effect = Some(Instant::now() - Duration::from_secs(3));
+        assert!(next.check_takeover(Some(5000)).is_ok());
+        assert!(next.check_takeover(Some(500)).is_err());
+        assert!(next.check_takeover(None).is_err());
+    }
+
+    #[test]
     fn stop_denial_scope_loss_and_unknown_results_never_advance() {
         for mode in 0..9 {
             let (mut s, id, w) = setup();
-            let task = s.approve_next(id, &WindowTool::Wider, &w).unwrap();
+            let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
             let turn = s.begin_assist_turn(id).unwrap();
             let decision = match mode {
                 0 => Decision::Unknown,
@@ -318,8 +348,8 @@ mod tests {
     fn fresh_permission_and_one_verified_step_allow_only_a_distinct_next_tool() {
         let (mut s, id, w) = setup();
         assert!(s.take_next(id, GOAL).is_err());
-        let task = s.approve_next(id, &WindowTool::Wider, &w).unwrap();
-        assert!(s.approve_next(id, &WindowTool::Wider, &w).is_err());
+        let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
+        assert!(s.take_step(id, &WindowTool::Wider, &w).is_err());
         let turn = s.begin_assist_turn(id).unwrap();
         s.advance_verified(
             turn,

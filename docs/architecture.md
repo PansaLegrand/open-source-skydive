@@ -78,13 +78,13 @@ On macOS, **Try sample** opens the exact paired Reports bundle through the one-u
 
 ### Same-window sequences
 
-A [window task](../apps/desktop/src-tauri/src/session/window_task.rs) keeps the complete original request and date. The planner can propose one `window_step` when a further operation is expected. Choosing **Run and plan next** binds a one-use continuation to that proposal. The actuator must return a verified result in the current generation. No missing, unknown, cancelled or mismatched outcome advances the task. **Run only** discards the continuation.
+A [window task](../apps/desktop/src-tauri/src/session/window_task.rs) keeps the original request and date. A submitted task authorizes routine operations in the selected window. The host uses one-use permits for each step. Only a verified intermediate result can carry the goal forward. Unknown results, loss of scope, interruption or user input during replanning stop the sequence.
 
-The host grants 30 seconds to start the next planning turn, checks the original process, handle, title and permissions, then observes the current controls. It supplies structured receipts and fresh IDs. It refuses repeated tools or target IDs, further launches, files and Undo during continuation. At most three distinct operations can be proposed, including a final `window_action`. Only the person can approve each one. Stop and corrections retire the remaining work without reversing verified changes.
+The host grants 30 seconds to start the next planning turn, checks the original process, handle, title and permissions, then observes the current controls. It supplies structured receipts and fresh IDs. It refuses repeated tools or target IDs, further launches, files and Undo during continuation. At most three distinct operations can be proposed, including a final `window_action`. The host checks every step automatically against the granted scope. Stop and corrections retire the remaining work without reversing verified changes.
 
 ### Local Assist
 
-Only the launcher can invoke [start_assist](../apps/desktop/src-tauri/src/session/assist.rs). A review sends the turn ID. The host consumes its pending typed operation once. The only direct shortcuts are fixed resize and undo buttons. Window operations use a fresh scope, preview, takeover detection, single-use controller permit and readback. Launch and window receipts can update the associated conversation turn once.
+Only the launcher can invoke [start_assist](../apps/desktop/src-tauri/src/session/assist.rs). [Native policy](../apps/desktop/src-tauri/src/session/routine.rs) identifies routine operations after full validation. The renderer passes a turn ID, never a sequence permission or operation arguments. Guide conversion and fixed shortcuts remain separate user requests. The host checks focus, identity, preconditions and physical input before dispatch and verifies the result.
 
 A row guide can leave a [short-lived reference](../apps/desktop/src-tauri/src/session/assist/reference.rs). The model resolves a description or correction against the current observation. Rust checks the selected element ID, exact unique row, list membership, window, position and local file identity. Row order can change between guide and selection, but a different file cannot inherit a prior reference. Recheck again at dispatch.
 

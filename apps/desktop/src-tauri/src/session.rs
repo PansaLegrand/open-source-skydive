@@ -10,6 +10,7 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
+mod routine;
 pub(crate) mod window_task;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
@@ -95,6 +96,7 @@ pub struct ProposalReply {
     pub action_label: Option<String>,
     pub checks: Vec<String>,
     pub more_steps: bool,
+    pub automatic: Option<routine::Automatic>,
 }
 
 #[derive(Clone, Serialize)]
@@ -911,6 +913,7 @@ pub async fn propose(
             if let Some(run) = &progress {
                 let current = obs.as_ref().ok_or("No current target.")?;
                 run.check_window(&current.window, &native::capabilities())?;
+                run.check_takeover(native::physical_input_age_ms())?;
             }
             let mut rows = Vec::new();
             if let Some(o) = obs.as_mut().filter(|o| {
@@ -1076,6 +1079,7 @@ pub async fn propose(
             }
             if let Some(run) = &progress {
                 run.allow(&plan)?;
+                run.check_takeover(native::physical_input_age_ms())?;
             }
             let mut remaining = None;
             if let Plan::WindowStep { tool } = plan {
@@ -1230,7 +1234,7 @@ pub async fn propose(
     };
 
     let more_steps = remaining.is_some();
-    let (marks, assist_hint, target_app, action_label) = {
+    let (marks, assist_hint, target_app, action_label, automatic) = {
         let mut s = lock_session(&state);
         if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
             s.in_flight = None;
@@ -1306,7 +1310,7 @@ pub async fn propose(
                 }
                 action_label = Some(review.as_ref().map(|r| r.hint().effect).unwrap_or(label));
                 if s.selected_window.is_some() || target_app.is_some() {
-                    s.window_task = remaining.map(|task| window_task::Progress::Review {
+                    s.window_task = remaining.map(|task| window_task::Progress::Pending {
                         turn: id,
                         task,
                         tool: tool.clone(),
@@ -1342,7 +1346,12 @@ pub async fn propose(
             };
             s.push_history(&task, summary);
         }
-        (marks, assist_hint, target_app, action_label)
+        let automatic = s.automatic(
+            id,
+            &plan,
+            has_image || continuing || (voice_only && !voice_task),
+        );
+        (marks, assist_hint, target_app, action_label, automatic)
     };
     let overlay_shown = !smoke_requested() && marks.iter().any(|m| m.element_id.is_some());
     Ok(ProposalReply {
@@ -1355,6 +1364,7 @@ pub async fn propose(
         action_label,
         checks,
         more_steps,
+        automatic,
     })
 }
 

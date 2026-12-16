@@ -51,7 +51,7 @@ These are rough engineering estimates of progress toward the [product goal](docs
 
 - **Make it your own.** Inspect how the [controller](crates/controller/src/lib.rs) decides whether an action can run, build the app yourself, or adapt the [model integrations](docs/model-selection.md). The code is available under [Apache 2.0](LICENSE).
 - **Keep your work in view.** A small symbol at the top of the desktop opens one field. Type a request or, on a supported Mac, tap the microphone. The microphone and screen capture are off at startup.
-- **Connect a model.** Type “open browser” and check the proposed app. The model interprets the request. Skydive checks installed apps and waits for your approval before launching. Practice and Stop work offline.
+- **Connect a model.** Type “open browser”. Skydive resolves the installed browser and opens it directly. Practice and Stop work offline.
 - **Stay in control.** Stop runs on your computer, even while a model is thinking. If an action has already reached the app, Skydive checks what happened before it lets another change through.
 - **See what changed.** In a [TextEdit trial](docs/benchmarks.md#finder-and-textedit), the window grew from 656 to 736 points. Undo brought it back to 656. The text stayed untouched.
 
@@ -61,13 +61,15 @@ These are rough engineering estimates of progress toward the [product goal](docs
 
 ## Try it
 
+**Routine actions run automatically.** A direct request can launch an installed app or run up to three supported operations in one selected window. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
+
 **Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 
 Submitting a typed task sends the request, local calendar date, recent turns, installed app names, default browser and selected context to the configured model. Check the sharing line before sending. A missing model leaves the draft in place.
 
-**Return to your window.** With a window already selected, focus it, reopen the symbol and request a resize. If the window still matches, review **Return to** and choose **Use**. The host hides the composer and checks where focus landed. A changed title requires a fresh window selection. [Evidence](docs/benchmarks.md#selected-window-return)
+**Return to your window.** Focus a disposable window, reopen the symbol and ask for a resize. Skydive checks the original target before and after hiding the composer. A changed title requires a fresh selection. [Evidence](docs/benchmarks.md#selected-window-return)
 
-**Try a multi-step request.** Ask “Open my browser and find yesterday’s sales report.” Review the launch. If Skydive verifies one focused window, check its title and choose **Continue with labels** or **Stop here**. The next turn can point to an exposed report link. You still navigate the page. [Evidence](docs/benchmarks.md#verified-launch-continuation)
+**Try a multi-step request.** Ask “Open my browser and find yesterday’s sales report.” If Skydive verifies one focused window, check its title and choose **Continue with labels** or **Stop here**. The next turn can point to an exposed report link. You still navigate the page. [Evidence](docs/benchmarks.md#verified-launch-continuation)
 
 **Try the [synthetic sales report](benchmarks/sales-report/report.jpg).** Attach the image, ask for a summary and check the numbers. Name the document and choose **Review as Word draft**. Check the text before choosing **Save document** and a folder. Creating a draft uses the answer already on screen. [Evidence](docs/benchmarks.md#visual-report-to-word)
 
@@ -81,11 +83,11 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **When a page changes during planning**, the launch follow-up can refresh its guide once. It discards the old target before asking the model again. A different window or title stops the request. [Evidence](docs/benchmarks.md#bounded-guide-recovery)
 
-**Try two steps in Reports on Mac.** Select the sample window and ask “Make this window wider, then select the Blue Report row.” Choose **Run only** to finish after resizing or **Run and plan next** for a fresh proposal after verification. Check the second target before **Run once**. You can edit the request or stop between steps. [Evidence](docs/benchmarks.md#reviewed-window-sequences)
+**Try two steps in Reports on Mac.** Select the sample window and ask “Make this window wider, then select the Blue Report row.” After verifying the resize, Skydive checks the updated rows and continues. Press Escape to interrupt. Each window change has a visible preview. [Evidence](docs/benchmarks.md#automatic-routine-actions)
 
-**Interrupt or steer the assistant.** Edit a pending request to replace it, or press Escape to stop. If the first change has already been verified, stopping leaves it in place. [Run 12 interaction tests](benchmarks/interaction/README.md) with `npm run test:interaction`. [Evidence](docs/benchmarks.md#human-interaction-replays)
+**Interrupt or steer the assistant.** Edit a pending request to replace it, or press Escape to stop. If the first change has already been verified, stopping leaves it in place. [Run the interaction tests](benchmarks/interaction/README.md) with `npm run test:interaction`. [Evidence](docs/benchmarks.md#human-interaction-replays)
 
-**Try a conditional task on Mac.** In the paired Reports sample, ask “First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged.” Watch which controls the agent checks. A change still needs your approval. [Three model trials with synthetic controls](docs/benchmarks.md#conditional-control-planning) cover both no-change outcomes. A live desktop trial remains open.
+**Try a conditional task on Mac.** In the paired Reports sample, ask “First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged.” Watch which controls the agent checks. A supported change proceeds after the interruptible preview. [Three model trials with synthetic controls](docs/benchmarks.md#conditional-control-planning) cover both no-change outcomes. A live desktop trial remains open.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
 
@@ -96,7 +98,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
 3. On a Mac with Pages installed, type `open a new doc in pages`. The preview offers **Open Pages only** or **Cancel**. Cancel keeps your draft. Creating an unsaved document inside Pages is still in development.
-4. In a disposable, resizable window, try “make it wider”. Review the proposed command and window. Move the pointer during preview to interrupt. Try “undo resize” in the same window.
+4. In a disposable, resizable window, try “make it wider”. Move the pointer during preview to interrupt. Try “undo resize” in the same window.
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.
 

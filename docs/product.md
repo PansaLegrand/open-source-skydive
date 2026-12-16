@@ -61,7 +61,7 @@ These dimensions are starting points to test in logical points on Mac and device
 | Capture window and Static image | A request-specific attachment or sharing action with preview, scope and destination. Clear it on scope change. |
 | Color swatches | A visual preference or “Use pink ink”. Do not make color a prerequisite for guidance. |
 | Provider, key, model, endpoint, logs | Settings → Advanced. Keep the open-source, user-configurable provider contract. Native secrets stay outside the composer and task history. |
-| Review in Assist, Run once, separate Undo buttons | Show a single in-context review for a proposed effect. Name the change, such as “Turn on Show details in Reports?” Bind **Apply** and any later Undo to the actual target and state. |
+| Review in Assist, Run once, separate Undo buttons | Explicit routine task requests proceed automatically with a visible preview and Stop. Converting a read-only guide into an action requires separate user intent. Reserve final confirmation for consequential commitments. |
 
 ## Permissions in context
 

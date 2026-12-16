@@ -638,7 +638,6 @@ pub async fn start_assist(
     state: State<'_, Runtime>,
     shortcut: Option<Shortcut>,
     expected_turn: u64,
-    plan_next: Option<bool>,
 ) -> Answer<u64> {
     check_main(&window)?;
     let state = &*state;
@@ -648,7 +647,7 @@ pub async fn start_assist(
     }
     let caps = native::capabilities();
     let mut s = lock_session(state);
-    if plan_next == Some(true) && shortcut.is_some() {
+    if s.window_task.is_some() && shortcut.is_some() {
         return Err(STOPPED);
     }
     let typed = s.take_tool(expected_turn, shortcut)?;
@@ -674,8 +673,8 @@ pub async fn start_assist(
             None,
         )
     };
-    let follow_up = if plan_next == Some(true) {
-        Some(s.approve_next(expected_turn, &typed, &target)?)
+    let follow_up = if s.window_task.is_some() {
+        Some(s.take_step(expected_turn, &typed, &target)?)
     } else {
         None
     };

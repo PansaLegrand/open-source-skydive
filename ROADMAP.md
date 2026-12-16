@@ -44,7 +44,7 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 | Order | Change | Done when |
 |---|---|---|
 | [x] 1 | **Reproduce the Pages failure first.** Record the current routing of launch, create, locate, explain, negation and correction. Add a fake desktop, an outbound request counter and a separate outcome checker. | The existing failure is reproducible. The checker rejects a launch-only “success”, a stale document and a duplicate effect. No personal documents or network needed. |
-| [x] 2 | **Unify request handling in the native session.** Route typed text and final transcripts to the same goal, capability checks and response. Preserve the full request on failure. | App launches require review of a model proposal. Compound requests never fall into the exact-name error. Unsupported work offers a safe, explicit smaller step. Both input paths pass the same cases. |
+| [x] 2 | **Unify request handling in the native session.** Route typed text and final transcripts to the same goal, capability checks and response. Preserve the full request on failure. | Direct app requests run after native checks. Compound requests never fall into the exact-name error. Unsupported work offers a safe, explicit smaller step. Both input paths pass the same cases. |
 | [x] 3 | **Replace the default panel.** Add the small top symbol, one expandable field, microphone, short status and Stop. Put tutorial, settings and diagnostics in a menu. | Cold start leaves the active app focused and recording off. The native hit area shrinks with the symbol. Every current supported action remains reachable. No mode picker or mandatory tutorial. |
 | [ ] 4 | **Carry the target through the whole turn.** Remember the intended app before text entry, handle authorized focus return and make permissions contextual. | No routine window selection or timed switch back. A bystander window, missing language asset, denied permission or disconnected model leads to safe recovery in the same conversation. |
 | [ ] 5 | **Prove the Pages outcome on Mac.** Observe initial state, launch if necessary, resolve New and Blank semantically and verify the result. | Pass B10 cold, warm, chooser, existing unsaved work, cancellation, lost receipt and late-completion cases. Keep the launch-only fallback until this works. |
@@ -72,11 +72,13 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Early demo · Conditional decisions.** [Replay the recorded branches](docs/benchmarks.md#conditional-demo-replay) without a provider or run a fresh synthetic trial locally. Keep these results separate from native execution. Next, measure the same decisions with real Reports control observations and review latency before adding another action.
 
-**M1 · Reviewed window sequences.** Carry one selected window and up to three approved operations through the native controller. [ ] Qualify foreground handoff, a real resize, reordered row, permission loss and an interrupted second review in the paired app. [Evidence](docs/benchmarks.md#reviewed-window-sequences)
+**M1 · Window sequences.** Carry one selected window and up to three scoped operations through the native controller. [ ] Qualify foreground handoff, a real resize, reordered row, permission loss and an interrupted second review in the paired app. [Evidence](docs/benchmarks.md#reviewed-window-sequences)
 
-**M1 · Human interaction replays.** The release browser profile now requires all 12 launcher cases, including late replies, denied access, steering, double-clicks and reconciliation. [ ] Repeat with real OS permission dialogs, spoken corrections and physical takeover on the paired Mac and on Windows hardware. [Evidence](docs/benchmarks.md#human-interaction-replays)
+**M1 · Human interaction replays.** The release browser profile requires the current launcher cases, including late replies, denied access, steering, double-clicks and reconciliation. [ ] Repeat with real OS permission dialogs, spoken corrections and physical takeover on the paired Mac and on Windows hardware. [Evidence](docs/benchmarks.md#human-interaction-replays)
 
-**Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
+**M1 · Routine actions.** Direct requests use the [native automatic policy](docs/benchmarks.md#automatic-routine-actions). Prompt before a future consequential commitment, with the exact destination and payload. [ ] Exercise a physical takeover during replanning, focus return and a two-step run on both systems.
+
+**Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.
 

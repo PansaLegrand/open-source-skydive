@@ -1,6 +1,6 @@
 import { alignHint } from "./align.js";
 
-// The model can only propose typed desktop guides or reviewed app launches.
+// Only the native session can mark a completed, bound task as routine.
 // Execution authority, live window tracking, overlay rendering, and global Esc×2 live in Rust.
 const $ = (id) => document.getElementById(id);
 const nativeInvoke = window.__TAURI__?.core?.invoke;
@@ -15,6 +15,10 @@ const invoke = nativeInvoke && ((command, args) => {
     // Fail closed on any unexpected routing, focus or effect request.
     if (replay.snapshot && command !== "expand_launcher") {
       if (command === "session_status") return Promise.resolve(replay.snapshot);
+      if (command === "apply_proposal" && args.id === replay.snapshot.turn_id)
+        return Promise.resolve("Simulated launch.");
+      if (command === "start_assist" && args.expectedTurn === replay.snapshot.turn_id)
+        return Promise.reject("Simulated cancellation before dispatch.");
       if (replay.documents && ["propose", "prepare_document_copy",
           "save_document_copy", "emergency_stop"].includes(command))
         return replay.documents(command, args);
@@ -256,9 +260,6 @@ function renderSpeechCard() {
     case "offer":
       showOpenOnly(turn, route.app);
       break;
-    case "target":
-      showTarget(turn, route.app, text);
-      break;
     case "permission":
       showPermission(route.permission);
       break;
@@ -289,9 +290,9 @@ function renderSpeechCard() {
       if (target) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
       if (target) choice("Plan in " + target.app_name, () => shareSpeech(review, true, true));
       choice("Plan task with app list", () => shareSpeech(review, false, true));
-      $("details").textContent += " Plan task sends the transcript, local date, installed app names and default browser for a proposal you can review.";
+      $("details").textContent += " Plan task sends the transcript, local date, installed app names and default browser to run supported routine tasks.";
       if (target) $("details").textContent += " Plan in " + target.app_name +
-        " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. Each check can add one model call.";
+        " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. A sequence can update this window context after each verified step.";
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
       if ($("voice-plan").checked && !hiddenComposer && !document.hidden)
@@ -352,7 +353,7 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
     if ((target && (!sameSpeechWindow(target, next) || !next.planner_connected || next.model !== model)) ||
         (!planTask && !validSpeechReply(reply, target)))
       throw Error("Unexpected planner action");
-    showProposal(reply);
+    await showProposal(reply);
   } catch {
     const next = await invoke("session_status").catch(() => null);
     if (generation !== epoch) return;
@@ -540,7 +541,7 @@ async function enterAssist(review = null, sample = false) {
 
 // None of the proposal arguments are returned by the renderer. The native
 // session accepts only the current review or a fixed window shortcut.
-async function beginAssist(shortcut, inline = false, expectedTurn = session.turn_id, suggested = false, planNext = false) {
+async function beginAssist(shortcut, inline = false, expectedTurn = session.turn_id, suggested = false, planNext = false, action = "") {
   if (assisting || (!inline && $("assist-panel").hidden) || (!suggested && !session.selected_window)) return;
   inlineAction = inline;
   if (assistDraft && (shortcut || expectedTurn !== assistDraft.turn))
@@ -551,14 +552,13 @@ async function beginAssist(shortcut, inline = false, expectedTurn = session.turn
   const ticket = ++assistTicket;
   assisting = true;
   assistToken = null;
-  status(
-    suggested ? "Checking the original window…"
-    : "Switch to the selected window within 20 seconds, then hold still.",
-  );
+  const handoff = suggested ? "Returning to the original window…" :
+    "Focus the selected window within 20 seconds if needed. Move the pointer during preview to stop.";
+  status(action ? action + " · " + handoff : handoff);
   if (inline) controls(); else assistView(true);
   try {
     const id = await invoke("start_assist", {
-      shortcut, expectedTurn, planNext,
+      shortcut, expectedTurn,
     });
     if (ticket === assistTicket) assistToken = id;
   } catch (err) {
@@ -1048,13 +1048,13 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
-  const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor" : "";
+  const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and verified step updates" : "";
   $("sharing").textContent = speechPlan
     ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, local date, installed apps, default browser, recent turns, selected window labels, row names and control states"
       : speechTaskEpoch === epoch ? "Planner input · transcript, local date, installed apps and default browser" : speechGuideEpoch === epoch
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
-    : "Planner input · " +
+    : "Routine actions run automatically. Stop anytime. Planner input · " +
     ["request", "local date", "recent turns", "installed apps and default browser", included, image ? "image" : ""]
       .filter(Boolean)
       .join(", ");
@@ -1346,7 +1346,7 @@ function showContinuation(id, draft) {
   return true;
 }
 
-async function applyLaunch(id, forTask = false) {
+async function applyLaunch(id, forTask = false, appName = "") {
   if (issuing || busy || id !== proposalId) return;
   const draft = $("request").value;
   const generation = epoch;
@@ -1354,7 +1354,7 @@ async function applyLaunch(id, forTask = false) {
   issuing = true;
   controls();
   cleanReview();
-  status("Requesting the app launch…");
+  status(appName ? "Opening " + appName + "…" : "Requesting the app launch…");
   try {
     const result = await invoke("apply_proposal", { id });
     const next = await invoke("session_status");
@@ -1365,7 +1365,9 @@ async function applyLaunch(id, forTask = false) {
     else if (!showContinuation(id, draft))
       status(result + " I couldn’t verify a unique window to continue. Select it in More.");
   } catch (e) {
-    session = await invoke("session_status").catch(() => session);
+    const next = await invoke("session_status").catch(() => null);
+    if (generation !== epoch) return;
+    if (next) session = next;
     renderStatus();
     status(e, true);
   } finally {
@@ -1373,39 +1375,6 @@ async function applyLaunch(id, forTask = false) {
     controls();
     resize();
   }
-}
-
-function actionChoices(id, original, moreSteps, button, suggested) {
-  const accept = (planNext) => {
-    const draft = $("request").value;
-    if (proposalId !== id || session.turn_id !== id || assisting || planning || busy ||
-        (voiceDraft ? draft : draft.trim()) !== original) return;
-    cleanReview();
-    return beginAssist(null, true, id, suggested, planNext);
-  };
-  if (moreSteps) {
-    $("details").textContent = "Run only stops after this change. Run and plan next shares the verified result, original task, date, window title, cursor, layout, labels, row names and up to three control states with " +
-      session.model + ". Each further change needs approval.";
-    choice("Run only", () => accept(false));
-    choice("Run and plan next", () => accept(true), true);
-  } else {
-    choice(button, () => accept(false), true);
-  }
-}
-
-function showTarget(id, app, task, original = task, checks = [], moreSteps = false) {
-  cleanReview();
-  showChecks(checks);
-  proposalId = id;
-  $("review").hidden = false;
-  const selected = session.selected_window;
-  $("heading").textContent = selected ? "Return to " + windowTitle(selected) + "?" : "Use the previous window in " + app + "?";
-  $("body").textContent = "“" + task + "” will run once on this device. Skydive will return focus and check the window first.";
-  actionChoices(id, original, moreSteps, "Use " + app, true);
-  choice("Cancel", () => stopAll("Cancelled. Nothing was changed."));
-  status(selected ? "Review the window and action. Move the pointer during preview to cancel." : "No window contents will be shared.");
-  controls();
-  resize();
 }
 
 function showPermission(permission) {
@@ -1450,17 +1419,17 @@ function showDocumentReview(route, source = null) {
   const change = "Replace “" + from + "” with “" + to + "”";
   let action;
   if (authored) {
-    $("heading").textContent = "Create a Word document?";
+    $("heading").textContent = "Choose a folder for your Word document";
     $("body").textContent = title + "\n" + to;
     $("details").textContent = "Choose a folder for “" + title + ".docx”. Existing files won’t be replaced.";
     action = "Save document…";
   } else if (blank) {
-    $("heading").textContent = "Create a blank Word document?";
+    $("heading").textContent = "Choose a folder for your blank document";
     $("body").textContent = "Choose a folder for a new file named Untitled.docx.";
     $("details").textContent = "If that name is already in use, the existing file will stay unchanged.";
     action = "Save blank .docx…";
   } else if (chooseSource) {
-    $("heading").textContent = "Make a copy of a saved file?";
+    $("heading").textContent = "Choose the saved file to edit";
     $("body").textContent = change + " in a new Word (.docx) or PowerPoint (.pptx) copy.";
     $("details").textContent = "Skydive reads the last saved version. Unsaved edits won’t be included. The open document and original file stay unchanged.";
     action = "Choose file…";
@@ -1469,7 +1438,7 @@ function showDocumentReview(route, source = null) {
     const scope = kind === "pptx"
       ? " on " + affected + (affected === 1 ? " slide" : " slides")
       : " in the document body";
-    $("heading").textContent = "Save the edited copy?";
+    $("heading").textContent = "Choose a folder for the edited copy";
     $("body").textContent = name + "\n" + change + "\n" +
       count + (count === 1 ? " match" : " matches") + scope + ".";
     $("details").textContent = "Choose a folder for the new copy. Skydive adds “-edited” to the name and never replaces an existing file.";
@@ -1638,31 +1607,22 @@ function showProposal(reply) {
   } else if (plan.kind === "edit_document_copy") {
     return showDocumentReview({ id, from: plan.from, to: plan.to });
   } else if (plan.kind === "window_action") {
-    const original = $("request").value;
-    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, voiceDraft ? original : original.trim(), reply.checks, reply.more_steps);
-    if (!session.selected_window) {
-      heading.textContent = "Choose a window in More, then ask again.";
-      body.textContent = reply.action_label;
-      status("No window action has run.");
-    } else {
-      heading.textContent = "Run on " + targetLabel() + "?";
-      body.textContent = reply.action_label;
-      actionChoices(id, voiceDraft ? original : original.trim(), reply.more_steps, "Run once", false);
-      status("Review the target and action before continuing.");
+    if (reply.automatic === "window" && !image && !hasVoice() && session.turn_id === id &&
+        (session.selected_window || reply.target_app)) {
+      // The host stores the operation. No ID, label or authority comes from model prose.
+      cleanReview();
+      return beginAssist(null, true, id, !!reply.target_app, !!reply.more_steps, reply.action_label);
     }
+    heading.textContent = "Choose a window in More, then ask again.";
+    body.textContent = reply.action_label;
+    status("No window action has run.");
   } else if (plan.kind === "create_document") {
     return showOpenOnly(id, plan.app);
-  } else if (plan.kind === "open_for_task") {
-    heading.textContent = "Open " + plan.app + " first?";
-    body.textContent = $("request").value;
-    details.textContent = "This opens the app only. You can review the window before sharing its labels for guidance.";
-    choice("Open " + plan.app, () => applyLaunch(id, true), true);
-    status("The rest of the task will stay pending.");
-  } else if (plan.kind === "open_app") {
-    heading.textContent = `Open ${plan.app}?`;
-    body.textContent = "Check the app name before launching.";
-    choice("Launch app", () => applyLaunch(id), true);
-    status("Review the proposal. Nothing has been opened yet.");
+  } else if (plan.kind === "open_app" || plan.kind === "open_for_task") {
+    if (reply.automatic === "launch" && !image && !hasVoice() && session.turn_id === id)
+      return applyLaunch(id, plan.kind === "open_for_task", plan.app);
+    heading.textContent = "Launch unavailable";
+    status("No app was opened.", true);
   } else {
     heading.textContent = "Planner reply";
     body.textContent = plan.text;
@@ -1676,7 +1636,7 @@ function showProposal(reply) {
     status("Informational reply only.");
   }
 
-  choice(reply.more_steps ? "Cancel" : "Clear", () => stopAll());
+  choice("Clear", () => stopAll());
   controls();
   resize();
 }
@@ -1754,7 +1714,7 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
     if (generation === epoch) {
       session = next;
       renderStatus();
-      if (next.turn_id === reply.id) showProposal(reply);
+      if (next.turn_id === reply.id) await showProposal(reply);
     }
   } catch (e) {
     const next = await invoke("session_status").catch(() => session);
@@ -2405,14 +2365,14 @@ async function init() {
       await submit();
       image = null;
       await submit(true);
-      card("wider", { kind: "target", id: turn + 1, app: "Editor" });
+      card("wider", { kind: "ask" });
       await speech("resolved");
       if (!hiddenComposer || $("request").value !== "wider")
         throw Error("A target card stole focus or lost its transcript.");
       cleanReview();
       await showComposer("type");
-      if ($("actions").firstElementChild?.textContent !== "Use Editor")
-        throw Error("Opening the symbol did not restore the native target.");
+      if ($("actions").firstElementChild?.textContent !== "Share text only")
+        throw Error("Opening the symbol did not restore the disclosure choice.");
       card("open a new doc in Pages", { kind: "offer", id: turn + 1, app: "Pages" });
       await speech("resolved");
       if ($("actions").firstElementChild?.textContent !== "Open Pages only")
@@ -2500,23 +2460,23 @@ async function init() {
           $("actions").firstElementChild?.textContent !== "Clear")
         throw Error("The reviewed guide lost its single-use scope or exposed action controls.");
       replay.answer = { kind: "open_app", app: "Safari" };
-      replay.replyFields = {};
+      replay.replyFields = { automatic: "launch" };
       await askAbout(null);
       const taskChoice = labelsChoice();
       await Promise.all([taskChoice.onclick(), taskChoice.onclick()]);
       if (replay.outbound !== 3 || replay.shared.speechPlan !== true ||
-          replay.shared.speechWindow || replay.actions.length || $("heading").textContent !== "Open Safari?")
-        throw Error("Spoken planning must produce one review without launching.");
+          replay.shared.speechWindow || replay.actions.join() !== "apply_proposal" || !$("review").hidden)
+        throw Error("A submitted spoken task must request exactly one native launch.");
       replay.answer = {kind:"window_action", tool:{operation:"select_row",element_id:"row-9"}};
-      replay.replyFields = {action_label:"Select row “Blue Report”"};
+      replay.replyFields = {automatic:"window",action_label:"Select row “Blue Report”"};
       await askAbout(target);
       const scopedChoice=$("actions").children[2];
       if (scopedChoice?.textContent!=="Plan in Editor <demo>") throw Error("Spoken window planning is missing.");
       await scopedChoice.onclick();
       if (replay.outbound!==4 || replay.shared.speechWindow?.id!==target.id ||
-          replay.shared.speechPlan!==true || replay.actions.length ||
-          $("body").textContent!==replay.replyFields.action_label || $("actions").firstElementChild?.textContent!=="Run once")
-        throw Error("Scoped speech must require a native tool review.");
+          replay.shared.speechPlan!==true || replay.actions.join()!=="apply_proposal,start_assist" ||
+          !$("review").hidden)
+        throw Error("A scoped spoken task must enter native preview once.");
       hiddenComposer = true;
       turn = replay.snapshot.turn_id + 1;
       replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: false };
@@ -2587,15 +2547,9 @@ async function init() {
       cleanReview();
       renderStatus();
       controls();
-      // An inferred app is local until reviewed. Both setup and refusal
-      // must leave the draft intact, without opening settings or dispatching.
+      // OS access still needs an explicit user choice.
       $("request").value = "wider";
       replay = {actions: [], outbound: 0};
-      showTarget(session.turn_id, "Editor <demo>", "wider");
-      if ($("actions").firstElementChild?.textContent !== "Use Editor <demo>" ||
-          !$("heading").textContent.includes("Editor <demo>"))
-        throw Error("The window suggestion was missing or treated as markup.");
-      await stopAll("");
       for (const permission of ["accessibility", "input"]) {
         showPermission(permission);
         if ($("actions").lastElementChild?.textContent !== "Cancel")
@@ -2623,7 +2577,7 @@ async function init() {
       if (proposalId !== null || !$("review").hidden)
         throw Error("B10 cancelled offer survived.");
       for (const [text, action] of [
-        ["open Pages", ""],
+        ["open Pages", "apply_proposal"],
         ["open my Pages document", ""],
         ["How do I open a new doc in Pages?", ""],
         ["Don't open Pages", ""],
@@ -2646,7 +2600,7 @@ async function init() {
 
       $("request").value = "open notion";
       await submit();
-      if ($("heading").textContent !== "Open Notion?")
+      if (!$("review").hidden || !$("result").textContent.includes("Effects are disabled"))
         throw Error("open notion mismatch: " + $("result").textContent);
 
       $("request").value = "smoke guide";

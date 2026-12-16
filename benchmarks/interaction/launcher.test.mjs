@@ -11,8 +11,8 @@ let browser;
 const goal = "Make the window wider, then select Blue Report.";
 const revised = "Wait, select Green Report instead.";
 const win = {id:21, pid:14, app_name:"Reports", title:"Daily reports"};
-const first = {plan:{kind:"window_action",tool:{operation:"wider"}},action_label:"Widen window by 80",more_steps:true};
-const select = name => ({plan:{kind:"window_action",tool:{operation:"select_row",element_id:name}},
+const first = {automatic:"window",plan:{kind:"window_action",tool:{operation:"wider"}},action_label:"Widen window by 80",more_steps:true};
+const select = name => ({automatic:"window",plan:{kind:"window_action",tool:{operation:"select_row",element_id:name}},
   action_label:"Select row “" + name + " Report”",more_steps:false});
 before(async () => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
@@ -31,7 +31,7 @@ async function eventually(condition) {
 async function fixture(t, permission=true) {
   const page = await browser.newPage({viewport:{width:610,height:720}});
   page.setDefaultTimeout(3500);
-  const errors=[], plans=[], approvals=[], permissions=[], effects=[];
+  const errors=[], plans=[], starts=[], permissions=[], effects=[];
   const state={turn_id:1, selected_window:permission?win:null, model:"Offline test planner", planner_connected:true,
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
@@ -83,6 +83,10 @@ async function fixture(t, permission=true) {
       case "request_assist_permission":
         permissions.push(args.permission);
         throw Error("Denied");
+      case "apply_proposal":
+        if (args.id!==state.turn_id) errors.push("Stale launch");
+        effects.push(args.id);
+        return "Browser is open.";
       case "start_assist": {
         if (args.expectedTurn!==state.turn_id || state.assisting || !permission){
           errors.push("Unbound or repeated execution");
@@ -90,7 +94,10 @@ async function fixture(t, permission=true) {
         }
         state.assisting=true;
         const token=++state.turn_id;
-        approvals.push({token,args});
+        const step = plans.find(p=>p.id===args.expectedTurn);
+        if (!step?.answer?.automatic || args.shortcut || "planNext" in args)
+          errors.push("The renderer tried to supply execution authority");
+        starts.push({token,args,more:step?.answer?.more_steps});
         return token;
       }
       case "reconcile_ack":
@@ -120,6 +127,7 @@ async function fixture(t, permission=true) {
   };
   async function deliver(index,answer){
     const pending=plans[index];
+    pending.answer=answer;
     pending.resolve({id:pending.id,marks:[],...answer});
     // Drain a browser frame after the deferred IPC reply has crossed the bridge.
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -127,15 +135,15 @@ async function fixture(t, permission=true) {
   async function request(){
     await submit(goal);
     await deliver(0,first);
-    await button("Run and plan next").waitFor();
-    assert.equal(approvals.length,0);
-    assert.match(await page.locator("#details").innerText(),/verified result/);
+    await eventually(()=>starts.length===1);
+    assert.equal(await page.locator("#review").isVisible(),false);
+    assert.equal(await page.locator("#stop").isVisible(),true);
   }
-  async function complete(approval,phase="done"){
-    const {token,args}=approval;
+  async function complete(start,phase="done"){
+    const {token}=start;
     if(token===state.turn_id && state.assisting){
       state.assisting=false;
-      state.next_step_ready=phase==="done" && args.planNext;
+      state.next_step_ready=phase==="done" && start.more;
       if (phase==="done") effects.push(token);
     }
     await notify("assist:update",{token,phase,message:phase==="done"?"Verified.":"Unverified."});
@@ -155,7 +163,7 @@ async function fixture(t, permission=true) {
     await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,approvals,permissions,effects,notify,input,button,submit,deliver,request,complete,retire,speak,
+  return {state,page,plans,starts,permissions,effects,notify,input,button,submit,deliver,request,complete,retire,speak,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
@@ -167,7 +175,7 @@ test(journeys.escape,async t=>{
   await f.deliver(0,first);
   assert.equal(await f.input.inputValue(),goal);
   assert.equal(await f.page.locator("#review").isVisible(),false);
-  assert.equal(f.approvals.length,0);
+  assert.equal(f.starts.length,0);
 });
 
 test(journeys.denied,async t=>{
@@ -182,63 +190,99 @@ test(journeys.denied,async t=>{
   await f.page.locator("#sample-back").click();
   assert.deepEqual(f.permissions,["accessibility"]);
   assert.equal(await f.input.inputValue(),goal);
-  assert.equal(f.plans.length+f.approvals.length,0);
+  assert.equal(f.plans.length+f.starts.length,0);
 });
 
 test(journeys.cancel,async t=>{
   const f=await fixture(t);
-  await f.request();
+  const request="Open a new doc in Pages";
+  await f.submit(request);
+  await f.deliver(0,{plan:{kind:"create_document",app:"Pages"}});
+  await f.button("Open Pages only").waitFor();
   await f.button("Cancel").click();
   await f.stopped();
-  assert.equal(f.approvals.length,0);
-  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(f.effects.length,0);
+  assert.equal(await f.input.inputValue(),request);
   assert.equal(await f.input.isEditable(),true);
 });
 
-test(journeys.runOnly,async t=>{
+test(journeys.single,async t=>{
   const f=await fixture(t);
-  await f.request();
-  await f.button("Run only").click();
-  await eventually(()=>f.approvals.length===1);
-  assert.equal(f.approvals[0].args.planNext,false);
-  await f.complete(f.approvals[0]);
+  await f.submit("Select Blue Report");
+  await f.deliver(0,select("Blue"));
+  await eventually(()=>f.starts.length===1);
+  await f.complete(f.starts[0]);
   assert.equal(f.effects.length,1);
   assert.equal(f.plans.length,1);
+});
+
+test(journeys.sequence,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  assert.equal(f.plans.length,1);
+  const start=f.starts[0];
+  const done=f.complete(start);
+  await eventually(()=>f.plans.length===2);
+  assert.equal(f.plans[1].args.taskTurn,start.token);
+  assert.equal(f.plans[1].args.task,goal);
+  assert.equal(f.effects.length,1);
+  await f.deliver(1,select("Blue"));
+  await done;
+  await f.complete(start);
+  await eventually(()=>f.starts.length===2);
+  assert.equal(f.starts[1].args.expectedTurn,f.plans[1].id);
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+  await f.complete(f.starts[1]);
+  assert.equal(f.effects.length,2);
+  assert.equal(f.plans.length,2);
 });
 
 test(journeys.doubleClick,async t=>{
   const f=await fixture(t);
-  await f.request();
-  await f.button("Run and plan next").dblclick();
-  await eventually(()=>f.approvals.length===1);
+  await f.input.fill(goal);
+  await f.page.locator("#submit").dblclick();
+  await eventually(()=>f.plans.length===1);
+  // The Stop control can move as the composer expands. The second click
+  // must never queue a second task, whether it lands on Stop or blank space.
+  if (await f.page.locator("#stop").isVisible()) await f.page.keyboard.press("Escape");
+  await f.stopped();
+  await f.deliver(0,first);
   assert.equal(f.plans.length,1);
-  const approval=f.approvals[0];
-  assert.equal(approval.args.planNext,true);
-  const done=f.complete(approval);
-  await eventually(()=>f.plans.length===2);
-  assert.equal(f.plans[1].args.taskTurn,approval.token);
-  assert.equal(f.plans[1].args.task,goal);
-  await f.deliver(1,select("Blue"));
-  await done;
-  await f.complete(approval);
-  assert.equal(f.effects.length,1);
-  assert.equal(f.approvals.length,1);
-  await f.button("Run once").click();
-  await eventually(()=>f.approvals.length===2);
-  assert.equal(f.approvals[1].args.planNext,false);
-  await f.complete(f.approvals[1]);
-  assert.equal(f.effects.length,2);
-  assert.equal(f.plans.length,2);
+  assert.equal(f.starts.length,0);
+});
+
+test(journeys.launch,async t=>{
+  const f=await fixture(t);
+  await f.submit("Bring up my browser");
+  await f.deliver(0,{plan:{kind:"open_app",app:"Browser"},automatic:"launch"});
+  await eventually(()=>f.effects.length===1);
+  assert.deepEqual(f.effects,[f.plans[0].id]);
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+});
+
+test(journeys.guide,async t=>{
+  const f=await fixture(t);
+  await f.submit("Just show me the blue one");
+  await f.deliver(0,{plan:{kind:"guide_element",element_id:"blue",label:"Blue",instruction:"Look here."}});
+  await f.page.getByText("Look here.",{exact:true}).waitFor();
+  assert.equal(f.starts.length+f.effects.length,0);
+});
+
+test(journeys.unbound,async t=>{
+  const f=await fixture(t);
+  await f.submit("Widen the window");
+  await f.deliver(0,{...first,automatic:null});
+  assert.equal(f.starts.length,0);
+  assert.equal(f.effects.length,0);
 });
 
 test(journeys.late,async t=>{
   const f=await fixture(t);
   await f.request();
-  await f.button("Run and plan next").click();
-  await eventually(()=>f.approvals.length===1);
+  await eventually(()=>f.starts.length===1);
   await f.page.locator("#stop").click();
   await f.stopped();
-  await f.complete(f.approvals[0]);
+  await f.complete(f.starts[0]);
   assert.equal(f.effects.length,0);
   assert.equal(f.plans.length,1);
 });
@@ -246,9 +290,8 @@ test(journeys.late,async t=>{
 test(journeys.steer,async t=>{
   const f=await fixture(t);
   await f.request();
-  await f.button("Run and plan next").click();
-  await eventually(()=>f.approvals.length===1);
-  const done=f.complete(f.approvals[0]);
+  await eventually(()=>f.starts.length===1);
+  const done=f.complete(f.starts[0]);
   await eventually(()=>f.plans.length===2);
   await f.submit(revised);
   await f.deliver(2,select("Green"));
@@ -256,22 +299,20 @@ test(journeys.steer,async t=>{
   await done;
   assert.equal(f.plans[2].args.task,revised);
   assert.equal(f.plans[2].args.taskTurn,null);
-  assert.match(await f.page.locator("#body").innerText(),/Green/);
-  await f.button("Run once").click();
-  await eventually(()=>f.approvals.length===2);
-  assert.equal(f.approvals[1].args.expectedTurn,f.plans[2].id);
-  await f.complete(f.approvals[1]);
+  assert.match(await f.page.locator("#result").innerText(),/Green/);
+  await eventually(()=>f.starts.length===2);
+  assert.equal(f.starts[1].args.expectedTurn,f.plans[2].id);
+  await f.complete(f.starts[1]);
   assert.equal(f.effects.length,2);
 });
 
 test(journeys.revoke,async t=>{
   const f=await fixture(t);
   await f.request();
-  await f.button("Run and plan next").click();
-  await eventually(()=>f.approvals.length===1);
+  await eventually(()=>f.starts.length===1);
   f.retire();
   await f.notify("session:stopped",{reason:"permission_revoked"});
-  await f.complete(f.approvals[0]);
+  await f.complete(f.starts[0]);
   assert.equal(f.plans.length,1);
   assert.equal(f.effects.length,0);
   assert.match(await f.page.locator("#result").innerText(),/revoked/);
@@ -280,15 +321,14 @@ test(journeys.revoke,async t=>{
 test(journeys.unknown,async t=>{
   const f=await fixture(t);
   await f.request();
-  await f.button("Run and plan next").click();
-  await eventually(()=>f.approvals.length===1);
+  await eventually(()=>f.starts.length===1);
   f.state.pending_reconciliation_id=92;
-  await f.complete(f.approvals[0],"error");
+  await f.complete(f.starts[0],"error");
   assert.equal(await f.input.isEnabled(),false);
   await f.page.locator("#reconcile-confirm").click();
   await f.page.locator("#reconcile").waitFor({state:"hidden"});
   assert.equal(await f.input.isEnabled(),true);
-  assert.equal(f.approvals.length,1);
+  assert.equal(f.starts.length,1);
   assert.equal(f.plans.length,1);
 });
 
@@ -307,7 +347,7 @@ test(journeys.speech,async t=>{
   assert.equal(sent.speechTurn,fresh);
   assert.ok(!sent.image && !sent.speechPlan && !sent.speechWindow);
   await f.deliver(0,{plan:{kind:"answer",text:"Green Report."}});
-  assert.equal(f.approvals.length,0);
+  assert.equal(f.starts.length,0);
 });
 
 test(journeys.private,async t=>{
@@ -320,22 +360,23 @@ test(journeys.private,async t=>{
   await f.page.locator("#request").press("Enter");
   assert.equal(f.plans.length,0);
   assert.equal(f.state.listening,false);
-  assert.equal(f.approvals.length,0);
+  assert.equal(f.starts.length,0);
 });
 
 test(journeys.second,async t=>{
   const f=await fixture(t);
   await f.request();
-  await f.button("Run and plan next").click();
-  await eventually(()=>f.approvals.length===1);
-  const done=f.complete(f.approvals[0]);
+  await eventually(()=>f.starts.length===1);
+  const done=f.complete(f.starts[0]);
   await eventually(()=>f.plans.length===2);
   await f.deliver(1,select("Blue"));
   await done;
-  await f.button("Run once").waitFor();
+  await eventually(()=>f.starts.length===2);
   await f.page.keyboard.press("Escape");
   await f.stopped();
-  assert.deepEqual(f.effects,[f.approvals[0].token]);
-  assert.equal(f.approvals.length,1);
+  assert.deepEqual(f.effects,[f.starts[0].token]);
+  assert.equal(f.starts.length,2);
+  await f.complete(f.starts[1]);
+  assert.equal(f.effects.length,1);
   assert.equal(await f.page.locator("#review").isVisible(),false);
 });

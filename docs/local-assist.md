@@ -16,7 +16,7 @@ For a question like “Why is format unavailable?”, click the symbol to review
 
 ## Try the previous window
 
-With window access already available, focus a disposable, resizable window. Click the symbol, type `wider` and check the suggested app. **Cancel** keeps the draft. **Use** dismisses the field for this one local operation. Leave the pointer and keyboard alone. Skydive checks whether focus returned, shows the preview and checks the width after the operation. Click the symbol again for the result. To reverse a verified resize, invoke the symbol from the same window and type `undo resize`.
+With access available, focus a disposable resizable window. Click the symbol and ask for a wider window. The host checks focus after hiding the composer. Move the pointer during the visible preview to cancel. A different foreground window blocks the action.
 
 This path is experimental. A suggestion expires 30 seconds after invocation. If you switch apps, move the window or open system settings, start again from the intended window. Skydive never forces an unrelated app to the front. When no unique target is available, use the manual picker in **…**. On Mac, review Accessibility first. A separate Input Monitoring request appears only if global Stop is still unavailable. Reviewing permission does not run the command.
 
@@ -32,7 +32,7 @@ Keep **Open Source Skydive.app** and **Skydive Reports.app** together in the sam
 
 1. Open **Open Source Skydive**, click its symbol, then choose **… → Help & examples → Try a task**. After a local permission check this opens Reports and selects its window in Local Assist. If another window is selected, first choose the launcher-only entry in the target list.
 2. If **Sample setup** appears, choose **Request Accessibility** first, then **Check again**. Only request Input Monitoring if the event-listening check still fails. Review each Mac prompt. If you decide to allow access, enable this copy of **Open Source Skydive** under **System Settings → Privacy & Security** in the requested list, then click **Check again**. Quit and reopen the app if macOS requests it. For a permission-free test, choose **Open Practice**, **Show me portrait**, **Actually, square** and **Do it for me**. Practice changes only the built-in sample editor.
-3. Ask “Check Show details and turn it on if it is off.” Choose **Ask model**. Review the effect, choose **Run once**, switch to Reports within 20 seconds and leave the pointer still.
+3. Ask “Check Show details and turn it on if it is off.” Choose **Ask model**. Switch to Reports if needed and hold still. Watch for a preview and one verified change only when the checkbox starts off.
 4. Look for the checked box and “Row 1 of 4” at the bottom. Return to Assist. **Undo resize** should refuse this operation and leave the checkbox on. **Undo toggle or resize** should restore the checkbox when you switch back to Reports.
 5. Run `Switch to Compact`, then `Switch to Comfortable`, returning to Reports after each command. Check the row spacing. The two display modes are selected explicitly.
 6. Optional negative test in this synthetic app only. Try `Toggle Share publicly`. Assist must refuse it and leave that checkbox off. The sample has no sharing code.
@@ -63,7 +63,7 @@ For Finder the matched row must refer to a local item with accessible metadata. 
 
 The voice build checks the Whisper model before starting microphone capture. A model-free Mac build checks for a supported local English recognizer instead. If neither is available, type the request or install the [voice build](offline-voice.md).
 
-Use the main microphone. Choose **Plan in** the named window to share the current transcript, app list, selected window context and recent turns. Review the exact target and effect. Start the microphone again for a follow-up. Audio remains local. Use the physical Stop controls during planning or action review.
+Use the main microphone. Choose **Plan in** the named window to share the current transcript, app list, selected window context and recent turns. Watch the preview and stop if the target is wrong. Start the microphone again for a follow-up. Audio remains local. Use the physical Stop controls during planning or action review.
 
 ## Reproduce the independent test
 
