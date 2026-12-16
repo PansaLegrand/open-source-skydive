@@ -227,7 +227,19 @@ function speechWindowOf(snapshot) {
   return { id, pid, title, app_name };
 }
 
-function sameSpeechWindow(target, snapshot) {
+function spokenHint(snapshot) {
+  const hint = snapshot.previous_window;
+  if (snapshot.selected_window || !Number.isSafeInteger(hint?.token) || hint.token <= 0 ||
+      !(hint.remaining_ms > 0) || !hint.app_name?.trim() || !hint.title?.trim()) return null;
+  return { token: hint.token, app_name: hint.app_name, title: hint.title };
+}
+
+function sameSpeechWindow(target, snapshot, completed = false) {
+  if (target.token !== undefined) {
+    const current = completed ? speechWindowOf(snapshot) : spokenHint(snapshot);
+    return !!current && (completed || current.token === target.token) &&
+      current.title === target.title && current.app_name === target.app_name;
+  }
   const current = speechWindowOf(snapshot);
   return !!current && current.id === target.id && current.pid === target.pid &&
     current.title === target.title && current.app_name === target.app_name;
@@ -274,7 +286,7 @@ function renderSpeechCard() {
         break;
       }
       proposalId = turn;
-      const target = speechWindowOf(session);
+      const target = speechWindowOf(session) ?? spokenHint(session);
       const review = { card, model: session.model, target };
       speechReview = review;
       $("review").hidden = false;
@@ -282,18 +294,22 @@ function renderSpeechCard() {
         ? "What can " + review.model + " use?"
         : "Share this text with " + review.model + "?";
       $("body").textContent = "“" + text + "”";
-      $("details").textContent = target
+      $("details").textContent = target?.token
+        ? "“Share text only” sends the transcript alone. Sharing stops listening. Audio and images stay private."
+        : target
         ? "“Share text only” sends this transcript. Guide adds the app name “" + target.app_name +
           "”, window title “" + target.title + "”, window size and position, cursor position " +
           "and available control labels, IDs, roles, locations and enabled states. " +
           "Sharing stops listening. Audio and images stay private. Text and Guide omit history."
         : "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
       choice("Share text only", () => shareSpeech(review), true);
-      if (target) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
-      if (target) choice("Plan in " + target.app_name, () => shareSpeech(review, true, true));
+      if (target && !target.token) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
+      if (target) review.planButton = choice("Plan in " + target.app_name, () => shareSpeech(review, true, true));
       choice("Plan task with app list", () => shareSpeech(review, false, true));
       $("details").textContent += " Plan task sends the transcript, local date, installed app names and default browser to run supported routine tasks.";
-      if (target) $("details").textContent += " Plan in " + target.app_name +
+      if (target?.token) $("details").textContent += " Plan in " + target.app_name +
+        " selects “" + target.title + "” and adds its title, layout, cursor, control labels, visible rows and up to three control states. It starts without history and can refresh this window after each verified step.";
+      else if (target) $("details").textContent += " Plan in " + target.app_name +
         " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. A sequence can update this window context after each verified step.";
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
@@ -312,7 +328,7 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
   const { turn, text } = card;
   const target = withLabels ? review.target : null;
   if (speechReview !== review || session.model !== model || !session.planner_connected ||
-      (withLabels && (!target || !sameSpeechWindow(target, session))) ||
+      (withLabels && (!target || !sameSpeechWindow(target, session) || (target.token && !planTask))) ||
       hiddenComposer || !$("interim").hidden || issuing || busy || assisting || planning || hasLocalDraft() ||
       proposalId !== turn || session.turn_id !== turn || voiceDraft !== text ||
       $("request").value !== text || card.route.kind !== "ask") return;
@@ -341,10 +357,10 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
       "Stopping listening and asking for a text reply…");
     renderStatus();
     // Only explicit label consent carries a window. The host checks the
-    // identity again. Only scoped planning includes previous turns.
+    // identity again. An invocation hint starts with no previous turns.
     const reply = await invoke("propose", {
       task: text, image: null, previewId: null, speechTurn: turn, expectedTurn: turn,
-      ...(target ? { speechWindow: target } : {}),
+      ...(target?.token ? { speechPrevious: target.token } : target ? { speechWindow: target } : {}),
       ...(planTask ? { speechPlan: true } : {}),
     });
     if (generation !== epoch) return;
@@ -352,7 +368,7 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
     if (generation !== epoch || next.turn_id < session.turn_id) return;
     session = next;
     if (reply.id !== next.turn_id || voiceDraft !== text || $("request").value !== text) return;
-    if ((target && (!sameSpeechWindow(target, next) || !next.planner_connected || next.model !== model)) ||
+    if ((target && (!sameSpeechWindow(target, next, true) || !next.planner_connected || next.model !== model)) ||
         (!planTask && !validSpeechReply(reply, target)))
       throw Error("Unexpected planner action");
     await showProposal(reply);
@@ -360,7 +376,8 @@ async function shareSpeech(review, withLabels = false, planTask = false) {
     const next = await invoke("session_status").catch(() => null);
     if (generation !== epoch) return;
     if (next && next.turn_id >= session.turn_id) session = next;
-    status(target ? "I couldn’t verify guidance for this window. Nothing was run." :
+    status(target?.token ? "I couldn’t verify the window task. Nothing was run. Select the window or try again." :
+      target ? "I couldn’t verify guidance for this window. Nothing was run." :
       "I couldn’t get a text reply. Nothing was run.", true);
   } finally {
     if (generation === epoch) {
@@ -1060,6 +1077,10 @@ function renderPrevious() {
     if (session.previous_window?.token === hint.token) {
       session.previous_window = null;
       button.hidden = true;
+      if (speechReview?.target?.token === hint.token) {
+        speechReview.planButton.disabled = true;
+        status("The window suggestion expired. You can still edit your request.");
+      }
       resize();
     }
   }, hint.remaining_ms);
@@ -1138,7 +1159,9 @@ function renderStatus() {
   $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
   const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and verified step updates" : "";
   $("sharing").textContent = speechPlan
-    ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, local date, installed apps, default browser, recent turns, selected window labels, row names and control states"
+    ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch && !win
+      ? "Planner input · transcript, local date, installed apps, default browser, previous window labels, layout, cursor, row names and control states"
+      : speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, local date, installed apps, default browser, recent turns, selected window labels, row names and control states"
       : speechTaskEpoch === epoch ? "Planner input · transcript, local date, installed apps and default browser" : speechGuideEpoch === epoch
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
@@ -1382,6 +1405,7 @@ function choice(title, handler, primary = false) {
   if (primary) b.className = "primary";
   b.onclick = handler;
   $("actions").append(b);
+  return b;
 }
 
 async function refreshWindows() {

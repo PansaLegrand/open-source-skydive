@@ -86,6 +86,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 step 6 · Switch to speech during planning.** The launcher waits for a fresh native Stop result before starting a new utterance. Seven additional Chrome scenarios cover replacement, cancellation and recovery. [ ] Repeat with a real microphone, denied access and a slow planner on Mac and Windows. Measure the handoff and verify the final row independently. [Evidence](docs/benchmarks.md#interrupt-planning-by-voice)
 
+**M1 steps 4 and 6 · Spoken window selection.** The first spoken task can use a named foreground window without a prior trip to the picker. [ ] Test real microphone invocation with the composer collapsed, two similar windows, expiry, a bystander taking focus and a new utterance before sharing on both platforms. [Evidence](docs/benchmarks.md#spoken-planning-in-the-previous-window)
+
 **Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

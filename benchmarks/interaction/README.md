@@ -29,6 +29,9 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Lose the Stop response | No automatic retry or microphone request. |
 | Deny microphone access | Keep the old draft editable and accept a typed correction. |
 | Discover an unresolved result during the switch | Keep reconciliation visible. No microphone request. |
+| Plan in the previous app by voice | Share the token only for the named choice. Dispatch the corrected row once. |
+| Change or expire the suggested window | Preserve the transcript without sending the task. |
+| Share only text or the app list | Exclude the previous window from the request. |
 | Correct a spoken request before sharing | Only the corrected transcript crosses the text-only boundary. |
 | Refuse transcript sharing and press Enter | Never silently send the transcript as a typed request. |
 | Press Escape at the second preview | Preserve the first verified result and discard the second proposal. |

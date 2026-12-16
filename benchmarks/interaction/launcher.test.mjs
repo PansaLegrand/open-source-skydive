@@ -88,6 +88,15 @@ async function fixture(t, permission=true, previous=null) {
         return;
       case "propose": {
         if (args.expectedTurn!==state.turn_id) errors.push("Stale planner request");
+        if (args.speechPrevious != null) {
+          const prior=state.previous_window;
+          if (args.speechPrevious!==prior?.token || args.speechWindow || args.image ||
+              !args.speechPlan || !state.listening || args.speechTurn!==state.turn_id ||
+              state.speech_card?.text!==args.task || state.selected_window)
+            throw Error("Invalid spoken window request");
+          state.selected_window={...win,title:prior.title};
+          state.previous_window=null;
+        }
         state.listening=false;
         state.speech_card=null;
         const id=++state.turn_id;
@@ -589,4 +598,57 @@ test(journeys.micEdit,async t=>{
   assert.equal(await f.input.inputValue(),revised);
   assert.equal(f.plans.length,1);
   assert.equal(f.starts.length,0);
+});
+
+async function speakWithHint(t) {
+  const f=await fixture(t,true,{...hint});
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  await f.speak("Select the Green Report.");
+  await f.button("Plan in Reports").waitFor();
+  const details=await f.page.locator("#details").textContent();
+  assert.ok(details.includes(hint.title) && details.includes("without history"));
+  assert.equal(await f.page.locator("#details sample").count(),0);
+  assert.equal(f.plans.length,0);
+  assert.equal(f.state.selected_window,null);
+  return f;
+}
+
+test(journeys.spokenPrevious,async t=>{
+  const f=await speakWithHint(t);
+  const turn=f.state.turn_id;
+  await f.button("Plan in Reports").click();
+  await eventually(()=>f.plans.length===1);
+  assert.deepEqual(f.plans[0].args,{speechPrevious:hint.token,speechTurn:turn,speechPlan:true,
+    task:"Select the Green Report.",image:null,previewId:null,expectedTurn:turn});
+  await f.deliver(0,select("Green"));
+  await eventually(()=>f.starts.length===1);
+  assert.equal(f.starts[0].args.expectedTurn,f.plans[0].id);
+  assert.equal(f.state.selected_window.title,hint.title);
+  assert.equal(f.state.listening,false);
+});
+
+test(journeys.spokenStale,async t=>{
+  for (const change of [{token:43},{title:"Other"},{remaining_ms:0}]) {
+    const f=await speakWithHint(t);
+    Object.assign(f.state.previous_window,change);
+    await f.button("Plan in Reports").click();
+    await f.page.getByText(/Nothing was sent/).waitFor();
+    assert.equal(f.plans.length+f.starts.length,0);
+    assert.equal(f.state.selected_window,null);
+    assert.equal(await f.page.locator("#request").inputValue(),"Select the Green Report.");
+  }
+});
+
+test(journeys.spokenNarrow,async t=>{
+  for (const choice of ["Share text only","Plan task with app list"]) {
+    const f=await speakWithHint(t);
+    await f.button(choice).click();
+    await eventually(()=>f.plans.length===1);
+    const {args}=f.plans[0];
+    assert.ok(!("speechPrevious" in args) && !("speechWindow" in args));
+    assert.equal(f.state.selected_window,null);
+    await f.deliver(0,{plan:{kind:"answer",text:"No window was shared."}});
+    assert.equal(f.starts.length,0);
+  }
 });

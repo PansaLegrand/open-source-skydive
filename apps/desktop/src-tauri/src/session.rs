@@ -776,6 +776,7 @@ pub async fn propose(
     preview_id: Option<u64>,
     speech_turn: Option<u64>,
     speech_window: Option<SpeechWindow>,
+    speech_previous: Option<u64>,
     speech_plan: Option<bool>,
     continue_turn: Option<u64>,
     task_turn: Option<u64>,
@@ -807,6 +808,9 @@ pub async fn propose(
     }
     let voice_only = speech_turn.is_some();
     let voice_task = speech_plan.unwrap_or(false);
+    if speech_previous.is_some() && (!voice_task || speech_window.is_some() || smoke_requested()) {
+        return Err("Review one spoken window task first.");
+    }
     if voice_task && (!voice_only || image.is_some()) {
         return Err("Review the spoken task first.");
     }
@@ -817,9 +821,9 @@ pub async fn propose(
     } else {
         time::OffsetDateTime::now_local().ok().map(|d| d.date())
     };
-    let scoped_task = voice_task && speech_window.is_some();
+    let scoped_task = voice_task && (speech_window.is_some() || speech_previous.is_some());
     let contextual = !voice_only || scoped_task;
-    let (id, cfg, history, selected_window, expected_window, guided, rev, progress) = {
+    let (id, cfg, history, selected_window, expected_window, guided, rev, progress, spoken_source) = {
         let mut s = lock_session(&state);
         if !s.current(expected_turn) {
             return Err("This request was stopped or superseded. Nothing was sent.");
@@ -840,6 +844,11 @@ pub async fn propose(
                 return Err("Review the named window and question first.");
             }
         }
+        // A hint is local to this reviewed final utterance. Echoing a token
+        // cannot select a different window, bypass transcript review or add history.
+        let spoken_source = speech_previous
+            .map(|token| s.spoken_candidate(expected_turn, token))
+            .transpose()?;
         if let Some(turn) = speech_turn {
             s.accept_spoken_question(turn, &task, image.is_some() || preview_id.is_some())?;
         } else if s.handsfree.is_some() {
@@ -867,7 +876,7 @@ pub async fn propose(
         };
         // Carry the verified reference through exactly one planning turn.
         // Selection still requires fresh identity and list checks at dispatch.
-        let guided = if !continuing && image.is_none() && contextual {
+        let guided = if !continuing && image.is_none() && contextual && spoken_source.is_none() {
             s.guided.take()
         } else {
             None
@@ -879,7 +888,7 @@ pub async fn propose(
         (
             id,
             s.settings.clone(),
-            if advancing || continuing || !contextual {
+            if advancing || continuing || !contextual || spoken_source.is_some() {
                 Vec::new()
             } else {
                 s.history.clone()
@@ -891,10 +900,13 @@ pub async fn propose(
             } else {
                 s.selected_window
             },
-            resumed.or_else(|| s.last_observation.as_ref().map(|o| o.window.clone())),
+            resumed
+                .or_else(|| spoken_source.as_ref().map(|c| c.window().clone()))
+                .or_else(|| s.last_observation.as_ref().map(|o| o.window.clone())),
             guided,
             s.revision,
             progress,
+            spoken_source,
         )
     };
 
@@ -911,7 +923,9 @@ pub async fn propose(
             return Err("Request superseded.");
         }
         let h = tokio::spawn(async move {
-            let mut obs = if let Some(scope) = selected_window {
+            let mut obs = if let Some(source) = spoken_source {
+                Some(focus::inspect_previous(window, source, rev).await?)
+            } else if let Some(scope) = selected_window {
                 Some(
                     tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
                         .await
@@ -975,6 +989,9 @@ pub async fn propose(
             context.request_date = request_date;
             if !lock_session(&result_rt).current(id) {
                 return Err("Request superseded.");
+            }
+            if let Some(token) = speech_previous {
+                lock_session(&result_rt).check_spoken_target(id, token)?;
             }
             if let Some(grant) = &speech_window {
                 grant.check(obs.as_ref())?;
@@ -1063,7 +1080,11 @@ pub async fn propose(
                     };
                     let follow_up = |query: String| {
                         let (cfg, history, context) = (&cfg, &history, &context);
+                        let runtime = &result_rt;
                         async move {
+                            if let Some(token) = speech_previous {
+                                lock_session(runtime).check_spoken_target(id, token)?;
+                            }
                             agent::plan(cfg, &query, history, context, Some(snapshot), None, |_| {})
                                 .await
                         }
@@ -1260,8 +1281,11 @@ pub async fn propose(
         if s.active_id != id || s.issuing {
             return Err("Stopped. Superseded proposal discarded.");
         }
+        if let Some(token) = speech_previous {
+            s.check_spoken_target(id, token)?;
+        }
         if let Some(obs) = fresh_obs {
-            if continuing {
+            if continuing || speech_previous.is_some() {
                 s.selected_window = Some(Scope::from(&obs.window));
                 s.history.clear();
                 s.undo = None;

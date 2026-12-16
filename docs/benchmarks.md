@@ -492,3 +492,9 @@ The [launcher suite](../benchmarks/interaction/README.md) passed 28 cases in Chr
 - Microphone denial kept the request available for typing.
 
 Interim words stayed local in the tests. The separate native cancellation test checks that Stop aborts in-flight work. These trials used no live microphone, real OS permission denial or paid inference. The hardware trial must verify that the actual mic opens only for the new turn and the external app receives only the intended action.
+
+## Spoken planning in the previous window
+
+The native test binds a local window suggestion to a current final utterance. Before the review, there is no eligible spoken window choice. A different token, expiry, new speech onset or loss of focus retires the old choice. The host checks the original app, process, window, title, bounds and composer focus around the local snapshot. It verifies the hint again before planning, before further control queries to the model and when the result arrives. The first request excludes earlier turns. The existing native controller still decides whether an action can run.
+
+Three Chrome journeys used the real composer with simulated native events. Choosing **Plan in Reports** sent the reviewed transcript and opaque token to the simulated host and began one Green selection. Switching the token, changing the title or losing the suggestion made no planner request. **Share text only** and **Plan task with app list** both omitted the suggestion. These checks do not exercise microphone hardware, a provider or a native row change.

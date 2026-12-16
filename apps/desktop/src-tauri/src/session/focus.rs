@@ -135,7 +135,7 @@ impl Candidate {
 /// process, title or handle when accepting a remembered window.
 #[derive(Clone, serde::Serialize)]
 pub struct WindowHint {
-    token: u64,
+    pub(super) token: u64,
     app_name: String,
     title: String,
     remaining_ms: u64,
@@ -150,7 +150,10 @@ impl Session {
             || self.issuing
             || self.live.is_some()
             || self.assist.is_some()
-            || self.handsfree.is_some()
+            || (self.handsfree.is_some()
+                && !self
+                    .visible_voice()
+                    .is_some_and(|card| card.route == super::goal::Route::Ask))
             || self.in_flight.is_some()
             || self.pending_action.is_some()
             || self.pending_tool.is_some()
@@ -181,9 +184,30 @@ impl Session {
         })
     }
 
+    pub(super) fn spoken_candidate(&self, turn: u64, token: u64) -> Answer<Candidate> {
+        self.available_candidate()
+            .filter(|c| self.handsfree.is_some() && self.current(turn) && c.token == token)
+            .cloned()
+            .ok_or(EXPIRED)
+    }
+
+    // Focus loss clears the candidate even if an old planner reply is still pending.
+    pub(super) fn check_spoken_target(&self, turn: u64, token: u64) -> Answer<()> {
+        self.candidate
+            .as_ref()
+            .filter(|c| {
+                self.current(turn)
+                    && self.scope().is_none()
+                    && c.token == token
+                    && c.captured.elapsed() < LIFETIME
+            })
+            .map(|_| ())
+            .ok_or(CHANGED)
+    }
+
     fn hinted(&self, turn: u64, token: u64) -> Answer<&Candidate> {
         self.available_candidate()
-            .filter(|c| self.current(turn) && c.token == token)
+            .filter(|c| self.handsfree.is_none() && self.current(turn) && c.token == token)
             .ok_or(EXPIRED)
     }
 
@@ -211,12 +235,23 @@ pub(super) async fn select_previous(
     turn: u64,
     token: u64,
 ) -> Answer<super::SessionStatus> {
-    use native::SemanticSurface;
     let (candidate, revision) = {
         let s = lock_session(rt);
         (s.hinted(turn, token)?.clone(), s.revision + 1)
     };
-    let observation = tauri::async_runtime::spawn_blocking(move || -> Answer<_> {
+    let observation = inspect_previous(window, candidate, revision).await?;
+    let mut s = lock_session(rt);
+    s.adopt_hint(turn, token, observation)?;
+    Ok(s.status())
+}
+
+pub(super) async fn inspect_previous(
+    window: WebviewWindow,
+    candidate: Candidate,
+    revision: u64,
+) -> Answer<native::WindowObservation> {
+    use native::SemanticSurface;
+    tauri::async_runtime::spawn_blocking(move || -> Answer<_> {
         let validate = || -> Answer<()> {
             if !platform_ready()
                 || candidate.revalidate(
@@ -233,13 +268,14 @@ pub(super) async fn select_previous(
         validate()?;
         let obs = native::Desktop.snapshot(candidate.scope(), revision)?;
         validate()?;
+        check_identity(candidate.window(), &obs.window)?;
+        if candidate.window().bounds != obs.window.bounds {
+            return Err(CHANGED);
+        }
         Ok(obs)
     })
     .await
-    .map_err(|_| CHANGED)??;
-    let mut s = lock_session(rt);
-    s.adopt_hint(turn, token, observation)?;
-    Ok(s.status())
+    .map_err(|_| CHANGED)?
 }
 
 pub(super) struct Suggestion {

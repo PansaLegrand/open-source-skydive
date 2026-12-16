@@ -186,7 +186,7 @@ struct Update {
 pub struct Card {
     pub(super) turn: u64,
     text: String,
-    route: goal::Route,
+    pub(super) route: goal::Route,
     #[serde(skip)]
     created: Instant,
 }
@@ -645,6 +645,44 @@ mod tests {
             .accept_spoken_question(question.turn, &question.text, false)
             .is_err());
         assert!(!s.record_voice(question.turn, question.text, goal::Route::Ask));
+    }
+
+    #[test]
+    fn spoken_window_requires_a_current_review_and_is_revoked_by_onset_or_blur() {
+        let candidate = || {
+            focus::Candidate::capture(&[super::super::assist::tests::target()], 80, Instant::now())
+        };
+        for mode in 0..4 {
+            let (mut s, signal, question) = final_question();
+            s.candidate = candidate();
+            let turn = question.turn;
+            assert!(s.window_hint().is_none());
+            assert!(s.record_voice(turn, question.text.clone(), goal::Route::Ask));
+            let token = s.window_hint().unwrap().token;
+            assert!(s.spoken_candidate(turn, token + 1).is_err());
+            assert!(s.spoken_candidate(turn + 1, token).is_err());
+            assert!(s.spoken_candidate(turn, token).is_ok());
+            assert!(s.scope().is_none() && s.last_observation.is_none());
+            match mode {
+                0 => {
+                    let _ = packet(&signal, CommandEvent::Onset);
+                }
+                1 => s.speech_card.as_mut().unwrap().created -= Duration::from_secs(31),
+                2 => s.candidate = candidate(),
+                _ => {
+                    s.accept_spoken_question(turn, &question.text, false)
+                        .unwrap();
+                    let hint = s.candidate.take();
+                    let id = s.begin_turn().unwrap();
+                    s.candidate = hint;
+                    assert!(s.check_spoken_target(id, token).is_ok());
+                    s.clear_suggestion();
+                    assert!(s.check_spoken_target(id, token).is_err());
+                }
+            }
+            assert!(s.spoken_candidate(turn, token).is_err());
+            assert!(s.scope().is_none() && s.pending_tool.is_none());
+        }
     }
 
     #[test]
