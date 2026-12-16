@@ -65,7 +65,7 @@ struct Stream<'a> {
     previewed: bool,
 }
 
-fn output_text(response: &Value) -> Answer<&str> {
+pub(super) fn output_text(response: &Value) -> Answer<&str> {
     if response["status"] != "completed"
         || !response["error"].is_null()
         || !response["incomplete_details"].is_null()
@@ -92,6 +92,32 @@ fn output_text(response: &Value) -> Answer<&str> {
     }
     result.ok_or(INVALID)
 }
+fn inert_metadata(name: &str, msg: &Value) -> bool {
+    (name.starts_with("response.metadata.")
+        || name.starts_with("rate_limits.")
+        || matches!(
+            name,
+            "ping" | "keepalive" | "response.keepalive" | "response.ping"
+        ))
+        && [
+            "error",
+            "code",
+            "delta",
+            "output",
+            "response",
+            "item",
+            "arguments",
+            "status",
+        ]
+        .iter()
+        .all(|key| msg[*key].is_null())
+}
+
+fn same_proposal(delta: &str, final_text: &str) -> bool {
+    let parse = |text: &str| serde_json::from_str::<Plan>(extract_json(text));
+    matches!((parse(delta),parse(final_text)),(Ok(a),Ok(b)) if a==b)
+}
+
 impl Stream<'_> {
     fn append(
         &mut self,
@@ -140,7 +166,12 @@ impl Stream<'_> {
                 #[cfg(debug_assertions)]
                 crate::session::pi::trial::usage(&msg["response"]);
                 let text = output_text(&msg["response"])?;
-                if !self.content.is_empty() && text != self.content {
+                // A relay can format the completed JSON differently. Require
+                // equivalent typed payloads, including every string and ID.
+                if !self.content.is_empty()
+                    && text != self.content
+                    && !same_proposal(&self.content, text)
+                {
                     return Err(INTERRUPTED);
                 }
                 return proposal(text, obs, self.context, image).map(Some);
@@ -170,6 +201,9 @@ impl Stream<'_> {
             | "response.reasoning_summary_text.done"
             | "response.reasoning_text.delta"
             | "response.reasoning_text.done" => {}
+            // Extensions carrying telemetry only have no output authority.
+            // Refuse unfamiliar output, tool, or lifecycle events.
+            name if inert_metadata(name, msg) => {}
             _ => return Err(INTERRUPTED),
         }
         Ok(None)
@@ -405,6 +439,46 @@ mod tests {
             .feed(changed.as_bytes(), None, false, &mut |_| {})
             .is_err());
     }
+    #[test]
+    fn metadata_and_formatting_changes_cannot_change_a_proposal() {
+        let mut s = responses();
+        for name in [
+            "response.metadata.route",
+            "rate_limits.updated",
+            "ping",
+            "response.keepalive",
+        ] {
+            assert!(s
+                .responses_event(&json!({"type":name}), None, false, &mut |_| panic!())
+                .unwrap()
+                .is_none());
+        }
+        let formatted =
+            serde_json::to_string_pretty(&serde_json::from_str::<Value>(GUIDE).unwrap()).unwrap();
+        s.content = formatted;
+        assert!(s
+            .responses_event(&completed(GUIDE), None, true, &mut |_| panic!())
+            .unwrap()
+            .is_some());
+        assert!(!same_proposal(
+            r#"{"kind":"answer","text":"a b"}"#,
+            r#"{"kind":"answer","text":"ab"}"#
+        ));
+        assert!(!same_proposal(
+            r#"{"kind":"open_app","app":"Pages","app":"Safari"}"#,
+            OPEN
+        ));
+        for msg in [
+            json!({"type":"response.metadata.fake","item":{}}),
+            json!({"type":"response.ping","error":"failed"}),
+            json!({"type":"response.unknown_output"}),
+        ] {
+            assert!(s
+                .responses_event(&msg, None, false, &mut |_| panic!())
+                .is_err());
+        }
+    }
+
     #[test]
     fn responses_validate_nonstreamed_output_and_incomplete_status() {
         let mut result = completed(GUIDE);

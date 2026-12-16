@@ -1,68 +1,13 @@
 //! Exercise a real isolated Chrome tab with the same planner, native controller,
 //! image review and Word writer. User approvals are simulated in the test.
 use super::*;
-use native::browser::{Page, Receipt};
-use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdout, Stdio};
-
-struct Tab {
-    child: Child,
-    reader: BufReader<ChildStdout>,
-}
-
-impl Tab {
-    fn start() -> Self {
-        let script =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../benchmarks/browser/driver.mjs");
-        let mut cmd = Command::new("node");
-        cmd.arg(script)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .env_clear();
-        for key in [
-            "PATH",
-            "HOME",
-            "USERPROFILE",
-            "TMPDIR",
-            "TMP",
-            "TEMP",
-            "SYSTEMROOT",
-            "WINDIR",
-            "PROGRAMFILES",
-            "PROGRAMFILES(X86)",
-            "LOCALAPPDATA",
-            "LANG",
-            "LC_ALL",
-        ] {
-            if let Some(value) = std::env::var_os(key) {
-                cmd.env(key, value);
-            }
-        }
-        let mut child = cmd.spawn().unwrap();
-        let reader = BufReader::new(child.stdout.take().unwrap());
-        Self { child, reader }
-    }
-    fn call(&mut self, msg: Value) -> Value {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{msg}").unwrap();
-        let mut line = String::new();
-        self.reader.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).expect("Missing Chrome receipt")
-    }
-    fn page(&mut self, kind: &str) -> Page {
-        serde_json::from_value(self.call(json!({"kind":kind}))).unwrap()
-    }
-}
-impl Drop for Tab {
-    fn drop(&mut self) {
-        self.child.stdin.take();
-        let _ = self.child.wait();
-    }
-}
+use crate::session::isolated::Tab;
+use native::browser::Receipt;
+use serde_json::json;
 
 fn trial(paid: bool) {
     let rt = build_runtime();
-    let mut tab = Tab::start();
+    let mut tab = Tab::start(false, false).unwrap();
     let clock = Some(time::Date::from_calendar_date(2026, time::Month::December, 16).unwrap());
     let cfg = if paid {
         Settings::from_env()
@@ -74,7 +19,7 @@ fn trial(paid: bool) {
         .build()
         .unwrap();
     let request = "Find yesterday’s sales report, summarize it, and prepare a Word document.";
-    let mut page = tab.page("observe");
+    let mut page = tab.page("observe").unwrap();
     let mut clicks = 0;
     let mut verified = false;
     for attempt in 0..2 {
@@ -109,7 +54,9 @@ fn trial(paid: bool) {
         };
         // Independent perturbation after planning. Only a pre-dispatch
         // invalidation can cause a retry; an uncertain receipt never does.
-        let fresh = tab.page(if attempt == 0 { "reorder" } else { "observe" });
+        let fresh = tab
+            .page(if attempt == 0 { "reorder" } else { "observe" })
+            .unwrap();
         let authorization = review.authorize(&mut lock_session(&rt).controller, &fresh);
         if let Err(Decision::Refresh) = authorization {
             assert_eq!(clicks, 0);
@@ -119,7 +66,7 @@ fn trial(paid: bool) {
         let mut after = None;
         let receipt = Receipt::dispatch(authorization.unwrap(), |link| {
             clicks += 1;
-            after=serde_json::from_value(tab.call(json!({"kind":"follow","id":link.id,"label":link.label,"destination":link.destination}))).ok();
+            after=serde_json::from_value(tab.call(json!({"kind":"follow","id":link.id,"label":link.label,"destination":link.destination})).unwrap()).ok();
         });
         let decision = receipt.settle(&mut lock_session(&rt).controller, after.as_ref());
         assert_eq!(decision, Decision::Verified);
@@ -129,7 +76,7 @@ fn trial(paid: bool) {
         break;
     }
     assert!(verified && clicks == 1);
-    let capture = tab.call(json!({"kind":"capture"}));
+    let capture = tab.call(json!({"kind":"capture"})).unwrap();
     let image = capture["image"].as_str().unwrap();
     assert!(image.starts_with("data:image/jpeg;base64,/9j/") && image.len() > 10000);
     drop(tab);

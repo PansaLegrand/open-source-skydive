@@ -1058,6 +1058,7 @@ pub(super) mod tests {
                 tab: 2,
                 revision: 1,
                 document: 7,
+                viewport: None,
                 links: vec![Link {
                     id: "opaque".into(),
                     label: "Example".into(),

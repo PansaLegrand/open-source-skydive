@@ -113,6 +113,11 @@ if (values.browser && binary) {
   run("browser", "isolated Chrome, scripted planner", binary, ["--ignored","--exact",name],
     output => rust(output,[name]), {}, 60_000);
 } else skip("browser", "isolated Chrome", values.browser ? "offline or build failure" : "requires --browser");
+if (values.browser && binary) {
+  const name="session::isolated::tests::isolated_list_tools";
+  run("browser_tools","isolated Chrome, real input and readback",binary,["--ignored","--exact",name],
+    output=>rust(output,[name]),{},60_000);
+} else skip("browser_tools","isolated Chrome","requires --browser and successful build");
 if (values.browser && values.live) probes.unshift("chrome_recovery");
 else skip("chrome_recovery","isolated Chrome, live model","requires --browser --live");
 for (const id of probes) {

@@ -1,5 +1,7 @@
 //! Host-bound navigation for isolated browsers. The driver supplies opaque,
 //! allowlisted destinations. The planner receives only element IDs and labels.
+mod list;
+pub use list::{ListTool, Viewport};
 use serde::Deserialize;
 use skydive_controller::{ActionPermit, Armed, Controller, Decision, Mode, View};
 use std::collections::HashSet;
@@ -18,6 +20,8 @@ pub struct Page {
     pub tab: u64,
     pub revision: u64,
     pub document: u64,
+    #[serde(default)]
+    pub viewport: Option<Viewport>,
     pub links: Vec<Link>,
 }
 
@@ -121,6 +125,7 @@ mod tests {
             tab: 1,
             revision: 1,
             document: 4,
+            viewport: None,
             links: vec![Link {
                 id: "link-1".into(),
                 label: "Reports".into(),

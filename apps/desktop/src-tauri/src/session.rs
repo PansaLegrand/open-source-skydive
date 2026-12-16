@@ -10,6 +10,8 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
+#[cfg(test)]
+mod isolated;
 pub(crate) mod pi;
 mod routine;
 pub(crate) mod window_task;

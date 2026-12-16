@@ -140,6 +140,8 @@ Pi narrows the model’s choices to the current task. **Share text only** offers
 
 The planner accepts Kie stream heartbeats while it waits for a validated final response. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
 
+In isolated Chrome, Skydive can fill a local filter, scroll to results, open an observed link and read the verified destination. The developer trial uses sample data in a disposable profile. [Evidence](docs/benchmarks.md#isolated-browser-primitives)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

@@ -600,3 +600,11 @@ On Mac, the same build (`8c7f1ce`) requested six synthetic scenarios from each K
 Two separate synthetic diagnostics, one per model, both observed `response.heartbeat` before a complete response. The old parser reproduced the failure on that event. It now treats the event as telemetry. The native test still rejects error-bearing heartbeats, missing completion, unknown events and interrupted streams. The loopback provider includes a heartbeat on every request. These diagnostics cannot retrospectively identify every failed stream.
 
 Sixteen requests were attempted across the initial comparison, diagnostics and focused reruns. Only one post-fix Pages result was valid. Keep the existing configuration. Failure latency cannot establish a speed advantage. The result measures planning only. No app was launched by a proposal.
+
+## Isolated browser primitives
+
+Run `npm run bench:release -- --browser` with Chrome. In a disposable profile the [driver](../benchmarks/browser/driver.mjs) served an intercepted directory. The test filled a non-submitting search box, found no visible links before scrolling, then observed three dated results. It refused the old link ID, opened the correct destination once and inspected both the text and a screenshot. The driver accepted no arbitrary URL, script, selector or key sequence.
+
+The Rust controller checks the original tab, document and revision before granting each operation. It compares the actual field value or scroll position against the requested result. Missing and wrong-surface receipts leave the controller locked. Tests cover cancellation before and after dispatch and deny a submission argument. The driver is for synthetic data only. There is no general typing permission.
+
+The Responses parser also tolerates inert metadata and formatting differences that decode to the identical typed proposal. A stream terminator alone, changed arguments, unknown output events and provider errors still fail closed.

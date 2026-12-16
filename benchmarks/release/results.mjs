@@ -4,6 +4,8 @@ import { journeys } from "../interaction/cases.mjs";
 export const schema = 1;
 export const required = {
   core: [
+    "browser::list::tests::list_input_requires_fresh_target_and_readback_and_stop_wins",
+    "browser::list::tests::bounded_scroll_and_non_submitting_filter_cannot_expand_scope",
     "browser::tests::browser_receipt_requires_fresh_same_tab_destination",
     "browser::tests::review_rejects_changed_target_duplicate_ids_and_late_stop",
     "replay_assist", "deterministic_mixed_replay",
@@ -12,6 +14,8 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "agent::chat::tests::metadata_and_formatting_changes_cannot_change_a_proposal",
+    "session::isolated::tests::only_fixed_filter_and_scroll_arguments_are_accepted",
     "agent::chat::tests::heartbeats_are_not_completion_or_authority",
     "agent::catalog::tests::pi_can_narrow_the_offered_decisions_but_cannot_expand_the_grant",
     "agent::catalog::tests::pi_follows_current_evidence_and_receipts_before_calling_the_model",
