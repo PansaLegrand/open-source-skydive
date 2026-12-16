@@ -2,6 +2,21 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Local document copies
+
+**16 December 2026 · 0.7.1 preview · packaged Mac app · typed input · synthetic files.** The operator entered each replacement, selected the source in the native picker, checked the preview and chose the destination folder. Skydive edited the file, published one copy and checked its bytes. The [independent reader](../scripts/verify-document-copy.py) confirmed the original file bytes, logical paragraph text, run formatting, package structure and all other decompressed parts. Both unedited controls failed as expected.
+
+| Original | Requested change | Verified effect | Preserved |
+|---|---|---|---|
+| Deck.pptx | Replace Draft with Final | 3 matches on 2 of 3 slides, including one across formatted runs | Original and 17 other parts including the speaker note containing Draft |
+| Memo.docx | Replace Draft with Final | 3 body matches including one across formatted runs | Original and 4 other parts |
+
+A UI test session reset delayed the first Word selection past the five-minute limit. The host refused the stale result. Resubmitting the preserved request and choosing the file again succeeded. There were two successful edits and one expired picker attempt. No provider, Office automation, personal document or microphone was involved.
+
+LibreOffice rendered the actual originals and copies as three presentation pages and one document page each. Render comparison at 144 dpi found changes only on the edited lines. The unchanged third slide was pixel-identical. This evidence is limited to these fixtures. Native Microsoft Office compatibility, different templates, Windows picker behavior and spoken interaction remain separate tests.
+
+The automated suite also reopens a new blank .docx and requires one empty paragraph, three expected package parts and no added metadata or macros. It exercises authored text escaping, stale source and approval, cancellation during staging, a late name collision and an unresolved receipt. [Reproduction instructions](document-copies.md#reproduce-the-benchmark). Saved copies do not count toward the unsaved Pages task.
+
 ## B10 document request
 
 Run `npm run bench:b10` for the [Pages acceptance matrix](first-task.md). On 16 December 2026 a deliberately failing WebView smoke assertion at 65ddd5f submitted `open a new doc in pages`. The real launcher took the `launch_application` branch once with the candidate `a new doc in pages` and zero planner or Live requests. The smoke host simulated that launch. No application was actually opened. The replay counts attempts to enter outbound paths at the IPC boundary.

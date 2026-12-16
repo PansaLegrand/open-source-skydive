@@ -944,6 +944,7 @@ impl Host {
                     if let Ok(
                         Goal::OpenApp { .. }
                         | Goal::CreateDocument { .. }
+                        | Goal::LocalFile(_)
                         | Goal::ExistingDocument
                         | Goal::Compound,
                     ) = Goal::from_final(&text)

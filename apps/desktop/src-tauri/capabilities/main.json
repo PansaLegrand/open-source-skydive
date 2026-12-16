@@ -18,6 +18,8 @@
     "allow-emergency-stop",
     "allow-reconcile-ack",
     "allow-route-request",
+    "allow-prepare-document-copy",
+    "allow-save-document-copy",
     "allow-propose",
     "allow-apply-proposal",
     "allow-expand-launcher",

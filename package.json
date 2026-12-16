@@ -1,6 +1,6 @@
 {
   "name": "open-source-skydive",
-  "version": "0.7.0-dev.0",
+  "version": "0.7.1-dev.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -22,6 +22,7 @@
     "desktop": "cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml",
     "test:desktop": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/native-smoke.mjs",
     "bench:replay": "cargo test --locked -p skydive-realtime-session --test assist_replay -- --nocapture",
+    "bench:documents": "cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::copies -- --nocapture && cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::office && npm run test:desktop",
     "bench:b10": "cargo test --locked -p skydive-computer-use document::tests && cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml session::document::tests && npm run test:desktop",
     "bench:m1": "node scripts/m1-fixture/verify.mjs"
   },

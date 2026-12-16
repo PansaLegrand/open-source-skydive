@@ -4,7 +4,7 @@
 
 ![Proposed symbol, composer, listening and checking states](docs/assets/compact-session.svg)
 
-**Current build · 0.7 preview.** The native symbol and compact request field replace the default 0.6 panel. [B10](docs/first-task.md) now offers an explicit launch-only fallback. Creating and independently verifying the document remain open. The [manual guide](docs/local-assist.md) covers the paired sample.
+**Current build · 0.7.1 preview.** You can [create a saved Word document or change text in a Word or PowerPoint copy](docs/document-copies.md). The document benchmark checks the edited file independently and verifies that the original stayed intact. The native symbol and compact request field replace the default 0.6 panel. [B10](docs/first-task.md) now offers an explicit launch-only fallback. Creating and independently verifying the document remain open. The [manual guide](docs/local-assist.md) covers the paired sample.
 
 ## Delivery order
 
@@ -20,6 +20,17 @@
 | **M4 · Distribute** | Install one app and complete a real task unaided. | Signed, recoverable builds, verified offline assets, measured first use and explicit approval before any real billing pilot. |
 
 Version numbers indicate proposed development checkpoints. M1–M4 remain evidence gates. A release number, a working mock or a completed implementation checkbox does not establish acceptance. [Product behavior](docs/product.md) · [Engineering ownership](docs/architecture.md#adr-05--one-request-across-speech-and-text) · [Model trials](docs/model-selection.md) · [Working rules](AGENT.md)
+
+## What counts as useful work
+
+Measure completion against the original request. For “update the deck”, count success only when a reopened presentation contains the requested edits, unrelated content survives and the source is intact. Opening PowerPoint, displaying a plan and highlighting a button are separate observations. Score a launch only for an explicit launch request.
+
+| Capability | Current evidence | Required next outcome |
+|---|---|---|
+| Plan and verify multiple steps | The native document runner has a finite set of operations. | M1 verifies the editor and document after each change. M2 reuses the same observation, approval, action and readback cycle across different apps. A general planner still needs to handle missing tools, ambiguity and resumption. |
+| File and document operations | A real .docx or .pptx can be read locally and changed in a new file. [Copy trial](docs/benchmarks.md#local-document-copies). | Finish the unsaved Pages task independently. M2 adds a separate folder grant and reversible organization trial. |
+| App controls and browser work | The Mac and Windows controls have different limits. Chrome is part of the B09 sandbox plan. | M2 proves navigation and form filling inside a test site. Verify the actual form state and stop before any external submission. |
+| Spoken control | Local Mac speech and an optional streaming guide have separate capability limits. | M1 demonstrates a spoken correction, physical takeover and Undo. M3 compares the streaming paths on matched tasks. |
 
 ## Next commits in order
 
@@ -46,12 +57,15 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Step 5 is in progress.** The native document runner now models each launch, focus change, New request and blank-template choice separately. Nine deterministic runner tests use the real controller with synthetic observations. The [Mac inventory](docs/first-task.md#read-only-mac-inventory) has inspected a disposable editor. No production editor yet supplies a qualified document identity, safe template choice and independent readback. Keep **Open Pages only** as the explicit fallback.
 
+**Document copies · 0.7.1.** A person can choose an input file and review the requested edit before publishing one new copy. This exercises real document handling while the Pages-specific identity and template checks remain open. It earns no credit for unsaved Pages creation.
+
 ## TODOs for human and hardware review
 
 Keep a check open until it has an observation, date, device, build and failure count in the [evidence log](docs/benchmarks.md). A missing device, language pack or participant defers that check only. Use synthetic, disposable data throughout.
 
 | TODO | What needs a person or device | Evidence to collect |
 |---|---|---|
+| [ ] 0.7.1 · Document compatibility | Try the native Windows pickers and independently inspect editable copies in Microsoft Office and Pages or Keynote. Include longer replacements, tables, split formatting, cloud folders, and Stop in an open dialog. | Count source changes, unexpected edits, layout regressions, duplicate saves and any unresolved results. |
 | [ ] 0.7 · First use | Give ten new testers a goal without explaining any modes. Test microphone off, permission denial, local-only use and an unfamiliar app. | Proposed pilot targets are 9/10 finding how to ask within ten seconds, 10/10 locating Stop within two seconds of a cue and 10/10 identifying what is shared. |
 | [ ] 0.7 · Focus return | With access granted, use `wider` and `undo resize` in a disposable editor on Mac and Windows. Try a second display, a trackpad release, a small pointer drift, a key press, changed title, denied access, app switch and a late Stop. | Record automatic returns, wrong-window effects, manual selections and permission prompts. Test a fresh build with the OS speech asset missing. |
 | [ ] 0.7 · Launch timing | Repeat cold and warm starts on both systems, including a slow app and a focus interruption. | Record time to a matching visible window and unresolved results separately. Include a user takeover before verification. |
@@ -138,6 +152,10 @@ Keep a check open until it has an observation, date, device, build and failure c
 [Company billing changes and historical invoices](docs/company-billing.md) are the supervised-workflow acceptance case. A user names a certificate folder, specifies the accounts and invoice period, reviews changes and handles private fields personally. The assistant keeps evidence, a progress document and an independently verified reminder. **Not available today.** M1 remains the first gate. No app-specific billing tool belongs in the core.
 
 ## M2 · Windows and unrelated applications
+
+- [x] **Saved document copies.** Make an exact replacement in a chosen .pptx or .docx and verify both copies and originals across an independent reader. See [evidence](docs/benchmarks.md#local-document-copies).
+- [ ] **Presentation editing.** Target a specific slide, change its title and insert one requested slide in a new editable deck. Verify slide order, theme, text layout, media, speaker notes and source preservation independently. Pause on ambiguous targets or clipped output.
+- [ ] **Organize a folder.** Start with a synthetic desktop in a user-selected test folder. Inventory only that scope, preview groups and exact moves, resolve collisions without overwriting and require approval. Record and verify each move. Interrupt midway and undo only changes still attributable to that task. Never infer permission over a real Desktop from a read-only grant.
 
 - [x] **B09 PDF benchmark.** Generate two synthetic certificates on Mac. Read selectable text with page and line references, compare both file orders and reject conflicting or incomplete evidence. [Results](docs/benchmarks.md#synthetic-certificate-evidence).
 - [x] **B09 scan benchmark.** Reproduce a high-confidence O/0 collision on a synthetic scanned ID. Preserve page and line bounds, block promotion of OCR values and track [human review](#todos-for-human-and-hardware-review).

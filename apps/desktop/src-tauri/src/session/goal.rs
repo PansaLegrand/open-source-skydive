@@ -5,8 +5,14 @@ use super::*;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Goal {
-    OpenApp { app: String },
-    CreateDocument { app: String },
+    OpenApp {
+        app: String,
+    },
+    CreateDocument {
+        app: String,
+    },
+    #[serde(skip)]
+    LocalFile(copies::Request),
     ExistingDocument,
     NeedApp,
     Explain,
@@ -148,6 +154,9 @@ impl Goal {
         use Goal::*;
         if input.trim().is_empty() || input.len() > 4096 || input.chars().any(char::is_control) {
             return Err(UNSAFE);
+        }
+        if let Some(request) = copies::parse(input) {
+            return request.map(LocalFile);
         }
         let phrase = normal(input.trim().trim_end_matches(['.', '!', '?']));
         let lower = phrase.to_ascii_lowercase();
@@ -330,12 +339,30 @@ impl Goal {
 #[derive(Clone, Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Route {
-    Launch { app: String },
-    Offer { app: String, id: u64 },
-    Reply { message: String },
+    Launch {
+        app: String,
+    },
+    Offer {
+        app: String,
+        id: u64,
+    },
+    Document {
+        id: u64,
+        from: String,
+        to: String,
+        title: Option<String>,
+    },
+    Reply {
+        message: String,
+    },
     Control,
-    Target { app: String, id: u64 },
-    Permission { permission: &'static str },
+    Target {
+        app: String,
+        id: u64,
+    },
+    Permission {
+        permission: &'static str,
+    },
     Stop,
     Ask,
 }
@@ -357,7 +384,7 @@ impl Session {
                 "Ask for one step at a time. Nothing was sent or changed."
             )),
             Goal::NeedApp => Ok(reply(
-                "Which app did you mean? I can open an installed app, but can’t create a document yet."
+                "For a saved file, try “Create a blank Word document”. For an app, ask to open it by name."
             )),
             Goal::ExistingDocument => Ok(reply(
                 "Open the existing document in its app first. I haven’t created or changed anything."
@@ -367,6 +394,7 @@ impl Session {
             )),
             Goal::Other => Ok(Route::Ask),
             Goal::LocalControl => Ok(Route::Control),
+            Goal::LocalFile(request) => self.offer_copy(request),
             Goal::OpenApp { app } | Goal::CreateDocument { app } if !installed => Ok(reply(format!(
                 "I couldn’t find one installed app called {}. Check the app name. Nothing was opened.",
                 display_name(&app)

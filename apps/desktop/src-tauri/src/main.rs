@@ -233,6 +233,8 @@ fn main() {
             session::emergency_stop,
             session::reconcile_ack,
             session::goal::route_request,
+            session::copies::prepare_document_copy,
+            session::copies::save_document_copy,
             session::propose,
             session::apply_proposal,
             expand_launcher,

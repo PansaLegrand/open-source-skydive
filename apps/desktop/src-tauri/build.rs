@@ -6,6 +6,8 @@ fn main() {
         "apply_proposal",
         "arm_step",
         "route_request",
+        "prepare_document_copy",
+        "save_document_copy",
         "cancel_step",
         "capture_selected_window",
         "complete_smoke",

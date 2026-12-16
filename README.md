@@ -19,7 +19,7 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 - **Make it your own.** Inspect how the [controller](crates/controller/src/lib.rs) decides whether an action can run, build the app yourself, or adapt the [model integrations](docs/model-selection.md). The code is available under [Apache 2.0](LICENSE).
 - **Keep your work in view.** A small symbol at the top of the desktop opens one field. Type a request or, on a supported Mac, tap the microphone. The microphone and screen capture are off at startup.
-- **Start locally.** Launch an app or resize a supported window without an account, API key or hosted model. If local speech is unavailable, keep typing. Audio stays on the device for local recognition.
+- **Start locally.** Create a Word document or edit a copy of a presentation without an account, API key or hosted model. If local speech is unavailable, keep typing. Audio stays on the device for local recognition.
 - **Stay in control.** Stop runs on your computer, even while a model is thinking. If an action has already reached the app, Skydive checks what happened before it lets another change through.
 - **See what changed.** In a [TextEdit trial](docs/benchmarks.md#finder-and-textedit), the window grew from 656 to 736 points. Undo brought it back to 656. The text stayed untouched.
 
@@ -31,11 +31,12 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 **Mac voice preview.** On a supported Mac, say “wider” from a disposable window. Check the app name and click **Use** on the symbol. When a question needs an optional planner, **Share text only** stops listening and sends just the reviewed question. [See the checks and limitations](docs/benchmarks.md#07-compact-desktop-entry).
 
-**Developer preview · 0.7.0-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.1-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
-1. Click the symbol and type `open Calculator`. Skydive requests the launch once and checks for a matching visible window. If the check times out, look for Calculator before trying again.
-2. On a Mac with Pages installed, type `open a new doc in pages`. The preview offers **Open Pages only** or **Cancel**. Cancel keeps your draft. **Creating a document is still in development.**
-3. With window access granted, focus a disposable, resizable window and ask for `wider`. Check the suggested app before choosing **Use**. Once the width changes, ask for `undo resize` from the same window. Automatic focus return is experimental. If it fails, see [window setup](docs/local-assist.md#try-the-previous-window).
+1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
+2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
+3. On a Mac with Pages installed, type `open a new doc in pages`. The preview offers **Open Pages only** or **Cancel**. Cancel keeps your draft. Creating an unsaved document inside Pages is still in development.
+4. With window access granted, focus a disposable, resizable window and ask for `wider`. Check the suggested app before choosing **Use**. Once the width changes, ask for `undo resize` from the same window. Automatic focus return is experimental. If it fails, see [window setup](docs/local-assist.md#try-the-previous-window).
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.
 
@@ -44,6 +45,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 | In this preview | macOS | Windows |
 |---|---|---|
 | Ask locally | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type. Ctrl+Alt+Space opens the field or stops active work when available. |
+| Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
 | Change a window | Resize and undo. Select supported Finder and Reports rows. Only the paired Reports app supports Show details and the Compact or Comfortable views. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). |
 | Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | Read-only UI Automation controls and attached images. Native microphone and window capture are pending. |
@@ -127,6 +129,8 @@ npm run bench:b10
 cargo test --locked
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 ~~~
+
+The document tests require Python 3.9 or later on PATH. The desktop app itself does not use Python. Run `npm run bench:documents` to reproduce the package verification and WebView tests.
 
 The [Pages check](docs/benchmarks.md#b10-document-request) includes the desktop smoke test, a simulated task runner and an independent document checker. The [Mac diagnostic](docs/first-task.md#read-only-mac-inventory) counts accessible controls in a disposable editor without invoking them. The [Windows resize trial](docs/benchmarks.md#05-build-checks) ran on a hosted desktop. See the [engineering charter](AGENT.md) for the full pre-commit checks.
 

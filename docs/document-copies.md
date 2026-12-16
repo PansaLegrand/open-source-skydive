@@ -1,0 +1,52 @@
+# Create a Word file or update a document copy
+
+Open the small symbol and type one request. These operations use the saved file and the words you supply. They need no Office installation, API key, model, microphone, desktop control or screen capture permission. You choose the original and destination yourself.
+
+## Change a deck
+
+1. Type `Replace "Draft" with "Final" in my presentation`.
+2. Click **Choose file** and select one saved .pptx file. Skydive reads the file and prepares the changes in memory.
+3. Check the original name, old and new text, match count and number of slides affected. **Cancel** leaves the original alone.
+4. Click **Save a copy** and choose a folder. For `Deck.pptx`, Skydive creates `Deck-edited.pptx`. Pick a different folder if that name already exists.
+
+This changes every supported exact, case-sensitive match. A match can be part of a longer word. Text in regular slide shapes can span multiple formatted runs within a paragraph. The operation leaves speaker notes, layouts and masters untouched. It does not add slides, target one slide, change pictures, edit charts or redesign a deck. Hidden slides may contain matching text. Review the copy before sharing it.
+
+## Change a Word file
+
+Use `Replace "June report" with "July report" in my document` for .docx body text. Headers and footers stay unchanged. If you have unsaved changes in an editor, save them yourself before selecting the source. A changed source invalidates the review.
+
+## Create a new file
+
+- `Create a blank Word document` saves `Untitled.docx` with one empty, editable paragraph.
+- `Create a document titled "Meeting notes" with text "Review the July metrics."` saves `Meeting notes.docx` with that heading and paragraph.
+
+Check the content, choose **Save document** or **Save blank .docx**, then select the folder. The supplied text is literal. A quoted phrase like “Email the report” becomes document content and cannot trigger an email. An unsaved blank document inside an existing Pages session remains a separate [B10 task](first-task.md).
+
+## Scope and limits
+
+Use ordinary, trusted .docx or .pptx files of at most 16 MiB. Legacy .doc and .ppt, macro-enabled formats, signed or encrypted packages, embedded objects and tracked edits are unsupported. A complex package can be refused even when a full Office editor can open it. Existing files may contain links and personal metadata. This is not a document sanitizer.
+
+Use double quotes or curly quotes for phrases. Unquoted single words also work, for example `replace Draft with Final in my deck`. A replacement phrase is limited to 512 UTF-8 bytes. New documents take one title up to 100 bytes and one paragraph up to 2,800 bytes. Longer replacement text can overflow a shape. Always check the rendered layout.
+
+Review and picker choices expire after five minutes per stage. Opening a picker ends any local listening session. An expired, interrupted or changed request needs a fresh review. A system picker may stay visible after Stop. Cancel it to return. Stop cannot retract an already published file. In case of an uncertain outcome, inspect the folder before resuming. The host never retries a write automatically.
+
+Processing is local. Your system may download a cloud-backed original or sync a file written to a shared folder. Use an unsynced folder for a strictly local trial.
+
+## Reproduce the benchmark
+
+From the repository root run `npm run bench:documents`. The native tests exercise the same router, preview, one-use permit and write path as the application. A temporary directory stands in for the system pickers. Python 3.9+ checks the output independently. Separate WebView tests simulate picker responses and check the review controls.
+
+To repeat the native picker trial in an empty test directory run the following command.
+
+~~~sh
+python3 scripts/verify-document-copy.py create work/example
+~~~
+
+Use the two replacement requests above, choosing `Draft` and `Final` for **both** sources. Save the copies and a blank Word document into that same test directory. Then run the checks below.
+
+~~~sh
+python3 scripts/verify-document-copy.py check work/example
+python3 scripts/verify-document-copy.py check-blank work/example/Untitled.docx
+~~~
+
+[Observed results](benchmarks.md#local-document-copies) · [Delivery order](../ROADMAP.md#delivery-order)

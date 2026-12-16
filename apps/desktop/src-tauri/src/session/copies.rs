@@ -1,0 +1,259 @@
+//! Local-only document work. Only the host can select a path. A renderer can
+//! request a native picker for an existing turn, never send a path or bytes.
+use super::*;
+use std::path::PathBuf;
+mod request;
+mod storage;
+pub(super) use request::{parse, Request};
+use storage::{Outcome, Output, Review, WriteCopy, STOPPED};
+
+const EXPIRES: Duration = Duration::from_secs(300);
+const CANCELLED: &str = "Cancelled. No file was saved.";
+const UNCERTAIN: &str =
+    "The new file could not be verified. Check the selected folder before continuing.";
+
+enum Stage {
+    Request(Request),
+    Reviewed(Output),
+}
+
+pub(super) struct Pending {
+    turn: u64,
+    deadline: Instant,
+    stage: Stage,
+}
+
+impl Session {
+    pub(super) fn copy_waiting(&mut self) -> bool {
+        if self
+            .copy
+            .as_ref()
+            .is_some_and(|pending| Instant::now() >= pending.deadline)
+        {
+            self.copy.take();
+        }
+        self.copy.is_some()
+    }
+
+    pub(super) fn offer_copy(&mut self, request: Request) -> Answer<goal::Route> {
+        let id = self.begin_turn()?;
+        let (from, to, title) = match &request {
+            Request::Create { title, body } => (String::new(), body.clone(), title.clone()),
+            Request::Replace { from, to, .. } => (from.clone(), to.clone(), None),
+        };
+        self.copy = Some(Pending {
+            turn: id,
+            deadline: Instant::now() + EXPIRES,
+            stage: Stage::Request(request),
+        });
+        Ok(goal::Route::Document {
+            id,
+            from,
+            to,
+            title,
+        })
+    }
+}
+
+// One picker at a time. Even if the WebView disappears, the worker owns
+// cleanup and settlement. Stop invalidates our id while the OS sheet is open.
+fn claim(rt: &Runtime, id: u64, source: bool) -> Answer<(IssuingGuard, Stage, Instant)> {
+    let mut s = lock_session(rt);
+    if !s.current(id)
+        || s.issuing
+        || s.capture.is_some()
+        || s.live.is_some()
+        || s.assist.is_some()
+        || s.controller.state() != ControllerState::Idle
+    {
+        return Err(STOPPED);
+    }
+    let pending = s.copy.as_ref().ok_or(STOPPED)?;
+    if pending.turn != id
+        || matches!(&pending.stage, Stage::Request(Request::Replace { .. })) != source
+    {
+        return Err("Review the current document request first.");
+    }
+    let pending = s.copy.take().ok_or(STOPPED)?;
+    if Instant::now() >= pending.deadline {
+        return Err(STOPPED);
+    }
+    if let Some(run) = s.handsfree.take() {
+        if !run.current() {
+            s.stop_all();
+            return Err(STOPPED);
+        }
+    }
+    s.speech_card = None;
+    s.issuing = true;
+    Ok((
+        IssuingGuard { rt: rt.clone() },
+        pending.stage,
+        pending.deadline,
+    ))
+}
+
+fn valid(rt: &Runtime, id: u64, deadline: Instant) -> bool {
+    Instant::now() < deadline && lock_session(rt).current(id)
+}
+
+fn prepare(
+    rt: &Runtime,
+    id: u64,
+    request: Request,
+    path: PathBuf,
+    deadline: Instant,
+) -> Answer<Review> {
+    if !valid(rt, id, deadline) {
+        return Err(STOPPED);
+    }
+    let (output, review) = Output::prepare(request, path)?;
+    let mut s = lock_session(rt);
+    if !s.current(id) || Instant::now() >= deadline {
+        return Err(STOPPED);
+    }
+    s.copy = Some(Pending {
+        turn: id,
+        deadline: Instant::now() + EXPIRES,
+        stage: Stage::Reviewed(output),
+    });
+    Ok(review)
+}
+
+fn save(rt: &Runtime, id: u64, stage: Stage, folder: PathBuf, deadline: Instant) -> Answer<String> {
+    let output = match stage {
+        Stage::Reviewed(output) => output,
+        Stage::Request(Request::Create { title, body }) => Output::create(title.as_deref(), &body)?,
+        _ => return Err("Review the matches before saving."),
+    };
+    if !valid(rt, id, deadline) {
+        return Err(STOPPED);
+    }
+    let operation = output.bind(folder)?;
+    let target = operation.target();
+    let permit = {
+        let mut s = lock_session(rt);
+        if !s.current(id) || !s.issuing || Instant::now() >= deadline {
+            return Err(STOPPED);
+        }
+        let action = s.alloc_id();
+        s.revision += 1;
+        let view = View {
+            window: 0,
+            revision: s.revision,
+            target,
+        };
+        let ticket = s
+            .controller
+            .arm_action(action, Mode::Act, view, 1, operation)
+            .ok_or(STOPPED)?;
+        s.controller.authorize(ticket, view).map_err(|_| STOPPED)?
+    };
+    let (action, source) = (permit.id(), permit.view());
+    let outcome = WriteCopy::publish(permit, || valid(rt, id, deadline));
+    settle(&mut lock_session(rt), action, source, outcome)
+}
+
+fn settle(s: &mut Session, action: u64, source: View, outcome: Outcome) -> Answer<String> {
+    let evidence = match &outcome {
+        Outcome::Saved(_) => Some(1),
+        Outcome::Refused(_) => Some(0),
+        Outcome::Unknown => None,
+    };
+    s.revision += 1;
+    let decision = s.controller.observe(
+        action,
+        View {
+            revision: s.revision,
+            ..source
+        },
+        evidence,
+    );
+    match (decision, outcome) {
+        (Decision::Verified, Outcome::Saved(name)) => Ok(name),
+        (Decision::Mismatch, Outcome::Refused(reason)) => Err(reason),
+        _ => Err(UNCERTAIN),
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn picker(window: &WebviewWindow, stage: &Stage) -> Answer<PathBuf> {
+    let dialog = rfd::FileDialog::new().set_parent(window);
+    let selected = match stage {
+        Stage::Request(Request::Replace { kind, .. }) => {
+            let extensions = match kind {
+                Some("docx") => &["docx"][..],
+                Some("pptx") => &["pptx"][..],
+                _ => &["pptx", "docx"][..],
+            };
+            dialog
+                .set_title("Choose an original to read locally")
+                .add_filter("Office documents", extensions)
+                .pick_file()
+        }
+        _ => {
+            let name = match stage {
+                Stage::Reviewed(o) => o.name.clone(),
+                Stage::Request(Request::Create { title, .. }) => {
+                    format!("{}.docx", title.as_deref().unwrap_or("Untitled"))
+                }
+                _ => return Err(STOPPED),
+            };
+            dialog
+                .set_title(format!("Choose a folder for {name}"))
+                .pick_folder()
+        }
+    };
+    selected.ok_or(CANCELLED)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn picker(_: &WebviewWindow, _: &Stage) -> Answer<PathBuf> {
+    Err("File selection is available on Mac and Windows.")
+}
+
+#[tauri::command]
+pub async fn prepare_document_copy(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: u64,
+) -> Answer<Review> {
+    check_main(&window)?;
+    if smoke_requested() {
+        return Err(CANCELLED);
+    }
+    let rt = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_guard, stage, deadline) = claim(&rt, id, true)?;
+        let path = picker(&window, &stage)?;
+        let Stage::Request(request) = stage else {
+            return Err(STOPPED);
+        };
+        prepare(&rt, id, request, path, deadline)
+    })
+    .await
+    .map_err(|_| "File review interrupted. No file was saved.")?
+}
+
+#[tauri::command]
+pub async fn save_document_copy(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    id: u64,
+) -> Answer<String> {
+    check_main(&window)?;
+    if smoke_requested() {
+        return Err(CANCELLED);
+    }
+    let rt = Arc::clone(&state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_guard, stage, deadline) = claim(&rt, id, false)?;
+        let folder = picker(&window, &stage)?;
+        save(&rt, id, stage, folder, deadline)
+    })
+    .await
+    .map_err(|_| UNCERTAIN)?
+}
+
+#[cfg(test)]
+mod tests;

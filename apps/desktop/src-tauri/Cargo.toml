@@ -1,6 +1,6 @@
 [package]
 name = "open-source-skydive"
-version = "0.7.0-dev.0"
+version = "0.7.1-dev.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
@@ -19,6 +19,17 @@ skydive-computer-use = { path = "../../../crates/computer-use" }
 skydive-realtime-session = { path = "../../../crates/realtime-session" }
 futures-util = { version = "0.3", features = ["sink"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "native-tls"] }
+
+quick-xml = "0.42.0"
+zip = { version = "=6.0.0", default-features = false, features = ["deflate"] }
+sha2 = "0.11"
+tempfile = "3"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+rfd = { version = "0.15.4", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.dev]
 debug = 0

@@ -4,10 +4,12 @@
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
+pub(crate) mod copies;
 pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
+mod office;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -110,6 +112,7 @@ pub struct Session {
     assist: Option<assist::Run>,
     pub(crate) handsfree: Option<handsfree::Run>,
     speech_card: Option<handsfree::Card>,
+    copy: Option<copies::Pending>,
     undo: Option<assist::Inverse>,
     guided: Option<assist::Reference>,
     control_review: Option<assist::ControlReview>,
@@ -164,6 +167,7 @@ impl Session {
             assist: None,
             handsfree: None,
             speech_card: None,
+            copy: None,
             undo: None,
             guided: None,
             control_review: None,
@@ -231,6 +235,7 @@ impl Session {
             );
         }
         self.clear_suggestion();
+        self.copy = None;
         self.speech_card = None;
         self.feedback = None;
         self.guided = None;
@@ -246,6 +251,7 @@ impl Session {
     }
 
     fn stop_all(&mut self) {
+        self.copy = None;
         self.clear_suggestion();
         self.feedback = None;
         self.handsfree.take();
@@ -642,6 +648,9 @@ pub async fn propose(
     check_main(&window)?;
     overlay::hide(&app);
 
+    if copies::parse(&task).is_some() {
+        return Err("Document work is local. Clear attachments and submit this request again.");
+    }
     let voice_only = speech_turn.is_some();
     let (id, cfg, history, selected_window, rev) = {
         let mut s = lock_session(&state);
@@ -1110,7 +1119,8 @@ pub(crate) fn current_turn(rt: &Runtime) -> u64 {
 }
 
 pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
-    let s = lock_session(rt);
+    let mut s = lock_session(rt);
+    let copy_waiting = s.copy_waiting();
     if let Some(live) = s.live.as_ref() {
         return if live.capturing() {
             (2, "Sharing", "Gemini · mic + window")
@@ -1142,7 +1152,11 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     if s.in_flight.is_some() {
         return (1, "Thinking", "Planner request");
     }
-    if s.pending_action.is_some() || s.control_review.is_some() || s.suggestion.is_some() {
+    if copy_waiting
+        || s.pending_action.is_some()
+        || s.control_review.is_some()
+        || s.suggestion.is_some()
+    {
         return (3, "Review request", "Click to review");
     }
     if s.controller_status().1.is_some() {

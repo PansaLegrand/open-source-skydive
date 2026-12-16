@@ -2,6 +2,12 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
+## Local document operations · 0.7.1 preview
+
+The [copy workflow](../apps/desktop/src-tauri/src/session/copies.rs) accepts explicit local requests from the shared router. A model proposal cannot construct this goal. The main window passes a turn ID to either of two native commands. Only the native file and folder dialogs supply paths. A replacement first yields a read-only review of the match count, affected parts and source name. The pending operation is single-use and expires. Every write is bound to the requested content and destination through the same controller used for desktop work.
+
+The [Office reader](../apps/desktop/src-tauri/src/session/office.rs) limits input, expanded parts, XML and match counts. It validates relationships and resolves the body or listed slides before projecting the eligible text runs. After replacement it parses the result again, compares logical text and checks package parts. A separate [storage adapter](../apps/desktop/src-tauri/src/session/copies/storage.rs) rechecks the original digest before writing, stages the data in the chosen folder and rechecks cancellation before publishing without replacement. A verified result requires reading the published bytes and checking the input again. A missing readback blocks further work until reconciliation.
+
 ## Compact desktop entry · 0.7 preview
 
 The [native symbol](../apps/desktop/src-tauri/src/symbol.rs) uses an AppKit nonactivating panel on Mac and a separate Win32 no-activate window on Windows. The main Tauri window starts hidden, expands for editing or consent and can collapse without destroying the session. The host publishes short trusted activity labels. Stop has a dedicated receiver and does not require a provider reply. Idle leaves microphone and capture off and skips Escape polling. Explicit shortcuts use OS registration.

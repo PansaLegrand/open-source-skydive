@@ -19,8 +19,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
-<key>CFBundleShortVersionString</key><string>0.7.0</string>
-<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>0.7.1</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize English requests on this Mac while you are listening hands-free or using Window actions.</string>
 <key>NSMicrophoneUsageDescription</key><string>Use the microphone when you start local listening or approve voice and screen sharing.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>

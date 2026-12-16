@@ -12,6 +12,7 @@ The 0.7 desktop symbol opens the local composer. Hovering does not start audio. 
 
 | Feature | Access and transfer |
 |---|---|
+| Document copies | The host reads one file chosen in the OS picker and uses a separate folder choice for one new file. It never sends document data to a model. The request and reviewed edit remain local. Existing Office metadata, links and notes can survive in a copy. OS sync settings still apply to chosen folders. See [limits](docs/document-copies.md). |
 | Local launcher | Resolves an installed app name on this machine. The opened app can use its own permissions, accounts and network. An unmatched local request requires a separate choice to ask the configured planner. |
 | Window selection | The host reads available window metadata and inspects the selected window locally. macOS can query accessibility controls when authorized. Windows Guide can read labels of selected control types through UI Automation and skips edit, document and password controls. A button label can still contain sensitive information. Selection alone does not transmit the view. |
 | Typed guidance | Submitting to the configured planner sends the request, recent turn history and any selected-window context. Context can include the title, app, geometry, cursor, element labels and roles. Even a label can contain private text. |

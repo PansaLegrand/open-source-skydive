@@ -318,7 +318,9 @@ async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant)
         Ok(goal::Route::Stop) => {} // Stop is latched synchronously at the speech callback.
         Ok(route) => {
             let id = match &route {
-                goal::Route::Target { id, .. } | goal::Route::Offer { id, .. } => *id,
+                goal::Route::Target { id, .. }
+                | goal::Route::Offer { id, .. }
+                | goal::Route::Document { id, .. } => *id,
                 _ => turn,
             };
             present(&app, &rt, id, text, route);

@@ -10,10 +10,13 @@ const invoke = nativeInvoke && ((command, args) => {
     if (command === "propose" || command === "start_live") replay.outbound++;
     if (command === "launch_application" || command === "apply_proposal" || command === "start_assist")
       replay.actions.push(command);
-    // The speech smoke fixture supplies snapshots only. Fail closed on any
-    // routing, focus, sharing or effect request from a presentation event.
+    // Isolated smoke fixtures never access a picker, provider or real app.
+    // Fail closed on any unexpected routing, focus or effect request.
     if (replay.snapshot && command !== "expand_launcher") {
       if (command === "session_status") return Promise.resolve(replay.snapshot);
+      if (replay.documents && ["route_request", "prepare_document_copy",
+          "save_document_copy", "emergency_stop"].includes(command))
+        return replay.documents(command, args);
       if (command === "propose" && replay.answer) {
         replay.shared = args;
         const id = replay.snapshot.turn_id + 1;
@@ -56,6 +59,7 @@ let epoch = 0;
 let planning = false;
 let issuing = false;
 let proposalId = null;
+let documentReview = null;
 let busy = false;
 let previewId = null;
 let live = { supported: false, configured: false, active: false };
@@ -141,12 +145,12 @@ function currentSpeechCard(snapshot) {
   const card = snapshot?.speech_card;
   if (!card || !snapshot.listening || !Number.isSafeInteger(card.turn) || card.turn !== snapshot.turn_id ||
       typeof card.text !== "string" || !card.text.trim() || !card.route) return null;
-  if (["offer", "target"].includes(card.route.kind) && card.route.id !== card.turn) return null;
+  if (["offer", "target", "document"].includes(card.route.kind) && card.route.id !== card.turn) return null;
   return card;
 }
 
 function hasLocalDraft() {
-  return typedDraft || takingOver || image || livePhase !== "idle" ||
+  return typedDraft || takingOver || image || (documentReview && !documentReview.spoken) || livePhase !== "idle" ||
     !$("config").hidden || !$("assist-panel").hidden || !$("sample-setup").hidden;
 }
 
@@ -160,6 +164,9 @@ function renderSpeechCard() {
   voiceDraft = text;
   $("request").value = text;
   switch (route.kind) {
+    case "document":
+      showDocumentReview(route);
+      break;
     case "offer":
       showOpenOnly(turn, route.app);
       break;
@@ -326,6 +333,17 @@ $("options").addEventListener("click", (e) => {
   if (id && !["refresh-windows", "quit"].includes(id)) menu(false);
 }, true);
 $("options").addEventListener("toggle", resize, true);
+const documentExample = document.createElement("p");
+documentExample.textContent = "Create a Word document or edit a .docx or .pptx copy on this device.";
+for (const request of [
+  'Create a document titled "Meeting notes" with text "Review the July metrics."',
+  'Replace "Draft" with "Final" in my presentation',
+]) {
+  const example = document.createElement("em");
+  example.textContent = request;
+  documentExample.append(document.createElement("br"), example);
+}
+$("help").querySelector("p").after(documentExample);
 new ResizeObserver(() => resize()).observe(document.querySelector("main"));
 
 function voiceAvailability(reason) {
@@ -995,7 +1013,7 @@ function controls() {
     : "Review what is shared before starting.";
   for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
   const uneditedSpeech = !!voiceDraft && !planning;
-  $("submit").disabled = locked || uneditedSpeech;
+  $("submit").disabled = locked || uneditedSpeech || !!documentReview;
   $("disconnect").disabled = busy || issuing;
   $("connect").disabled = busy || issuing;
   $("submit").textContent = planning ? "Stop" : "↑";
@@ -1003,10 +1021,10 @@ function controls() {
   $("submit").title = uneditedSpeech ? "Edit the transcript to start a new request" : planning ? "Stop" : "Send request";
   $("mic").hidden = session.capabilities.platform !== "macos";
   $("mic").disabled = $("mic").hidden || (planning && !!voiceDraft) ||
-    (!hasVoice() && (locked || planning || !!image));
+    (!hasVoice() && (locked || planning || !!image || !!documentReview));
   $("collapse").disabled = planning || issuing || session.controller_state === "issuing";
   $("collapse").hidden = !hasSymbol;
-  $("more").disabled = hasVoice() || planning || locked || assisting;
+  $("more").disabled = hasVoice() || planning || locked || assisting || !!documentReview;
   for (const id of [
     "request",
     "settings",
@@ -1026,6 +1044,7 @@ function controls() {
 }
 
 function cleanReview() {
+  documentReview = null;
   clearPreview();
   $("review").hidden = true;
   $("ring").hidden = true;
@@ -1231,12 +1250,121 @@ function showPermission(permission) {
   resize();
 }
 
+// Only a native route can present file operations. Both pickers receive a
+// turn ID. Paths and file contents never pass through this WebView.
+function showDocumentReview(route, source = null) {
+  const { id, from, to, title } = route;
+  if (!Number.isSafeInteger(id) || id !== session.turn_id ||
+      typeof from !== "string" || typeof to !== "string") return;
+  const authored = title != null;
+  if (authored && (typeof title !== "string" || !title.trim() || from || !to.trim())) return;
+  if (!authored && !from && to) return;
+  const blank = !authored && !from;
+  const chooseSource = !!from && !source;
+  cleanReview();
+  proposalId = id;
+  const review = { request: $("request").value, spoken: !!voiceDraft && !source };
+  documentReview = review;
+  $("review").hidden = false;
+  const change = "Replace “" + from + "” with “" + to + "”";
+  let action;
+  if (authored) {
+    $("heading").textContent = "Create a Word document?";
+    $("body").textContent = title + "\n" + to;
+    $("details").textContent = "Choose a folder for “" + title + ".docx”. Existing files won’t be replaced.";
+    action = "Save document…";
+  } else if (blank) {
+    $("heading").textContent = "Create a blank Word document?";
+    $("body").textContent = "Choose a folder for a new file named Untitled.docx.";
+    $("details").textContent = "If that name is already in use, the existing file will stay unchanged.";
+    action = "Save blank .docx…";
+  } else if (chooseSource) {
+    $("heading").textContent = "Replace text in a copy?";
+    $("body").textContent = change + " in a Word (.docx) or PowerPoint (.pptx) file.";
+    $("details").textContent = "You’ll see the match count before choosing a folder for the copy.";
+    action = "Choose file…";
+  } else {
+    const { name, count, affected, kind } = source;
+    const scope = kind === "pptx"
+      ? " on " + affected + (affected === 1 ? " slide" : " slides")
+      : " in the document body";
+    $("heading").textContent = "Save the edited copy?";
+    $("body").textContent = name + "\n" + change + "\n" +
+      count + (count === 1 ? " match" : " matches") + scope + ".";
+    $("details").textContent = "Choose a folder for the new copy. Skydive adds “-edited” to the name and never replaces an existing file.";
+    action = "Save a copy…";
+  }
+  status(hasVoice() ? "Opening the picker stops listening. Skydive processes the file locally."
+    : source ? "The original will stay unchanged." : "Skydive processes the file on this device.");
+  const current = () => documentReview === review && proposalId === id &&
+    session.turn_id === id && $("request").value === review.request && !hiddenComposer &&
+    !issuing && !busy && !planning && !image && !assisting && livePhase === "idle";
+  choice(action, () => current() && pickDocument(route, review, chooseSource), true);
+  choice("Cancel", () => current() && stopAll("Cancelled. No file was written."));
+  controls();
+  resize();
+}
+
+async function pickDocument(route, review, chooseSource) {
+  const { id } = route;
+  const { request, spoken } = review;
+  // Consume this exact button before awaiting IPC. Even if the preparation
+  // keeps the same turn, the subsequent Save requires a fresh review click.
+  const generation = ++epoch;
+  ++speechRevision;
+  issuing = true;
+  cleanReview();
+  controls();
+  status(chooseSource ? "Choose a .docx or .pptx file." : "Choose a folder for the new file.");
+  resize();
+  const current = () => generation === epoch && session.turn_id === id &&
+    $("request").value === request && !image;
+  try {
+    const before = await invoke("session_status");
+    if (!current() || hiddenComposer) return;
+    const card = currentSpeechCard(before);
+    if (before.turn_id !== id || (spoken && (card?.text !== request ||
+        card.route.kind !== "document" || card.route.from !== route.from ||
+        card.route.to !== route.to || card.route.title !== route.title))) {
+      if (before.turn_id >= id) session = before;
+      return status("This file request changed. No picker was opened.", true);
+    }
+    const command = chooseSource ? "prepare_document_copy" : "save_document_copy";
+    const result = await invoke(command, { id }).then(
+      value => ({ value }), error => ({ error }),
+    );
+    // Native pickers can stop the mic and can outlive Stop or a correction.
+    // Refresh ownership on cancellation and errors as well as success.
+    const next = await invoke("session_status");
+    if (!current() || next.turn_id < id) return;
+    session = next;
+    if (next.turn_id !== id) return status("This request changed. Check the selected location before retrying.");
+    if ("error" in result) return status(result.error, true);
+    if (!chooseSource) return status("Saved “" + result.value + "”.");
+    const info = result.value;
+    if (!info || typeof info.name !== "string" || !info.name ||
+        !["pptx", "docx"].includes(info.kind) ||
+        !Number.isSafeInteger(info.count) || info.count < 1 ||
+        (info.kind === "pptx" && (!Number.isSafeInteger(info.affected) ||
+          info.affected < 1 || info.affected > info.count)))
+      return status("I couldn’t verify the matches. No copy was saved.", true);
+    showDocumentReview(route, info);
+  } catch {
+    if (current()) status("I couldn’t confirm the result. Check the selected location before retrying.", true);
+  } finally {
+    issuing = false;
+    renderStatus();
+    controls();
+    resize();
+  }
+}
+
 function showOpenOnly(id, app) {
   cleanReview();
   proposalId = id;
   $("review").hidden = false;
   $("heading").textContent = "Open " + app + " only?";
-  $("body").textContent = "I can open " + app + ". I can’t create a document yet.";
+  $("body").textContent = "I can open " + app + ". I can’t create a document inside it yet. To save a separate file, try “Create a blank Word document”.";
   choice("Open " + app + " only", () => applyLaunch(id), true);
   choice("Cancel", () => stopAll("Cancelled. Nothing was opened."));
   status("Nothing has been opened.");
@@ -1318,7 +1446,7 @@ function showProposal(reply) {
 }
 
 async function submit(plannerOnly = false) {
-  if (assisting || !$("assist-panel").hidden) return;
+  if (assisting || documentReview || !$("assist-panel").hidden) return;
   if (
     issuing ||
     busy ||
@@ -1375,6 +1503,15 @@ async function submit(plannerOnly = false) {
     if (route.kind === "reply") {
       status(route.message);
       revealDecision();
+      return;
+    }
+    if (route.kind === "document") {
+      const fresh = await invoke("session_status").catch(() => null);
+      if (generation !== epoch || typedDraft || $("request").value.trim() !== task) return;
+      if (!fresh || fresh.turn_id !== route.id || fresh.turn_id < session.turn_id)
+        return status("This file request changed. Please try again.", true);
+      session = fresh;
+      showDocumentReview(route);
       return;
     }
     if (route.kind === "offer") {
@@ -1718,6 +1855,7 @@ $("file").onchange = () => loadImageFile($("file").files[0]);
 
 document.addEventListener("paste", (e) => {
   if (
+    documentReview ||
     livePhase !== "idle" ||
     !$("config").hidden ||
     !$("assist-panel").hidden ||
@@ -1741,6 +1879,133 @@ document.addEventListener("keydown", (e) => {
     return void shell("collapse");
   stopAll();
 });
+
+async function smokeDocumentReviews() {
+  const initial = session;
+  const wasHidden = hiddenComposer;
+  const blank = "Create a blank Word document";
+  const edit = "Replace “Draft” with “Final” in my presentation";
+  const write = 'Create a document titled "Meeting notes" with text "Review the July metrics."';
+  const calls = [];
+  let stopCount = 0;
+  let failSave = false;
+  let supersede = false;
+  let kind = "pptx";
+  const route = (request) => ({
+    id: replay.snapshot.turn_id + 1, kind: "document",
+    from: request === edit ? "Draft" : "",
+    to: request === edit ? "Final" : request === write ? "Review the July metrics." : "",
+    title: request === write ? "Meeting notes" : null,
+  });
+  replay = {
+    actions: [], outbound: 0, unexpected: [],
+    snapshot: { ...initial, planner_connected: true, listening: false, speech_card: null },
+    async documents(command, args) {
+      const state = replay.snapshot;
+      if (command === "route_request") {
+        const result = route(args.text);
+        replay.snapshot = { ...state, turn_id: result.id };
+        return result;
+      }
+      if (command === "emergency_stop") {
+        ++stopCount;
+        replay.snapshot = { ...state, turn_id: state.turn_id + 1, listening: false, speech_card: null };
+        return replay.snapshot;
+      }
+      if (Object.keys(args).join() !== "id" || args.id !== state.turn_id)
+        replay.unexpected.push("unbound picker request");
+      calls.push(command);
+      replay.snapshot = { ...state, listening: false, speech_card: null,
+        turn_id: state.turn_id + Number(supersede) };
+      if (command === "prepare_document_copy")
+        return { kind, name: "Quarter <One>." + kind, count: 3, affected: 2 };
+      if (failSave) throw "Save cancelled.";
+      if (state.speech_card?.route.title) return state.speech_card.route.title + ".docx";
+      return kind === "pptx" ? "Quarter <One>-edited.pptx" : "Untitled.docx";
+    },
+  };
+  hiddenComposer = false;
+  const primary = () => $("actions").firstElementChild;
+  $("request").value = edit;
+  await submit();
+  const choose = primary();
+  if (calls.length || choose?.textContent !== "Choose file…")
+    throw Error("Document replacement skipped source consent.");
+  await Promise.all([choose.onclick(), choose.onclick()]);
+  await choose.onclick();
+  const save = primary();
+  if (calls.join() !== "prepare_document_copy" || save?.textContent !== "Save a copy…" ||
+      !["Quarter <One>.pptx", "Draft", "Final", "3 matches on 2 slides"]
+        .every(text => $("body").textContent.includes(text)))
+    throw Error("The presentation preview lost its filename or replacement details.");
+  await Promise.all([save.onclick(), save.onclick()]);
+  if (calls.join() !== "prepare_document_copy,save_document_copy" ||
+      $("request").value !== edit || $("result").textContent !== "Saved “Quarter <One>-edited.pptx”.")
+    throw Error("Copy save was not single-use or lost the original request.");
+
+  kind = "docx";
+  await submit();
+  await primary().onclick();
+  if (!$("body").textContent.includes("3 matches in the document body"))
+    throw Error("Word document preview reported the wrong scope.");
+  const discarded = primary();
+  await $("actions").lastElementChild.onclick();
+  await discarded.onclick();
+  if (stopCount !== 1 || calls.length !== 3 || $("request").value !== edit)
+    throw Error("Cancelled document review was not retired.");
+
+  supersede = true;
+  await submit();
+  await primary().onclick();
+  if (!$("review").hidden || calls.length !== 4)
+    throw Error("A superseded file selection offered a save.");
+  supersede = false;
+  $("request").value = blank;
+  await submit();
+  if (primary()?.textContent !== "Save blank .docx…" || calls.length !== 4 ||
+      !$("body").textContent.includes("folder") || !$("body").textContent.includes("Untitled.docx"))
+    throw Error("A blank Word document must need one explicit save choice.");
+  await primary().onclick();
+  if (calls.length !== 5 || calls.at(-1) !== "save_document_copy" || $("request").value !== blank ||
+      !$("result").textContent.includes("Untitled.docx"))
+    throw Error("A blank document unexpectedly needed an input file.");
+
+  const spoken = route(write);
+  replay.snapshot = { ...replay.snapshot, turn_id: spoken.id, listening: true,
+    speech_card: { turn: spoken.id, text: write, route: spoken } };
+  hiddenComposer = true;
+  await speechUpdate({payload: { phase: "resolved", turn: spoken.id }});
+  if (!hiddenComposer || calls.length !== 5)
+    throw Error("A spoken file request opened a picker or took focus.");
+  await showComposer("type");
+  if (primary()?.textContent !== "Save document…" || !hasVoice() ||
+      $("body").textContent !== "Meeting notes\nReview the July metrics." ||
+      !$("details").textContent.includes("Meeting notes.docx"))
+    throw Error("The spoken document was not available for exact review.");
+  await primary().onclick();
+  if (calls.length !== 6 || hasVoice() || !$("result").textContent.includes("Meeting notes.docx") ||
+      $("request").value !== write)
+    throw Error("A reviewed voice document did not use a single folder picker.");
+
+  const cancelled = route(blank);
+  replay.snapshot = { ...replay.snapshot, turn_id: cancelled.id, listening: true,
+    speech_card: { turn: cancelled.id, text: blank, route: cancelled } };
+  await speechUpdate({payload: { phase: "resolved", turn: cancelled.id }});
+  failSave = true;
+  await primary().onclick();
+  await submit(true);
+  if (calls.length !== 7 || calls.at(-1) !== "save_document_copy" || hasVoice() ||
+      $("request").value !== blank || replay.outbound || replay.actions.length || replay.unexpected.length)
+    throw Error("A failed voice save lost its draft, mic state or privacy boundary.");
+  replay = null;
+  session = initial;
+  hiddenComposer = wasHidden;
+  lastVoiceOnset = lastVoiceFinal = -1;
+  voiceDraft = "";
+  cleanReview();
+  renderStatus();
+  controls();
+}
 
 async function init() {
   if (!invoke) {
@@ -1954,6 +2219,7 @@ async function init() {
       controls();
       if ($("mic").hidden !== (session.capabilities.platform !== "macos"))
         throw Error("A voice affordance was offered on an unsupported platform.");
+      await smokeDocumentReviews();
       // An inferred app is local until reviewed. Both setup and refusal
       // must leave the draft intact, without opening settings or dispatching.
       $("request").value = "wider";
