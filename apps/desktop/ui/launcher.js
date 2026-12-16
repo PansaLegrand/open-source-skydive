@@ -1776,13 +1776,13 @@ function showProposal(reply) {
       : "Overlay unavailable. Use the instruction above.";
     if (reply.can_follow) {
       details.textContent += " Follow steps shares updated labels, layout, title and cursor with " +
-        session.model + " after clicks on marked controls in this window (up to four updates, two minutes).";
+        session.model + " after pointer or keyboard activation in this window and its owned menus, sheets and dialogs (up to four updates, two minutes).";
       choice("Follow steps", async () => {
         if (proposalId !== id || session.turn_id !== id || planning || issuing || image) return;
         const generation = ++epoch;
         planning = true;
         $("actions").replaceChildren();
-        status("Follow steps is on. Click the mark in the selected window. Stop ends sharing.");
+        status("Follow steps is on. Use the mark or keyboard in the selected app. Stop ends sharing.");
         controls();
         try {
           const result = await invoke("follow_guide", { id,track:$("track-guide").checked });

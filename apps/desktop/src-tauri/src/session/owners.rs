@@ -8,6 +8,7 @@ pub(crate) struct TargetState {
     pub(super) candidate: Option<focus::Candidate>,
     pub(super) suggestion: Option<focus::Suggestion>,
     pub(super) capture: Option<Arc<vision::Capture>>,
+    pub(super) walk_root: Option<WindowInfo>,
     pub(super) region: Option<vision::Region>,
     pub(super) guided: Option<assist::Reference>,
     pub(super) last_observation: Option<WindowObservation>,
@@ -56,6 +57,7 @@ impl TargetState {
     pub(super) fn clear_guidance(&mut self) {
         self.active_marks.clear();
         self.region = None;
+        self.walk_root = None;
         self.guided = None;
         self.guide_request = None;
         self.excerpt = None;

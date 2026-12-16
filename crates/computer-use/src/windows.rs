@@ -3,7 +3,9 @@
 //! are physical virtual-screen pixels, including negative monitor origins.
 pub(crate) mod capture;
 pub(crate) mod editor;
+mod group;
 mod resize;
+pub(crate) use group::guide_surface;
 pub(crate) mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};
 pub(crate) use resize::{execute_semantic, physical_input_age_ms};

@@ -42,6 +42,29 @@ unsafe extern "C" {
 
 // Combined-session state deliberately over-counts unrecognized synthetic events.
 // Do not read key codes, coordinates, characters or clipboard contents.
+pub(crate) fn pointer_activation() -> bool {
+    unsafe {
+        let age =
+            |kind| CGEventSourceSecondsSinceLastEventType(CG_EVENT_SOURCE_COMBINED_SESSION, kind);
+        age(1).min(age(2)) < age(10)
+    }
+}
+pub(crate) fn activation_age_ms() -> Option<u64> {
+    if !unsafe { CGPreflightListenEventAccess() } {
+        return None;
+    }
+    // Mouse-down, mouse-up and key-down timestamps, including trackpad
+    // taps and keyboard shortcuts. No key code or character collection.
+    [1u32, 2, 10]
+        .into_iter()
+        .filter_map(|kind| {
+            let age = unsafe {
+                CGEventSourceSecondsSinceLastEventType(CG_EVENT_SOURCE_COMBINED_SESSION, kind)
+            };
+            (age.is_finite() && age >= 0.).then_some((age * 1000.) as u64)
+        })
+        .min()
+}
 pub(crate) fn physical_input_age_ms() -> Option<u64> {
     if !unsafe { CGPreflightListenEventAccess() } {
         return None;

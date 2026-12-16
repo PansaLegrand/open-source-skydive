@@ -1,7 +1,9 @@
 //! macOS P1 native adapter: CoreGraphics window listing, AXUIElement semantic
 //! queries, non-prompting permission checks, scoped single-window capture, and
 //! global Escape state inspection. Zero external Rust crate overhead.
-mod actions;
+pub(crate) mod actions;
+mod group;
+pub(crate) use group::guide_surface;
 pub(crate) mod document;
 pub(crate) use actions::{
     control_target, execute_semantic, physical_input_age_ms, read_scroll, review_control,

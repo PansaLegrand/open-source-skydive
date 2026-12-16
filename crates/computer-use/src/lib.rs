@@ -15,6 +15,7 @@ mod fake;
 pub mod privacy;
 pub use fake::FakeDesktop;
 pub mod grounding;
+pub mod group;
 mod scroll;
 mod semantic;
 pub use driver::*;

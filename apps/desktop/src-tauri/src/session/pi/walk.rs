@@ -1,5 +1,5 @@
-//! One explicit grant to follow clicks in the same foreground window.
-//! This RPC can only produce marks. No action, screenshot or history tools.
+//! An activation timestamp and stable semantic transition advance a read-only
+//! guide. The selected parent and its sharing grant never move to a child.
 use super::*;
 use native::Point;
 const EXPIRED: &str = "Guide ended. The window, control or request changed.";
@@ -14,111 +14,135 @@ fn hit(rect: Rect, point: Point) -> bool {
 }
 
 fn same(before: &WindowObservation, after: &WindowObservation) -> Answer<()> {
-    focus::check_identity(&before.window, &after.window)?;
-    if !after.window.is_focused
-        || before.window.bounds != after.window.bounds
+    if before.window.pid != after.window.pid
+        || !after.window.is_focused
         || !after.semantic_available
         || after.captured_at_ms < before.captured_at_ms
     {
         return Err(EXPIRED);
     }
-    Ok(())
+    after.check_disclosure()
 }
 
-async fn read(scope: Scope, rev: u64) -> Answer<WindowObservation> {
-    tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
+// A resize, cursor motion or reordered rectangles alone never count as activation.
+// A new OS-proven child or an added/removed control is independent evidence.
+fn transitioned(
+    before: &WindowObservation,
+    after: &WindowObservation,
+    mark: &OverlayMark,
+    pointer: Option<Point>,
+) -> bool {
+    if same(before, after).is_err() || after.elements.is_empty() {
+        return false;
+    }
+    let child = before.window.id != after.window.id || before.window.title != after.window.title;
+    let new_control = after.elements.iter().any(|e| {
+        e.enabled
+            && !before
+                .elements
+                .iter()
+                .any(|old| old.role == e.role && old.label == e.label && old.enabled)
+    });
+    let retired = mark
+        .element_id
+        .as_ref()
+        .is_some_and(|id| !after.elements.iter().any(|e| &e.id == id));
+    child || (new_control && (retired || pointer.is_none_or(|p| hit(mark.bounds, p))))
+}
+async fn read(owner: &WindowInfo, rev: u64) -> Answer<Option<WindowObservation>> {
+    let root = owner.clone();
+    tauri::async_runtime::spawn_blocking(move || native::group::snapshot(&root, rev))
         .await
         .map_err(|_| EXPIRED)?
 }
-
+fn recent_activation(age: u64, elapsed: Duration) -> bool {
+    age <= 3000 && u128::from(age) <= elapsed.as_millis()
+}
 async fn transition(
     rt: &Runtime,
     app: &AppHandle,
     id: u64,
+    owner: &WindowInfo,
     frame: &WindowObservation,
     mark: &OverlayMark,
     stream: &mut Option<native::Changes>,
 ) -> Answer<WindowObservation> {
-    let scope = Scope::from(&frame.window);
-    let mut focused = false;
-    let mut old_down = native::primary_button_down();
-    let mut armed = false;
+    let scope = Scope::from(owner);
+    let mut focused = frame.window.is_focused;
+    let mut previous: Option<WindowObservation> = None;
+    let start = Instant::now();
+    let mut fallback = start;
+    let mut activated = None;
     loop {
-        tokio::time::sleep(Duration::from_millis(18)).await;
-        let down = native::primary_button_down();
-        let point = Desktop.cursor();
-        let w = Desktop.resolve_window(scope)?;
-        focus::check_identity(&frame.window, &w)?;
-        let mut s = lock_session(rt);
-        if !s.current(id)
-            || s.scope() != Some(scope)
-            || s.target.active_marks.as_slice() != std::slice::from_ref(mark)
-            || w.bounds != frame.window.bounds
+        tokio::time::sleep(Duration::from_millis(35)).await;
         {
-            return Err(EXPIRED);
+            let s = lock_session(rt);
+            if !s.current(id)
+                || s.scope() != Some(scope)
+                || s.target.walk_root.as_ref() != Some(owner)
+            {
+                return Err(STALE);
+            }
         }
-        if !w.is_focused {
+        let wake = match stream.as_mut() {
+            Some(w) => match w.changed() {
+                Ok(changed) => changed,
+                Err(_) => {
+                    *stream = None;
+                    true
+                }
+            },
+            None => true,
+        };
+        let age = native::group::activation_age_ms().ok_or(EXPIRED)?;
+        let event = recent_activation(age, start.elapsed());
+        if !wake && !event && Instant::now() < fallback {
+            continue;
+        }
+        fallback = Instant::now() + Duration::from_millis(240);
+        let Some(now) = read(owner, frame.revision + 1).await? else {
             if focused {
                 return Err(EXPIRED);
             }
-            old_down = down;
             continue;
-        }
-        if !focused {
-            focused = true;
-            old_down = down;
-            continue;
-        }
-        if down && !old_down {
-            if !point.is_some_and(|p| hit(mark.bounds, p)) {
-                return Err(EXPIRED);
-            }
-            armed = true;
-        }
-        if armed && !down {
-            if !point.is_some_and(|p| hit(mark.bounds, p)) {
-                return Err(EXPIRED);
-            }
-            s.target.active_marks.clear();
-            s.target.region = None;
-            break;
-        }
-        old_down = down;
-    }
-    overlay::hide(app);
-    // Ignore animations, hover and unchanged clicks. Require two settled
-    // matching observations, then share only the new control surface.
-    let mut previous = None;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut fallback = Instant::now() + Duration::from_millis(250);
-    while Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(if stream.is_some() {
-            22
-        } else {
-            90
-        }))
-        .await;
-        if let Some(watch) = stream.as_mut() {
-            let changed = watch.changed()?;
-            if !changed && previous.is_none() && Instant::now() < fallback {
-                continue;
-            }
-            fallback = Instant::now() + Duration::from_millis(250);
-        }
-        let now = read(scope, frame.revision + 1).await?;
+        };
+        focused = true;
         same(frame, &now)?;
-        if !lock_session(rt).current(id) {
-            return Err(STALE);
+        if event && activated.is_none() {
+            activated = Some(Instant::now());
         }
-        if !now.elements.is_empty()
-            && now.elements != frame.elements
-            && previous.as_ref() == Some(&now.elements)
+        let Some(at) = activated else { continue };
+        if at.elapsed() > Duration::from_secs(3) {
+            activated = None;
+            previous = None;
+            continue;
+        }
+        let pointer = if native::group::pointer_activation() {
+            Desktop.cursor()
+        } else {
+            None
+        };
+        if !transitioned(frame, &now, mark, pointer) {
+            previous = None;
+            continue;
+        }
+        if previous
+            .as_ref()
+            .is_some_and(|old| old.window == now.window && old.elements == now.elements)
         {
+            {
+                let mut s = lock_session(rt);
+                if !s.current(id) || s.scope() != Some(scope) {
+                    return Err(STALE);
+                }
+                s.target.active_marks.clear();
+                s.target.region = None;
+            }
+            overlay::hide(app);
             return Ok(now);
         }
-        previous = Some(now.elements);
+        previous = Some(now);
     }
-    Err("No stable new controls appeared. Nothing else was shared.")
 }
 
 struct Walk {
@@ -155,6 +179,7 @@ impl Walk {
             return Err(EXPIRED);
         }
         s.reviews.control_review = None;
+        s.target.walk_root = Some(frame.window.clone());
         Ok(Self {
             request,
             frame,
@@ -164,7 +189,8 @@ impl Walk {
     }
     async fn run(mut self, rt: Runtime, app: AppHandle, id: u64, track: bool) -> Answer<String> {
         let mut bridge = Bridge::new(&rt, &app, id).scoped(agent::Profile::Guide);
-        let scope = Scope::from(&self.frame.window);
+        let owner = self.frame.window.clone();
+        let scope = Scope::from(&owner);
         let mut stream = if track {
             Some(
                 tauri::async_runtime::spawn_blocking(move || native::Changes::start(scope))
@@ -202,8 +228,9 @@ impl Walk {
                 None => self.mark.label.clone(),
             };
             clicked.push(label);
-            self.frame = transition(&rt, &app, id, &self.frame, &self.mark, &mut stream).await?;
-            let query=format!("GUIDE_PROGRESS {}. The user clicked these controls in order. Guide the next visible step or answer if finished or uncertain. Original request: {}",serde_json::json!(clicked),self.request);
+            self.frame =
+                transition(&rt, &app, id, &owner, &self.frame, &self.mark, &mut stream).await?;
+            let query=format!("GUIDE_PROGRESS {}. These marks preceded user inputs and verified changes in order. Never assume a particular click or action succeeded. Guide the next visible step or answer if finished or uncertain. Original request: {}",serde_json::json!(clicked),self.request);
             let mut mismatch = None;
             let plan = loop {
                 if !lock_session(&rt).current(id) {
@@ -223,12 +250,16 @@ impl Walk {
                     |_| {},
                 )
                 .await?;
-                let now = read(scope, self.frame.revision + 1).await?;
+                let now = read(&owner, self.frame.revision + 1)
+                    .await?
+                    .ok_or(EXPIRED)?;
                 same(&self.frame, &now)?;
                 if !menu.contains(&inference) || !lock_session(&rt).current(id) {
                     return Err(STALE);
                 }
-                if continuation::unchanged(&self.frame, &now, &inference)? {
+                if self.frame.window == now.window
+                    && continuation::unchanged(&self.frame, &now, &inference)?
+                {
                     self.frame = now;
                     break inference;
                 }
@@ -258,7 +289,7 @@ impl Walk {
                         return Err(EXPIRED);
                     };
                     self.mark = mark.clone();
-                    s.target.last_observation = Some(self.frame.clone());
+                    // A child snapshot never becomes a future mutation scope.
                     s.target.active_marks = marks;
                     drop(s);
                     let _ = app.emit_to(
@@ -331,7 +362,8 @@ pub async fn follow_guide(
     }
     s.execution.pi = None;
     s.execution.in_flight = None;
-    if result.is_err() {
+    if result.is_err() || s.target.active_marks.is_empty() {
+        s.target.walk_root = None;
         s.target.active_marks.clear();
     }
     result
@@ -340,6 +372,47 @@ pub async fn follow_guide(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_taps_and_keyboard_transitions_need_fresh_semantic_evidence() {
+        let window = assist::tests::target();
+        let mut before = WindowObservation {
+            window: window.clone(),
+            cursor: None,
+            captured_at_ms: 1,
+            revision: 1,
+            semantic_available: true,
+            elements: vec![],
+        };
+        before.elements.push(native::UiElement {
+            id: "menu".into(),
+            role: "AXMenuButton".into(),
+            label: "Options".into(),
+            enabled: true,
+            bounds: window.bounds,
+            value: None,
+        });
+        let plan = Plan::GuideElement {
+            element_id: "menu".into(),
+            label: "Options".into(),
+            instruction: "Open".into(),
+        };
+        let mark = build_marks(&plan, Some(&before), 1, DEFAULT_INK)
+            .0
+            .remove(0);
+        assert!(recent_activation(14, Duration::from_millis(35)));
+        assert!(!recent_activation(99, Duration::from_millis(35)));
+        assert!(!transitioned(&before, &before, &mark, None));
+        let mut after = before.clone();
+        after.window.bounds.width += 16.;
+        assert!(!transitioned(&before, &after, &mark, None));
+        after.elements[0].id = "new".into();
+        after.elements[0].label = "Export".into();
+        assert!(transitioned(&before, &after, &mark, None));
+        after.window.id += 1;
+        assert!(transitioned(&before, &after, &mark, None));
+        after.window.pid += 1;
+        assert!(!transitioned(&before, &after, &mark, None));
+    }
     #[test]
     fn clicks_require_inside_edges_and_an_unexpired_native_offer() {
         let r = Rect {

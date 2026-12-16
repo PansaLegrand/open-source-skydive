@@ -1167,6 +1167,10 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     (0, "", "")
 }
 
+fn snapshot_key(marks: &[OverlayMark]) -> Option<(u64, u64)> {
+    marks.first().map(|m| (m.window_id, m.revision))
+}
+
 pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
     if smoke_requested() {
         return;
@@ -1218,16 +1222,47 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                             s.target.active_marks.clone(),
                             s.target.guided.clone(),
                             s.target.region.clone(),
+                            s.target.walk_root.clone(),
                         )
                     })
             };
-            let Some((scope, id, expected, mut marks, guide, region)) = data else {
+            let Some((scope, id, expected, mut marks, guide, region, walk)) = data else {
                 if shown.take().is_some() {
                     overlay::hide(&app)
                 }
                 continue;
             };
+            let grouped = walk.is_some();
+            let prior = snapshot_key(&marks);
             let probe = tauri::async_runtime::spawn_blocking(move || {
+                if let Some(root) = walk {
+                    let Some(current) = native::group::snapshot(&root, id)? else {
+                        return Ok(None);
+                    };
+                    let window = &current.window;
+                    let ok = if let Some(region) = &region {
+                        region.valid(window)
+                    } else {
+                        marks.iter_mut().all(|m| {
+                            if m.window_id != window.id {
+                                return false;
+                            }
+                            let mut hits = current
+                                .elements
+                                .iter()
+                                .filter(|e| Some(&e.id) == m.element_id.as_ref());
+                            let Some(target) = hits.next() else {
+                                return false;
+                            };
+                            if hits.next().is_some() || !target.enabled {
+                                return false;
+                            }
+                            m.bounds = target.bounds;
+                            true
+                        })
+                    };
+                    return Ok(Some((window.bounds, marks, ok)));
+                }
                 let win = Desktop.resolve_window(scope)?;
                 if !win.is_focused {
                     return Ok(None);
@@ -1308,6 +1343,17 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
             {
                 let mut s = lock_session(&rt);
                 if !s.current(id) || s.scope() != Some(scope) {
+                    continue;
+                }
+                if prior != snapshot_key(&s.target.active_marks)
+                    || grouped != s.target.walk_root.is_some()
+                {
+                    continue;
+                }
+                if !ok && grouped && s.execution.in_flight.is_some() {
+                    drop(s);
+                    shown = None;
+                    overlay::hide(&app);
                     continue;
                 }
                 if !ok {

@@ -708,3 +708,7 @@ The two local `npm run bench:pi:tools` paths send SSE function events through th
 The host separates uploaded JPEGs from locally annotated frames. A one-use window grant can add a read-only vision pass for an unresolved semantic answer or clarification on a sparse or ambiguous window. Native tests reject stale image hashes, changed PIDs, expired marks and automatic fallback on a proposed window step. Each image-derived action still needs a separate explicit request and independent native target evidence.
 
 The first live Kie.ai Sol run after restoring SSE passed six synthetic decisions with eight tool requests and eight heartbeats in 69.878 seconds. This tests planner behavior only. Actual tap, menu, spoken interruption, live mark placement and hardware latency remain open.
+
+## Owned walkthrough surfaces
+
+Run `npm run bench:guide:group` with Accessibility access on an interactive Mac. A temporary AppKit process presents a parent, attaches a differently sized sheet and brings an unrelated document from the same PID forward. The native observer found the parent and the sheet’s control, then rejected the sibling. This fixture does not exercise a physical tap, real application menu or Windows device. The Windows ownership reader cross-compiled. The walkthrough regression also covers a short-lived input timestamp, keyboard-driven changes, geometry-only updates and a different PID.

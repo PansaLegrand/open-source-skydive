@@ -163,6 +163,9 @@ fn matches_window(expected: &WindowInfo, current: &WindowInfo) -> bool {
 }
 
 fn current(window: &WindowInfo, hwnd: HWND) -> bool {
+    if window.title == "Active popup menu" && super::group::current_menu(window) {
+        return true;
+    }
     // Reuse enumeration's PID, visibility, cloaking, frame and title checks
     // for exactly this HWND. Never walk from the UIA desktop root.
     let mut state = super::EnumState {
