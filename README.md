@@ -31,13 +31,15 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 **Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 
-Submitting a typed task sends the request, recent turns, installed app names, default browser and selected context to the configured model. Check the sharing line before sending. A missing model leaves the draft in place.
+Submitting a typed task sends the request, local calendar date, recent turns, installed app names, default browser and selected context to the configured model. Check the sharing line before sending. A missing model leaves the draft in place.
 
 **Return to your window.** With a window already selected, focus it, reopen the symbol and request a resize. If the window still matches, review **Return to** and choose **Use**. The host hides the composer and checks where focus landed. A changed title requires a fresh window selection. [Evidence](docs/benchmarks.md#selected-window-return)
 
 **Try a multi-step request.** Ask “Open my browser and find yesterday’s sales report.” Review the launch. If Skydive verifies one focused window, check its title and choose **Continue with labels** or **Stop here**. The next turn can point to an exposed report link. You still navigate the page. [Evidence](docs/benchmarks.md#verified-launch-continuation)
 
 **Try the [synthetic sales report](benchmarks/sales-report/report.jpg).** Attach the image, ask for a summary and check the numbers. Name the document and choose **Review as Word draft**. Check the text before choosing **Save document** and a folder. Creating a draft uses the answer already on screen. [Evidence](docs/benchmarks.md#visual-report-to-word)
+
+**Ask for yesterday’s report.** The planner gets the local date and the previous calendar date for a task. An approved launch follow-up keeps those dates even if midnight passes. Specify a different reporting timezone when needed. [Evidence](docs/benchmarks.md#relative-report-dates)
 
 **Try a conditional task on Mac.** In the paired Reports sample, ask “Check Show details and turn it on if it’s off.” The model can request a native state check, then answer or propose a change to that exact control. Review the proposed effect before **Run once**. A permission failure leaves the control unchanged. This [synthetic model test](docs/benchmarks.md#typed-desktop-tools) still needs a live desktop trial.
 

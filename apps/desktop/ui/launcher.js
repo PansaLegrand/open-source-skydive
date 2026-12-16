@@ -287,7 +287,7 @@ function renderSpeechCard() {
       if (target) choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
       if (target) choice("Plan in " + target.app_name, () => shareSpeech(review, true, true));
       choice("Plan task with app list", () => shareSpeech(review, false, true));
-      $("details").textContent += " Plan task sends the transcript, installed app names and default browser for a proposal you can review.";
+      $("details").textContent += " Plan task sends the transcript, local date, installed app names and default browser for a proposal you can review.";
       if (target) $("details").textContent += " Plan in " + target.app_name +
         " also shares the selected window labels, visible row names, checkbox or tab states and recent turns.";
       choice("Cancel", () => stopAll("Nothing was sent."));
@@ -1036,12 +1036,12 @@ function renderStatus() {
   $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
   const included = win ? "window title, control text and states, visible row names, cursor" : "";
   $("sharing").textContent = speechPlan
-    ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, installed apps, default browser, recent turns, selected window labels, row names and control states"
-      : speechTaskEpoch === epoch ? "Planner input · transcript, installed apps and default browser" : speechGuideEpoch === epoch
+    ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, local date, installed apps, default browser, recent turns, selected window labels, row names and control states"
+      : speechTaskEpoch === epoch ? "Planner input · transcript, local date, installed apps and default browser" : speechGuideEpoch === epoch
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
     : "Planner input · " +
-    ["request", "recent turns", "installed apps and default browser", included, image ? "image" : ""]
+    ["request", "local date", "recent turns", "installed apps and default browser", included, image ? "image" : ""]
       .filter(Boolean)
       .join(", ");
 
@@ -1305,7 +1305,7 @@ function showContinuation(id, draft) {
   $("review").hidden = false;
   $("heading").textContent = "Continue in " + windowTitle(win) + "?";
   $("body").textContent = draft;
-  $("details").textContent = "Share the original request, app, title, layout, cursor and accessible control labels and states with " +
+  $("details").textContent = "Share the original request, task date, app, title, layout, cursor and accessible control labels and states with " +
     session.model + ". This selects the window for follow-up. No screenshot or prior messages. Review expires after 60 seconds.";
   choice("Continue with labels", () => {
     if (id !== proposalId || session.turn_id !== id || draft !== $("request").value ||
@@ -1691,7 +1691,7 @@ async function requestPlan(task, generation, continueTurn = null) {
   controls();
   if (continueTurn !== null) {
     $("sharing").hidden = false;
-    $("sharing").textContent = "Planner input · original request and approved window labels, title, layout and cursor";
+    $("sharing").textContent = "Planner input · original request, task date and approved window labels, title, layout and cursor";
   }
   status(
     continueTurn !== null ? "Checking the verified window and planning…" : session.selected_window

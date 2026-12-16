@@ -56,6 +56,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 · Visual report to Word.** One read-only response can become a local text draft through a separate user choice. The verification path reopens a new file. [ ] Qualify the complete path with real speech, browser navigation, an approved window capture and native folder selection. The synthetic task earns no live desktop or OSWorld score. [Evidence](docs/benchmarks.md#visual-report-to-word)
 
+**M1 · Relative dates.** Calendar context is bound to the launch task. Replay coverage includes leap days and year boundaries. The dated synthetic browser selection passed. The next image run proposed a file operation and was safely blocked. Separate the read-only vision instructions from the action catalog. [Evidence](docs/benchmarks.md#relative-report-dates)
+
 **Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

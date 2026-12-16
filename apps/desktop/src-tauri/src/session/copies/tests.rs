@@ -273,7 +273,7 @@ fn live_sales_summary() {
     let img = native::encode_jpeg_data_url(include_bytes!(
         "../../../../../../benchmarks/sales-report/report.jpg"
     ));
-    let request="Today is December 16, 2026. Summarize yesterday's sales from this screenshot for a Word document. Write a short plain-text executive summary. Include the report date (Month D, YYYY), orders, gross sales, refunds, net sales, percentage change in net sales versus the previous day, and the leading channel with its net sales. Use dollar signs, thousands separators and % signs. Don't invent causes.";
+    let request="Summarize yesterday's sales from this screenshot for a Word document. Write a short plain-text executive summary. Include the report date (Month D, YYYY), orders, gross sales, refunds, net sales, percentage change in net sales versus the previous day, and the leading channel with its net sales. Use dollar signs, thousands separators and % signs. Don't invent causes.";
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -283,7 +283,12 @@ fn live_sales_summary() {
             &cfg,
             request,
             &[],
-            &agent::DesktopContext::default(),
+            &agent::DesktopContext {
+                request_date: Some(
+                    time::Date::from_calendar_date(2026, time::Month::December, 16).unwrap(),
+                ),
+                ..Default::default()
+            },
             None,
             Some(&img),
             |_| {},

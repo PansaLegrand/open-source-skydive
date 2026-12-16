@@ -766,13 +766,24 @@ pub async fn propose(
     if voice_task && (!voice_only || image.is_some()) {
         return Err("Review the spoken task first.");
     }
+    // Capture once, before desktop inspection or inference. The app-launch
+    // continuation keeps the original day even across a midnight boundary.
+    let mut request_date = if continuing || (voice_only && !voice_task) || smoke_requested() {
+        None
+    } else {
+        time::OffsetDateTime::now_local().ok().map(|d| d.date())
+    };
     let scoped_task = voice_task && speech_window.is_some();
     let contextual = !voice_only || scoped_task;
     let (id, cfg, history, selected_window, expected_window, guided, rev) = {
         let mut s = lock_session(&state);
-        let resumed = continue_turn
-            .map(|turn| s.accept_continuation(turn, &task))
-            .transpose()?;
+        let resumed = if let Some(turn) = continue_turn {
+            let (target, day) = s.accept_continuation(turn, &task)?;
+            request_date = day;
+            Some(target)
+        } else {
+            None
+        };
         if let Some(grant) = &speech_window {
             if !voice_only || Some(grant.check(s.last_observation.as_ref())?) != s.scope() {
                 return Err("Review the named window and question first.");
@@ -891,16 +902,18 @@ pub async fn propose(
                     }
                 }
             }
-            let context = if continuing || (voice_only && !voice_task) || smoke_requested() {
+            let mut context = if continuing || (voice_only && !voice_task) || smoke_requested() {
                 agent::DesktopContext::default()
             } else {
                 tauri::async_runtime::spawn_blocking(|| agent::DesktopContext {
                     platform: native::capabilities().platform,
                     catalog: launcher::catalog(),
+                    ..Default::default()
                 })
                 .await
                 .unwrap_or_default()
             };
+            context.request_date = request_date;
             if !lock_session(&result_rt).current(id) {
                 return Err("Request superseded.");
             }
@@ -1179,7 +1192,7 @@ pub async fn propose(
         match &plan {
             Plan::OpenForTask { app } => {
                 s.arm_launch(id, app.clone())?;
-                s.launch_task = Some(continuation::LaunchTask::new(id, &task));
+                s.launch_task = Some(continuation::LaunchTask::new(id, &task, request_date));
             }
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
             Plan::CreateDocument { app } => document::arm_offer(&mut s, id, app.clone())?,

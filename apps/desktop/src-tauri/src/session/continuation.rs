@@ -8,14 +8,16 @@ const LIMIT: Duration = Duration::from_secs(60);
 pub(super) struct LaunchTask {
     turn: u64,
     request: String,
+    request_date: Option<time::Date>,
     target: Option<(WindowInfo, Instant)>,
 }
 
 impl LaunchTask {
-    pub(super) fn new(turn: u64, request: &str) -> Self {
+    pub(super) fn new(turn: u64, request: &str, request_date: Option<time::Date>) -> Self {
         Self {
             turn,
             request: request.into(),
+            request_date,
             target: None,
         }
     }
@@ -50,7 +52,11 @@ impl Session {
             && self.controller.state() == ControllerState::Idle)
             .then_some(w)
     }
-    pub(super) fn accept_continuation(&mut self, turn: u64, request: &str) -> Answer<WindowInfo> {
+    pub(super) fn accept_continuation(
+        &mut self,
+        turn: u64,
+        request: &str,
+    ) -> Answer<(WindowInfo, Option<time::Date>)> {
         if !self.current(turn)
             || self.capture.is_some()
             || self.handsfree.is_some()
@@ -63,7 +69,7 @@ impl Session {
         if task.request != request {
             return Err(EXPIRED);
         }
-        Ok(w)
+        Ok((w, task.request_date))
     }
 }
 
@@ -85,7 +91,11 @@ mod tests {
     fn launch() -> (Session, u64) {
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
-        s.launch_task = Some(LaunchTask::new(id, TASK));
+        s.launch_task = Some(LaunchTask::new(
+            id,
+            TASK,
+            Some(time::Date::from_calendar_date(2025, time::Month::December, 31).unwrap()),
+        ));
         (s, id)
     }
     #[test]
@@ -108,7 +118,8 @@ mod tests {
         s.settle_launch_task(id, Decision::Verified, Some(assist::tests::target()));
         assert!(s.scope().is_none());
         assert!(s.accept_continuation(id + 1, TASK).is_err());
-        let w = s.accept_continuation(id, TASK).unwrap();
+        let (w, date) = s.accept_continuation(id, TASK).unwrap();
+        assert_eq!(date.unwrap().to_string(), "2025-12-31");
         assert_eq!(w, assist::tests::target());
         assert!(s.accept_continuation(id, TASK).is_err());
     }

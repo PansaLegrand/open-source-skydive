@@ -21,7 +21,7 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml live_sales
 cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml live_sales_summary -- --ignored --nocapture
 ~~~
 
-The launch test uses two model calls with synthetic controls and no browser. The summary test sends only the fixed image and task context to the model. It simulates the two user choices and writes an actual document in a fresh directory under `.local/sales-trials`. Neither test earns a full desktop completion.
+Automated probes set the task clock to December 16, 2026. The model must choose December 15 from dated controls using the relative request. The launch test uses two model calls with synthetic controls and no browser. The summary test sends only the fixed image and task context to the model. It simulates the two user choices and writes an actual document in a fresh directory under `.local/sales-trials`. Neither test earns a full desktop completion.
 
 ## Bring another case
 

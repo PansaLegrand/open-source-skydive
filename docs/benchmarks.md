@@ -387,3 +387,9 @@ The [North Pier fixture](../benchmarks/sales-report/index.html) shows a December
 The live model returned 300 orders, $31,500 gross, $1,500 in refunds, $30,000 net, 20% net growth and $18,000 from Online. The test simulated the draft choice and folder selection, used the native write path once, then [reopened the Word package](../benchmarks/sales-report/check.py). The independent scorer checks paragraph equality, expected fixture values and negative controls. It does not score general summary quality. The browser and screenshot tests are separate and did not run as one unattended desktop task.
 
 The WebView test exercises the draft handoff and double-click suppression. Rust tests cover a missing or expired answer, new turns, Stop, invalid names, lost review authority and repeated saves. See [how to reproduce the case](../benchmarks/sales-report/README.md).
+
+## Relative report dates
+
+The two-call synthetic browser test now uses December 15 and December 16 labels and a December 16 task clock. The request contains only the relative date. Kie selected the December 15 control. The scenario-specific example was removed from the planner instructions before this run. Unit tests check year rollover, both March boundaries and retention across the launch review. Unavailable local dates stay absent. Text-only spoken questions and read-only speech guides omit calendar data.
+
+The independent screenshot probe with the same task clock returned a disallowed file proposal. Native validation rejected it before draft creation. This was a model routing failure, with no file or permission created.
