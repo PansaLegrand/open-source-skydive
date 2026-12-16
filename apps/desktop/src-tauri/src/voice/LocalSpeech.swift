@@ -48,10 +48,13 @@ enum EnglishSpeech {
 
   static func discover(pinned: String? = nil)
     -> (recognizer: SFSpeechRecognizer?, status: Int32) {
-    let tags = pinned.map { [$0] } ?? candidates(
-      preferred: Locale.preferredLanguages + [Locale.current.identifier],
-      supported: SFSpeechRecognizer.supportedLocales().map(\.identifier))
-    return select(tags) { SFSpeechRecognizer(locale: $0) }
+    // Rust periodically rechecks readiness from a non-Cocoa worker.
+    autoreleasepool {
+      let tags = pinned.map { [$0] } ?? candidates(
+        preferred: Locale.preferredLanguages + [Locale.current.identifier],
+        supported: SFSpeechRecognizer.supportedLocales().map(\.identifier))
+      return select(tags) { SFSpeechRecognizer(locale: $0) }
+    }
   }
 }
 
@@ -157,7 +160,7 @@ public func speechCheck(_ bytes: UnsafePointer<UInt8>? = nil, _ count: Int = 0) 
   if let bytes {
     // A running session never switches locale when settings or assets change.
     guard count == 5, let pinned = String(bytes: UnsafeBufferPointer(start: bytes, count: count),
-                                           encoding: .utf8) else { return 2 }
+                                         encoding: .utf8) else { return 2 }
     return EnglishSpeech.discover(pinned: pinned).status
   }
   return EnglishSpeech.discover().status

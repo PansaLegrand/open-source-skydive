@@ -67,7 +67,11 @@ impl LocalSpeech {
             let (ptr, count) = locale.map_or((std::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
             // SAFETY: nil requests discovery. Otherwise, Swift reads exactly
             // count bytes synchronously and never retains this borrowed string.
-            unavailable_reason(unsafe { skydive_speech_check(ptr, count) })
+            let status = unsafe { skydive_speech_check(ptr, count) };
+            if status == 2 && locale.is_some() {
+                return Some("This session’s English speech model is no longer available. Restart listening or type your request.");
+            }
+            unavailable_reason(status)
         }
         #[cfg(not(target_os = "macos"))]
         {

@@ -178,38 +178,118 @@ pub(crate) fn remember(rt: &Runtime, turn: u64) {
     }
 }
 
-impl Candidate {
-    // Only the trusted, still-focused composer can yield. Never activate a
-    // specific external application. After hiding, require the OS to return
-    // focus to the same window. A different app or any input aborts the turn.
-    pub(super) fn yield_focus(&self, window: &WebviewWindow) -> Answer<()> {
-        let windows = native::list_windows();
-        let composer = window.is_focused().unwrap_or(false);
-        if self.revalidate(&windows, composer, false, Instant::now())? != Focus::Composer {
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn skydive_motion_count() -> u32;
+    fn skydive_only_motion(seconds: f64) -> bool;
+    fn skydive_foreground_pid() -> i32;
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn tiny_motion(moves: u32, distance: f64, only_motion: bool, when: Duration) -> bool {
+    only_motion && moves == 1 && distance <= 1.0 && when <= Duration::from_millis(110)
+}
+
+// Resolve the confirming gesture while Skydive still owns focus. Do not
+// introduce an input grace period during handoff, preview or dispatch.
+#[cfg(target_os = "macos")]
+fn settle_click() -> Answer<()> {
+    let start = Instant::now();
+    // SAFETY: these read only event counts and ages, never key data.
+    let count = unsafe { skydive_motion_count() };
+    let before = native::cursor_position().ok_or(PAUSED)?;
+    std::thread::sleep(Duration::from_millis(115));
+    let elapsed = start.elapsed();
+    let latest = Duration::from_millis(native::physical_input_age_ms().ok_or(PAUSED)?);
+    if latest >= elapsed {
+        return Ok(());
+    }
+    let after = native::cursor_position().ok_or(PAUSED)?;
+    let distance = (before.x - after.x).hypot(before.y - after.y);
+    let (moves, motion) = unsafe {
+        (
+            skydive_motion_count().wrapping_sub(count),
+            skydive_only_motion(start.elapsed().as_secs_f64()),
+        )
+    };
+    tiny_motion(moves, distance, motion, elapsed.saturating_sub(latest))
+        .then_some(())
+        .ok_or(PAUSED)
+}
+
+#[derive(Default)]
+struct ReturnCheck {
+    matched: bool,
+}
+
+impl ReturnCheck {
+    // Wait briefly only while the foreground is still ours. Once the original
+    // app returns, any loss of matching focus ends this attempt immediately.
+    fn observe(
+        &mut self,
+        candidate: &Candidate,
+        windows: &[WindowInfo],
+        ours: bool,
+        age: Option<u64>,
+        since: Instant,
+        now: Instant,
+    ) -> Answer<Option<WindowInfo>> {
+        let elapsed = now.saturating_duration_since(since);
+        if elapsed >= Duration::from_millis(1200) {
             return Err(CHANGED);
         }
-        crate::symbol::collapse(window)?;
-        #[cfg(target_os = "macos")]
-        {
-            unsafe extern "C" {
-                fn skydive_yield_composer();
+        let age = age.ok_or(PAUSED)?;
+        let takeover = u128::from(age) < elapsed.as_millis();
+        match candidate.revalidate(windows, ours, takeover, now)? {
+            Focus::Composer if !self.matched => Ok(None),
+            Focus::Composer => Err(CHANGED),
+            Focus::Target => {
+                self.matched = true;
+                if age < 350 {
+                    return Ok(None);
+                }
+                Ok(Some(candidate.window().clone()))
             }
-            // SAFETY: schedules only a conditional deactivation on AppKit's main queue.
-            unsafe { skydive_yield_composer() }
         }
-        Ok(())
+    }
+}
+
+impl Candidate {
+    pub(super) fn yield_focus(
+        &self,
+        window: &WebviewWindow,
+        active: impl Fn() -> bool,
+    ) -> Answer<Instant> {
+        #[cfg(target_os = "macos")]
+        settle_click()?;
+        let since = Instant::now();
+        let windows = native::list_windows();
+        let composer = window.is_focused().unwrap_or(false);
+        if self.revalidate(&windows, composer, false, Instant::now())? != Focus::Composer
+            || !active()
+        {
+            return Err(CHANGED);
+        }
+        crate::symbol::yield_composer(window)?;
+        Ok(since)
     }
 
-    pub(super) fn returned(&self, since: Instant) -> Answer<WindowInfo> {
-        let windows = native::list_windows();
-        let now = Instant::now();
-        let takeover = native::physical_input_age_ms()
-            .is_none_or(|age| u128::from(age) < since.elapsed().as_millis());
-        self.revalidate(&windows, false, takeover, now)?;
-        windows
-            .into_iter()
-            .find(|w| w.id == self.original.id)
-            .ok_or(CHANGED)
+    pub(super) fn returned(&self, since: Instant, active: impl Fn() -> bool) -> Answer<WindowInfo> {
+        let mut check = ReturnCheck::default();
+        while active() {
+            std::thread::sleep(Duration::from_millis(35));
+            let windows = native::list_windows();
+            // SAFETY: only check whether the frontmost process is Skydive.
+            #[cfg(target_os = "macos")]
+            let ours = unsafe { skydive_foreground_pid() } == self.own_pid as i32;
+            #[cfg(not(target_os = "macos"))]
+            let ours = false;
+            let age = native::physical_input_age_ms();
+            if let Some(w) = check.observe(self, &windows, ours, age, since, Instant::now())? {
+                return active().then_some(w).ok_or(PAUSED);
+            }
+        }
+        Err(PAUSED)
     }
 }
 
@@ -233,6 +313,62 @@ mod tests {
             },
             is_focused,
         }
+    }
+
+    #[test]
+    fn only_one_small_confirming_motion_is_eligible_before_yield() {
+        let at = Duration::from_millis(60);
+        assert!(tiny_motion(1, 1., true, at));
+        for (moves, delta, motion, when) in [
+            (2, 1., true, at),
+            (1, 1.01, true, at),
+            (1, 0., false, at),
+            (0, 0., true, at),
+            (1, 1., true, Duration::from_millis(111)),
+        ] {
+            assert!(!tiny_motion(moves, delta, motion, when));
+        }
+    }
+
+    #[test]
+    fn handoff_waits_only_for_our_own_window_and_refuses_secondary_input() {
+        let since = Instant::now();
+        let at = |ms| since + Duration::from_millis(ms);
+        let target = [window(2, 10, true)];
+        let background = [window(2, 10, false)];
+        let c = Candidate::capture(&target, OWN, since).unwrap();
+        let mut check = ReturnCheck::default();
+        assert_eq!(
+            check.observe(&c, &background, true, Some(200), since, at(40)),
+            Ok(None)
+        );
+        assert_eq!(
+            check.observe(&c, &target, false, Some(220), since, at(130)),
+            Ok(None)
+        );
+        assert!(check
+            .observe(&c, &target, false, Some(370), since, at(300))
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            check.observe(&c, &background, true, Some(450), since, at(380)),
+            Err(CHANGED)
+        );
+        for age in [Some(390), None] {
+            assert_eq!(
+                ReturnCheck::default().observe(&c, &target, false, age, since, at(400)),
+                Err(PAUSED)
+            );
+        }
+        assert_eq!(
+            ReturnCheck::default().observe(&c, &background, true, Some(2000), since, at(1200)),
+            Err(CHANGED)
+        );
+        let other = [window(2, 10, false), window(3, 11, true)];
+        assert_eq!(
+            ReturnCheck::default().observe(&c, &other, false, Some(500), since, at(50)),
+            Err(CHANGED)
+        );
     }
 
     #[test]

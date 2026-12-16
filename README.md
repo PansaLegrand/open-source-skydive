@@ -28,7 +28,7 @@ Questions like “Why is format not available?” and “Point to the Save butto
 
 1. Click the symbol and type `open Calculator`. This local command needs no endpoint or microphone. If verification times out, check whether the app opened before resuming. Skydive issues the launch once.
 2. Try `open a new doc in pages`. Check the offer and press **Cancel**. If you explicitly choose **Open Pages only**, the verified outcome is an application launch.
-3. With window permissions already granted, focus a disposable window, click the symbol and type `wider`. Check the suggested app before choosing **Use**. The handoff is experimental. If focus changes, the app should pause.
+3. With window permissions already granted, focus a disposable window, click the symbol and type `wider`. Check the suggested app before choosing **Use**. The handoff is experimental. Skydive checks focus after dismissing the field. It pauses on a different window, lost focus or new input.
 4. On Mac use **… → Help & examples → Try a task** to exercise the [paired Reports app](docs/local-assist.md). **Practice** opens a private sample editor and requires no global permissions.
 5. To ask a configured model for guidance, use **… → Settings** and review the destination before sending. The separate **Voice & screen sharing** experiment sends microphone and window data with permission. It only guides.
 6. Collapse with the up arrow. Choose **… → Quit Skydive** to exit. On Windows the optional Ctrl+Alt+Space shortcut opens typing or stops active work.

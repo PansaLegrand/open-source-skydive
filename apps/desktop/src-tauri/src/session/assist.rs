@@ -461,22 +461,10 @@ impl Host {
             if !self.guard.valid(g) {
                 return Err(STOPPED);
             }
-            let since = Instant::now();
-            candidate.yield_focus(composer)?;
+            let valid = || self.guard.valid(g) && lock_session(&self.rt).current(self.token);
+            let since = candidate.yield_focus(composer, valid)?;
             let _ = self.app.emit_to("main", "symbol:yielded", self.token);
-            // One bounded OS handoff. Never ask for a timed app switch and
-            // never wait for the user to bring back a changed target.
-            for _ in 0..8 {
-                if !self.guard.valid(g) {
-                    return Err(STOPPED);
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            let w = candidate.returned(since)?;
-            if !self.guard.valid(g) {
-                return Err(STOPPED);
-            }
-            return Ok(w);
+            return candidate.returned(since, valid);
         }
         let deadline = Instant::now() + WAIT_FOCUS;
         let mut first_focus = None;

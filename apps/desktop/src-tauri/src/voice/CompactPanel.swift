@@ -501,15 +501,43 @@ public func skydivePanelClose() {
   }
 }
 
-// Yield only our own activation after hiding the composer. Never bring
-// another process to the front, including when a bystander takes focus.
+// Perform the key-window check and orderOut on the same AppKit turn. A
+// delayed callback must never hide a newer window or activate another app.
 @_cdecl("skydive_yield_composer")
-public func skydiveYieldComposer() {
-  DispatchQueue.main.async {
-    if NSApp.isActive && NSApp.keyWindow == nil &&
-        skydiveForegroundPid() == ProcessInfo.processInfo.processIdentifier {
-      NSApp.deactivate()
+public func skydiveYieldComposer(_ expected: UnsafeMutableRawPointer) -> Bool {
+  func yieldOnMain() -> Bool {
+    guard let key = NSApp.keyWindow, NSApp.isActive, key.isVisible,
+          Unmanaged.passUnretained(key).toOpaque() == expected,
+          skydiveForegroundPid() == ProcessInfo.processInfo.processIdentifier,
+          NSApp.modalWindow == nil, key.attachedSheet == nil else { return false }
+    key.orderOut(nil)
+    if NSApp.isActive && skydiveForegroundPid() == ProcessInfo.processInfo.processIdentifier {
+      // A nonactivating panel can stay visible while AppKit returns focus.
+      // Do not hide a separate document or practice window that became key.
+      guard NSApp.keyWindow == nil || NSApp.keyWindow === key else { return false }
+      NSApp.hide(nil)
+      if NSApp.isHidden { NSApp.unhideWithoutActivation() }
     }
+    return !key.isVisible
+  }
+  return Thread.isMainThread ? yieldOnMain() : DispatchQueue.main.sync(execute: yieldOnMain)
+}
+
+// A single small pointer move at the end of a confirmation can settle before
+// the composer yields. Never discount a key, click, drag, scroll or tablet.
+@_cdecl("skydive_motion_count")
+public func skydiveMotionCount() -> UInt32 {
+  CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
+}
+
+@_cdecl("skydive_only_motion")
+public func skydiveOnlyMotion(_ seconds: Double) -> Bool {
+  let discrete: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel,
+    .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+    .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+    .tabletPointer, .tabletProximity]
+  return CGPreflightListenEventAccess() && discrete.allSatisfy {
+    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= seconds
   }
 }
 

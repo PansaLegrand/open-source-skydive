@@ -28,6 +28,8 @@ The review replay checks that “Why is format not available?”, “I see no ru
 
 On this Mac a read-only check found 13 English regions advertised by the speech framework. None reported on-device recognition support. Discovery and locale selection tests do not qualify a microphone session.
 
+The handoff regression allows a single pointer movement of at most one point in the first 110 ms of a Mac confirmation, only while the composer still owns the review. A click, key, scroll, drag, larger motion or additional movement cancels. After the composer yields the host checks the original target for up to 1.2 seconds and requires 350 ms of quiet input. Tests cover the initial transition, a bystander, secondary input, lost focus, missing monitoring and timeout. These limits are implementation choices. Real trackpad and focus timing remain unmeasured.
+
 ## 0.6 control and media checks
 
 The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.

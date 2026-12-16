@@ -101,6 +101,32 @@ pub fn collapse(window: &WebviewWindow) -> Result<(), &'static str> {
     Ok(())
 }
 
+pub fn yield_composer(window: &WebviewWindow) -> Result<(), &'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        if !AVAILABLE.load(Ordering::Acquire) {
+            return Err("The symbol is unavailable.");
+        }
+        unsafe extern "C" {
+            fn skydive_yield_composer(expected: *mut std::ffi::c_void) -> bool;
+        }
+        let expected = window
+            .ns_window()
+            .map_err(|_| "The request field changed.")?;
+        // SAFETY: AppKit compares this opaque identity with its own key window.
+        // It neither dereferences nor retains the caller's pointer.
+        let hidden = unsafe { skydive_yield_composer(expected) };
+        if hidden || !window.is_visible().unwrap_or(true) {
+            OPEN.store(false, Ordering::Release);
+        }
+        hidden
+            .then_some(())
+            .ok_or("The active app changed. No action was sent.")
+    }
+    #[cfg(not(target_os = "macos"))]
+    collapse(window)
+}
+
 pub fn close() {
     platform::close();
 }

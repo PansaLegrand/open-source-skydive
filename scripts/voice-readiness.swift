@@ -6,6 +6,7 @@ private struct Candidate: SpeechCandidate {
   let locale: Locale
   let supportsOnDeviceRecognition: Bool
   let isAvailable: Bool
+  var tag: String? { EnglishSpeech.tag(locale.identifier) }
 }
 
 private func checkEnglishSelection() {
@@ -27,10 +28,10 @@ private func checkEnglishSelection() {
     }
   }
   let preferred = choose(local: ["en-US", "en-GB"])
-  precondition(preferred.status == 0 && preferred.recognizer?.locale.identifier == "en-GB")
+  precondition(preferred.status == 0 && preferred.recognizer?.tag == "en-GB")
   let alternate = choose(local: ["en-AU", "en-GB"], busy: ["en-GB"])
-  precondition(alternate.status == 0 && alternate.recognizer?.locale.identifier == "en-AU")
-  precondition(choose(local: ["en-CA"]).recognizer?.locale.identifier == "en-CA")
+  precondition(alternate.status == 0 && alternate.recognizer?.tag == "en-AU")
+  precondition(choose(local: ["en-CA"]).recognizer?.tag == "en-CA")
   precondition(choose(local: ["en-GB"], busy: ["en-GB"]).status == 5)
   precondition(choose(local: []).status == 2)
   let wrong = EnglishSpeech.select(["en-GB"]) { _ in
