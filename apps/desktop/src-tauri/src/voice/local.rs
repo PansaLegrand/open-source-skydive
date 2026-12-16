@@ -9,6 +9,8 @@ use std::sync::{
 #[derive(Debug, PartialEq, Eq)]
 pub enum CommandEvent {
     Onset,
+    Transcribing,
+    Discarded,
     Partial(String),
     Final(String),
     Error(&'static str),
@@ -17,8 +19,9 @@ pub enum CommandEvent {
 pub struct LocalSpeech {
     accepting: Arc<AtomicBool>,
     locale: String,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     _microphone: super::Microphone,
+    _offline: Option<super::offline::Pipeline>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -42,7 +45,19 @@ fn unavailable_reason(status: i32) -> Option<&'static str> {
 }
 
 impl LocalSpeech {
+    pub fn engine() -> Option<&'static str> {
+        if cfg!(any(target_os = "macos", windows)) && super::model::available() {
+            Some("Whisper Base")
+        } else if cfg!(target_os = "macos") {
+            Some("Apple Speech")
+        } else {
+            None
+        }
+    }
     pub fn unavailable() -> Option<&'static str> {
+        if Self::engine() == Some("Whisper Base") {
+            return super::offline::unavailable();
+        }
         Self::check_locale(None)
     }
 
@@ -52,6 +67,9 @@ impl LocalSpeech {
     }
 
     pub fn check(&self) -> Result<(), &'static str> {
+        if let Some(run) = &self._offline {
+            return run.check();
+        }
         match Self::check_locale(Some(self.locale())) {
             None => Ok(()),
             Some(reason) => Err(reason),
@@ -76,7 +94,7 @@ impl LocalSpeech {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = locale;
-            Some("Local voice currently requires macOS.")
+            Some("Keep ggml-base.bin beside the app to enable local voice.")
         }
     }
 
@@ -85,6 +103,29 @@ impl LocalSpeech {
         deadline: std::time::Instant,
         send: impl Fn(CommandEvent) + Send + Sync + 'static,
     ) -> Result<Self, &'static str> {
+        if !accepting.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
+            return Err("Stopped.");
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if Self::engine() == Some("Whisper Base") {
+            let stream =
+                super::offline::Pipeline::start(accepting.clone(), deadline, Arc::new(send))?;
+            let input = stream.input();
+            let mic = super::Microphone::start_guarded(
+                Some((accepting.clone(), deadline)),
+                move |pcm| input.push(&pcm),
+            )?;
+            if !accepting.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
+                return Err("Stopped.");
+            }
+            stream.started();
+            return Ok(Self {
+                accepting,
+                locale: "Whisper Base · English".into(),
+                _microphone: mic,
+                _offline: Some(stream),
+            });
+        }
         #[cfg(target_os = "macos")]
         {
             mac::start(accepting, deadline, Arc::new(send))
@@ -92,7 +133,7 @@ impl LocalSpeech {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (accepting, deadline, send);
-            Err("On-device voice commands currently require macOS and local English speech support.")
+            Err("Install the app with the local Whisper model or type a request.")
         }
     }
 }
@@ -103,18 +144,20 @@ impl Drop for LocalSpeech {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
-mod events {
+pub(crate) mod events {
     use super::*;
+    #[cfg(any(target_os = "macos", test))]
     use skydive_realtime_session::AdaptiveVad;
     use std::sync::Mutex;
     pub type Output = Arc<dyn Fn(CommandEvent) + Send + Sync>;
+    #[cfg(any(target_os = "macos", test))]
     #[derive(Default)]
     pub struct Segmenter {
         vad: AdaptiveVad,
         active: bool,
         quiet: usize,
     }
+    #[cfg(any(target_os = "macos", test))]
     #[derive(PartialEq, Eq, Clone, Copy, Debug)]
     pub enum Kind {
         Begin,
@@ -122,6 +165,7 @@ mod events {
         End,
         Idle,
     }
+    #[cfg(any(target_os = "macos", test))]
     impl Segmenter {
         #[cfg(target_os = "macos")]
         pub fn last_voiced(&self) -> bool {
@@ -177,20 +221,36 @@ mod events {
             }
             s.generation
         }
+        pub fn current(&self, generation: u64) -> bool {
+            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.accepting.load(Ordering::Acquire)
+                && !s.closed
+                && !s.terminal
+                && generation != 0
+                && s.generation == generation
+        }
         pub fn emit(&self, generation: u64, event: CommandEvent) {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if s.closed || !self.accepting.load(Ordering::Acquire) {
                 return;
             }
-            if matches!(event, CommandEvent::Error(_)) {
-                s.closed = true;
-            } else {
-                if s.terminal || generation != s.generation || generation == 0 {
+            // Only stream failures use generation zero. A decoder error must
+            // still belong to the live utterance when it acquires this lock.
+            let error = matches!(event, CommandEvent::Error(_));
+            if generation == 0 {
+                if !error {
                     return;
                 }
-                s.terminal = matches!(event, CommandEvent::Final(_));
+            } else if s.terminal || generation != s.generation {
+                return;
             }
+            s.closed = error;
+            s.terminal = matches!(event, CommandEvent::Final(_) | CommandEvent::Discarded);
             (self.send)(event);
+            if error {
+                // The receiver must see the failure before its input is retired.
+                self.accepting.store(false, Ordering::Release);
+            }
         }
     }
 }
@@ -412,6 +472,7 @@ mod mac {
             accepting,
             locale,
             _microphone: mic,
+            _offline: None,
         })
     }
 }
@@ -511,6 +572,28 @@ mod tests {
                 CommandEvent::Partial("Second".into()),
                 CommandEvent::Onset,
                 CommandEvent::Final("Third".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn only_stream_failures_can_close_a_newer_or_completed_generation() {
+        let (gate, rx) = fixture();
+        let old = gate.begin();
+        let next = gate.begin();
+        gate.emit(old, CommandEvent::Error("old decode"));
+        gate.emit(next, CommandEvent::Final("corrected".into()));
+        gate.emit(next, CommandEvent::Error("after final"));
+        assert!(gate.accepting.load(Ordering::Acquire));
+        gate.emit(0, CommandEvent::Error("device lost"));
+        assert!(!gate.accepting.load(Ordering::Acquire));
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [
+                CommandEvent::Onset,
+                CommandEvent::Onset,
+                CommandEvent::Final("corrected".into()),
+                CommandEvent::Error("device lost"),
             ]
         );
     }

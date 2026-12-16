@@ -74,6 +74,7 @@ pub struct SessionStatus {
     pub assisting: bool,
     pub listening: bool,
     pub starting_voice: bool,
+    pub voice_engine: Option<&'static str>,
     pub speech_card: Option<handsfree::Card>,
     pub capabilities: CapabilityReport,
 }
@@ -105,7 +106,7 @@ pub struct Session {
     selected_window: Option<Scope>,
     candidate: Option<focus::Candidate>,
     suggestion: Option<focus::Suggestion>,
-    feedback: Option<(Instant, bool)>,
+    pub(crate) feedback: Option<(Instant, bool)>,
     capture: Option<(Scope, String)>,
     pub(crate) live_config: live::Config,
     pub(crate) live: Option<listening::Running>,
@@ -321,8 +322,9 @@ impl Session {
                 .handsfree
                 .as_ref()
                 .is_some_and(handsfree::Run::listening),
+            voice_engine: crate::voice::LocalSpeech::engine(),
             starting_voice: self.handsfree.as_ref().is_some_and(|v| !v.listening()),
-            speech_card: self.speech_card.clone().filter(|c| self.current(c.turn)),
+            speech_card: self.visible_voice().cloned(),
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
             model: if self.settings.ready() {
@@ -1092,7 +1094,7 @@ pub(crate) fn mute_handsfree(app: &AppHandle, rt: &Runtime) {
     let _ = app.emit_to(
         "main",
         "handsfree:update",
-        serde_json::json!({"phase":"muted","turn":turn,"text":"Microphone off."}),
+        serde_json::json!({"phase":"muted","turn":turn,"text":"Local voice muted."}),
     );
 }
 
@@ -1132,8 +1134,10 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
         if !h.listening() {
             return (1, "Starting microphone", "On device");
         }
-        let detail = if s.speech_card.is_some() {
-            "On device · Click for details"
+        let detail = if h.transcribing() {
+            "Transcribing locally"
+        } else if let Some(card) = s.visible_voice() {
+            card.hint()
         } else if s.pending_action.is_some() {
             "On device · Review"
         } else if s.assist.is_some() || s.issuing {

@@ -117,6 +117,7 @@ pub(crate) struct Run {
     lease: Lease,
     // A final is consumable only once and only for the turn born at its onset.
     pending: Option<u64>,
+    transcribing: bool,
     last_final: Option<(u64, u64)>,
 }
 
@@ -128,8 +129,12 @@ impl Run {
                 generation: 0,
             },
             pending: None,
+            transcribing: false,
             last_final: None,
         }
+    }
+    pub(super) fn transcribing(&self) -> bool {
+        self.transcribing
     }
     pub(crate) fn listening(&self) -> bool {
         self.lease.signal.ready.load(Ordering::Acquire) && self.lease.signal.active()
@@ -166,7 +171,32 @@ pub struct Card {
     created: Instant,
 }
 
+impl Card {
+    pub(super) fn hint(&self) -> &'static str {
+        match self.route {
+            goal::Route::Document { .. } => "Click to review document",
+            goal::Route::Ask => "Click to review question",
+            goal::Route::Offer { .. } | goal::Route::Target { .. } => "Click to review",
+            goal::Route::Permission { .. } => "Click to review access",
+            _ => "On device · Click for details",
+        }
+    }
+}
+
 impl Session {
+    pub(super) fn visible_voice(&self) -> Option<&Card> {
+        let card = self.speech_card.as_ref()?;
+        if !self.current(card.turn) {
+            return None;
+        }
+        match card.route {
+            goal::Route::Ask | goal::Route::Target { .. } | goal::Route::Offer { .. } => {
+                self.reviewed_voice(card.turn)
+            }
+            goal::Route::Document { .. } if self.copy.is_none() => None,
+            _ => Some(card),
+        }
+    }
     fn record_voice(&mut self, turn: u64, text: String, route: goal::Route) -> bool {
         if !self.current(turn) || self.handsfree.is_none() {
             return false;
@@ -374,6 +404,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         session.guided = guided;
         run.lease.generation = packet.generation;
         run.pending = Some(session.active_id);
+        run.transcribing = false;
         run.last_final = None;
         session.handsfree = Some(run);
         return Some(Update {
@@ -388,9 +419,23 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         return None;
     }
     let (phase, text) = match packet.event {
+        CommandEvent::Transcribing => {
+            run.transcribing = true;
+            ("transcribing", "Transcribing on this device…".into())
+        }
+        CommandEvent::Discarded => {
+            run.pending = None;
+            run.transcribing = false;
+            session.guided = None;
+            (
+                "listening",
+                "I couldn’t make out a complete command. Please repeat.".into(),
+            )
+        }
         CommandEvent::Partial(text) => ("partial", text),
         CommandEvent::Final(text) => {
             run.pending = None;
+            run.transcribing = false;
             if packet.arrived.elapsed() > MAX_DELAY || text.trim().is_empty() || pause(&text) {
                 session.guided = None;
                 (
@@ -487,13 +532,20 @@ fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
         Ok(()) if Instant::now() >= signal.deadline => End::Stop,
         Ok(()) => End::Error(LOST),
     });
+    // Only a turn-tagged completion may reach the composer. A generic
+    // session:stopped event could clear a later turn while this worker exits.
+    if !lock_session(&rt).current(turn) {
+        return;
+    }
+    overlay::hide(&app);
     let (phase, text) = match end {
-        End::Stop => {
-            emit_stop(&app, StopReason::UserButton);
-            ("stopped", "Listening stopped.")
-        }
+        End::Stop => ("stopped", "Listening stopped."),
         End::Error(error) => {
-            overlay::hide(&app);
+            let mut s = lock_session(&rt);
+            if s.current(turn) {
+                s.feedback = Some((Instant::now(), false));
+            }
+            drop(s);
             ("error", error)
         }
     };
@@ -560,8 +612,17 @@ pub(crate) fn mute(rt: &Runtime) -> u64 {
 }
 
 #[cfg(test)]
+mod voice_trial;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Requires pinned Whisper weights and local synthetic PCM. Run npm run bench:offline-voice."]
+    fn offline_voice_benchmark() {
+        super::voice_trial::run();
+    }
 
     fn fixture() -> (Session, Arc<Signal>) {
         let mut s = Session::new();
@@ -628,6 +689,16 @@ mod tests {
             .accept_spoken_question(question.turn, &question.text, false)
             .is_err());
         assert!(!s.record_voice(question.turn, question.text, goal::Route::Ask));
+    }
+
+    #[test]
+    fn expired_speech_review_cannot_reappear_in_a_new_snapshot() {
+        let (mut s, _signal, question) = final_question();
+        let id = question.turn;
+        assert!(s.record_voice(id, question.text, goal::Route::Ask));
+        assert!(s.visible_voice().is_some());
+        s.speech_card.as_mut().unwrap().created -= Duration::from_secs(31);
+        assert!(s.visible_voice().is_none());
     }
 
     #[test]

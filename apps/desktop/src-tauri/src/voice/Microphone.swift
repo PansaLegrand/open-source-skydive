@@ -94,6 +94,17 @@ private final class MicrophoneSession {
   }
 }
 
+// Whisper requires only microphone consent. This check never requests it.
+@_cdecl("skydive_mic_status")
+public func skydiveMicStatus() -> Int32 {
+  guard let reason = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String,
+        !reason.isEmpty else { return 1 }
+  switch AVCaptureDevice.authorizationStatus(for: .audio) {
+  case .authorized, .notDetermined: return 0
+  default: return 4
+  }
+}
+
 @_cdecl("skydive_mic_start")
 public func skydiveMicStart(
   _ context: UnsafeMutableRawPointer, _ send: @escaping FrameSink,

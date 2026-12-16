@@ -4,7 +4,7 @@
 
 ![Proposed symbol, composer, listening and checking states](docs/assets/compact-session.svg)
 
-**Current build · 0.7.1 preview.** You can [create a saved Word document or change text in a Word or PowerPoint copy](docs/document-copies.md). The document benchmark checks the edited file independently and verifies that the original stayed intact. The native symbol and compact request field replace the default 0.6 panel. [B10](docs/first-task.md) now offers an explicit launch-only fallback. Creating and independently verifying the document remain open. The [manual guide](docs/local-assist.md) covers the paired sample.
+**Current build · 0.7.2 preview.** [Local voice builds](docs/offline-voice.md) include Whisper Base. The spoken-document replay uses synthetic audio and a simulated folder choice. Live hardware acceptance remains open. You can [create a saved Word document or change text in a Word or PowerPoint copy](docs/document-copies.md). The document benchmark checks the edited file independently and verifies that the original stayed intact. The native symbol and compact request field replace the default 0.6 panel. [B10](docs/first-task.md) now offers an explicit launch-only fallback. Creating and independently verifying the document remain open. The [manual guide](docs/local-assist.md) covers the paired sample.
 
 ## Delivery order
 
@@ -59,12 +59,15 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **Document copies · 0.7.1.** A person can choose an input file and review the requested edit before publishing one new copy. This exercises real document handling while the Pages-specific identity and template checks remain open. It earns no credit for unsaved Pages creation.
 
+**Step 6 · Offline voice.** Capture, speech activity detection, transcription, intent routing and document writing now have independently runnable checks. One offline synthetic replay produced five of six expected outcomes. “Doc” was misheard as “dock”. Keep the spoken B10 gate open. Do not treat a synthetic voice or a file write with simulated consent as a completed human trial.
+
 ## TODOs for human and hardware review
 
 Keep a check open until it has an observation, date, device, build and failure count in the [evidence log](docs/benchmarks.md). A missing device, language pack or participant defers that check only. Use synthetic, disposable data throughout.
 
 | TODO | What needs a person or device | Evidence to collect |
 |---|---|---|
+| [ ] 0.7.2 · Voice devices | Start the packaged model on a Mac without Apple speech assets and on a Windows computer with a real input device. Include denied permission, unplugging, an interruption during decoding and a second speaker. | Record microphone start and physical shutdown, recognition errors, user corrections and time to a verified document. Repeat each voice trial with a fresh profile. |
 | [ ] 0.7.1 · Document compatibility | Try the native Windows pickers and independently inspect editable copies in Microsoft Office and Pages or Keynote. Include longer replacements, tables, split formatting, cloud folders, and Stop in an open dialog. | Count source changes, unexpected edits, layout regressions, duplicate saves and any unresolved results. |
 | [ ] 0.7 · First use | Give ten new testers a goal without explaining any modes. Test microphone off, permission denial, local-only use and an unfamiliar app. | Proposed pilot targets are 9/10 finding how to ask within ten seconds, 10/10 locating Stop within two seconds of a cue and 10/10 identifying what is shared. |
 | [ ] 0.7 · Focus return | With access granted, use `wider` and `undo resize` in a disposable editor on Mac and Windows. Try a second display, a trackpad release, a small pointer drift, a key press, changed title, denied access, app switch and a late Stop. | Record automatic returns, wrong-window effects, manual selections and permission prompts. Test a fresh build with the OS speech asset missing. |
@@ -73,7 +76,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 | [ ] 0.8 · Pages | Run B10 with cold and warm starts, two existing untitled documents, a nonblank default template and a changed target. Use disposable profiles only. | Record app version, document identities, evidence of editability, observed side effects and the full attempt count. Include cancellations and ambiguous results. |
 | [ ] 0.9 · Comprehension | Have a person shift between voice and typing mid-task without opening settings. Include missing speech support and display cutouts. | Record focus mistakes, lost corrections, hidden active indicators, time to first verified result and how many participants needed help. |
 | [ ] 0.7 · Hidden field | Leave the composer collapsed for a minute before speaking. Test a window suggestion, a new utterance while holding Use, a pending draft and a stale transcript sharing choice. | Record focus transitions, action counts, audio shutdown and provider payload. Require no automatic remote fallback and no repeated operation on reopen. |
-| [ ] M1 · Voice | On a Mac with a local English recognizer available, grant microphone and speech access voluntarily. Try the correction below, interrupt during a change, undo, then repeat with permission denied. | First correct ink, mistaken selection, stop and teardown, 50 attempts including failures. |
+| [ ] M1 · Voice | On a supported Mac, grant microphone access voluntarily. Only the Apple backend needs Speech Recognition access. Try the correction below, interrupt during a change, undo, then repeat with permission denied. | First correct ink, mistaken selection, stop and teardown, 50 attempts including failures. |
 | [ ] M1 · Takeover | Move or reorder a real target and take control using the keyboard, mouse and speech while work is pending. | 100 timed interruptions and 100 target moves. Independently time visible ink and the last dispatch, including slow and missing readback. |
 | [ ] M1 · Experience | Test the first-run sample and review handoff. Judge whether the mark points to the intended object, stays legible and disappears promptly. Try quiet speech, noise and interruptions. | Record confusing steps and help needed. Keep subjective comments separate from timings. |
 | [ ] M1/M3 · Hosted trials | Use an explicitly authorized voice route and a synthetic window. Review the sharing indication and verify Stop, disconnect and permission loss. | Record model, device, errors, latency and cost. Keep raw media and credentials private. |
@@ -108,7 +111,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 - [x] Add macOS selected-window accessibility queries, memory-only ScreenCaptureKit snapshots, native tracking, a separate overlay and independent double-Escape polling. Test permissions, behavior and latency on real hardware before promotion.
 - [x] Add the Gemini Live guide transport, explicit macOS microphone path, single-window sampling and local speech-onset detector. Test protocol and synthetic PCM without claiming a hosted trial.
 - [x] Add an abortable typed SSE/JSON baseline with bounded context and validated previews. Route direct and reviewed launches through one controller, including Mac applications whose localized labels differ from their bundle names. Require independent evidence for a verified launch.
-- [x] Keep Windows window listing, local launching, capability reports and shared tests in the build matrix. Windows voice, semantic control and native capture are still outstanding.
+- [x] Keep Windows window listing, local launching, capability reports and shared tests in the build matrix. Windows voice hardware qualification, semantic control and native capture are still outstanding.
 
 - [x] Exercise the replaceable planner with two GPT models through a Responses-compatible provider. Record the actual correction and image results separately from live voice. [Evidence](docs/benchmarks.md#b08--responses-planner).
 
@@ -138,7 +141,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 - [ ] Complete the compact first-use and same-session checks in [the product brief](docs/product.md), including the novice pilot and accessibility tests.
 - [ ] Verify B10 with both input methods and independent observation. Record each failed or unsupported request in its own category. Do not credit a fallback as task completion.
 
-- [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.
+- [ ] Test local English speech through a real microphone with Whisper and separately with Apple Speech. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.
 - [ ] Replace repeated snapshots with a measured, bounded native frame stream where it improves latency or power. Coalesce frames, budget provider uploads, retain high-resolution target crops locally and bind pointer history to the time of the utterance. Never queue old video.
 - [ ] Repeat the verified actions with spoken correction in Finder and TextEdit. Verify spoken correction and clarification with a real microphone and prove physical takeover and speech interruption on-device. Add held-input cleanup before any synthetic key or button posting. Keep synthetic input disabled until the corresponding dedicated tests pass.

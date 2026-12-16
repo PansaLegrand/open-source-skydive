@@ -11,7 +11,7 @@ Track missing human or device evidence in the [roadmap TODOs](ROADMAP.md#todos-f
 
 ## Setup
 
-Use stable Rust with rustfmt and Clippy. Node.js 22.19 or newer and npm are needed for the benchmark and smoke scripts. CI uses Node 24. Follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). macOS needs Xcode developer tools with Swift and an SDK containing ScreenCaptureKit. Windows needs MSVC C++ build tools, the Rust MSVC toolchain and WebView2. No global Tauri CLI is needed.
+Use stable Rust with rustfmt and Clippy, CMake and the platform C++ toolchain. Node.js 22.19 or newer and npm are needed for the benchmark and smoke scripts. CI uses Node 24. Follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). macOS needs Xcode developer tools with Swift and an SDK containing ScreenCaptureKit. Windows needs MSVC C++ build tools, the Rust MSVC toolchain and WebView2. No global Tauri CLI is needed.
 
 The [root workspace](Cargo.toml) builds three Rust crates. The [desktop application](apps/desktop/src-tauri/Cargo.toml) is a separate Cargo project. Update the corresponding lockfiles when dependencies change. Run these commands from the repository root with the default Cargo target directory.
 
@@ -30,6 +30,8 @@ npm run test:desktop
 Use npm.cmd on Windows if PowerShell blocks the wrapper. The native smoke test needs a graphical session. It checks simulated launches, cross-window command rejection, the unconfigured Live setup, scripted guidance, Stop and the practice sequence. It checks for an explicit success receipt and fails on timeout. It does not require real provider credentials, a microphone grant or an actual desktop edit.
 
 ### Focused checks
+
+Run `npm run test:vad` and `npm run test:asr` independently. Neither requires weights or microphone access. The [synthetic voice replay](docs/offline-voice.md) runs separately after model setup. Never commit weights or recordings.
 
 ~~~sh
 cargo test --locked -p skydive-computer-use

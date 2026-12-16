@@ -2,7 +2,7 @@
 
 ## On-device Assist
 
-[Local Assist](local-assist.md) has no API setup. The launcher-only `local_voice_status` command checks readiness without requesting access and keeps the button disabled on unavailable devices. Startup checks the requirements again. In the packaged Mac app, **Start local voice** requests microphone and speech permissions. The [speech bridge](../apps/desktop/src-tauri/src/voice/LocalSpeech.swift) checks [on-device support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition) and [requires local recognition](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition). Unsupported configurations stop. Final English commands pass through the same restricted native parser as typed Assist. Partial transcripts cannot act. This is a command recognizer with an energy detector. A physical microphone and end-to-end correction still need qualification.
+[Local voice](offline-voice.md) uses the bundled Whisper Base model on the CPU when installed. A build without weights can still use [Apple Speech](../apps/desktop/src-tauri/src/voice/LocalSpeech.swift) on a Mac that supports local English. That mode also requires Speech Recognition permission. Voice builds need only microphone permission for transcription. Final speech and typing use the same native router. Physical microphone and end-to-end correction trials remain open.
 
 ## Interruption and frame freshness
 
@@ -21,7 +21,7 @@ The [source-linked comparison](model-selection.md) explains why Gemini Live is t
 
 For typed guidance configure a trusted chat-completions root and model in Settings or use `SKY_LLM_BASE`, `SKY_LLM_MODEL` and optional `SKY_LLM_KEY`. The planner requests streaming, accepts ordinary JSON from compatible servers, and never silently retries a rejected request. Read-only hints can use accessibility controls or an attached static image. App launches and practice work without inference.
 
-The remainder describes qualification goals. Local ASR, speech synthesis, speech-driven edits, speaker echo cancellation and OpenAI Realtime are not shipped here.
+The remaining sections include future qualification goals. Speech synthesis, speaker echo cancellation and OpenAI Realtime are still pending.
 
 ## Responses planner
 
@@ -35,7 +35,7 @@ This is a turn-based connection with streaming output. It sends neither a live m
 
 ## Voice readiness for the compact experience
 
-0.7 should use the same native request entry point for typed text and final speech whenever a local recognizer is already available. The first test Mac lacked the US English asset. Keep typing immediately available and retain an interrupted draft. An explicit user choice is required before any hosted audio path starts.
+Both input methods now enter the same native session. The first test Mac lacked on-device English support from Apple, which motivated the bundled offline option. Never silently switch to a hosted audio service.
 
 For 0.9, test the OS recognizer and a redistributable offline recognizer against identical synthetic and consented recordings on clean hardware. Include missing assets, quiet corrections after loud speech, CPU load, cold start, installation size and language coverage. Select one tested default per platform. Use the [matched comparison](model-selection.md) for optional hosted routes. M4 packages the qualified assets with recovery and license information.
 

@@ -180,6 +180,16 @@ fn complete_smoke(
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--verify-voice-model") {
+        match voice::verify_bundled_model() {
+            Ok(()) => println!("Verified local Whisper Base. No microphone opened."),
+            Err(reason) => {
+                eprintln!("{reason}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Read env config once before creating WebViews, launching apps, or starting threads.
     let runtime = session::build_runtime();
     for name in [

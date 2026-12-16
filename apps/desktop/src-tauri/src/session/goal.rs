@@ -308,6 +308,11 @@ impl Goal {
         {
             return Ok(ExistingDocument);
         }
+        if launch_verb(verb) && object.starts_with(&["a", "new"]) {
+            // Missing or misheard object noun, e.g. "a new dock in pages".
+            // Neither guess the document nor try a launch with the whole phrase.
+            return Ok(NeedApp);
+        }
         if launch_verb(verb) && !object.is_empty() {
             if input.trim_end().ends_with('?')
                 && !lower.starts_with("can you ")
@@ -384,7 +389,7 @@ impl Session {
                 "Ask for one step at a time. Nothing was sent or changed."
             )),
             Goal::NeedApp => Ok(reply(
-                "For a saved file, try “Create a blank Word document”. For an app, ask to open it by name."
+                "Please repeat the request with the word “document” and the app name. For a saved file, try “Create a blank Word document”."
             )),
             Goal::ExistingDocument => Ok(reply(
                 "Open the existing document in its app first. I haven’t created or changed anything."
@@ -478,6 +483,10 @@ mod tests {
     const TASK: &str = "open a new doc in pages";
     #[test]
     fn entire_request_before_name_matching() {
+        assert_eq!(
+            Goal::from_final("Open a new dock in Pages."),
+            Ok(Goal::NeedApp)
+        );
         for (s, app) in [
             (TASK, "pages"),
             ("Please create a blank document in Pages.", "Pages"),

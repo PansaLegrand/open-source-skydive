@@ -1,0 +1,4 @@
+# Compile the pinned whisper.cpp dependency reproducibly on both desktop hosts.
+[env]
+WHISPER_DONT_GENERATE_BINDINGS = "1"
+GGML_NATIVE = "OFF"

@@ -256,4 +256,10 @@ pub async fn save_document_copy(
 }
 
 #[cfg(test)]
+pub(super) fn benchmark_save(rt: &Runtime, id: u64, folder: PathBuf) -> Answer<String> {
+    let (_guard, stage, deadline) = claim(rt, id, false)?;
+    save(rt, id, stage, folder, deadline)
+}
+
+#[cfg(test)]
 mod tests;

@@ -2,6 +2,12 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
+## Local speech · 0.7.2 preview
+
+[Activity detection](../crates/realtime-session/src/utterance.rs), [model integrity](../apps/desktop/src-tauri/src/voice/model.rs), [recognition](../apps/desktop/src-tauri/src/voice/whisper.rs) and the [bounded audio worker](../apps/desktop/src-tauri/src/voice/offline.rs) have separate tests. The native Mac tap and Windows WASAPI device supply mono signed 16 kHz blocks. The device owner can release capture independently of a slow window inspection. Capture never waits for model inference.
+
+The local gate assigns a generation on onset. That generation follows a complete utterance through a single pending job slot, decoder cancellation callback and final delivery. Queue overflow, capture stalls, Stop, deadline or supersession revoke older results. The session owner accepts at most one final for the current onset. Disclosure, action and document consent remain separate. [Build and test instructions](offline-voice.md).
+
 ## Local document operations · 0.7.1 preview
 
 The [copy workflow](../apps/desktop/src-tauri/src/session/copies.rs) accepts explicit local requests from the shared router. A model proposal cannot construct this goal. The main window passes a turn ID to either of two native commands. Only the native file and folder dialogs supply paths. A replacement first yields a read-only review of the match count, affected parts and source name. The pending operation is single-use and expires. Every write is bound to the requested content and destination through the same controller used for desktop work.

@@ -67,9 +67,11 @@ impl InterruptGate {
 }
 
 pub mod gemini;
+mod utterance;
 
 pub use gemini::LiveEvent;
 use std::collections::VecDeque;
+pub use utterance::{UtteranceEvent, UtteranceStream};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursorSample {

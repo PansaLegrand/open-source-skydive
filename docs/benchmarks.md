@@ -2,6 +2,25 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Offline voice replay
+
+**16 December 2026 · Apple M1 Pro · CPU · development build · 0.7.2.** The Mac had no local English speech asset from Apple. The [synthetic replay](../scripts/bench-offline-voice.mjs) used the system Samantha voice at 170 words per minute. It bypassed the microphone and passed 20 ms PCM blocks to the actual activity detector, verified Whisper Base model, native worker and command parser. The document trial also used the actual native route and file writer. A test helper stood in for the Save click and folder selection. No audio, images or text went to a provider.
+
+| Spoken request | Normalized words matched | Verified result |
+|---|---|---|
+| Create a document titled Meeting Notes with text Review the July metrics | Yes | Reopened the new .docx, checked title and paragraph, rejected a repeated save |
+| Open a new doc in Pages | No | “Doc” was heard as “dock”. Clarification is appropriate. No launch or creation credit |
+| Open a new document in Pages | Yes | Recognized the creation goal only |
+| Replace Draft with Final in my presentation | Yes | Recognized the replacement intent only. Case still requires review |
+| Make it wider | Yes | Recognized the window request only |
+| Stop | Yes | Revoked the local speech generation |
+
+**5 of 6** normalized word matches and expected outcomes. Normalization ignores capitalization and punctuation. The replay harness requires the document and Stop trials and at least four expected outcomes. Passing that harness is distinct from passing the full set or M1. A separate three-voice decoder experiment using 11 synthetic English requests per voice produced 25 of 33 normalized matches. All three misheard “doc” and matched “document”. These small controlled samples cannot predict human accuracy.
+
+One six-case run after enabling optimized model hashing measured 490–957 ms for verification and decoder startup and 103–157 ms from feeding the final synthetic block through result processing. The earlier development run measured 1,351–1,833 ms for startup. These measurements exclude live microphone startup, speaking time and wall-clock silence detection. They do not establish real-time response or end-to-end task latency.
+
+The detector tests check noise, clicks, the initial block, silence, bounded memory and recovery after overflow. The worker tests hold back a recognition result across a new onset, reject stale words and errors, and retire stalled capture. Windows conversion and queue tests use synthetic input. Real microphone permission, accent, noise, device loss, timing, visual feedback and takeover still require [hardware trials](../ROADMAP.md#todos-for-human-and-hardware-review).
+
 ## Local document copies
 
 **16 December 2026 · 0.7.1 preview · packaged Mac app · typed input · synthetic files.** The operator entered each replacement, selected the source in the native picker, checked the preview and chose the destination folder. Skydive edited the file, published one copy and checked its bytes. The [independent reader](../scripts/verify-document-copy.py) confirmed the original file bytes, logical paragraph text, run formatting, package structure and all other decompressed parts. Both unedited controls failed as expected.

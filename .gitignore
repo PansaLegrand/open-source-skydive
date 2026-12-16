@@ -12,6 +12,8 @@
 *.mp3
 *.pcm
 *.gguf
+ggml-*.bin
+*.aiff
 *.onnx
 *.safetensors
 .secrets/

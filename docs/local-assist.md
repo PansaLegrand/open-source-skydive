@@ -2,9 +2,9 @@
 
 ## Start with the symbol
 
-Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. Creating a document is still unsupported. Choosing **Open Pages only** consents to launch the app alone. **Cancel** keeps the draft.
+Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. An unsaved Pages document is still unsupported. A separate request can create a [saved Word document](document-copies.md). Choosing **Open Pages only** consents to launch the app alone. **Cancel** keeps the draft.
 
-On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. There is no need to hold the key. The microphone stays off if the required English speech support is unavailable. Stop ends work. Mute ends capture. Collapse hides only the composer.
+In a [voice build](offline-voice.md), click the microphone in the field. On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. There is no need to hold the key. The bundled Whisper model works independently of Apple’s installed languages. Stop ends work. Mute ends capture. Collapse hides only the composer.
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
@@ -59,9 +59,9 @@ For Finder the matched row must refer to a local item with accessible metadata. 
 
 ## Optional local speech
 
-When Assist opens, the launcher checks the bundle, Speech Recognition and Microphone access status, and support for on-device English. It checks preferred English regions first, then US English and remaining local candidates. The session keeps the chosen locale until you stop it. The check does not start recording or request permissions. If no local English recognizer is available, look under **System Settings → Keyboard → Dictation → Languages**. See [Apple's language settings](https://support.apple.com/guide/mac-help/use-dictation-mh40584/26/mac/26). Reopen Assist to check again. A language listed in settings alone does not guarantee local recognition. You can continue typing.
+The voice build checks the Whisper model before starting microphone capture. A model-free Mac build checks for a supported local English recognizer instead. If neither is available, type the request or install the [voice build](offline-voice.md).
 
-Choose **Start local voice** only in a quiet space, with a harmless target in view. This allows English commands for up to 90 seconds. The packaged app requests Microphone and Speech Recognition permission. An unavailable local English recognizer ends the attempt. No fallback to a network recognizer or planner is allowed. Switch to the target before speaking. Leave a brief silence between commands.
+Choose **Start local voice** only in a quiet space, with a harmless target in view. This allows English commands for up to 90 seconds. The packaged app requests Microphone permission. Only Apple Speech needs Speech Recognition access. An unavailable local English recognizer ends the attempt. No fallback to a network recognizer or planner is allowed. Switch to the target before speaking. Leave a brief silence between commands.
 
 | Say | Expected behavior |
 |---|---|

@@ -33,6 +33,7 @@ const listen = window.__TAURI__?.event?.listen;
 
 let session = {
   turn_id: 0,
+  voice_engine: null,
   planner_connected: false,
   has_key: false,
   model: "",
@@ -86,6 +87,19 @@ let takingOver = null;
 let voiceDraft = "";
 let lastSize = "";
 const hasVoice = () => session.listening || session.starting_voice;
+const voiceEngine = () => session.voice_engine?.trim() || "";
+const noVoice = () => session.capabilities.platform === "windows"
+  ? "Type a request, or keep ggml-base.bin beside the app and reopen Skydive to enable local voice."
+  : "Local voice is unavailable. Type your request instead.";
+
+function voiceError(message) {
+  // Keep a background failure visible for the next explicit symbol click.
+  // The native symbol signals the error without needing a focus round-trip.
+  const reason = typeof message === "string" && message.trim()
+    ? message.trim() : "Local speech could not start.";
+  status(/\btyp(e|ing)\b/i.test(reason) ? reason : reason + " You can still type your request.", true);
+  resize();
+}
 
 function menu(open) {
   $("options").hidden = !open;
@@ -103,7 +117,8 @@ async function shell(action, expectedTurn = session.turn_id) {
     if (action === "collapse") hiddenComposer = true;
     return true;
   } catch (err) {
-    status(err, true);
+    if (action === "voice") voiceError(err);
+    else status(err, true);
     return false;
   }
 }
@@ -125,7 +140,8 @@ async function showComposer(kind) {
   if (kind === "settings" && !busy && !assisting && !hasVoice() && livePhase === "idle") {
     menu(false);
     toggleSettings(true);
-  } else if (livePhase === "idle" && $("assist-panel").hidden && $("config").hidden) {
+  } else if (!voiceDraft && $("result").dataset.error !== "true" &&
+      livePhase === "idle" && $("assist-panel").hidden && $("config").hidden) {
     $("request").focus();
   }
   resize();
@@ -138,7 +154,7 @@ function revealDecision() {
 function acceptsSpeech(phase, turn) {
   if (!Number.isSafeInteger(turn) || turn < session.turn_id || turn < lastVoiceOnset || turn < lastVoiceFinal)
     return false;
-  return !["onset", "partial", "final", "listening"].includes(phase) || turn > lastVoiceFinal;
+  return !["onset", "partial", "transcribing", "final", "listening"].includes(phase) || turn > lastVoiceFinal;
 }
 
 function currentSpeechCard(snapshot) {
@@ -264,6 +280,17 @@ async function speechUpdate({ payload }) {
   const next = await invoke("session_status").catch(() => null);
   if (revision !== speechRevision || !next || next.turn_id !== turn ||
       next.turn_id < session.turn_id || (incoming && !next.listening)) return;
+  if (phase === "transcribing") {
+    // Decoding a buffered command grants no authority. A newer onset, final,
+    // error or typed draft always wins over this progress message.
+    if (!next.listening || hasLocalDraft() || planning || busy || issuing) return;
+    session = next;
+    status(text || "Transcribing on this device…");
+    renderStatus();
+    controls();
+    resize();
+    return;
+  }
   session = next;
   if (hasLocalDraft()) {
     controls();
@@ -291,7 +318,7 @@ async function speechUpdate({ payload }) {
     if (!renderSpeechCard() && !planning) status(text || "");
   } else if (phase === "error") {
     cleanReview();
-    status(text, true);
+    voiceError(text);
   } else {
     if (voiceDraft && !currentSpeechCard(session) && !planning) cleanReview();
     status(text || "Listening on this device. Say Stop to finish.");
@@ -302,8 +329,8 @@ async function speechUpdate({ payload }) {
 }
 
 $("mic").onclick = async () => {
-  if (session.capabilities.platform !== "macos") return;
-  const muting = hasVoice();
+  const muting = !!hasVoice();
+  if (!muting && !voiceEngine()) return voiceError(noVoice());
   const revision = ++speechRevision;
   // Assist may already own a newer turn. Never toggle a stopped microphone
   // back on just because the renderer held an old listening snapshot.
@@ -311,6 +338,10 @@ $("mic").onclick = async () => {
   if (!current || current.turn_id < session.turn_id || (!muting && revision !== speechRevision)) return;
   session = current;
   if (muting !== !!hasVoice()) { controls(); return; }
+  if (!muting && !voiceEngine()) {
+    controls();
+    return voiceError(noVoice());
+  }
   if (!muting && hasLocalDraft()) {
     status("Send or clear your draft before starting voice.");
     return;
@@ -333,21 +364,11 @@ $("options").addEventListener("click", (e) => {
   if (id && !["refresh-windows", "quit"].includes(id)) menu(false);
 }, true);
 $("options").addEventListener("toggle", resize, true);
-const documentExample = document.createElement("p");
-documentExample.textContent = "Create a Word document or edit a .docx or .pptx copy on this device.";
-for (const request of [
-  'Create a document titled "Meeting notes" with text "Review the July metrics."',
-  'Replace "Draft" with "Final" in my presentation',
-]) {
-  const example = document.createElement("em");
-  example.textContent = request;
-  documentExample.append(document.createElement("br"), example);
-}
-$("help").querySelector("p").after(documentExample);
 new ResizeObserver(() => resize()).observe(document.querySelector("main"));
 
 function voiceAvailability(reason) {
-  localVoiceReady = reason === null;
+  // Scoped Assist has a separate Apple Speech path on macOS.
+  localVoiceReady = session.capabilities.platform === "macos" && reason === null;
   $("voice-ready").hidden = !localVoiceReady;
   $("voice-stop-hint").hidden = !localVoiceReady;
   $("voice-reason").hidden = localVoiceReady;
@@ -977,6 +998,24 @@ function idleMessage() {
   status(image ? "Review this image before sharing it." : "");
 }
 
+function renderTranscript() {
+  // Long utterances otherwise disappear beyond the edge of the one-line
+  // editor. Preserve the exact transcript and avoid repeating a full review.
+  const input = $("request");
+  const spoken = !!voiceDraft && input.value === voiceDraft && !typedDraft;
+  input.setAttribute("aria-label", spoken ? "Voice transcript. Edit to start a new request." : "Ask Skydive");
+  const clipped = spoken && (voiceDraft.length > 32 || input.scrollWidth > input.clientWidth + 1);
+  const repeated = !$("review").hidden && $("body").textContent.includes(voiceDraft);
+  const visible = spoken && clipped && !repeated && livePhase === "idle" &&
+    $("config").hidden && $("assist-panel").hidden && $("sample-setup").hidden;
+  $("heard").hidden = !visible;
+  const text = visible ? voiceDraft : "";
+  if ($("transcript").textContent !== text) {
+    $("transcript").textContent = text;
+    $("heard").scrollTop = 0;
+  }
+}
+
 function controls() {
   const activeWork =
     hasVoice() || issuing || session.controller_state === "issuing" ||
@@ -987,11 +1026,17 @@ function controls() {
     !!proposalId ||
     ["starting", "active", "stopping"].includes(livePhase);
   $("stop").hidden = !activeWork;
-  $("mic").setAttribute("aria-pressed",String(!!hasVoice()));
-  const micLabel = hasVoice() ? "Mute microphone" : "Start hands-free listening";
+  const engine = voiceEngine();
+  $("mic").setAttribute("aria-pressed", String(!!hasVoice()));
+  const micLabel = (hasVoice() ? "Mute microphone" : "Start hands-free listening") +
+    " · " + (engine || "Local voice") + " on this device";
   $("mic").title = micLabel;
-  $("mic").setAttribute("aria-label",micLabel);
-  if (hasVoice()) $("mode").textContent = session.listening ? "Listening · On device" : "Starting microphone";
+  $("mic").setAttribute("aria-label", micLabel);
+  $("voice-help").textContent = engine
+    ? "Use the microphone to speak with " + engine + " on this device. Say Stop to finish."
+    : noVoice();
+  if (hasVoice()) $("mode").textContent = (session.listening ? "Listening" : "Starting microphone") +
+    " · " + (engine || "On device");
   else if (activeWork && livePhase === "idle" && $("assist-panel").hidden)
     $("mode").textContent = issuing ? "Checking…" : proposalId ? "Review" : "Working…";
   $("stop").disabled = livePhase === "stopping";
@@ -1007,7 +1052,8 @@ function controls() {
     !!session.selected_window || !!image || activeWork || locked;
   $("sample").disabled = locked || planning || !subscribed;
   $("assist").disabled = locked || planning || !subscribed;
-  $("live").disabled = locked || !subscribed;
+  $("live").hidden = session.capabilities.platform !== "macos";
+  $("live").disabled = $("live").hidden || locked || !subscribed;
   $("live").title = !live.supported
     ? "Live microphone guidance requires macOS."
     : "Review what is shared before starting.";
@@ -1019,7 +1065,7 @@ function controls() {
   $("submit").textContent = planning ? "Stop" : "↑";
   $("submit").setAttribute("aria-label", planning ? "Stop" : "Send request");
   $("submit").title = uneditedSpeech ? "Edit the transcript to start a new request" : planning ? "Stop" : "Send request";
-  $("mic").hidden = session.capabilities.platform !== "macos";
+  $("mic").hidden = !engine && !hasVoice();
   $("mic").disabled = $("mic").hidden || (planning && !!voiceDraft) ||
     (!hasVoice() && (locked || planning || !!image || !!documentReview));
   $("collapse").disabled = planning || issuing || session.controller_state === "issuing";
@@ -1041,6 +1087,7 @@ function controls() {
     !session.selected_window ||
     !session.planner_connected ||
     !session.capabilities.screen_capture;
+  renderTranscript();
 }
 
 function cleanReview() {
@@ -1885,7 +1932,7 @@ async function smokeDocumentReviews() {
   const wasHidden = hiddenComposer;
   const blank = "Create a blank Word document";
   const edit = "Replace “Draft” with “Final” in my presentation";
-  const write = 'Create a document titled "Meeting notes" with text "Review the July metrics."';
+  const write = "Create a document titled Meeting Notes with text Review the July metrics.";
   const calls = [];
   let stopCount = 0;
   let failSave = false;
@@ -1895,7 +1942,7 @@ async function smokeDocumentReviews() {
     id: replay.snapshot.turn_id + 1, kind: "document",
     from: request === edit ? "Draft" : "",
     to: request === edit ? "Final" : request === write ? "Review the July metrics." : "",
-    title: request === write ? "Meeting notes" : null,
+    title: request === write ? "Meeting Notes" : null,
   });
   replay = {
     actions: [], outbound: 0, unexpected: [],
@@ -1972,18 +2019,20 @@ async function smokeDocumentReviews() {
 
   const spoken = route(write);
   replay.snapshot = { ...replay.snapshot, turn_id: spoken.id, listening: true,
-    speech_card: { turn: spoken.id, text: write, route: spoken } };
+    voice_engine: "Whisper Base", speech_card: { turn: spoken.id, text: write, route: spoken } };
   hiddenComposer = true;
   await speechUpdate({payload: { phase: "resolved", turn: spoken.id }});
   if (!hiddenComposer || calls.length !== 5)
     throw Error("A spoken file request opened a picker or took focus.");
+  $("request").blur();
   await showComposer("type");
-  if (primary()?.textContent !== "Save document…" || !hasVoice() ||
-      $("body").textContent !== "Meeting notes\nReview the July metrics." ||
-      !$("details").textContent.includes("Meeting notes.docx"))
+  if (document.activeElement === $("request") || $("heard").hidden || $("transcript").textContent !== write ||
+      primary()?.textContent !== "Save document…" || !hasVoice() ||
+      $("body").textContent !== "Meeting Notes\nReview the July metrics." ||
+      !$("details").textContent.includes("Meeting Notes.docx"))
     throw Error("The spoken document was not available for exact review.");
   await primary().onclick();
-  if (calls.length !== 6 || hasVoice() || !$("result").textContent.includes("Meeting notes.docx") ||
+  if (calls.length !== 6 || hasVoice() || !$("result").textContent.includes("Meeting Notes.docx") ||
       $("request").value !== write)
     throw Error("A reviewed voice document did not use a single folder picker.");
 
@@ -2017,13 +2066,17 @@ async function init() {
     await listen("symbol:voice-request", ({ payload }) => {
       if (payload !== session.turn_id || hiddenComposer || document.hidden || hasVoice()) return;
       if (hasLocalDraft()) return status("Finish or clear your draft before starting voice.");
+      if (!voiceEngine()) return voiceError(noVoice());
       $("mic").click();
     });
     await listen("symbol:yielded", ({payload}) => {
       if (assisting && payload > assistStartedAt && (assistToken === null || assistToken === payload))
         hiddenComposer = true;
     });
-    await listen("symbol:notice", ({payload}) => status(payload,true));
+    await listen("symbol:notice", ({payload}) => {
+      status(payload, true);
+      resize();
+    });
     await listen("handsfree:update", speechUpdate);
     await listen("assist:update", assistUpdate);
     await listen("live:update", liveUpdate);
@@ -2107,10 +2160,11 @@ async function init() {
       renderStatus();
       const voiceReason = await invoke("local_voice_status");
       voiceAvailability(voiceReason);
-      if ($("listen-local").disabled !== (voiceReason !== null))
+      const scopedVoice = session.capabilities.platform === "macos" && voiceReason === null;
+      if ($("listen-local").disabled === scopedVoice)
         throw Error("Local voice eligibility mismatch.");
       assistView(false);
-      if ($("listen-local").disabled !== (voiceReason !== null))
+      if ($("listen-local").disabled === scopedVoice)
         throw Error("Panel reset bypassed the voice check.");
       if (live.active || live.configured)
         throw Error("Smoke must never start with live settings.");
@@ -2144,6 +2198,18 @@ async function init() {
       const wasHidden = hiddenComposer;
       const hadSymbol = hasSymbol;
       hiddenComposer = hasSymbol = true;
+      for (const [platform, engine] of [
+        ["windows", null], ["windows", "Whisper Base"],
+        ["macos", "Whisper Base"], ["macos", "Apple Speech"],
+      ]) {
+        session = { ...initial, voice_engine: engine, capabilities: { ...initial.capabilities, platform } };
+        controls();
+        if ($("mic").hidden !== !engine || $("mic").disabled !== !engine ||
+            $("live").hidden !== (platform !== "macos") ||
+            (engine && (!$("mic").title.includes(engine) || !$("mic").getAttribute("aria-label").includes(engine))) ||
+            (!engine && !$("voice-help").textContent.includes("ggml-base.bin")))
+          throw Error("Local speech engines and hosted voice must have separate availability.");
+      }
       let turn = session.turn_id + 1;
       replay = {
         actions: [], outbound: 0, unexpected: [],
@@ -2156,11 +2222,18 @@ async function init() {
         replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: true,
           speech_card: { turn, text, route } };
       };
-      await speech("listening", "Listening on this device · fr-FR");
-      if (!$("result").textContent.includes("fr-FR"))
-        throw Error("The on-device speech locale was lost.");
+      await speech("listening", "Listening on this device · en-GB");
+      if (!$("result").textContent.includes("en-GB") || !$("mode").textContent.includes("Apple Speech"))
+        throw Error("The on-device speech engine or locale was lost.");
+      replay.snapshot = { ...replay.snapshot, turn_id: ++turn, voice_engine: "Whisper Base",
+        capabilities: { ...session.capabilities, platform: "windows" } };
+      const previous = $("request").value;
+      await speech("transcribing", "Transcribing on this device…");
+      if ($("request").value !== previous || $("result").textContent !== "Transcribing on this device…" ||
+          !$("mode").textContent.includes("Whisper Base") || !hiddenComposer || replay.unexpected.length)
+        throw Error("Whisper progress changed the request or triggered an operation.");
       await speech("final", "open Pages");
-      for (const phase of ["partial", "onset", "final"])
+      for (const phase of ["partial", "transcribing", "onset", "final"])
         if (acceptsSpeech(phase, turn))
           throw Error("A late or duplicate transcript could replace a completed request.");
       if ($("request").value !== "open Pages" || !hiddenComposer)
@@ -2208,6 +2281,16 @@ async function init() {
           $("body").textContent !== "Text reply" || $("actions").childElementCount !== 1 ||
           $("actions").firstElementChild?.textContent !== "Clear")
         throw Error("Text-only consent did not stay bound to the one reviewed question.");
+      hiddenComposer = true;
+      turn = replay.snapshot.turn_id + 1;
+      replay.snapshot = { ...replay.snapshot, turn_id: turn, listening: false };
+      await speech("error", "Check microphone access.");
+      if (!hiddenComposer || replay.unexpected.length)
+        throw Error("A background microphone failure took focus.");
+      await showComposer("type");
+      if ($("result").dataset.error !== "true" || !$("result").textContent.includes("Check microphone access.") ||
+          !$("result").textContent.includes("type"))
+        throw Error("Opening the symbol lost the voice error or typing fallback.");
       replay = null;
       session = initial;
       hiddenComposer = wasHidden;
@@ -2217,8 +2300,8 @@ async function init() {
       cleanReview();
       renderStatus();
       controls();
-      if ($("mic").hidden !== (session.capabilities.platform !== "macos"))
-        throw Error("A voice affordance was offered on an unsupported platform.");
+      if ($("mic").hidden !== !voiceEngine())
+        throw Error("A voice affordance was offered without a local engine.");
       await smokeDocumentReviews();
       // An inferred app is local until reviewed. Both setup and refusal
       // must leave the draft intact, without opening settings or dispatching.

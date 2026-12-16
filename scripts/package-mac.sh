@@ -10,6 +10,15 @@ codesign --verify --strict "$fixture"
 fixture_sha=$(shasum -a 256 "$fixture/Contents/MacOS/skydive-reports" | cut -d' ' -f1)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp apps/desktop/src-tauri/icons/icon.icns "$app/Contents/Resources/"
+# Packaging never fetches weights. The explicit developer setup step does.
+if [ -e models/ggml-base.bin ]; then
+  node scripts/prepare-voice.mjs --stage "$app/Contents/Resources"
+elif [ -e "$app/Contents/Resources/ggml-base.bin" ]; then
+  echo "Refusing to reuse old model resources. Run npm run voice:setup first." >&2
+  exit 1
+else
+  cp docs/whisper-license.txt "$app/Contents/Resources/"
+fi
 cp apps/desktop/src-tauri/target/debug/open-source-skydive "$app/Contents/MacOS/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -19,10 +28,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
-<key>CFBundleShortVersionString</key><string>0.7.1</string>
-<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>0.7.2</string>
+<key>CFBundleVersion</key><string>12</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize English requests on this Mac while you are listening hands-free or using Window actions.</string>
-<key>NSMicrophoneUsageDescription</key><string>Use the microphone when you start local listening or approve voice and screen sharing.</string>
+<key>NSMicrophoneUsageDescription</key><string>Listen to your spoken commands on this device. Only the separate voice and screen sharing feature sends audio to a service you approve.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -31,6 +40,9 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
+if [ -f "$app/Contents/Resources/ggml-base.bin" ]; then
+  "$app/Contents/MacOS/open-source-skydive" --verify-voice-model
+fi
 # Local users can open the side-by-side applications directly in dist.
 if [ "${1:-}" = "--apps-only" ]; then exit 0; fi
 scratch=$(mktemp -d)

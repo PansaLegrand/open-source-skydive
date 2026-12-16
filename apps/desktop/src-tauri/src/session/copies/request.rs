@@ -125,16 +125,44 @@ fn replace(s: &str) -> Answer<Request> {
 }
 
 fn authored(s: &str) -> Answer<Request> {
-    let (title, rest) = quoted(s.trim()).ok_or(CREATE)?;
+    let (title, body) = if let Some((title, rest)) = quoted(s.trim()) {
+        let content = remove(rest.trim_start(), "with text ").ok_or(CREATE)?;
+        let (body, end) = quoted(content.trim_start()).ok_or(CREATE)?;
+        if !end.trim().is_empty() {
+            return Err(CREATE);
+        }
+        (title, body)
+    } else {
+        // Dictation rarely includes literal quote characters. Only an
+        // explicit title/text separator can start a new document review.
+        // Everything after that separator is document content, never a step.
+        let lower = s.to_ascii_lowercase();
+        let (index, separator) = [
+            " with the text ",
+            " with text ",
+            " with the text, ",
+            " with text, ",
+            " with the text: ",
+            " with text: ",
+        ]
+        .into_iter()
+        .filter_map(|p| lower.find(p).map(|i| (i, p)))
+        .min_by_key(|(i, _)| *i)
+        .ok_or(CREATE)?;
+        let title = s[..index].trim_end_matches(',').trim();
+        let body = s[index + separator.len()..].trim();
+        if title.contains(['“', '”', '"']) || body.starts_with(['“', '"']) {
+            return Err(CREATE);
+        }
+        (title, body)
+    };
     if s.chars().any(|c| matches!(c, '\u{fffe}' | '\u{ffff}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
         return Err(CREATE);
     }
     if !safe_name(title) || title.len() > 100 {
         return Err(NAME);
     }
-    let content = remove(rest.trim_start(), "with text ").ok_or(CREATE)?;
-    let (body, end) = quoted(content.trim_start()).ok_or(CREATE)?;
-    if !end.trim().is_empty() || body.trim().is_empty() || body.len() > 2800 {
+    if body.trim().is_empty() || body.len() > 2800 {
         return Err(CREATE);
     }
     Ok(Request::Create {
@@ -176,7 +204,17 @@ pub(in crate::session) fn parse(raw: &str) -> Option<Answer<Request>> {
         "word document called ",
     ] {
         if let Some(t) = remove(doc, prefix) {
-            return Some(authored(t));
+            let title_and_body = if quoted(t).is_some() {
+                t
+            } else {
+                // Preserve final punctuation in dictated, unquoted content.
+                let raw = raw.trim();
+                let Some(start) = raw.rfind(t) else {
+                    return Some(Err(CREATE));
+                };
+                &raw[start..]
+            };
+            return Some(authored(title_and_body));
         }
     }
     None
@@ -185,6 +223,29 @@ pub(in crate::session) fn parse(raw: &str) -> Option<Answer<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spoken_doc_needs_explicit_boundaries_and_preserves_literal_body() {
+        for phrase in [
+            "Create a document titled Meeting Notes with Text Review the July metrics.",
+            "Create a document titled Meeting Notes, with the text, Review the July metrics.",
+        ] {
+            assert_eq!(
+                parse(phrase).unwrap().unwrap(),
+                Request::Create {
+                    title: Some("Meeting Notes".into()),
+                    body: "Review the July metrics.".into()
+                }
+            );
+        }
+        for phrase in [
+            "create a document titled Notes and email it",
+            "create a document titled ../notes with text hello",
+            "create a document titled Notes with text \"unterminated",
+        ] {
+            assert!(parse(phrase).unwrap().is_err());
+        }
+    }
+
     #[test]
     fn bounded_copy_requests_preserve_literal_spaces_and_require_full_consumption() {
         assert_eq!(

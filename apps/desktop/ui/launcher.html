@@ -21,6 +21,8 @@
           />
           <button
             id="mic"
+            hidden
+            disabled
             type="button"
             class="icon"
             title="Start listening"
@@ -64,6 +66,7 @@
 
       <span id="context" hidden></span>
       <p id="sharing" hidden></p>
+      <p id="heard" hidden><strong>Heard</strong> <span id="transcript"></span></p>
       <p role="status" id="result"></p>
       <p id="preview" hidden></p>
 
@@ -87,7 +90,10 @@
         </div>
         <details id="help">
           <summary>Help &amp; examples</summary>
-          <p>Ask by voice or type a request, like “Open Calculator”. Stop ends the task. Collapse keeps it running.</p>
+          <p id="voice-help"></p>
+          <p>Try “Open Calculator”. Stop ends the task. Collapse hides this field and keeps the task running.</p>
+          <p>To create a Word file, try <em>Create a document titled Meeting Notes with text Review the July metrics.</em></p>
+          <p>To edit a copy, type <em>Replace "Draft" with "Final" in my presentation</em>.</p>
           <div class="row">
             <button id="sample" title="Open a separate window with invented reports" hidden>Try a task</button>
             <button id="practice" title="Use the built-in sample editor">Practice ↗</button>

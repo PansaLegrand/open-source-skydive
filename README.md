@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview.** Typing works on both platforms. Local voice is experimental on Mac. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview.** Typing works on both platforms. Voice builds include experimental on-device English transcription for Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 ## Why Open Source Skydive?
 
@@ -29,9 +29,11 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 ## Try it
 
-**Mac voice preview.** On a supported Mac, say “wider” from a disposable window. Check the app name and click **Use** on the symbol. When a question needs an optional planner, **Share text only** stops listening and sends just the reviewed question. [See the checks and limitations](docs/benchmarks.md#07-compact-desktop-entry).
+**Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
 
-**Developer preview · 0.7.1-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Mac window controls.** On a supported Mac, say “wider” from a disposable window. Check the app name and click **Use** on the symbol. When a question needs an optional planner, **Share text only** stops listening and sends just the reviewed question. [See the checks and limitations](docs/benchmarks.md#07-compact-desktop-entry).
+
+**Developer preview · 0.7.2-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
@@ -44,13 +46,13 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 | In this preview | macOS | Windows |
 |---|---|---|
-| Ask locally | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type. Ctrl+Alt+Space opens the field or stops active work when available. |
+| Ask locally | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
 | Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
 | Change a window | Resize and undo. Select supported Finder and Reports rows. Only the paired Reports app supports Show details and the Compact or Comfortable views. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). |
-| Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | Read-only UI Automation controls and attached images. Native microphone and window capture are pending. |
+| Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | Read-only UI Automation controls and attached images. Hosted voice and native window capture are pending. |
 
-**Before sharing anything**, review the destination in **… → Settings**. Optional text guidance can send selected context, recent turns and attached images. **Voice & screen sharing** sends microphone audio and selected-window images to the approved service for read-only guidance. No service credentials or model weights are included. [Privacy and security](SECURITY.md)
+**Before sharing anything**, review the destination in **… → Settings**. Optional text guidance can send selected context, recent turns and attached images. **Voice & screen sharing** sends microphone audio and selected-window images to the approved service for read-only guidance. No service credentials are included. The [voice model and licenses](docs/whisper-license.txt) accompany voice builds. [Privacy and security](SECURITY.md)
 
 ## How it works
 
@@ -93,7 +95,7 @@ If the target changes or you press Stop before dispatch, Skydive cancels the pen
 
 ## Build from source
 
-Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and stable Rust. On Mac use Xcode with the macOS 14.2+ SDK. The desktop app builds without Node.js.
+Install [Tauri’s platform prerequisites](https://v2.tauri.app/start/prerequisites/) and stable Rust. On Mac use Xcode with the macOS 14.2+ SDK. Whisper compilation needs CMake and the platform C++ toolchain. The voice build commands use Node.js 22.19+ and curl to download and verify the pinned model once. The app never downloads weights at launch.
 
 ~~~sh
 git clone https://github.com/PansaLegrand/open-source-skydive.git
@@ -103,16 +105,18 @@ cd open-source-skydive
 **macOS** — Build the app bundle for microphone access and the paired sample. Keep both apps together in `dist/`.
 
 ~~~sh
-cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
-sh scripts/package-mac.sh --apps-only
+npm run build:voice:mac
 open "dist/Open Source Skydive.app"
 ~~~
 
 **Windows** — Run from the repository root.
 
 ~~~sh
-cargo run --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+npm.cmd run build:voice:windows
+.\apps\desktop\src-tauri\target\debug\open-source-skydive.exe
 ~~~
+
+Keep `ggml-base.bin` and `whisper-license.txt` beside the Windows executable. [Voice setup and verification](docs/offline-voice.md) covers test builds, the Apple option and the separate hosted guide.
 
 [CI test builds](https://github.com/PansaLegrand/open-source-skydive/actions/workflows/benchmarks.yml) are retained for seven days. Developer builds lack release signing and notarization.
 

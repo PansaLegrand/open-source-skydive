@@ -931,6 +931,16 @@ impl Host {
                     }
                     self.tell("listening", "Listening…")
                 }
+                CommandEvent::Transcribing => {
+                    self.tell("listening", "Transcribing on this device…")
+                }
+                CommandEvent::Discarded => {
+                    self.clear_guide();
+                    self.tell(
+                        "clarify",
+                        "I couldn't make out a complete command. Please repeat.",
+                    );
+                }
                 CommandEvent::Partial(text) => self.tell("listening", &text),
                 CommandEvent::Error(err) => return Err(err),
                 CommandEvent::Final(text) => {
