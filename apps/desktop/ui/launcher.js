@@ -1328,6 +1328,7 @@ function cleanReview() {
 
 async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
+  editingTurn = null,
 ) {
   nextGrant = null;
   ++speechRevision;
@@ -1348,7 +1349,7 @@ async function stopAll(
   resize();
   if (invoke) {
     try {
-      const next = await invoke("emergency_stop");
+      const next = await invoke("emergency_stop", editingTurn == null ? {} : { editingTurn });
       if (id !== epoch) return;
       if (!Number.isSafeInteger(next?.turn_id) || next.turn_id < session.turn_id)
         throw Error("Missing Stop receipt");
@@ -1884,7 +1885,8 @@ $("request").oninput = () => {
   voiceDraft = "";
   controls();
   if (!takingOver && (switchingToVoice || hasVoice() || assisting || planning || proposalId || !$("review").hidden)) {
-    takingOver = stopAll("Previous request cleared.").finally(() => { takingOver = null; });
+    const editingTurn = planning ? null : proposalId;
+    takingOver = stopAll("Previous request cleared.", editingTurn).finally(() => { takingOver = null; });
   }
 };
 $("stop").onclick = () => (livePhase === "idle" ? stopAll() : endLive());

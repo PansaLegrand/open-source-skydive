@@ -31,6 +31,7 @@ export const required = {
     "session::assist::tests::cancellation_precedes_a_delayed_worker_for_100_trials",
     "session::assist::reference::tests::reordered_guide_follows_the_item_without_moving_dispatch_authority",
     "session::handsfree::tests::onset_interrupts_before_receiving_worker_is_scheduled",
+    "session::handsfree::tests::completed_guide_is_only_a_constraint_for_the_next_voice_or_typed_request",
     "session::handsfree::tests::spoken_window_requires_a_current_review_and_is_revoked_by_onset_or_blur",
     "session::copies::tests::synthetic_sales_draft_survives_word_readback",
     "session::copies::tests::image_answer_requires_separate_fresh_draft_and_save_choices",

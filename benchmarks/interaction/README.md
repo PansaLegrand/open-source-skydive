@@ -32,6 +32,7 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Plan in the previous app by voice | Share the token only for the named choice. Dispatch the corrected row once. |
 | Change or expire the suggested window | Preserve the transcript without sending the task. |
 | Share only text or the app list | Exclude the previous window from the request. |
+| Ask for two spoken guides, then type “Select it” | Preserve the second guide turn when editing. Only the third proposal can start a selection. |
 | Correct a spoken request before sharing | Only the corrected transcript crosses the text-only boundary. |
 | Refuse transcript sharing and press Enter | Never silently send the transcript as a typed request. |
 | Press Escape at the second preview | Preserve the first verified result and discard the second proposal. |

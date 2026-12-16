@@ -16,9 +16,9 @@ process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const env = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)),
 );
-function run(cmd, args, extra = {}) {
+function run(cmd, args) {
   const r = spawnSync(cmd, args, {
-    env: { ...env, ...extra },
+    env,
     encoding: "utf8",
     timeout: 180_000,
     maxBuffer: 32 * 1024 * 1024,
@@ -60,19 +60,25 @@ try {
   run("codesign", ["--force", "--sign", "-", app]);
   const fixture = spawn(bin, [], {
     env,
-    timeout: 12_000,
-    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 18_000,
+    stdio: ["pipe", "pipe", "ignore"],
   });
   const finished = once(fixture, "close");
   let trace = "",
-    receipts;
+    receipts = "",
+    failed = false,
+    requested = false,
+    acknowledged = false;
+  fixture.stdin.on("error", () => {
+    failed = true;
+  });
   fixture.stdout.on("data", (chunk) => {
     trace += chunk;
   });
   try {
     await once(fixture.stdout, "data", { signal: AbortSignal.timeout(5000) });
     await wait(350);
-    receipts = run(
+    const test = spawn(
       observer,
       [
         "--ignored",
@@ -80,9 +86,40 @@ try {
         "session::assist::reference::tests::foreground_reports_tracking",
         "--nocapture",
       ],
-      { SKY_TEST_REPORTS_PID: String(fixture.pid) },
+      {
+        env: { ...env, SKY_TEST_REPORTS_PID: String(fixture.pid) },
+        timeout: 12_000,
+        stdio: ["pipe", "pipe", "inherit"],
+      },
     );
+    test.stdin.on("error", () => {
+      failed = true;
+    });
+    test.stdout.on("data", (chunk) => {
+      receipts += chunk;
+      if (!requested && receipts.includes("tracking_before=")) {
+        requested = true;
+        fixture.stdin.write("reorder\n");
+      }
+    });
+    fixture.stdout.on("data", () => {
+      if (
+        requested &&
+        !acknowledged &&
+        trace
+          .split("\n")
+          .slice(0, -1)
+          .some((line) => JSON.parse(line).event === "reorder")
+      ) {
+        acknowledged = true;
+        test.stdin.end("ready\n");
+      }
+    });
+    const [code] = await once(test, "close");
+    assert.equal(code, 0, "Native observation did not finish.");
+    assert.ok(acknowledged && !failed, "Missing tracking phase.");
   } finally {
+    fixture.stdin.end();
     const [code] = await finished;
     assert.equal(code, 0, "Reports did not exit cleanly.");
   }

@@ -23,6 +23,7 @@ export const journeys = Object.freeze({
   "micEdit": "typing while waiting for Stop cancels the microphone request",
   "micDenied": "a denied microphone leaves the interrupted request editable",
   "micUnknown": "an unresolved action blocks the switch to voice",
+  "rowConversation": "two spoken guides followed by a typed selection dispatch only the last request",
   "spokenPrevious": "plan a spoken request in the previous window without using the picker",
   "spokenStale": "changing the previous window invalidates a spoken choice",
   "spokenNarrow": "text and app list sharing never include the suggested window",

@@ -90,6 +90,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 step 4 · Reordered rows.** Both guide rectangles matched the foreground Mac fixture and Amber stayed selected. [ ] Measure actual overlay placement and timing in Reports and Finder. Repeat with replacements, duplicate names, movement, interruption and revoked access. [Evidence](docs/benchmarks.md#tracking-a-reordered-report)
 
+**M1 steps 4 and 6 · Follow a correction.** A completed row guide can constrain the next typed or spoken task even after the list moves. The Mac tracking trial checks the new control ID. [ ] Repeat with real speech and an independent Finder observer. Replace a file with another of the same name, then test a long pause and Stop before dispatch. [Evidence](docs/benchmarks.md#following-a-corrected-guide)
+
 **Step 4 is under test.** Preview model-proposed width changes without a confirmation click. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

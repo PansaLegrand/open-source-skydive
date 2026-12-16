@@ -277,6 +277,32 @@ impl Session {
         Ok(id)
     }
 
+    // A completed guide is a constraint for the next request, never an
+    // operation. Pending selections also hold a row but cannot pass this gate.
+    fn completed_guide(&self, turn: u64) -> Option<assist::Reference> {
+        if !self.current(turn)
+            || self.history_turn != Some(turn)
+            || self.scope().is_none()
+            || self.pending_tool.is_some()
+            || self.pending_action.is_some()
+            || self.in_flight.is_some()
+            || self.handsfree.is_some()
+            || self.assist.is_some()
+            || self.issuing
+            || self.capture.is_some()
+            || self.live.is_some()
+        {
+            return None;
+        }
+        self.guided.clone()
+    }
+
+    fn interrupt_for_edit(&mut self, editing_turn: Option<u64>) {
+        let guide = editing_turn.and_then(|turn| self.completed_guide(turn));
+        self.stop_all();
+        self.guided = guide;
+    }
+
     fn stop_all(&mut self) {
         self.launch_task = None;
         self.window_task = None;
@@ -704,6 +730,7 @@ pub fn set_ink_color(
 
 #[tauri::command]
 pub fn emergency_stop(
+    editing_turn: Option<u64>,
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, Runtime>,
@@ -711,7 +738,7 @@ pub fn emergency_stop(
     check_main(&window)?;
     let status = {
         let mut s = lock_session(&state);
-        s.stop_all();
+        s.interrupt_for_edit(editing_turn);
         s.status()
     };
     overlay::hide(&app);
@@ -761,6 +788,19 @@ impl SpeechWindow {
 fn voice_response_allowed(plan: &Plan, approved: Option<&SpeechWindow>) -> bool {
     matches!(plan, Plan::Answer { .. })
         || (approved.is_some() && matches!(plan, Plan::GuideElement { .. }))
+}
+
+fn attach_row_labels(o: &mut WindowObservation, rows: &[(String, Rect)]) {
+    for el in o.elements.iter_mut().filter(|e| e.role == "AXRow") {
+        let mut matches = rows.iter().filter(|(_, bounds)| *bounds == el.bounds);
+        if let Some((name, _)) = matches.next().filter(|(name, _)| {
+            matches.next().is_none() && name.len() <= 192 && !name.chars().any(char::is_control)
+        }) {
+            el.label = name.clone();
+        } else {
+            el.enabled = false;
+        }
+    }
 }
 
 // Each argument is a separate, versioned Tauri IPC field.
@@ -961,17 +1001,24 @@ pub async fn propose(
                     .ok()
                     .and_then(Result::ok)
                     .unwrap_or_default();
-                for el in o.elements.iter_mut().filter(|e| e.role == "AXRow") {
-                    let mut matches = rows.iter().filter(|(_, bounds)| *bounds == el.bounds);
-                    if let Some((name, _)) = matches.next().filter(|(name, _)| {
-                        matches.next().is_none()
-                            && name.len() <= 192
-                            && !name.chars().any(char::is_control)
-                    }) {
-                        el.label = name.clone();
-                    } else {
-                        el.enabled = false;
-                    }
+                attach_row_labels(o, &rows);
+            }
+            // Update the transient history sent to this model call. A slot
+            // from the old AX tree may now refer to a different report.
+            let mut history = history;
+            let mut current_guide = None;
+            if let Some(prior) = &guided {
+                if let Some(frame) = &obs {
+                    let (prior, frame, rows) = (prior.clone(), frame.clone(), rows.clone());
+                    current_guide = tauri::async_runtime::spawn_blocking(move || {
+                        prior.current_id(&frame, &rows, native::review_row)
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                }
+                if let Some(last) = history.last_mut().filter(|t| t.role == "assistant") {
+                    last.content = prior.summary(current_guide.as_deref());
                 }
             }
             let mut context =
@@ -1194,17 +1241,18 @@ pub async fn propose(
                 if let Some(id) =
                     target.filter(|id| o.elements.iter().any(|e| e.id == **id && e.role == "AXRow"))
                 {
-                    let id = id.clone();
+                    let reviewed_id = id.clone();
                     let copy = o.clone();
                     let proof = tauri::async_runtime::spawn_blocking(move || {
-                        assist::Reference::capture(&copy, &id, &rows, native::review_row)
+                        assist::Reference::capture(&copy, &reviewed_id, &rows, native::review_row)
                     })
                     .await
                     .map_err(|_| "Row inspection interrupted.")??;
                     if matches!(plan, Plan::WindowAction { .. })
-                        && guided
-                            .as_ref()
-                            .is_some_and(|prior| !proof.matches_prior(prior))
+                        && guided.as_ref().is_some_and(|prior| {
+                            current_guide.as_deref() != Some(id.as_str())
+                                || !proof.matches_prior(prior)
+                        })
                     {
                         return Err(
                             "The guided item changed. Review a fresh guide before selecting.",
@@ -1873,6 +1921,9 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                 }
                 if !ok {
                     s.control_review = None;
+                    if let Some(row) = s.guided.as_mut() {
+                        row.invalidate();
+                    }
                     s.active_marks.clear();
                     drop(s);
                     shown = None;

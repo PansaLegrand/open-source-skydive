@@ -36,6 +36,7 @@ async function fixture(t, permission=true, previous=null) {
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
+  const edits=[];
   const audio={starts:[], denied:false, stopDelay:null};
   function retire(){
     state.turn_id++;
@@ -104,6 +105,8 @@ async function fixture(t, permission=true, previous=null) {
         return new Promise(resolve=>plans.push({id,args,resolve}));
       }
       case "emergency_stop":
+        if (args.editingTurn != null) edits.push(args.editingTurn);
+        state.active_mark_count=0;
         ++stops;
         retire();
         if (audio.missingStop) return null;
@@ -197,7 +200,7 @@ async function fixture(t, permission=true, previous=null) {
     await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,audio,notify,input,button,submit,deliver,request,complete,retire,speak,
+  return {state,page,plans,starts,permissions,effects,audio,edits,notify,input,button,submit,deliver,request,complete,retire,speak,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
@@ -651,4 +654,34 @@ test(journeys.spokenNarrow,async t=>{
     await f.deliver(0,{plan:{kind:"answer",text:"No window was shared."}});
     assert.equal(f.starts.length,0);
   }
+});
+
+test(journeys.rowConversation,async t=>{
+  const f=await fixture(t);
+  const phrases=["Find the second report.","Wait, the blue one."];
+  for (const [index,name] of ["Green","Blue"].entries()) {
+    await f.page.locator("#mic").click();
+    await eventually(()=>f.state.listening);
+    const turn=await f.speak(phrases[index]);
+    await f.button("Plan in Reports").click();
+    await eventually(()=>f.plans.length===index+1);
+    assert.equal(f.plans[index].args.speechTurn,turn);
+    assert.equal(f.plans[index].args.task,phrases[index]);
+    const element_id="slot-"+index;
+    f.state.active_mark_count=1;
+    await f.deliver(index,{plan:{kind:"guide_element",element_id,label:name,instruction:"Here."},
+      marks:[{element_id,label:name,window_id:win.id}],overlay_shown:true});
+    await f.page.getByText(name,{exact:true}).waitFor();
+    assert.equal(f.starts.length,0);
+  }
+  const field=f.page.locator("#request");
+  await field.fill("Select it.");
+  await field.press("Enter");
+  await eventually(()=>f.plans.length===3);
+  assert.deepEqual(f.edits,[f.plans[1].id]);
+  assert.equal(f.plans[2].args.task,"Select it.");
+  assert.ok(!f.plans[2].args.speechTurn);
+  await f.deliver(2,select("Blue"));
+  await eventually(()=>f.starts.length===1);
+  assert.equal(f.starts[0].args.expectedTurn,f.plans[2].id);
 });

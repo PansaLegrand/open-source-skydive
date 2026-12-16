@@ -99,6 +99,8 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Follow a report through a reorder on Mac.** In a window task with row labels, a guide can follow the same report when its position changes. Run `npm run bench:m1:tracking` for a read-only check in a temporary Reports window. The test needs existing Accessibility access. [Evidence](docs/benchmarks.md#tracking-a-reordered-report)
 
+**Switch from speech to typing.** In the Reports sample, use **Plan in Reports** for “Find the second report” and then “Wait, the blue one.” Once the guide is correct, type “Select it.” The host checks that the model chose the same report in the current list before it can start a selection. [Evidence](docs/benchmarks.md#following-a-corrected-guide)
+
 **Try a conditional task on Mac.** In the paired Reports sample, ask “First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged.” Watch which controls the agent checks. A supported change proceeds after the interruptible preview. [Three model trials with synthetic controls](docs/benchmarks.md#conditional-control-planning) cover both no-change outcomes. A live desktop trial remains open.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).

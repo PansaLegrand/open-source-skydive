@@ -81,6 +81,43 @@ impl Reference {
         Ok(())
     }
 
+    pub(crate) fn invalidate(&mut self) {
+        // Keep an expired constraint until the next request. Dropping it
+        // could turn a failed lookup into an unconstrained selection.
+        self.expires = Instant::now();
+    }
+
+    pub(crate) fn current_id(
+        &self,
+        obs: &WindowObservation,
+        rows: &Rows,
+        lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
+    ) -> Option<String> {
+        if !same_target(&obs.window, &self.window)
+            || !self.is_fresh(Instant::now())
+            || self.list_hash != list_hash(rows)
+        {
+            return None;
+        }
+        let mut hits = obs
+            .elements
+            .iter()
+            .filter(|e| e.role == "AXRow" && e.label == self.name);
+        let id = &hits.next()?.id;
+        if hits.next().is_some() || id.trim().is_empty() {
+            return None;
+        }
+        let current = Self::capture(obs, id, rows, lookup).ok()?;
+        current.matches_prior(self).then(|| id.clone())
+    }
+
+    pub(crate) fn summary(&self, id: Option<&str>) -> String {
+        match id {
+            Some(id) => format!("Guided observed {:?}. The same item now has ID {id:?}. No selection was requested by the guide.", self.name),
+            None => "The previous row could not be verified. Ask for clarification or give a fresh guide before any selection.".into(),
+        }
+    }
+
     pub(crate) fn matches_prior(&self, prior: &Self) -> bool {
         same_target(&self.window, &prior.window)
             && prior.is_fresh(Instant::now())
@@ -176,6 +213,24 @@ mod tests {
             })
             .unwrap();
         assert_eq!(ink.bounds, moved);
+        let mut refreshed = obs.clone();
+        refreshed.elements[0].id = "fresh-id".into();
+        refreshed.elements[0].bounds = moved;
+        refreshed.elements.push(UiElement {
+            label: "Green Report".into(),
+            ..obs.elements[0].clone()
+        });
+        let locate = |frame: &WindowObservation, binding| {
+            reference.current_id(frame, &reordered().visible, |_, _| Ok((moved, binding)))
+        };
+        let current = locate(&refreshed, 9);
+        assert_eq!(current.as_deref(), Some("fresh-id"));
+        let summary = reference.summary(current.as_deref());
+        assert!(summary.contains("fresh-id") && !summary.contains("old-slot"));
+        assert!(locate(&refreshed, 10).is_none());
+        refreshed.elements[1].label = "Blue Report".into();
+        assert!(locate(&refreshed, 9).is_none());
+        assert!(!reference.summary(None).contains("Blue Report"));
         assert!(reference
             .resolve("old-slot", &w, &reordered().visible, Instant::now())
             .is_err());
@@ -219,27 +274,47 @@ mod tests {
         let visible = native::review_rows(&w).unwrap();
         let name = "Blue Report";
         let bounds = visible.iter().find(|r| r.0 == name).unwrap().1;
+        attach_row_labels(&mut obs, &visible);
         let el = obs
             .elements
-            .iter_mut()
+            .iter()
             .find(|el| el.role == "AXRow" && el.bounds == bounds)
             .unwrap();
-        el.label = name.into();
+        assert_eq!(el.label, name);
         let id = el.id.clone();
         let reference = Reference::capture(&obs, &id, &visible, native::review_row).unwrap();
         let mut ink = mark(&obs, &id);
         for phase in ["before", "after"] {
             let current = Desktop.resolve_window(Scope::from(&w)).unwrap();
+            assert!(current.is_focused, "Reports lost focus {phase} reorder");
+            assert!(
+                same_target(&current, &w),
+                "Reports identity changed {phase} reorder"
+            );
             reference
                 .track(&current, &mut ink, native::tracked_row)
-                .unwrap();
+                .unwrap_or_else(|e| panic!("{phase} reorder: {e}"));
             let b = ink.bounds;
             println!("tracking_{phase}={:?}", [b.x, b.y, b.width, b.height]);
             if phase == "before" {
-                std::thread::sleep(Duration::from_secs(2));
+                use std::io::Write;
+                std::io::stdout().flush().unwrap();
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).unwrap();
+                assert_eq!(line.trim(), "ready");
             }
         }
         assert!(ink.bounds.y < bounds.y);
+        let mut after = Desktop.snapshot(Scope::from(&w), 2).unwrap();
+        let rows = native::review_rows(&after.window).unwrap();
+        attach_row_labels(&mut after, &rows);
+        let refreshed = reference
+            .current_id(&after, &rows, native::review_row)
+            .unwrap();
+        assert!(after
+            .elements
+            .iter()
+            .any(|e| e.id == refreshed && e.bounds == ink.bounds));
     }
 
     #[test]

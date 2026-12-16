@@ -122,10 +122,16 @@ final class Reports: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     window.delegate = self
     emit("start")
     #if M1_TRACKING
-    // Only compiled into the disposable tracking trial. The independent
-    // fixture changes its own order. The observer has no input channel.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.swapRows() }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { self.window.close() }
+    // The trial harness sends a single phase change. Never read a
+    // requested name, selection, coordinate or measurement from the observer.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { self.window.close() }
+    DispatchQueue.global().async {
+      if readLine() == "reorder" {
+        DispatchQueue.main.async { self.swapRows() }
+        _ = readLine()
+      }
+      DispatchQueue.main.async { self.window.close() }
+    }
     #endif
   }
 

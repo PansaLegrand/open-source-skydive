@@ -340,18 +340,12 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
             return None;
         }
         let mut run = session.handsfree.take()?;
-        // Preserve a completed read-only guide only for the very next phrase.
-        let guided = if run
-            .last_final
-            .is_some_and(|(generation, _)| generation == run.lease.generation)
-            && run.lease.generation.checked_add(1) == Some(packet.generation)
-        {
-            session.guided.take()
-        } else {
-            None
-        };
+        // Planning consumes the listener, so the next scoped voice
+        // request starts at generation one in a new listener.
+        let first = run.lease.generation == 0 && packet.generation == 1;
+        let guided = if first { session.guided.take() } else { None };
         // Only the first uninterrupted utterance can use the original hint.
-        let candidate = if run.lease.generation == 0 && packet.generation == 1 {
+        let candidate = if first {
             session.candidate.take()
         } else {
             None
@@ -529,22 +523,25 @@ fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
     );
 }
 
+fn begin_listening(s: &mut Session, expected_turn: u64, signal: Arc<Signal>) -> Answer<u64> {
+    if !s.current(expected_turn) || s.handsfree.is_some() || s.capture.is_some() {
+        return Err("The request changed. Check the selected app and try again.");
+    }
+    let guide = s.completed_guide(expected_turn);
+    let candidate = s.candidate.take();
+    let turn = s.begin_turn()?;
+    s.candidate = candidate;
+    s.guided = guide;
+    s.handsfree = Some(Run::new(signal));
+    Ok(turn)
+}
+
 pub(crate) fn start(app: &AppHandle, rt: &Runtime, expected_turn: u64) -> Answer<u64> {
     if smoke_requested() {
         return Err("Speech is disabled during smoke checks.");
     }
     let signal = Signal::new();
-    let turn = {
-        let mut s = lock_session(rt);
-        if !s.current(expected_turn) || s.handsfree.is_some() || s.capture.is_some() {
-            return Err("The request changed. Check the selected app and try again.");
-        }
-        let candidate = s.candidate.take();
-        let turn = s.begin_turn()?;
-        s.candidate = candidate;
-        s.handsfree = Some(Run::new(signal.clone()));
-        turn
-    };
+    let turn = begin_listening(&mut lock_session(rt), expected_turn, signal.clone())?;
     overlay::hide(app);
     let worker = signal.clone();
     let runtime = rt.clone();
@@ -682,6 +679,96 @@ mod tests {
             }
             assert!(s.spoken_candidate(turn, token).is_err());
             assert!(s.scope().is_none() && s.pending_tool.is_none());
+        }
+    }
+
+    fn completed_report() -> (Session, u64) {
+        let mut s = Session::new();
+        let turn = s.begin_turn().unwrap();
+        let window = assist::tests::target();
+        let bounds = Rect {
+            x: -720.,
+            y: 120.,
+            width: 240.,
+            height: 30.,
+        };
+        let frame = WindowObservation {
+            window: window.clone(),
+            revision: 1,
+            captured_at_ms: 0,
+            cursor: None,
+            semantic_available: true,
+            elements: vec![native::UiElement {
+                id: "row-a".into(),
+                role: "AXRow".into(),
+                label: "Blue Report".into(),
+                enabled: true,
+                value: None,
+                bounds,
+            }],
+        };
+        let guide = Plan::GuideElement {
+            element_id: "row-a".into(),
+            label: "Blue".into(),
+            instruction: "Here.".into(),
+        };
+        s.active_marks = build_marks(&guide, Some(&frame), 1, DEFAULT_INK).0;
+        s.guided = Some(
+            assist::Reference::capture(
+                &frame,
+                "row-a",
+                &[("Blue Report".into(), bounds)],
+                |_, _| Ok((bounds, 7)),
+            )
+            .unwrap(),
+        );
+        s.selected_window = Some(Scope::from(&window));
+        s.last_observation = Some(frame);
+        s.push_history("Wait, the blue one.", "Guided Blue Report".into());
+        (s, turn)
+    }
+
+    #[test]
+    fn completed_guide_is_only_a_constraint_for_the_next_voice_or_typed_request() {
+        let (mut s, turn) = completed_report();
+        let signal = Signal::new();
+        signal.ready.store(true, Ordering::Release);
+        begin_listening(&mut s, turn, signal.clone()).unwrap();
+        apply(&mut s, &signal, packet(&signal, CommandEvent::Onset)).unwrap();
+        let request = apply(
+            &mut s,
+            &signal,
+            packet(&signal, CommandEvent::Final("Select it.".into())),
+        )
+        .unwrap();
+        assert_eq!(request.text, "Select it.");
+        assert!(s.guided.is_some() && s.active_marks.is_empty());
+        assert!(s.pending_tool.is_none() && s.pending_action.is_none());
+        apply(&mut s, &signal, packet(&signal, CommandEvent::Onset)).unwrap();
+        assert!(s.guided.is_none());
+
+        let (mut s, turn) = completed_report();
+        s.interrupt_for_edit(Some(turn));
+        assert!(s.guided.is_some() && s.pending_tool.is_none() && s.active_marks.is_empty());
+        s.interrupt_for_edit(None);
+        assert!(s.guided.is_none());
+
+        for mode in 0..3 {
+            let (mut s, turn) = completed_report();
+            match mode {
+                0 => s.interrupt_for_edit(Some(turn + 1)),
+                1 => s.interrupt_for_edit(None),
+                _ => {
+                    s.pending_tool = Some(assist::PendingTool {
+                        tool: agent::WindowTool::SelectRow {
+                            element_id: "row-a".into(),
+                        },
+                        expires: Instant::now() + Duration::from_secs(30),
+                    });
+                    s.interrupt_for_edit(Some(turn));
+                }
+            }
+            assert!(s.guided.is_none() && s.pending_tool.is_none());
         }
     }
 
