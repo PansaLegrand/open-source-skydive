@@ -245,7 +245,17 @@ fn sales_trial(plan: Plan, folder: &Path) {
     let out = folder.join(filename);
     let verifier =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../benchmarks/sales-report/check.py");
-    let status = Command::new(if cfg!(windows) { "python" } else { "python3" })
+    let mut scorer = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("SKY_")
+        {
+            scorer.env_remove(key);
+        }
+    }
+    let status = scorer
         .arg("-I")
         .arg(verifier)
         .arg(&out)

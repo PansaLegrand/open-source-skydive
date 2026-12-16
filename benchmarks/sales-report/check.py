@@ -37,8 +37,15 @@ def verify(path, reviewed):
     summary = " ".join(lines)
     check_facts(summary)
     # Negative controls distinguish a wrong day and a missing or corrupt figure.
-    for bad in [summary.replace("15 2026", "16 2026").replace("15, 2026", "16, 2026"), summary.replace("30,000", "29,999").replace("30000", "29999"),
-                summary.replace("20%", "-20%"), summary.replace("300 ", "301 ")]:
+    normalized = " ".join(summary.replace(",", "").split())
+    for bad in (
+        normalized.replace("15 2026", "16 2026"),
+        normalized.replace("$30000", "$29999"),
+        normalized.replace("20%", "-20%"),
+        " ".join("301" if word.strip(".:;()[]*+—") == "300" else word
+                 for word in normalized.split()),
+    ):
+        require(bad != normalized, "Negative control did not alter the summary")
         try:
             check_facts(bad)
         except ValueError:

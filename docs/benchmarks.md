@@ -393,3 +393,9 @@ The WebView test exercises the draft handoff and double-click suppression. Rust 
 The two-call synthetic browser test now uses December 15 and December 16 labels and a December 16 task clock. The request contains only the relative date. Kie selected the December 15 control. The scenario-specific example was removed from the planner instructions before this run. Unit tests check year rollover, both March boundaries and retention across the launch review. Unavailable local dates stay absent. Text-only spoken questions and read-only speech guides omit calendar data.
 
 The independent screenshot probe with the same task clock returned a disallowed file proposal. Native validation rejected it before draft creation. This was a model routing failure, with no file or permission created.
+
+## Read-only vision planning
+
+The same relative-date request previously produced a blocked file proposal. With the read-only instruction set, the Kie Responses probe returned the December 15 summary in 25.17 seconds. The test created a Word document through simulated review and picker choices, reopened it and verified the text, fixture date and figures. Online led at $18,000. Net sales rose 20% to $30,000 from $25,000. A separate Export PDF localization probe landed at (882, 141) on the 0–1000 grid in 39.85 seconds. These single runs measure neither interactive latency targets nor general accuracy.
+
+The native regression enumerates prohibited image proposals with valid-looking arguments. It checks that the visual instructions omit each action and that validation independently refuses every one. Both Responses and Chat Completions select the instructions from the actual attachment state.

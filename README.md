@@ -41,6 +41,8 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Ask for yesterday’s report.** The planner gets the local date and the previous calendar date for a task. An approved launch follow-up keeps those dates even if midnight passes. Specify a different reporting timezone when needed. [Evidence](docs/benchmarks.md#relative-report-dates)
 
+**Images are read-only.** For screenshots the model can answer, clarify or point. It receives no file or window action tools. Making a Word draft is a separate local choice. [Evidence](docs/benchmarks.md#read-only-vision-planning)
+
 **Try a conditional task on Mac.** In the paired Reports sample, ask “Check Show details and turn it on if it’s off.” The model can request a native state check, then answer or propose a change to that exact control. Review the proposed effect before **Run once**. A permission failure leaves the control unchanged. This [synthetic model test](docs/benchmarks.md#typed-desktop-tools) still needs a live desktop trial.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).

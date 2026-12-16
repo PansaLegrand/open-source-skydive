@@ -1,11 +1,12 @@
 //! Build Responses requests from the same trusted observations as Chat Completions.
 //! No hosted tools. A completed text item is still only a local planner proposal.
-use super::{Turn, INSTRUCTIONS};
+use super::{instructions, Turn};
 use serde_json::{json, Value};
 
 pub(super) fn request(model: &str, history: &[Turn], text: &str, image: Option<&str>) -> Value {
-    let mut input =
-        vec![json!({"role":"system","content":[{"type":"input_text","text":INSTRUCTIONS}]})];
+    let mut input = vec![
+        json!({"role":"system","content":[{"type":"input_text","text":instructions(image.is_some())}]}),
+    ];
     for turn in history {
         let ty = if turn.role == "assistant" {
             "output_text"
@@ -43,6 +44,14 @@ mod tests {
         ];
         let payload = request("gpt-6-sol", &history, "The other one", Some("image"));
         assert_eq!(payload["input"][0]["role"], "system");
+        assert_eq!(
+            payload["input"][0]["content"][0]["text"],
+            instructions(true)
+        );
+        assert_eq!(
+            request("custom", &[], "test", None)["input"][0]["content"][0]["text"],
+            instructions(false)
+        );
         assert_eq!(payload["input"][1]["content"][0]["type"], "input_text");
         assert_eq!(payload["input"][2]["content"][0]["type"], "output_text");
         assert_eq!(
