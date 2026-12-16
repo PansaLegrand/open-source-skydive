@@ -240,7 +240,7 @@ cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 The document tests require Python 3.9 or later on PATH. The desktop app itself does not use Python. Run `npm run bench:documents` to reproduce the package verification and WebView tests.
 
-The [real desktop scorecard](benchmarks/core/README.md) tracks 25 tasks across both platforms. [Core milestones A–D](ROADMAP.md#core-milestones-ad) remain open.
+The [real desktop scorecard](benchmarks/core/README.md) tracks 25 tasks across both platforms. Run `npm run bench:observe -- --provider kie.ai` for the next assigned physical trial. [Core milestones A–D](ROADMAP.md#core-milestones-ad) remain open.
 
 The [Pages check](docs/benchmarks.md#b10-document-request) includes the desktop smoke test, a simulated task runner and an independent document checker. The [Mac diagnostic](docs/first-task.md#read-only-mac-inventory) counts accessible controls in a disposable editor without invoking them. The [Windows resize trial](docs/benchmarks.md#05-build-checks) ran on a hosted desktop. See the [engineering charter](AGENT.md) for the full pre-commit checks.
 

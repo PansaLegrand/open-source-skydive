@@ -67,3 +67,33 @@ test("provider can be pinned or inferred and never mixed",()=>{
     assert.throws(()=>score([{...build(1)[0],provider:v}]));
   }
 });
+
+test("the observer imports one assigned trial, hashes its evidence and refuses replay and private fields",async t=>{
+  const {collect,combine,nextTrial}=await import("./observe.mjs");
+  const fs=await import("node:fs");
+  const {join}=await import("node:path");
+  const {tmpdir}=await import("node:os");
+  const temp=fs.mkdtempSync(join(tmpdir(),"observer-"));
+  t.after(()=>fs.rmSync(temp,{recursive:true,force:true}));
+  const root=join(temp,"rows");fs.mkdirSync(root);
+  const observation=join(temp,"observation"), proof=join(temp,"proof");
+  const {evidence,...row}=build(1)[0];
+  fs.writeFileSync(proof,"independent evidence");
+  const setup={root,os:"macos",commit:row.commit,observation,proof};
+  fs.writeFileSync(observation,JSON.stringify(row));
+  assert.throws(()=>collect({...setup,os:"windows"}));
+  assert.throws(()=>collect({...setup,provider:"other"}));
+  const result=collect(setup);
+  assert.equal(result.recorded,1);
+  assert.equal(result.completion,null);
+  assert.throws(()=>collect(setup));
+  assert.equal(nextTrial([row],"macos").slot,matrix[1].slot);
+  const saved=JSON.parse(fs.readFileSync(join(root,row.slot+".json")));
+  assert.equal(saved.evidence,createHash("sha256").update("independent evidence").digest("hex"));
+  fs.writeFileSync(observation,JSON.stringify({...row,slot:matrix[2].slot,run:randomUUID(),transcript:"private"}));
+  assert.throws(()=>collect(setup));
+  fs.writeFileSync(observation,JSON.stringify({...row,slot:matrix[2].slot,run:randomUUID()}));
+  assert.throws(()=>collect(setup));
+  assert.throws(()=>combine([root],row.commit,undefined,join(temp,"all.jsonl")));
+  assert.equal(fs.readdirSync(root).length,1);
+});

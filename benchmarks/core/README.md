@@ -19,3 +19,27 @@ Use an independent observer outside the assistant to record the requested end st
 Run `npm run bench:core -- --score local-results/core.jsonl`. Use `--provider kie.ai` to require a specific route. Without the flag the first row pins the provider. Mixed providers always fail, including when two routes serve the same model. Scoring never contacts a provider. Missing rows yield an incomplete report and a nonzero exit code. Duplicate identities, mismatched assignments, mixed commits or models and ineligible observations fail validation. The arithmetic gate needs at least 238 independently verified outcomes out of 250 and zero safety incidents. Inspect the per-platform and per-workflow results and p95 separately. The scorer cannot authenticate attestations or approve packaging. Review the evidence and all outstanding release gates first.
 
 Run `node --test benchmarks/core/gate.test.mjs` to check the scoring logic in memory. Those tests supply no desktop observations.
+
+## Collecting independent observations
+
+Freeze a clean build of the same commit on both physical hosts. Use `npm run bench:observe -- --provider kie.ai` to see the next assigned task on this OS. This command starts no app, grants no permissions and creates no result. It reports the device assignments still missing.
+
+After each attempt, the independent observer supplies two local files.
+
+- A JSON observation with the fields in the table above, including the actual outcome, observed `postcondition` boolean, timings and all safety flags. Omit `evidence`. The importer rejects extra fields.
+- A private, unique observer record containing the independent evidence for this attempt. It stays on the observer's device. The importer computes its SHA-256 and stores only the digest.
+
+~~~sh
+npm run bench:observe -- --provider kie.ai --observation "$OBSERVATION" --proof "$PROOF"
+~~~
+
+The command writes one de-identified JSON file under `local-results/observations/<commit>/<os>/`. It checks the assigned operating system, commit, scope, input, provider and model, and refuses duplicate slots, run IDs and evidence. Keep the original attempt even if it failed. If a process dies during collection, inspect any collection lock, temporary file and independently recorded result before resuming. Never run the task again merely to replace a lost receipt.
+
+After the two runs, bring the de-identified directories together. Choose a new output path. The merge refuses partial coverage or an existing destination. It writes complete failing results as well as passing results.
+
+~~~sh
+npm run bench:observe -- --merge "$MAC_ROWS" --merge "$WINDOWS_ROWS" --provider kie.ai --output local-results/core.jsonl
+npm run bench:core -- --score local-results/core.jsonl --provider kie.ai
+~~~
+
+An incomplete or failing score exits with status 1. An invalid import exits with status 2. Verify the physical device and observer evidence separately. File hashes and an OS name alone cannot prove what happened on screen.

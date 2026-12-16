@@ -716,3 +716,9 @@ Run `npm run bench:guide:group` with Accessibility access on an interactive Mac.
 ## Unsaved draft and press checks
 
 The native fake tests cover menu expansion, selection replacement, cancellation, changed process and object, stale revision and a lost receipt. UTF-16 tests cover emoji boundaries, insertion, replacement, append and restoration. The launcher's 44 simulated interactions include a check that an editor grant clears the visual choice and cannot carry into the next task. The Windows driver, including the running Word automation path, passed the Windows GNU cross-target lint build on an Apple Silicon Mac. These checks do not certify Office, live Pages or actual device Undo.
+
+## Core D qualification preflight
+
+**17 December 2026 · Mac arm64 · application commit 78ab088.** Kie.ai Sol streamed eight metered requests and eight heartbeats. Six synthetic decisions passed in 125.432 s including startup. The Pages intent took 8.742 s, find 6.703 s, correction 11.159 s, selection 6.837 s, three conditional calls 21.118 s and vision 66.419 s. Both local SSE transports passed six cases each. The AppKit group test and the local Chrome stream and capture test passed again. No sub-two-second result.
+
+The physical [qualification ledger](../benchmarks/core/README.md#collecting-independent-observations) had **0 recorded attempts**. The Mac run sheet still needs 125 observations including 50 spoken requests. The Windows side needs 125 observations including 75 spoken requests. The available Mac had no separate disposable user, no Windows desktop and no Word or PowerPoint installation in Applications. Genuine speech, user takeover, wrong-target rate and completion remain unmeasured. Do not count local fixtures, cross-compilation, the provider trial or a generated run sheet toward D.
