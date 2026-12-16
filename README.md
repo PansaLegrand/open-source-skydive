@@ -15,6 +15,8 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 **Developer preview.** Typing works on both platforms. Voice builds include experimental on-device English transcription for Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
+**See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
+
 **Contributions and stars are welcome.** If you’d like to help, [share a reproducible task or a bug](https://github.com/PansaLegrand/open-source-skydive/issues), [contribute code or tests](CONTRIBUTING.md), or [star the project on GitHub](https://github.com/PansaLegrand/open-source-skydive). A short example of where the assistant got stuck is especially useful. Please use sample data and leave out personal information.
 
 ## Where we stand

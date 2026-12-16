@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { release } from "node:os";
 import { fileURLToPath } from "node:url";
-import { parseArgs, parseEnv } from "node:util";
+import { parseArgs } from "node:util";
+import { plannerProfile, testBinary } from "./planner.mjs";
 import { compare, javascript, markdown, required, rust, schema, voice } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -27,15 +28,7 @@ function git(...args) {
   if (r.code !== 0) throw Error("Cannot determine Git revision.");
   return r.output.trim();
 }
-const live = {};
-if (values.live) {
-  if (process.env.CI) throw Error("Run paid probes locally.");
-  const keys = ["SKY_LLM_PROTOCOL", "SKY_LLM_MODEL", "SKY_LLM_BASE", "SKY_LLM_KEY"];
-  const source = keys.some(k => k in process.env) ? process.env : parseEnv(readFileSync(".env.local", "utf8"));
-  for (const key of keys) live[key] = source[key];
-  if (keys.some(k => !live[k]?.trim()) || !["responses","chat"].includes(live.SKY_LLM_PROTOCOL) ||
-      !/^[\w./-]{1,96}$/.test(live.SKY_LLM_MODEL)) throw Error("Supply one complete planner profile.");
-}
+const live = values.live ? plannerProfile() : {};
 const profile = ["offline", values.browser && "browser", values.voice && "voice", values.live && "live"].filter(Boolean).join("+");
 const report = {
   schema, version, commit: git("rev-parse", "HEAD"),
@@ -96,13 +89,7 @@ let binary;
 if ((values.live || values.browser) && report.suites.every(s => s.status !== "fail")) {
   // Build before introducing any planner credentials. Only the selected test binary gets the profile.
   const built = execute("cargo", ["test","--locked",...manifest,"--no-run","--message-format=json"]);
-  if (built.code === 0) {
-    for (const line of built.output.trim().split("\n")) {
-      const event = JSON.parse(line);
-      if (event.reason === "compiler-artifact" && event.profile.test &&
-          event.target.name === "open-source-skydive" && event.executable) binary = event.executable;
-    }
-  }
+  binary = testBinary(built);
 }
 const chrome = "session::copies::tests::browser::";
 if (values.browser && binary) {

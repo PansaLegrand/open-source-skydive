@@ -429,3 +429,11 @@ December 16, 2026 · Kie Responses · GPT-6 Sol · three synthetic states of the
 | Compact, details off | 1 | 2 | Stopped after checking Comfortable | 15.17 s |
 
 The full live probe took 52.29 seconds. These are individual observations, not latency targets. Offline tests cover early termination, repeated and excess reads, changed evidence, a missing observation, Stop, and a substituted target. The WebView displays the host observations as plain text and clears them when the review ends. The full release profile now includes this probe under `--live`. The earlier 14-suite report predates it.
+
+## Conditional demo replay
+
+The [one-file demo](../benchmarks/brain/index.html) replays the three conditional trials above. Save it locally and open it, or run `npm run demo:brain` from the checkout. The default playback is 5×. Choose **Actual speed** for the recorded intervals, or **Show result** to skip ahead. It displays observations and decisions only. It uses no credentials, microphone or desktop control.
+
+For a fresh paid run, configure the [planner](models.md#responses-planner) and use `npm run demo:brain -- --live`. This builds the desktop tests before loading credentials into the selected test process. Each of the three synthetic cases can make up to four calls. A failed probe leaves earlier recordings unchanged. A successful run writes a new standalone file under `local-results/brain/`. Add `--no-open` to print the path without starting a browser.
+
+A second Kie run on December 16, 2026 reproduced the three decisions in 17.78, 19.15 and 11.00 seconds respectively. Both recordings passed Chrome playback checks at 390 and 1,120 pixels wide. No run issued desktop input. The [paired sample procedure](local-assist.md#mac-first-action) is a separate test.

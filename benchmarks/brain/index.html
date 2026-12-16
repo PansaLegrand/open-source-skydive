@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Open Source Skydive · One request, three outcomes</title>
+<style>
+:root{color-scheme:light;--paper:#f6f5ed;--ink:#123e39;--muted:#516963;--line:#d6ded4;--accent:#0c6b59;--mint:#dff3df;--lime:#dcfb83;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:1080px;margin:auto;padding:28px 36px 32px}
+header,.brand,.toolbar,.buttons,footer,.row,.top,.event{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{border-bottom:1px solid var(--line);padding-bottom:18px}
+.brand{font-weight:680;font-size:18px;letter-spacing:-.5px}
+small,.eyebrow,time{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase}
+small,.eyebrow,footer{color:var(--muted)}
+h1{margin:34px 0 14px;font:normal clamp(36px,5vw,62px)/1.07 Georgia,serif;letter-spacing:-.042em}
+blockquote{font-size:18px;max-width:845px;line-height:1.55;margin:0 0 24px}
+button,select{font:inherit;border:0;color:inherit;cursor:pointer;background:transparent}
+button:focus-visible,select:focus-visible{outline:3px solid #378cf1;outline-offset:4px}
+nav{display:flex;gap:8px;margin:0 0 15px;flex-wrap:wrap}
+nav button{border:1px solid #becdc3;border-radius:30px;padding:9px 16px;font-size:14px;font-weight:550}
+nav span{font:12px ui-monospace,monospace;margin-right:8px;opacity:.72}
+nav button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+nav button:hover{box-shadow:0 0 0 2px #0c6b5933}
+.stage{display:grid;grid-template-columns: .95fr 1.05fr;min-height:326px;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:white}
+section{padding:28px 28px 24px;min-width:0}
+.top{margin-bottom:28px}
+h2{font-size:21px;letter-spacing:-.5px;margin:0}
+.row{padding:20px 8px;border-bottom:1px solid var(--line);font-size:15px}
+.row.active{background:var(--mint);border-radius:9px;box-shadow:0 0 0 2px var(--accent);border-color:transparent}
+.switch{display:inline-flex;background:#eef1ef;padding:3px;gap:1px;border-radius:8px}
+.switch span{font-size:13px;padding:5px 10px;font-weight:550;color:#60746d}
+.switch .chosen{background:white;color:var(--ink);border-radius:6px;box-shadow:0 1px 4px #1d463924}
+.toggle{display:flex;align-items:center;gap:9px;font-size:14px}
+.toggle i{display:block;background:#9daea8;width:36px;height:21px;padding:3px;border-radius:20px}
+.toggle i:before{content:"";display:block;width:15px;height:15px;background:white;border-radius:50%}
+.toggle.on i{background:var(--accent)}
+.toggle.on i:before{margin-left:15px}
+.note{font-size:14px;color:var(--muted);margin:22px 8px 0}
+.agent{background:var(--ink);color:white;display:flex;flex-direction:column}
+.agent .top{margin-bottom:19px}
+.agent .eyebrow{color:#b6d6c6}
+.event{border-top:1px solid #ffffff29;padding:11px 0;font-size:15px}
+.event b{color:var(--lime);margin-right:10px}
+time{color:#c1d7cd;letter-spacing:0;font-size:12px;text-transform:none}
+#result{margin-top:auto;padding-top:18px}
+#result strong{font-size:19px;color:var(--lime);letter-spacing:-.3px}
+#result p{margin:4px 0;font-size:15px;line-height:1.45}
+.toolbar{margin-top:16px}
+.buttons{gap:8px}
+#play{background:var(--lime);color:var(--ink);font-weight:650;padding:10px 20px;border-radius:28px}
+#skip,select{font-size:14px;padding:7px}
+#skip:disabled{color:var(--muted);opacity:.5;cursor:default}
+footer{border-top:1px solid var(--line);font-size:13px;margin-top:22px;padding-top:15px}
+@media(max-width:760px){main{padding:18px 16px}header,footer,.toolbar{flex-wrap:wrap}.stage{grid-template-columns:1fr}section{padding:20px}.top{margin-bottom:12px}.row{padding:15px 4px}.switch span{padding:5px 7px}.note{margin:16px 0 0}blockquote{font-size:16px}h1{margin-top:24px}.agent{min-height:298px}nav button{font-size:13px;padding:7px 10px}nav span{margin-right:4px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#123e39"/><path d="M6 10l10 6 10-6M9 17l7 5 7-5" stroke="#dcfb83" stroke-width="3" stroke-linecap="round" fill="none"/></svg>Open Source Skydive</div>
+  <small>Recorded model calls · Synthetic controls</small>
+</header>
+<h1>One request, three outcomes</h1>
+<blockquote id="request"></blockquote>
+<nav aria-label="Choose a recorded scenario">
+<button aria-pressed="true"><span>01</span>Details off</button>
+<button aria-pressed="false"><span>02</span>Already on</button>
+<button aria-pressed="false"><span>03</span>Compact view</button>
+</nav>
+<div class="stage">
+  <section>
+    <div class="top"><h2>Skydive Reports</h2><div class="eyebrow">Sample window</div></div>
+    <div class="row" id="view">View<div class="switch"><span>Compact</span><span>Comfortable</span></div></div>
+    <div class="row" id="details">Show details<div class="toggle"><span></span><i></i></div></div>
+    <p class="note">The model sees the control names first. It has to ask for each state it needs.</p>
+  </section>
+  <section class="agent" aria-live="polite">
+    <div class="top"><h2>Agent activity</h2><div id="counter" class="eyebrow"></div></div>
+    <div id="events"></div>
+    <div id="result"><strong></strong><p></p></div>
+  </section>
+</div>
+<div class="toolbar">
+  <div class="buttons"><button id="play">Replay</button><button id="skip">Show result</button></div>
+  <select id="speed" aria-label="Playback speed">
+    <option value="5">5× playback</option><option value="1">Actual speed</option>
+  </select>
+</div>
+<footer><span id="source"></span><span>No desktop action was executed.</span></footer>
+</main>
+<script type="application/json" id="recording">{"request": "First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged. Explain briefly if no change is needed.", "date": "2026-12-16", "model": "Kie · GPT-6 Sol", "runs": [{"checks": [{"fact": "Comfortable · selected", "ms": 5757}, {"fact": "Show details · off", "ms": 12461}], "comfortable": true, "decision": {"kind": "window_action", "tool": {"element_id": "ax:0.1", "operation": "toggle"}}, "details": false, "ms": 18672}, {"checks": [{"fact": "Comfortable · selected", "ms": 7788}, {"fact": "Show details · on", "ms": 12587}], "comfortable": true, "decision": {"kind": "answer", "text": "No change needed: Comfortable view is selected, and Show details is already on."}, "details": true, "ms": 18445}, {"checks": [{"fact": "Comfortable · not selected", "ms": 5992}], "comfortable": false, "decision": {"kind": "answer", "text": "Comfortable view is not selected, so I’m leaving everything unchanged."}, "details": false, "ms": 15173}]}</script>
+<script>
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("recording").textContent);
+$("request").textContent = "“" + data.request + "”";
+$("source").textContent = data.model + " · " + data.date + " · Recorded times shown";
+const tabs = [...document.querySelectorAll("nav button")];
+const seconds = ms => (ms/1000).toFixed(2) + " s";
+let selected=0, timer;
+function render(step) {
+  const run=data.runs[selected], finished=step>run.checks.length;
+  const total=run.checks.length+1;
+  $("counter").textContent=finished ? total + " calls · " + seconds(run.ms) : "Call " + (step+1);
+  $("view").classList.toggle("active",step===1);
+  $("details").classList.toggle("active",step===2 && !finished);
+  $("events").replaceChildren();
+  for(const check of run.checks.slice(0,step)){
+    const row=document.createElement("div"), label=document.createElement("span");
+    const icon=document.createElement("b"), time=document.createElement("time");
+    row.className="event"; icon.textContent="✓"; time.textContent=seconds(check.ms);
+    label.append(icon,check.fact);row.append(label,time);$("events").append(row);
+  }
+  const title=$("result").querySelector("strong"), caption=$("result").querySelector("p");
+  if(!finished) {
+    title.textContent=step ? "Checking the request…" : "Reading the request…";
+    caption.textContent=step ? "The agent has the latest observation." : "No control states have been shared yet.";
+  } else if(run.decision.kind==="window_action"){
+    title.textContent="Proposed change · Awaiting approval";
+    caption.textContent="Turn on Show details. The host would recheck both controls before acting.";
+  } else {
+    title.textContent="No change proposed";
+    caption.textContent=run.decision.text;
+  }
+  $("play").textContent=finished ? "Replay" : "Restart";
+  $("skip").disabled=finished;
+}
+function play(index){
+  clearTimeout(timer);
+  selected=index;
+  const run=data.runs[index];
+  tabs.forEach((t,i)=>t.setAttribute("aria-pressed",String(i===index)));
+  document.querySelectorAll(".switch span").forEach((el,i)=>el.classList.toggle("chosen",i===Number(run.comfortable)));
+  document.querySelector(".toggle").classList.toggle("on",run.details);
+  document.querySelector(".toggle span").textContent=run.details ? "On" : "Off";
+  const times=[0,...run.checks.map(c=>c.ms),run.ms];
+  function tick(i){
+    render(i);
+    if(i<times.length-1) timer=setTimeout(()=>tick(i+1),(times[i+1]-times[i])/Number($("speed").value));
+  }
+  tick(0);
+}
+tabs.forEach((t,i)=>t.onclick=()=>play(i));
+$("play").onclick=$("speed").onchange=()=>play(selected);
+$("skip").onclick=()=>{clearTimeout(timer);render(4)};
+play(0);
+</script>
+</body>
+</html>
