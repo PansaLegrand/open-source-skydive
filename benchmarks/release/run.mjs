@@ -91,7 +91,7 @@ function skip(id, kind, reason) {
 if (values.voice) {
   run("speech", "synthetic audio", process.execPath, ["scripts/bench-offline-voice.mjs"], voice);
 } else skip("speech", "synthetic audio", "opt in on Mac");
-const probes = ["intent", "correction", "row_tools", "inspect_tool", "vision", "sales_launch", "sales_summary"];
+const probes = ["intent", "correction", "row_tools", "inspect_tool", "conditional_controls", "vision", "sales_launch", "sales_summary"];
 let binary;
 if ((values.live || values.browser) && report.suites.every(s => s.status !== "fail")) {
   // Build before introducing any planner credentials. Only the selected test binary gets the profile.
@@ -126,7 +126,7 @@ for (const id of probes) {
   const extra = { ...live };
   if (id === "vision") extra.SKY_TEST_JPEG = "data:image/jpeg;base64," +
     readFileSync("benchmarks/fixtures/export.jpg").toString("base64");
-  run(id, id === "chrome_recovery" ? "isolated Chrome, live model" : kind, binary, ["--ignored","--exact",name], output => rust(output,[name]), extra, 200_000);
+  run(id, id === "chrome_recovery" ? "isolated Chrome, live model" : kind, binary, ["--ignored","--exact",name], output => rust(output,[name]), extra, id === "conditional_controls" ? 560_000 : 200_000);
 }
 if (baseline) report.changes = compare(report, baseline);
 const tag = process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined;

@@ -503,6 +503,9 @@ impl Host {
                     before_state,
                     ..
                 } => {
+                    if let Some(review) = &self.review {
+                        review.recheck(&fresh)?;
+                    }
                     let (latest, latest_state) = native::control_target(&fresh, element_id)?;
                     if latest.role != *role
                         || latest.label != *label

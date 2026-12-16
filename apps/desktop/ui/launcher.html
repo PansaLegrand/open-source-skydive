@@ -282,7 +282,7 @@
           <p>
             The host keeps this connection in memory for this session. Changing
             the API origin drops the previous key. Sending a request includes
-            local date, installed app names, default browser, recent turns and any selected window’s control text and visible row names. Connecting
+            local date, installed app names, default browser, recent turns and any selected window’s control text and visible row names. The planner can check up to three supported controls, with one extra model request per check. Connecting
             clears the selected window.
           </p>
           <div class="row">
@@ -305,6 +305,7 @@
 
       <section id="review" hidden>
         <h2 id="heading"></h2>
+        <ol id="checked-controls" aria-label="Verified control states" hidden></ol>
         <div id="body"></div>
         <p id="details"></p>
         <label id="draft-title-row" hidden>Document title

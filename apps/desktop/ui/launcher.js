@@ -289,7 +289,7 @@ function renderSpeechCard() {
       choice("Plan task with app list", () => shareSpeech(review, false, true));
       $("details").textContent += " Plan task sends the transcript, local date, installed app names and default browser for a proposal you can review.";
       if (target) $("details").textContent += " Plan in " + target.app_name +
-        " also shares the selected window labels, visible row names, checkbox or tab states and recent turns.";
+        " also shares the selected window labels, visible row names, up to three checkbox or tab states and recent turns. Each check can add one model call.";
       choice("Cancel", () => stopAll("Nothing was sent."));
       status("Your words are still on this device.");
       if ($("voice-plan").checked && !hiddenComposer && !document.hidden)
@@ -1034,7 +1034,7 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
-  const included = win ? "window title, control text and states, visible row names, cursor" : "";
+  const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor" : "";
   $("sharing").textContent = speechPlan
     ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch ? "Planner input · transcript, local date, installed apps, default browser, recent turns, selected window labels, row names and control states"
       : speechTaskEpoch === epoch ? "Planner input · transcript, local date, installed apps and default browser" : speechGuideEpoch === epoch
@@ -1166,7 +1166,19 @@ function controls() {
   renderTranscript();
 }
 
+function showChecks(checks = []) {
+  const list = $("checked-controls");
+  list.replaceChildren();
+  for (const fact of checks) {
+    const item = document.createElement("li");
+    item.textContent = fact;
+    list.append(item);
+  }
+  list.hidden = !list.childElementCount;
+}
+
 function cleanReview() {
+  showChecks();
   $("draft-title-row").hidden = true;
   $("draft-title").value = "";
   documentReview = null;
@@ -1348,8 +1360,9 @@ async function applyLaunch(id, forTask = false) {
   }
 }
 
-function showTarget(id, app, task, original = task) {
+function showTarget(id, app, task, original = task, checks = []) {
   cleanReview();
+  showChecks(checks);
   proposalId = id;
   $("review").hidden = false;
   const selected = session.selected_window;
@@ -1538,6 +1551,7 @@ async function draftFromAnswer(id, original) {
 
 function showProposal(reply) {
   cleanReview();
+  showChecks(reply.checks);
   const { id, plan, marks, overlay_shown, assist_hint } = reply;
   proposalId = id;
   $("review").hidden = false;
@@ -1597,7 +1611,7 @@ function showProposal(reply) {
     return showDocumentReview({ id, from: plan.from, to: plan.to });
   } else if (plan.kind === "window_action") {
     const original = $("request").value;
-    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, voiceDraft ? original : original.trim());
+    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, voiceDraft ? original : original.trim(), reply.checks);
     if (!session.selected_window) {
       heading.textContent = "Choose a window in More, then ask again.";
       body.textContent = reply.action_label;
@@ -2491,6 +2505,13 @@ async function init() {
       controls();
       if ($("mic").hidden !== !voiceEngine())
         throw Error("A voice affordance was offered without a local engine.");
+      showProposal({id: session.turn_id, plan:{kind:"answer", text:"No change needed."},
+        checks:["Comfortable · selected", "Show <details> · on"],marks:[]});
+      const verified = $("checked-controls");
+      if (verified.hidden || verified.childElementCount !== 2 || verified.lastChild.childElementCount ||
+          !verified.textContent.includes("<details>")) throw Error("Lost or unsafe observation labels.");
+      cleanReview();
+      if (!verified.hidden || verified.childElementCount) throw Error("Old observations survived a new request.");
       await smokeDocumentReviews();
       // Exercise a real native image-answer handoff without a provider or picker.
       hiddenComposer = false;

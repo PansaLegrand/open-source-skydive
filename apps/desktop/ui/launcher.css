@@ -264,6 +264,16 @@ section.warn { border-color: #d68d6f; background: #fff8f3; }
   max-height: 240px;
   overflow: auto;
 }
+#checked-controls {
+  list-style: none;
+  padding: 9px 12px;
+  margin: 8px 0 12px;
+  border-radius: 10px;
+  background: var(--wash);
+  font-size: 13px;
+}
+#checked-controls li::before { content: "✓"; color: var(--accent); margin-right: 8px; }
+#checked-controls li + li { margin-top: 4px; }
 #details { user-select: text; }
 label { display: block; font-size: 13px; margin: 8px 0; }
 label.inline-check { display: inline-flex; align-items: center; gap: 6px; }

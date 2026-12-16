@@ -19,6 +19,7 @@ pub(crate) struct ControlReview {
     after: i64,
     expires: Instant,
     hint: ReviewHint,
+    evidence: agent::Evidence,
 }
 
 impl ControlReview {
@@ -68,11 +69,25 @@ impl ControlReview {
             before,
             after,
             expires: Instant::now() + LIFETIME,
+            evidence: agent::Evidence::default(),
             hint: ReviewHint {
                 element_id: element_id.clone(),
                 effect,
             },
         })
+    }
+
+    pub(crate) fn bind(mut self, evidence: agent::Evidence) -> Option<Self> {
+        if !evidence.permits(&self.control, self.before) {
+            return None;
+        }
+        self.evidence = evidence;
+        Some(self)
+    }
+
+    pub(super) fn recheck(&self, window: &WindowInfo) -> Answer<()> {
+        self.evidence
+            .recheck(|id| native::control_target(window, id))
     }
 
     pub(super) fn tool(&self) -> WindowTool {

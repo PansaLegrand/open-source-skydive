@@ -417,3 +417,15 @@ User approvals and folder selection were simulated. The archive was intercepted 
 ## Bounded guide recovery
 
 The [native recovery loop](../apps/desktop/src-tauri/src/session/continuation.rs) has a two-proposal limit. The deterministic tests require a single call on stable controls and the new ID after one reorder. They reject a second drift, ambiguous IDs, disabled controls, revoked access, Stop, missing results, scope changes and an attempted launch. The release suite pins the recovery and failure cases. The optional live launch probe swaps two dates during guidance. It scores the final ID only. It is distinct from the real isolated Chrome navigation trial.
+
+## Conditional control planning
+
+December 16, 2026 · Kie Responses · GPT-6 Sol · three synthetic states of the Reports controls. One request asked the agent to check Comfortable first and only enable Show details if needed in that view. The model chose the control IDs without being given their states. The host checked each read against the observation. The test issued no input or permission and never opened a real window.
+
+| Initial state | Distinct checks | Model calls | Result | Wall time |
+|---|---:|---:|---|---:|
+| Comfortable, details off | 2 | 3 | Proposed changing Show details, pending approval | 18.67 s |
+| Comfortable, details on | 2 | 3 | Answered without a change | 18.45 s |
+| Compact, details off | 1 | 2 | Stopped after checking Comfortable | 15.17 s |
+
+The full live probe took 52.29 seconds. These are individual observations, not latency targets. Offline tests cover early termination, repeated and excess reads, changed evidence, a missing observation, Stop, and a substituted target. The WebView displays the host observations as plain text and clears them when the review ends. The full release profile now includes this probe under `--live`. The earlier 14-suite report predates it.

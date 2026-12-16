@@ -91,6 +91,7 @@ pub struct ProposalReply {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_app: Option<String>,
     pub action_label: Option<String>,
+    pub checks: Vec<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -922,7 +923,7 @@ pub async fn propose(
             if let Some(grant) = &speech_window {
                 grant.check(obs.as_ref())?;
             }
-            let mut inspection = None;
+            let mut evidence = agent::Evidence::default();
             let mut plan = if smoke_requested() {
                 agent::smoke_proposal(&input)?
             } else if continuing {
@@ -982,38 +983,54 @@ pub async fn propose(
                     preview,
                 )
                 .await?;
-                if let Plan::InspectControl { element_id } = first {
-                    if (voice_only && !voice_task)
-                        || has_image
-                        || !lock_session(&result_rt).current(id)
-                    {
+                if matches!(first, Plan::InspectControl { .. }) {
+                    if (voice_only && !voice_task) || has_image {
                         return Err("No approval to inspect this control.");
                     }
                     let snapshot = obs
-                        .clone()
+                        .as_ref()
                         .ok_or("Choose a window before inspecting a control.")?;
-                    let read = tauri::async_runtime::spawn_blocking(move || {
-                        agent::Inspection::read(&snapshot, &element_id, native::review_control)
-                    })
-                    .await
-                    .map_err(|_| "Inspection interrupted.")??;
-                    if !lock_session(&result_rt).current(id) {
-                        return Err("Request superseded.");
-                    }
-                    let follow_up = read.follow_up(&prompt);
-                    let next = agent::plan(
-                        &cfg,
-                        &follow_up,
-                        &history,
-                        &context,
-                        obs.as_ref(),
-                        None,
-                        |_| {},
+                    let inspect = |element_id: String| {
+                        let snapshot = snapshot.clone();
+                        async move {
+                            tauri::async_runtime::spawn_blocking(move || {
+                                agent::Inspection::read(
+                                    &snapshot,
+                                    &element_id,
+                                    native::review_control,
+                                )
+                            })
+                            .await
+                            .map_err(|_| "Inspection interrupted.")?
+                        }
+                    };
+                    let follow_up = |query: String| {
+                        let (cfg, history, context) = (&cfg, &history, &context);
+                        async move {
+                            agent::plan(cfg, &query, history, context, Some(snapshot), None, |_| {})
+                                .await
+                        }
+                    };
+                    let progress = |checks: &[String]| {
+                        if let Some(correlation) = preview_id {
+                            let message = serde_json::json!({
+                                "id": correlation,
+                                "text": format!("Checked {}", checks.join(" · "))
+                            });
+                            let _ = event_app.emit_to("main", "session:preview", message);
+                        }
+                    };
+                    let (result, checks) = agent::reason(
+                        first,
+                        &prompt,
+                        || lock_session(&result_rt).current(id),
+                        inspect,
+                        follow_up,
+                        progress,
                     )
                     .await?;
-                    read.check(&next)?;
-                    inspection = Some(read);
-                    next
+                    evidence = checks;
+                    result
                 } else {
                     first
                 }
@@ -1102,6 +1119,7 @@ pub async fn propose(
                 }
             }
             // Bind the completed proposal to a fresh native control and state.
+            let checks = evidence.labels();
             let review = if !continuing
                 && contextual
                 && !has_image
@@ -1128,17 +1146,9 @@ pub async fn propose(
                         &review_plan,
                         review_obs.as_ref(),
                         has_image,
-                        |w, id| {
-                            let (el, state) = native::review_control(w, id)?;
-                            if inspection
-                                .as_ref()
-                                .is_some_and(|read| !read.unchanged(id, state))
-                            {
-                                return Err("Control changed during planning.");
-                            }
-                            Ok((el, state))
-                        },
-                    )
+                        native::review_control,
+                    )?
+                    .bind(evidence)
                 })
                 .await
                 .ok()
@@ -1146,7 +1156,7 @@ pub async fn propose(
             } else {
                 None
             };
-            Ok((plan, obs, review, row))
+            Ok((plan, obs, review, row, checks))
         });
         s.in_flight = Some((id, h.abort_handle()));
         h
@@ -1154,7 +1164,7 @@ pub async fn propose(
     let plan_result = handle
         .await
         .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs, review, row) = match plan_result {
+    let (plan, fresh_obs, review, row, checks) = match plan_result {
         Ok(p) => p,
         Err(e) => {
             let mut s = lock_session(&state);
@@ -1284,6 +1294,7 @@ pub async fn propose(
         assist_hint,
         target_app,
         action_label,
+        checks,
     })
 }
 
