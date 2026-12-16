@@ -41,7 +41,7 @@ Measure completion against the original request. For “update the deck”, coun
 
 1. [x] Bundle Pi Agent Core with a scoped tool and verify its turn sequence inside the launcher WebView. [Evidence](docs/benchmarks.md#embedded-pi-worker)
 2. [x] Route desktop proposals through the Pi worker and the native provider adapter. [Seven scripted comparisons](docs/benchmarks.md#pi-desktop-comparison) matched on Mac. Test Stop, stale replies and forged tool results separately. Live provider and Windows checks remain open.
-3. [ ] Move the next-step decision after verified desktop effects into Pi. Keep the controller’s receipt, takeover and capability checks. Remove duplicate production loops only after matching behavior.
+3. [x] Keep the Pi conversation alive across verified steps in a single window. [WebView and controller trial](docs/benchmarks.md#pi-and-verified-window-steps). The launcher still signals completion and checks for edits. Native code enforces evidence, time, scope and takeover limits. The old inspection loop is confined to comparison builds.
 4. [ ] Measure cold and warm latency, peak memory, provider usage and package size on Mac and Windows. Qualify the active Kie path and the spoken Finder correction independently.
 
 **Scope decision.** Freeze the saved-file utility at its existing feature set. Keep maintenance and safety fixes separate from computer-use scores. No new slide or folder workflows before the live desktop gates. Route ordinary language through model proposals. Keep cancellation and fixed controls local. Offline natural requests require a local model. The host owns permission, scope, execution and readback.

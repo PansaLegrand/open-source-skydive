@@ -5,20 +5,25 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 
 const model = { id: "desktop", api: "native", provider: "skydive" };
 const name = "inspect_control";
-const text = value => ({ type: "text", text: value });
+const stepName = "await_verified_step";
+const text = (value) => ({ type: "text", text: value });
 
-export async function runDesktopTurn({ task, canInspect }, exchange, signal) {
-  const call = async request => {
+export async function runDesktopTurn({ task, canInspect, canStep }, exchange, signal) {
+  const call = async (request) => {
     signal.throwIfAborted();
     const result = await exchange(request);
     signal.throwIfAborted();
     return result;
   };
   const inspect = {
-    name, label: "Inspect control", description: "Read one approved binary control state.",
+    name,
+    label: "Inspect control",
+    description: "Read one approved binary control state.",
     parameters: {
-      type: "object", properties: { element_id: { type: "string", minLength: 1 } },
-      required: ["element_id"], additionalProperties: false,
+      type: "object",
+      properties: { element_id: { type: "string", minLength: 1 } },
+      required: ["element_id"],
+      additionalProperties: false,
     },
     async execute(_id, { element_id }) {
       const result = await call({ op: "inspect", element_id });
@@ -28,17 +33,51 @@ export async function runDesktopTurn({ task, canInspect }, exchange, signal) {
     },
   };
 
+  const step = {
+    name: stepName,
+    label: "Wait for verification",
+    description: "Wait for native verification of the proposed window step.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      const result = await call({ op: "await_step" });
+      if (result.kind !== "verified" || !Number.isSafeInteger(result.receipt) || result.receipt < 1)
+        throw Error("Unverified step");
+      const details = { receipt: result.receipt };
+      return { content: [text(JSON.stringify(details))], details };
+    },
+  };
+
   // Convert the host's validated structured response into Pi's message format.
   // A terminal response refers to the proposal held natively. No JS message
   // can specify an action, a destination, an endpoint or an alternate prompt.
   const stream = async (_model, { messages }) => {
-    const results = messages.filter(m => m.role === "toolResult");
-    if (results.some(m => m.isError || m.toolName !== name || !m.details)) throw Error("Inspection failed");
-    const checks = results.map(m => m.details);
-    const next = await call({ op: "infer", checks });
+    const results = messages.filter((m) => m.role === "toolResult");
+    if (results.some((m) => m.isError || !m.details || ![name, stepName].includes(m.toolName)))
+      throw Error("Unverified tool result");
+    // A verified effect starts a fresh observation. Keep Pi's transcript
+    // while scoping control evidence to the current desktop state.
+    const lastStep = results.findLastIndex((m) => m.toolName === stepName);
+    const checks = results.slice(lastStep + 1).map((m) => m.details);
+    const after = lastStep < 0 ? {} : { after: results[lastStep].details.receipt };
+    const next = await call({ op: "infer", checks, ...after });
     let content, stopReason;
-    if (next.kind === "inspect_control" && canInspect && typeof next.element_id === "string" && next.element_id) {
-      content = [{ type: "toolCall", name, id: "read-" + results.length, arguments: { element_id: next.element_id } }];
+    if (
+      next.kind === "inspect_control" &&
+      canInspect &&
+      typeof next.element_id === "string" &&
+      next.element_id
+    ) {
+      content = [
+        {
+          type: "toolCall",
+          name,
+          id: "read-" + results.length,
+          arguments: { element_id: next.element_id },
+        },
+      ];
+      stopReason = "toolUse";
+    } else if (next.kind === "window_step" && canStep) {
+      content = [{ type: "toolCall", name: stepName, id: "step-" + results.length, arguments: {} }];
       stopReason = "toolUse";
     } else if (next.kind === "proposed") {
       content = [text("Proposal held by host")];
@@ -47,20 +86,35 @@ export async function runDesktopTurn({ task, canInspect }, exchange, signal) {
       throw Error("Unexpected native reply");
     }
     const response = createAssistantMessageEventStream();
-    const message = { role: "assistant", content, stopReason, timestamp: Date.now(),
-      api: model.api, provider: model.provider, model: model.id };
+    const message = {
+      role: "assistant",
+      content,
+      stopReason,
+      timestamp: Date.now(),
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+    };
     response.push({ type: "done", reason: stopReason, message });
     return response;
   };
   const completed = await runAgentLoop(
     [{ role: "user", content: [text(task)], timestamp: Date.now() }],
-    { messages: [], tools: canInspect ? [inspect] : [] },
-    { model, convertToLlm: messages => messages, toolExecution: "sequential",
-      beforeToolCall: () => { signal.throwIfAborted(); },
+    { messages: [], tools: [...(canInspect ? [inspect] : []), ...(canStep ? [step] : [])] },
+    {
+      model,
+      convertToLlm: (messages) => messages,
+      toolExecution: "sequential",
+      beforeToolCall: () => {
+        signal.throwIfAborted();
+      },
       finishTurn: ({ toolResults }) => {
-        if (toolResults.some(result => result.isError)) throw Error("No verified observation");
-      } },
-    () => {}, signal, stream,
+        if (toolResults.some((result) => result.isError)) throw Error("No verified observation");
+      },
+    },
+    () => {},
+    signal,
+    stream,
   );
   if (completed.at(-1)?.stopReason !== "stop") throw Error("Pi turn interrupted");
   await call({ op: "finish" });

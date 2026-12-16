@@ -4,7 +4,8 @@ export function runPi(start, exchange, signal) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const worker = new Worker(new URL("./pi-worker.js", import.meta.url));
-    let waiting = false, closed = false;
+    let waiting = false,
+      closed = false;
     function close(success) {
       if (closed) return;
       closed = true;
@@ -35,23 +36,31 @@ export function runPi(start, exchange, signal) {
 }
 
 export async function connectPi(listen, invoke) {
-  let active, latest = 0;
+  let active,
+    latest = 0;
   await listen("pi:retire", ({ payload: ticket }) => {
     if (active?.ticket === ticket) active.controller.abort();
   });
   await listen("pi:start", ({ payload }) => {
-    const { turn, ticket, task, canInspect } = payload;
+    const { ticket, task, canInspect, canStep } = payload;
+    let turn = payload.turn;
     if (!Number.isSafeInteger(ticket) || ticket <= latest) return;
     latest = ticket;
     active?.controller.abort();
     const controller = new AbortController();
     active = { ticket, controller };
     let seq = 0;
-    const exchange = call => invoke("pi_exchange", { turn, ticket, seq: seq++, call });
-    runPi({ task, canInspect }, exchange, controller.signal)
+    const exchange = async (call) => {
+      const reply = await invoke("pi_exchange", { turn, ticket, seq: seq++, call });
+      if (call.op === "await_step" && reply.kind === "verified") turn = reply.turn;
+      return reply;
+    };
+    runPi({ task, canInspect, canStep }, exchange, controller.signal)
       .catch(async () => {
-        if (!controller.signal.aborted) await exchange({op:"abort"}).catch(() => {});
+        if (!controller.signal.aborted) await exchange({ op: "abort" }).catch(() => {});
       })
-      .finally(() => { if (active?.ticket === ticket) active = null; });
+      .finally(() => {
+        if (active?.ticket === ticket) active = null;
+      });
   });
 }

@@ -13,8 +13,14 @@ const LOST: &str = "The Pi worker did not complete the request. Check the build 
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
-    Infer { checks: Vec<agent::Fact> },
-    Inspect { element_id: String },
+    Infer {
+        checks: Vec<agent::Fact>,
+        after: Option<u64>,
+    },
+    AwaitStep {},
+    Inspect {
+        element_id: String,
+    },
     Finish {},
     Abort {},
 }
@@ -24,6 +30,8 @@ pub enum Call {
 pub enum Reply {
     InspectControl { element_id: String },
     State { on: bool },
+    WindowStep,
+    Verified { turn: u64, receipt: u64 },
     Proposed,
     Closed,
 }
@@ -73,8 +81,26 @@ pub async fn pi_exchange(
     call: Call,
 ) -> Answer<Reply> {
     check_main(&window)?;
+    let step = matches!(call, Call::AwaitStep {});
     let reply = lock_session(&state).receive_pi(turn, ticket, seq, call)?;
-    reply.await.map_err(|_| LOST)
+    // Bound the lifetime of a worker if the desktop never resumes a step.
+    if step {
+        tokio::time::timeout(Duration::from_secs(120), reply)
+            .await
+            .map_err(|_| LOST)?
+            .map_err(|_| LOST)
+    } else {
+        reply.await.map_err(|_| LOST)
+    }
+}
+
+// A pending Pi tool owns only a reply channel. The native task carries it
+// through the existing preview, controller, readback and continuation gates.
+// Cancelling the task drops the sender and terminates the queued tool.
+pub(super) struct Paused {
+    ticket: u64,
+    seq: u32,
+    reply: oneshot::Sender<Reply>,
 }
 
 // A fresh ticket also distinguishes a fresh observation in the same turn.
@@ -85,6 +111,9 @@ pub(super) struct Bridge<'a> {
     ticket: u64,
     seq: u32,
     reply: Option<oneshot::Sender<Reply>>,
+    after: Option<u64>,
+    can_step: bool,
+    parked: bool,
 }
 impl<'a> Bridge<'a> {
     pub(super) fn new(rt: &'a Runtime, app: &'a AppHandle, turn: u64) -> Self {
@@ -97,7 +126,23 @@ impl<'a> Bridge<'a> {
             ticket: NEXT.fetch_add(1, Ordering::Relaxed),
             seq: 0,
             reply: None,
+            after: None,
+            can_step: false,
+            parked: false,
         }
+    }
+
+    pub(super) fn with_steps(mut self, allowed: bool) -> Self {
+        self.can_step = allowed;
+        self
+    }
+
+    pub(super) fn resume(mut self, paused: Paused, receipt: u64) -> Self {
+        self.seq = paused.seq;
+        self.ticket = paused.ticket;
+        self.reply = Some(paused.reply);
+        self.after = Some(receipt);
+        self
     }
 
     async fn exchange(
@@ -120,7 +165,7 @@ impl<'a> Bridge<'a> {
         }
         self.seq += 1;
         if let Some((task, can_inspect)) = start {
-            let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect});
+            let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect,"canStep":self.can_step});
             self.app
                 .emit_to("main", "pi:start", message)
                 .map_err(|_| LOST)?;
@@ -144,7 +189,9 @@ impl<'a> Bridge<'a> {
 impl Drop for Bridge<'_> {
     fn drop(&mut self) {
         // No session lock on cancellation. The turn owner retires Waiting.
-        let _ = self.app.emit_to("main", "pi:retire", self.ticket);
+        if !self.parked {
+            let _ = self.app.emit_to("main", "pi:retire", self.ticket);
+        }
     }
 }
 
@@ -162,13 +209,25 @@ impl Bridge<'_> {
         mut infer: impl FnMut(String) -> P,
         mut read: impl FnMut(String) -> R,
         mut progress: impl FnMut(&[String]),
-    ) -> Answer<(Plan, agent::Evidence)>
+    ) -> Answer<(Plan, agent::Evidence, Option<Paused>)>
     where
         P: std::future::Future<Output = Answer<Plan>>,
         R: std::future::Future<Output = Answer<agent::Inspection>>,
     {
         let mut gate = Gate::default();
-        let mut call = self.exchange(Some((task, can_inspect)), None).await?;
+        let mut call = match self.after {
+            None => self.exchange(Some((task, can_inspect)), None).await?,
+            Some(receipt) => {
+                self.exchange(
+                    None,
+                    Some(Reply::Verified {
+                        turn: self.turn,
+                        receipt,
+                    }),
+                )
+                .await?
+            }
+        };
         let (rt, turn) = (self.rt, self.turn);
         let current = || lock_session(rt).current(turn);
         loop {
@@ -176,13 +235,19 @@ impl Bridge<'_> {
                 return Err(STALE);
             }
             let reply = match call {
-                Call::Infer { checks } => {
+                Call::Infer { checks, after } => {
+                    if after != self.after {
+                        return Err(STALE);
+                    }
                     let query = gate.query(task, &checks)?;
                     let proposal = infer(query).await?;
                     if !current() {
                         return Err(STALE);
                     }
                     gate.facts.verify(&mut read, &current).await?;
+                    if matches!(proposal, Plan::WindowStep { .. }) && !self.can_step {
+                        return Err(STALE);
+                    }
                     gate.stage(proposal, can_inspect)?
                 }
                 Call::Inspect { element_id } => {
@@ -195,6 +260,20 @@ impl Bridge<'_> {
                     progress(&gate.facts.labels());
                     Reply::State { on }
                 }
+                Call::AwaitStep {} => {
+                    let plan = gate
+                        .pending
+                        .take()
+                        .filter(|p| matches!(p, Plan::WindowStep { .. }))
+                        .ok_or(STALE)?;
+                    let paused = Paused {
+                        ticket: self.ticket,
+                        seq: self.seq,
+                        reply: self.reply.take().ok_or(LOST)?,
+                    };
+                    self.parked = true;
+                    return Ok((plan, gate.facts, Some(paused)));
+                }
                 Call::Finish {} => {
                     let outcome = gate.finish()?;
                     self.reply
@@ -202,7 +281,7 @@ impl Bridge<'_> {
                         .ok_or(LOST)?
                         .send(Reply::Closed)
                         .map_err(|_| LOST)?;
-                    return Ok(outcome);
+                    return Ok((outcome.0, outcome.1, None));
                 }
                 Call::Abort {} => return Err(LOST),
             };
@@ -241,7 +320,11 @@ impl Gate {
             }
             _ => {
                 self.facts.check(&proposal)?;
-                Reply::Proposed
+                if matches!(proposal, Plan::WindowStep { .. }) {
+                    Reply::WindowStep
+                } else {
+                    Reply::Proposed
+                }
             }
         };
         self.pending = Some(proposal);
@@ -255,7 +338,7 @@ impl Gate {
     }
     fn finish(self) -> Answer<(Plan, agent::Evidence)> {
         match self.pending {
-            None | Some(Plan::InspectControl { .. }) => Err(STALE),
+            None | Some(Plan::InspectControl { .. } | Plan::WindowStep { .. }) => Err(STALE),
             Some(plan) => Ok((plan, self.facts)),
         }
     }
@@ -281,7 +364,15 @@ mod tests {
             assert!(s.receive_pi(id, key, seq, Call::Finish {}).is_err());
         }
         let response = s
-            .receive_pi(turn, 9, 3, Call::Infer { checks: vec![] })
+            .receive_pi(
+                turn,
+                9,
+                3,
+                Call::Infer {
+                    checks: vec![],
+                    after: None,
+                },
+            )
             .unwrap();
         assert!(s.receive_pi(turn, 9, 3, Call::Finish {}).is_err());
         let (_, respond) = receive.await.unwrap();
@@ -298,6 +389,55 @@ mod tests {
         assert!(receive.await.is_err());
         assert!(s.receive_pi(turn, 9, 4, Call::Finish {}).is_err());
         assert!(s.pending_tool.is_none() && s.pending_action.is_none());
+    }
+
+    #[tokio::test]
+    async fn paused_step_needs_verification_and_cannot_survive_stop() {
+        let mut gate = Gate::default();
+        let wider = agent::WindowTool::Wider;
+        let plan = Plan::WindowStep {
+            tool: wider.clone(),
+        };
+        assert_eq!(gate.stage(plan, true).unwrap(), Reply::WindowStep);
+        assert!(gate.finish().is_err());
+
+        for mode in 0..3 {
+            let mut s = Session::new();
+            let w = assist::tests::target();
+            s.selected_window = Some(Scope::from(&w));
+            let turn = s.begin_turn().unwrap();
+            let mut task = window_task::Task::new("resize then check", &w, None).unwrap();
+            let (reply, receiver) = oneshot::channel();
+            task.paused = Some(Paused {
+                ticket: 17,
+                seq: 2,
+                reply,
+            });
+            s.window_task = Some(window_task::Progress::Pending {
+                turn,
+                task,
+                tool: wider.clone(),
+            });
+            assert!(!s.next_ready());
+            if mode == 0 {
+                s.stop_all();
+            } else {
+                let task = s.take_step(turn, &wider, &w).unwrap();
+                let token = s.begin_assist_turn(turn).unwrap();
+                let decision = if mode == 1 {
+                    Decision::Unknown
+                } else {
+                    Decision::Verified
+                };
+                s.advance_verified(token, task, wider.clone(), decision, "width");
+                assert_eq!(s.next_ready(), mode == 2);
+                if mode == 2 {
+                    s.stop_all();
+                }
+                assert!(s.take_next(token, "resize then check").is_err());
+            }
+            assert!(receiver.await.is_err());
+        }
     }
 
     #[test]

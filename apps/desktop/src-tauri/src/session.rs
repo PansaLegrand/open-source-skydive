@@ -1051,6 +1051,8 @@ pub async fn propose(
             if smoke_requested() {
                 pi::compare_smoke(&result_rt, &event_app, id).await?;
             }
+            let mut progress = progress;
+            let mut paused = None;
             let mut evidence = agent::Evidence::default();
             let mut plan = if continuing {
                 let first = obs.take().ok_or("The launched window is unavailable.")?;
@@ -1083,7 +1085,7 @@ pub async fn propose(
                                     |_| {},
                                 )
                                 .await
-                                .map(|(plan, _)| plan)
+                                .map(|(plan, _, _)| plan)
                         }
                     },
                     |scope| async move {
@@ -1148,7 +1150,18 @@ pub async fn propose(
                         agent::plan(cfg, &query, history, context, snapshot, image, preview).await
                     }
                 };
-                let progress = |checks: &[String]| {
+                let mut bridge = pi::Bridge::new(&result_rt, &event_app, id)
+                    .with_steps(contextual && !has_image && snapshot.is_some());
+                if let Some(receipt) = task_turn {
+                    let waiting = progress
+                        .as_mut()
+                        .and_then(|task| task.paused.take())
+                        .ok_or(
+                            "The original Pi conversation is unavailable. No step was retried.",
+                        )?;
+                    bridge = bridge.resume(waiting, receipt);
+                }
+                let report = |checks: &[String]| {
                     if let Some(correlation) = preview_id.filter(|_| !advancing) {
                         let message = serde_json::json!({
                             "id": correlation,
@@ -1157,9 +1170,10 @@ pub async fn propose(
                         let _ = event_app.emit_to("main", "session:preview", message);
                     }
                 };
-                let (result, checks) = pi::Bridge::new(&result_rt, &event_app, id)
-                    .run(&prompt, can_inspect, infer, inspect, progress)
+                let (result, checks, waiting) = bridge
+                    .run(&prompt, can_inspect, infer, inspect, report)
                     .await?;
+                paused = waiting;
                 evidence = checks;
                 result
             };
@@ -1176,10 +1190,11 @@ pub async fn propose(
                     return Err("Choose a window for this task.");
                 }
                 let w = &obs.as_ref().ok_or("Select a window for this task.")?.window;
-                let run = match progress {
+                let mut run = match progress {
                     Some(run) => run,
                     None => window_task::Task::new(&input, w, request_date)?,
                 };
+                run.paused = Some(paused.ok_or("Missing Pi follow-up.")?);
                 remaining = Some(run);
                 plan = Plan::WindowAction { tool };
             }

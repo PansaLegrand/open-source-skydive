@@ -717,3 +717,25 @@ test(journeys.piStop,{timeout:10000},async t=>{
   ]);
   assert.equal(f.starts.length+f.effects.length,0);
 });
+
+test(journeys.piResume,{timeout:10000},async t=>{
+  const f=await fixture(t);
+  const waiting=Promise.withResolvers(), done=Promise.withResolvers();
+  f.pi.respond=async ({seq,call})=>{
+    if (seq===0) return {kind:"window_step"};
+    if (seq===1) return waiting.promise;
+    if (seq===2) return {kind:"proposed"};
+    if (call.op==="finish") done.resolve();
+    return {kind:"closed"};
+  };
+  await f.notify("pi:start",{task:goal,turn:2,ticket:7,canStep:true,canInspect:true});
+  await eventually(()=>f.pi.calls.length===2);
+  assert.deepEqual(f.pi.calls[1].call,{op:"await_step"});
+  waiting.resolve({kind:"verified",turn:5,receipt:4});
+  await done.promise;
+  assert.deepEqual(f.pi.calls.map(c=>[c.turn,c.ticket,c.seq,c.call.op]),[
+    [2,7,0,"infer"],[2,7,1,"await_step"],[5,7,2,"infer"],[5,7,3,"finish"],
+  ]);
+  assert.deepEqual(f.pi.calls[2].call,{op:"infer",after:4,checks:[]});
+  assert.equal(f.starts.length+f.effects.length,0);
+});

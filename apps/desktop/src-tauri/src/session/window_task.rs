@@ -14,6 +14,7 @@ pub(crate) struct Task {
     date: Option<time::Date>,
     last_effect: Option<Instant>,
     verified: Vec<(WindowTool, String)>,
+    pub(super) paused: Option<pi::Paused>,
 }
 
 pub(super) enum Progress {
@@ -44,10 +45,16 @@ impl Task {
             date,
             last_effect: None,
             verified: vec![],
+            paused: None,
         })
     }
     #[cfg(test)]
     pub(crate) fn simulate_verified_resize(self) -> String {
+        self.simulated_receipt().0.prompt()
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    pub(super) fn simulated_receipt(self) -> (Self, u64) {
         let mut session = Session::new();
         let window = self.window.clone();
         let goal = self.goal.clone();
@@ -89,7 +96,7 @@ impl Task {
         );
         let ready = session.take_next(turn, &goal).unwrap();
         assert!(session.take_next(turn, &goal).is_err());
-        ready.prompt()
+        (ready, turn)
     }
     pub(super) fn date(&self) -> Option<time::Date> {
         self.date

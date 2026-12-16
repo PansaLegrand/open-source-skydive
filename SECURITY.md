@@ -12,7 +12,7 @@ A submitted voice task can run supported routine actions without another click. 
 
 ## Local Pi worker
 
-A disposable launcher worker runs Pi Agent Core. It receives the current task, a tool availability flag, requested control IDs and returned binary states. The main launcher alone can relay `pi_exchange`. The host checks the active turn, worker ticket and one-use sequence, compares every returned observation to native evidence, and accepts reads only for the precise control requested by the model. The worker cannot supply credentials, request a different endpoint, submit an action payload or authorize dispatch. Stop revokes the outstanding exchange and aborts the native task. Sending already completed cannot be undone.
+A disposable launcher worker runs Pi Agent Core. It receives the current task, a tool availability flag, requested control IDs, returned binary states and a receipt ID for a verified window step. A worker can wait for the result of an intermediate change. Only the controller can authorize it and confirm it happened. The main launcher alone can relay `pi_exchange`. The host checks the active turn, worker ticket and one-use sequence, compares every returned observation to native evidence, and accepts reads only for the precise control requested by the model. The worker cannot supply credentials, request a different endpoint, submit an action payload or authorize dispatch. Stop revokes the outstanding exchange and aborts the native task. Sending already completed cannot be undone.
 
 ## What leaves the device
 

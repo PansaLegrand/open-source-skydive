@@ -6,9 +6,9 @@ import { compare, editor, interactions, javascript, rust, voice, markdown, webvi
 test("a Pi comparison needs one complete receipt and a successful desktop smoke", () => {
   const smoke = "Verified window isolation, dry-run launch routing";
   const line = "pi_comparison=7/7 rust_us=500 worker_us=61000";
-  const ok = [line, smoke].join("\r\n");
-  assert.deepEqual(webview(ok), {ok:true, piMatched:7, referenceUs:500, workerUs:61000});
-  for (const bad of [line, smoke, ok.replace("7/7","6/7"), ok + "\n" + line])
+  const ok = [line, "pi_resume=verified", smoke].join("\r\n");
+  assert.deepEqual(webview(ok), {ok:true, piMatched:7, piResumed:true, referenceUs:500, workerUs:61000});
+  for (const bad of [line, smoke, ok.replace("pi_resume=verified",""), ok.replace("7/7","6/7"), ok + "\n" + line])
     assert.equal(webview(bad).ok,false);
 });
 

@@ -116,7 +116,10 @@ async fn trial(case: Case, worker: Option<Bridge<'_>>) -> Trial {
         ready(read(&id, case, reads.len()))
     };
     let result = if let Some(worker) = worker {
-        worker.run(TASK, true, ask, sensor, |_| {}).await
+        worker
+            .run(TASK, true, ask, sensor, |_| {})
+            .await
+            .map(|(plan, facts, _)| (plan, facts))
     } else {
         let first = ask(TASK.into()).await.expect("fixed initial inspection");
         agent::reason(first, TASK, || true, sensor, ask, |_| {}).await
@@ -155,10 +158,77 @@ pub(in crate::session) async fn once(rt: &Runtime, app: &AppHandle, id: u64) -> 
             return Err(FAILED);
         }
     }
+    resume_trial(rt, app, id).await?;
+    println!("pi_resume=verified");
     println!(
         "pi_comparison=7/7 rust_us={} worker_us={}",
         old.as_micros(),
         pi.as_micros()
     );
+    Ok(())
+}
+
+// Keep the real worker waiting while a separate native session consumes a
+// synthetic controller receipt. No app launch, input or OS observation.
+async fn resume_trial(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
+    let goal = "Make the sample wider and then show the result.";
+    let proposal = Plan::WindowStep {
+        tool: WindowTool::Wider,
+    };
+    let (plan, _, waiting) = Bridge::new(rt, app, id)
+        .with_steps(true)
+        .run(
+            goal,
+            false,
+            |_| ready(Ok(proposal.clone())),
+            no_read,
+            |_| {},
+        )
+        .await?;
+    if plan != proposal || waiting.is_none() {
+        return Err(FAILED);
+    }
+    let w = WindowInfo {
+        id: 1,
+        pid: 1,
+        title: "Sample".into(),
+        app_name: "Reports".into(),
+        bounds: Rect {
+            x: 0.,
+            y: 0.,
+            width: 800.,
+            height: 500.,
+        },
+        is_focused: true,
+    };
+    let mut task = window_task::Task::new(goal, &w, None)?;
+    task.paused = waiting;
+    let (mut verified, receipt) = task.simulated_receipt();
+    let continuation = verified.paused.take().ok_or(FAILED)?;
+    let answer = Plan::Answer {
+        text: "Sample result".into(),
+    };
+    let (result, _, wait) = Bridge::new(rt, app, id)
+        .with_steps(true)
+        .resume(continuation, receipt)
+        .run(
+            &verified.prompt(),
+            false,
+            |query| {
+                ready(
+                    if query.contains(goal) && query.contains("Verified width") {
+                        Ok(answer.clone())
+                    } else {
+                        Err(FAILED)
+                    },
+                )
+            },
+            no_read,
+            |_| {},
+        )
+        .await?;
+    if result != answer || wait.is_some() {
+        return Err(FAILED);
+    }
     Ok(())
 }

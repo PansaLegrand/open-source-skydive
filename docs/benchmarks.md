@@ -528,3 +528,11 @@ On a Mac, the effects-disabled WebView and the pre-migration Rust reference rece
 The first matched run took 93,014 microseconds for the seven Pi worker requests combined and 252 microseconds for the in-process reference. The worker includes startup and bridge overhead. These local timings exclude inference and desktop operations and do not measure real response latency. The release report records new results independently.
 
 A separate Chrome case retired the actual worker while an observation was delayed. Only a new ticket could finish. Rust tests rejected a replay, forged results, a missing observation, a premature finish and an attempt to substitute action arguments. The B10 smoke still requires the launch-only offer for the unsupported in-app creation task. Real Kie calls through Pi, Windows, physical interruptions and the spoken Finder workflow remain open.
+
+## Pi and verified window steps
+
+A supported sequence keeps one Pi worker across native turns. The worker can ask to wait for an intermediate proposal. It has no tool arguments for changing the proposed operation. Only after native readback succeeds can the original task release its waiting tool. A new provider request carries fresh control evidence. Normal preview, Stop, maximum step count and takeover checks still apply.
+
+On Mac, the real WebView worker paused for a synthetic resize. An isolated Rust controller issued one permit, recorded a verified result and consumed the receipt once. The same worker then requested another model turn. The trial checked that the original goal and verified width were still present. The release runner requires this result separately from the seven conditional inspection comparisons.
+
+All 34 Chrome interaction cases passed with simulated native IPC. The new case checked the same Pi ticket and a new native turn after verification. Additional tests covered cancelled and uncertain receipts, stale IDs, a late result and isolation of pre-change control readings. No live provider, physical resize or Finder selection was involved. The complete spoken desktop gate remains open.
