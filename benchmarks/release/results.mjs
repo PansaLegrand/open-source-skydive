@@ -1,4 +1,6 @@
 // Evidence is parsed only from fixed test programs. Never archive their output.
+import { journeys } from "../interaction/cases.mjs";
+
 export const schema = 1;
 export const required = {
   core: [
@@ -53,6 +55,16 @@ export function javascript(output) {
   return { ok: passed > 0 && total("fail") === 0 && total("cancelled") === 0 &&
     total("tests") === passed + skipped + todo && guard && control && cases.length === passed,
     passed, todo, skipped, guard, control, cases };
+}
+
+export function interactions(output) {
+  const cases = [...output.matchAll(/^ok [0-9]+ - (.+)$/gm)].map(m => m[1].trim());
+  const names = Object.values(journeys);
+  const missing = names.filter(name => cases.filter(value => value === name).length !== 1);
+  const ok = !missing.length && cases.length === names.length &&
+    ["fail", "cancelled", "skipped", "todo"].every(key => output.split(/\r?\n/).includes("# " + key + " 0")) &&
+    output.split(/\r?\n/).includes("# pass " + names.length);
+  return {ok, passed: names.length - missing.length, missing, cases:names.filter(n => !missing.includes(n))};
 }
 
 export function voice(output) {

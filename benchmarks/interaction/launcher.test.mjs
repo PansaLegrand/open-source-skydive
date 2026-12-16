@@ -1,0 +1,341 @@
+// Exercise the production composer. Only the native IPC boundary is simulated.
+// Drive user input with Playwright and release pending operations explicitly.
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { journeys } from "./cases.mjs";
+import { chromium } from "playwright-core";
+import { readFileSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
+
+let browser;
+const goal = "Make the window wider, then select Blue Report.";
+const revised = "Wait, select Green Report instead.";
+const win = {id:21, pid:14, app_name:"Reports", title:"Daily reports"};
+const first = {plan:{kind:"window_action",tool:{operation:"wider"}},action_label:"Widen window by 80",more_steps:true};
+const select = name => ({plan:{kind:"window_action",tool:{operation:"select_row",element_id:name}},
+  action_label:"Select row “" + name + " Report”",more_steps:false});
+before(async () => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
+  browser = await chromium.launch({ channel:"chrome", headless:true, env });
+});
+after(async () => { await browser?.close(); });
+
+async function eventually(condition) {
+  for(let n=0;n<200;n++) {
+    if(condition()) return;
+    await wait(15);
+  }
+  assert.fail("Expected IPC event did not arrive");
+}
+
+async function fixture(t, permission=true) {
+  const page = await browser.newPage({viewport:{width:610,height:720}});
+  page.setDefaultTimeout(3500);
+  const errors=[], plans=[], approvals=[], permissions=[], effects=[];
+  const state={turn_id:1, selected_window:permission?win:null, model:"Offline test planner", planner_connected:true,
+    capabilities:{platform:"macos",accessibility:permission,global_stop:permission,overlay:true,window_listing:true},
+    voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
+  let stops=0;
+  function retire(){
+    state.turn_id++;
+    state.next_step_ready=false;
+    state.listening=false;
+    state.speech_card=null;
+    state.assisting=false;
+  }
+  t.after(async()=>{
+    for(const p of plans) p.resolve({id:p.id,...first});
+    await page.close();
+    assert.deepEqual(errors,[]);
+  });
+  page.on("pageerror",e=>errors.push(e.message));
+  await page.route("**/*", route=>{
+    const {origin,pathname}=new URL(route.request().url());
+    if (origin!=="https://launcher.invalid" || !["/launcher.html","/launcher.css","/launcher.js","/align.js"].includes(pathname))
+      return route.abort();
+    const body=readFileSync(new URL("../../apps/desktop/ui"+pathname,import.meta.url));
+    const contentType=pathname.endsWith(".js")?"text/javascript":pathname.endsWith(".css")?"text/css":"text/html";
+    return route.fulfill({contentType:contentType+"; charset=utf-8",body});
+  });
+  await page.exposeFunction("bridge",async (command,args={})=>{
+    switch(command){
+      case "expand_launcher": return;
+      case "shell_ready": case "is_smoke": return false;
+      case "session_status": return {...state};
+      case "live_status": return {active:false,configured:false};
+      case "list_desktop_windows": return permission?[win]:[];
+      case "shell_action":
+        if (!["voice","mute"].includes(args.action)) errors.push("Unexpected shell action");
+        state.listening=args.action==="voice";
+        return;
+      case "propose": {
+        if (args.expectedTurn!==state.turn_id) errors.push("Stale planner request");
+        state.listening=false;
+        state.speech_card=null;
+        const id=++state.turn_id;
+        state.next_step_ready=false;
+        return new Promise(resolve=>plans.push({id,args,resolve}));
+      }
+      case "emergency_stop":
+        ++stops;
+        retire();
+        return {...state};
+      case "request_assist_permission":
+        permissions.push(args.permission);
+        throw Error("Denied");
+      case "start_assist": {
+        if (args.expectedTurn!==state.turn_id || state.assisting || !permission){
+          errors.push("Unbound or repeated execution");
+          throw Error("Invalid execution");
+        }
+        state.assisting=true;
+        const token=++state.turn_id;
+        approvals.push({token,args});
+        return token;
+      }
+      case "reconcile_ack":
+        if (args.id!==state.pending_reconciliation_id) errors.push("Wrong reconciliation ID");
+        state.pending_reconciliation_id=null;
+        return {...state};
+      default:errors.push(command);throw Error("Unexpected IPC");
+    }
+  });
+  await page.addInitScript(()=>{
+    const listeners=new Map();
+    window.__TAURI__={core:{invoke:window.bridge},event:{listen:async (event,cb)=>listeners.set(event,cb)}};
+    window.nativeEvent=(name,payload)=>listeners.get(name)({payload});
+  });
+  const notify=(name,payload)=>page.evaluate(([event,data])=>window.nativeEvent(event,data),[name,payload]);
+  const input=page.getByRole("textbox",{name:"Ask Skydive"});
+  const button=name=>page.getByRole("button",{name,exact:true});
+  await page.goto("https://launcher.invalid/launcher.html");
+  await page.waitForFunction(()=>document.activeElement?.id==="request");
+  const submit=async text=>{
+    const count=plans.length;
+    await input.click();
+    await input.selectText();
+    await page.keyboard.type(text,{delay:4});
+    await input.press("Enter");
+    await eventually(()=>plans.length===count+1);
+  };
+  async function deliver(index,answer){
+    const pending=plans[index];
+    pending.resolve({id:pending.id,marks:[],...answer});
+    // Drain a browser frame after the deferred IPC reply has crossed the bridge.
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  }
+  async function request(){
+    await submit(goal);
+    await deliver(0,first);
+    await button("Run and plan next").waitFor();
+    assert.equal(approvals.length,0);
+    assert.match(await page.locator("#details").innerText(),/verified result/);
+  }
+  async function complete(approval,phase="done"){
+    const {token,args}=approval;
+    if(token===state.turn_id && state.assisting){
+      state.assisting=false;
+      state.next_step_ready=phase==="done" && args.planNext;
+      if (phase==="done") effects.push(token);
+    }
+    await notify("assist:update",{token,phase,message:phase==="done"?"Verified.":"Unverified."});
+  }
+  async function speak(text) {
+    const turn=++state.turn_id;
+    state.speech_card=null;
+    await notify("handsfree:update",{phase:"onset",turn});
+    state.speech_partial=text.slice(0,9);
+    await notify("handsfree:update",{phase:"partial",turn,text:state.speech_partial});
+    assert.equal(await page.locator("#interim-text").innerText(),state.speech_partial.trim());
+    assert.equal(plans.length,0);
+    state.speech_partial=null;
+    await notify("handsfree:update",{phase:"final",turn,text});
+    state.speech_card={turn,text,route:{kind:"ask"}};
+    await notify("handsfree:update",{phase:"resolved",turn});
+    await button("Share text only").waitFor();
+    return turn;
+  }
+  return {state,page,plans,approvals,permissions,effects,notify,input,button,submit,deliver,request,complete,retire,speak,
+    stopped:async()=>eventually(()=>stops>0)};
+}
+
+test(journeys.escape,async t=>{
+  const f=await fixture(t);
+  await f.submit(goal);
+  await f.input.press("Escape");
+  await f.stopped();
+  await f.deliver(0,first);
+  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+  assert.equal(f.approvals.length,0);
+});
+
+test(journeys.denied,async t=>{
+  const f=await fixture(t,false);
+  await f.input.fill(goal);
+  await f.button("More options").click();
+  await f.page.locator("#help summary").first().click();
+  await f.button("Try a task").click();
+  assert.deepEqual(f.permissions,[]);
+  await f.button("Request Accessibility").click();
+  await f.page.getByText("Use System Settings",{exact:false}).waitFor();
+  await f.page.locator("#sample-back").click();
+  assert.deepEqual(f.permissions,["accessibility"]);
+  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(f.plans.length+f.approvals.length,0);
+});
+
+test(journeys.cancel,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Cancel").click();
+  await f.stopped();
+  assert.equal(f.approvals.length,0);
+  assert.equal(await f.input.inputValue(),goal);
+  assert.equal(await f.input.isEditable(),true);
+});
+
+test(journeys.runOnly,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run only").click();
+  await eventually(()=>f.approvals.length===1);
+  assert.equal(f.approvals[0].args.planNext,false);
+  await f.complete(f.approvals[0]);
+  assert.equal(f.effects.length,1);
+  assert.equal(f.plans.length,1);
+});
+
+test(journeys.doubleClick,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run and plan next").dblclick();
+  await eventually(()=>f.approvals.length===1);
+  assert.equal(f.plans.length,1);
+  const approval=f.approvals[0];
+  assert.equal(approval.args.planNext,true);
+  const done=f.complete(approval);
+  await eventually(()=>f.plans.length===2);
+  assert.equal(f.plans[1].args.taskTurn,approval.token);
+  assert.equal(f.plans[1].args.task,goal);
+  await f.deliver(1,select("Blue"));
+  await done;
+  await f.complete(approval);
+  assert.equal(f.effects.length,1);
+  assert.equal(f.approvals.length,1);
+  await f.button("Run once").click();
+  await eventually(()=>f.approvals.length===2);
+  assert.equal(f.approvals[1].args.planNext,false);
+  await f.complete(f.approvals[1]);
+  assert.equal(f.effects.length,2);
+  assert.equal(f.plans.length,2);
+});
+
+test(journeys.late,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run and plan next").click();
+  await eventually(()=>f.approvals.length===1);
+  await f.page.locator("#stop").click();
+  await f.stopped();
+  await f.complete(f.approvals[0]);
+  assert.equal(f.effects.length,0);
+  assert.equal(f.plans.length,1);
+});
+
+test(journeys.steer,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run and plan next").click();
+  await eventually(()=>f.approvals.length===1);
+  const done=f.complete(f.approvals[0]);
+  await eventually(()=>f.plans.length===2);
+  await f.submit(revised);
+  await f.deliver(2,select("Green"));
+  await f.deliver(1,select("Blue"));
+  await done;
+  assert.equal(f.plans[2].args.task,revised);
+  assert.equal(f.plans[2].args.taskTurn,null);
+  assert.match(await f.page.locator("#body").innerText(),/Green/);
+  await f.button("Run once").click();
+  await eventually(()=>f.approvals.length===2);
+  assert.equal(f.approvals[1].args.expectedTurn,f.plans[2].id);
+  await f.complete(f.approvals[1]);
+  assert.equal(f.effects.length,2);
+});
+
+test(journeys.revoke,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run and plan next").click();
+  await eventually(()=>f.approvals.length===1);
+  f.retire();
+  await f.notify("session:stopped",{reason:"permission_revoked"});
+  await f.complete(f.approvals[0]);
+  assert.equal(f.plans.length,1);
+  assert.equal(f.effects.length,0);
+  assert.match(await f.page.locator("#result").innerText(),/revoked/);
+});
+
+test(journeys.unknown,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run and plan next").click();
+  await eventually(()=>f.approvals.length===1);
+  f.state.pending_reconciliation_id=92;
+  await f.complete(f.approvals[0],"error");
+  assert.equal(await f.input.isEnabled(),false);
+  await f.page.locator("#reconcile-confirm").click();
+  await f.page.locator("#reconcile").waitFor({state:"hidden"});
+  assert.equal(await f.input.isEnabled(),true);
+  assert.equal(f.approvals.length,1);
+  assert.equal(f.plans.length,1);
+});
+
+test(journeys.speech,async t=>{
+  const f=await fixture(t);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  const stale=await f.speak("Select the Blue Report");
+  const fresh=await f.speak("Actually, pick the Green Report");
+  await f.notify("handsfree:update",{phase:"final",turn:stale,text:"Select the Blue Report"});
+  assert.equal(f.plans.length,0);
+  await f.button("Share text only").click();
+  await eventually(()=>f.plans.length===1);
+  const sent=f.plans[0].args;
+  assert.equal(sent.task,"Actually, pick the Green Report");
+  assert.equal(sent.speechTurn,fresh);
+  assert.ok(!sent.image && !sent.speechPlan && !sent.speechWindow);
+  await f.deliver(0,{plan:{kind:"answer",text:"Green Report."}});
+  assert.equal(f.approvals.length,0);
+});
+
+test(journeys.private,async t=>{
+  const f=await fixture(t);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  await f.speak("Select the Blue Report");
+  await f.button("Cancel").click();
+  await f.stopped();
+  await f.page.locator("#request").press("Enter");
+  assert.equal(f.plans.length,0);
+  assert.equal(f.state.listening,false);
+  assert.equal(f.approvals.length,0);
+});
+
+test(journeys.second,async t=>{
+  const f=await fixture(t);
+  await f.request();
+  await f.button("Run and plan next").click();
+  await eventually(()=>f.approvals.length===1);
+  const done=f.complete(f.approvals[0]);
+  await eventually(()=>f.plans.length===2);
+  await f.deliver(1,select("Blue"));
+  await done;
+  await f.button("Run once").waitFor();
+  await f.page.keyboard.press("Escape");
+  await f.stopped();
+  assert.deepEqual(f.effects,[f.approvals[0].token]);
+  assert.equal(f.approvals.length,1);
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+});

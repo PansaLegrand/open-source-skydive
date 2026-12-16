@@ -1720,7 +1720,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "Two Kie requests over synthetic window states. Simulated approval and readback."]
+    #[ignore = "Three Kie requests including a correction. Simulated controls and approval."]
     fn live_window_sequence() {
         use crate::session::window_task::Task;
         let goal = "Make this window wider, then select the Blue Report row, in that order.";
@@ -1738,7 +1738,7 @@ pub(super) mod tests {
         window.window.title = "Skydive Reports".into();
         for (idx, el) in window.elements.iter_mut().enumerate() {
             el.role = "AXRow".into();
-            el.label = ["Blue Report", "Red Report"][idx].into();
+            el.label = ["Blue Report", "Green Report"][idx].into();
             el.bounds.x = 105.0;
             el.bounds.y = 145.0 + 40.0 * idx as f64;
         }
@@ -1756,7 +1756,7 @@ pub(super) mod tests {
         let prompt = task.simulate_verified_resize();
         window.window.bounds.width += 80.;
         window.revision += 1;
-        window.elements[0].label = "Red Report".into();
+        window.elements[0].label = "Green Report".into();
         window.elements[1].label = "Blue Report".into();
         let next = rt
             .block_on(plan(
@@ -1776,6 +1776,36 @@ pub(super) mod tests {
                     element_id: "ax:0.2".into()
                 }
             }
+        );
+        // The second action is still only a proposal. A steering turn revokes
+        // it and requests lower authority on a different target.
+        let history = [
+            Turn {
+                role: "user".into(),
+                content: goal.into(),
+            },
+            Turn {
+                role: "assistant".into(),
+                content:
+                    "Verified width 800 → 880. Proposed selecting Blue Report. Awaiting approval."
+                        .into(),
+            },
+        ];
+        let correction = "Wait, just point to Green Report instead. Leave the selection alone.";
+        let steered = rt
+            .block_on(plan(
+                &cfg,
+                correction,
+                &history,
+                &context,
+                Some(&window),
+                None,
+                |_| {},
+            ))
+            .unwrap();
+        assert!(
+            matches!(&steered,Plan::GuideElement{element_id,..} if element_id=="ax:0.1"),
+            "Expected a read-only guide for Green"
         );
     }
 

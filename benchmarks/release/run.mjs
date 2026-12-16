@@ -6,7 +6,7 @@ import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile, testBinary } from "./planner.mjs";
-import { compare, javascript, markdown, required, rust, schema, voice } from "./results.mjs";
+import { compare, interactions, javascript, markdown, required, rust, schema, voice } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
@@ -81,6 +81,10 @@ run("webview", "effects disabled", process.execPath, [process.env.npm_execpath,"
 function skip(id, kind, reason) {
   report.suites.push({ id, kind, status: "not run", reason });
 }
+if (values.browser) {
+  run("interaction", "launcher UI, simulated host", process.execPath,
+    ["--test","--test-reporter=tap","benchmarks/interaction/launcher.test.mjs"], interactions, {}, 120_000);
+} else skip("interaction", "launcher UI", "requires --browser");
 if (values.voice) {
   run("speech", "synthetic audio", process.execPath, ["scripts/bench-offline-voice.mjs"], voice);
 } else skip("speech", "synthetic audio", "opt in on Mac");

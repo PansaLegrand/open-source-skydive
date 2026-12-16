@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { compare, javascript, rust, voice, markdown } from "./results.mjs";
+import { journeys } from "../interaction/cases.mjs";
+import { compare, interactions, javascript, rust, voice, markdown } from "./results.mjs";
 
 test("release evidence rejects empty filters, ignored cases and a missing guard", () => {
   for (const proof of ["running 0 tests", "test abc ... ignored", "test abc ... FAILED"])
@@ -24,4 +25,15 @@ test("matched versions flag missing coverage and distinguish timing from success
   assert.throws(() => compare({...next,arch:"x64"},run));
   assert.throws(() => compare(next,{...run,complete:false}));
   assert.match(markdown(run),/No release gate/);
+});
+
+test("user journey evidence rejects missing, duplicate, skipped and incomplete runs", () => {
+  const receipts = Object.values(journeys).map((name, i) => `ok ${i+1} - ${name}`);
+  const totals = [`# pass ${receipts.length}`, "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0"];
+  const proof = rows => [...rows, ...totals].join("\r\n");
+  assert.equal(interactions(proof(receipts)).ok, true);
+  assert.equal(interactions(proof(receipts.slice(1))).ok, false);
+  assert.equal(interactions(proof([...receipts.slice(1), receipts[1]])).ok, false);
+  assert.equal(interactions(proof(receipts).replace("# skipped 0", "# skipped 1")).ok, false);
+  assert.equal(interactions(receipts.join("\n")).ok, false);
 });

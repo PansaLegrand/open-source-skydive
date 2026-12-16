@@ -74,6 +74,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 **M1 · Reviewed window sequences.** Carry one selected window and up to three approved operations through the native controller. [ ] Qualify foreground handoff, a real resize, reordered row, permission loss and an interrupted second review in the paired app. [Evidence](docs/benchmarks.md#reviewed-window-sequences)
 
+**M1 · Human interaction replays.** The release browser profile now requires all 12 launcher cases, including late replies, denied access, steering, double-clicks and reconciliation. [ ] Repeat with real OS permission dialogs, spoken corrections and physical takeover on the paired Mac and on Windows hardware. [Evidence](docs/benchmarks.md#human-interaction-replays)
+
 **Step 4 is under test.** Require review for model-proposed width changes. Verify target continuity through preview and dispatch, including physical takeover on both hosts.
 
 **Launch checks.** One Mac launch could not be verified even though Calculator was visible when checked separately. A warm retry verified. The host now waits longer for window evidence after one dispatch. This remains an app visibility check. It cannot settle a document creation request.

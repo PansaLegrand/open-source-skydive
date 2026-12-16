@@ -441,3 +441,9 @@ A second Kie run on December 16, 2026 reproduced the three decisions in 17.78, 1
 ## Reviewed window sequences
 
 A live two-call Kie probe chose a resize, then selected the new Blue Report ID after a synthetic resize and row swap in 10.91 seconds. Approvals and desktop evidence were simulated. The native tests exercise one-use receipts, the original goal across a history-length boundary, late settlement after Stop, duplicate tools, wrong targets, denied permissions and the step limit. A repeated, failed or unresolved effect never gets automatic retry credit.
+
+## Human interaction replays
+
+All 12 [launcher cases](../benchmarks/interaction/README.md) passed on this Mac. Playwright used the actual launcher in Chrome with a simulated native bridge. The test controls when the model replies and when device results arrive. It checks exactly which requests and approvals crossed that boundary, including a Blue reply deliberately arriving after the corrected Green reply. The release scorer rejects missing, duplicate, skipped and unfinished cases.
+
+A separate three-call Kie probe took 14.45 seconds. It proposed widening the window, followed the updated Blue ID after a simulated verified resize and row swap, then responded to “Wait, just point to Green Report instead. Leave the selection alone.” with a guide for Green. No actual selection was performed. This tests model steering separately from UI cancellation and controller settlement.
