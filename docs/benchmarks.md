@@ -2,6 +2,10 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Next benchmark · B10 · planned
+
+The [Pages acceptance matrix](first-task.md) is the next benchmark to implement. The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
+
 ## 0.6 control and media checks
 
 The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.

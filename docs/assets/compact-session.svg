@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1320" height="558" viewBox="0 0 1320 558" role="img" aria-labelledby="title description">
+ <title id="title">Open Source Skydive · proposed desktop interaction</title>
+ <desc id="description">Four views of the top of a desktop. A single idle symbol opens a typed request or microphone. While listening locally or creating a document, the user can always stop.</desc>
+ <defs>
+  <linearGradient id="wall" x1="0" y1="0" x2=".78" y2="1">
+   <stop stop-color="#2d5866"/><stop offset=".63" stop-color="#4d938f"/><stop offset="1" stop-color="#99c9b4"/>
+  </linearGradient>
+  <linearGradient id="mark" x2="1" y2="1">
+   <stop stop-color="#e9fff2"/><stop offset="1" stop-color="#91ead6"/>
+  </linearGradient>
+  <clipPath id="desktop"><rect width="304" height="237" rx="16"/></clipPath>
+  <g id="scene" clip-path="url(#desktop)">
+   <rect width="304" height="237" fill="url(#wall)"/>
+   <path d="M-20 205 Q62 127 165 158 T337 185 V251 H-20Z" fill="#ceddca" opacity=".26"/>
+   <path d="M-16 162 Q110 258 230 167 T370 157 V261 H-16Z" fill="#144b59" opacity=".34"/>
+   <path d="M-33 252 Q131 138 347 232 L340 266 H-33Z" fill="#194450" opacity=".71"/>
+   <rect width="304" height="17" fill="#153442" opacity=".46"/>
+   <g fill="#deefe8" opacity=".75"><circle cx="12" cy="8.5" r="3"/><rect x="23" y="7" rx="2" width="29" height="3"/><rect x="60" y="7" rx="2" width="18" height="3"/><rect x="262" y="6" rx="1" width="9" height="5"/><rect x="278" y="7" rx="2" width="17" height="3"/></g>
+  </g>
+  <g id="symbol">
+   <circle cy="2" r="20" fill="#072626" opacity=".23"/>
+   <circle r="19" fill="#102f36" stroke="#c3faeb" stroke-width="1.4"/>
+   <path fill="url(#mark)" d="M-12 -3 Q-4 -13 11 -8 L5 6 Q3 11 -2 12 L-2 3 L6 -5 L-5 0Z"/>
+  </g>
+  <g id="stop">
+   <rect width="72" height="32" rx="16" fill="#ffede3"/>
+   <rect x="12" y="11" width="10" height="10" rx="2" fill="#993d2e"/>
+   <text x="29" y="21" font-size="14" font-weight="bold" fill="#7d3027">Stop</text>
+  </g>
+  <g id="mic" stroke="#ebfcf8" fill="none" stroke-width="1.7" stroke-linecap="round"><rect x="-3" y="-9" width="6" height="11" rx="3"/><path d="M-7 -2 a7 7 0 0 0 14 0 M0 6v4 M-3 10h6"/></g>
+ </defs>
+ <rect width="1320" height="558" rx="20" fill="#f6f6f0"/>
+ <g font-family="Helvetica Neue,Arial,sans-serif" fill="#18373a">
+  <text x="30" y="37" font-size="14" font-weight="bold" letter-spacing="1.6" fill="#42736f">OPEN SOURCE SKYDIVE    /    INTERACTION PROPOSAL</text>
+  <text x="29" y="86" font-size="36" font-weight="bold" letter-spacing="-.8">One place to ask. Room to keep working.</text>
+  <g transform="translate(28 116)">
+   <use xlink:href="#scene"/><use xlink:href="#symbol" x="152" y="47"/>
+   <text y="276" font-size="22" font-weight="bold">01   Ready</text>
+   <text y="308" font-size="18">One symbol at the top.</text>
+   <text y="333" font-size="18">Microphone and capture</text>
+   <text y="358" font-size="18">are off.</text>
+  </g>
+  <g transform="translate(348 116)">
+   <use xlink:href="#scene"/><use xlink:href="#symbol" x="152" y="47"/>
+   <rect x="10" y="78" width="284" height="50" rx="18" fill="#153c40" opacity=".28"/>
+   <rect x="10" y="75" width="284" height="50" rx="18" fill="#fffef9"/>
+   <text x="24" y="106" font-size="16">What can I help with?</text>
+   <circle cx="231" cy="100" r="17" fill="#14655d"/><use xlink:href="#mic" x="231" y="100"/>
+   <g fill="#274646"><circle cx="261" cy="100" r="2"/><circle cx="268" cy="100" r="2"/><circle cx="275" cy="100" r="2"/></g>
+   <text y="276" font-size="22" font-weight="bold">02   Ask</text>
+   <text y="308" font-size="18">Type, or tap the microphone.</text>
+   <text y="333" font-size="18">“Open a new doc in Pages.”</text>
+  </g>
+  <g transform="translate(668 116)">
+   <use xlink:href="#scene"/><circle cx="152" cy="47" r="23" stroke="#7affd8" stroke-width="2" fill="none"/><use xlink:href="#symbol" x="152" y="47"/>
+   <rect x="30" y="77" width="244" height="58" rx="23" fill="#102f36"/>
+   <use xlink:href="#mic" x="54" y="106"/><text x="72" y="103" font-size="17" font-weight="bold" fill="#fcfffa">Listening</text>
+   <text x="72" y="121" font-size="13" fill="#acf0db">On device</text><use xlink:href="#stop" x="193" y="90"/>
+   <text y="276" font-size="22" font-weight="bold">03   Speak</text>
+   <text y="308" font-size="18">Only show “Listening” while</text>
+   <text y="333" font-size="18">the microphone is active.</text>
+   <text y="358" font-size="18">Stop stays in reach.</text>
+  </g>
+  <g transform="translate(988 116)">
+   <use xlink:href="#scene"/><use xlink:href="#symbol" x="152" y="47"/>
+   <rect x="30" y="77" width="244" height="58" rx="23" fill="#102f36"/>
+   <g stroke="#82e7c7" stroke-width="2.2" fill="none" stroke-linecap="round"><circle cx="52" cy="104" r="6"/><path d="M57 109l5 5"/></g>
+   <text x="72" y="103" font-size="17" font-weight="bold" fill="#fcfffa">Checking</text>
+   <text x="72" y="121" font-size="13" fill="#acf0db">Pages · local</text><use xlink:href="#stop" x="193" y="90"/>
+   <g clip-path="url(#desktop)"><rect x="28" y="159" width="249" height="145" rx="9" fill="#e5efea"/><rect x="64" y="184" width="175" height="112" fill="white"/><path d="M81 198v12" stroke="#236c64" stroke-width="2"/><circle cx="40" cy="170" r="3" fill="#8fa9a3"/><circle cx="50" cy="170" r="3" fill="#8fa9a3"/></g>
+   <text y="276" font-size="22" font-weight="bold">04   Verify</text>
+   <text y="308" font-size="18">Check the document itself.</text>
+   <text y="333" font-size="18">Only then say “Your blank</text>
+   <text y="358" font-size="18">document is ready.”</text>
+  </g>
+  <path d="M28 501 H1292" stroke="#ccdad4"/>
+  <text x="28" y="534" font-size="16" fill="#4f6c68">Proposed states at the top of the display. Typing skips the listening step. Guidance and questions appear only when needed.</text>
+ </g>
+</svg>

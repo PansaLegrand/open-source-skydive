@@ -4,6 +4,8 @@
 
 **An open-source computer-use copilot for macOS and Windows.** The goal is to talk while the assistant works in the app you already use, see which control it means and take over at any moment.
 
+**Next design · planned.** One small symbol at the top of the desktop opens a single conversation for typing, speaking and interrupting. The [roadmap](ROADMAP.md) starts with [“open a new doc in pages”](docs/first-task.md). Today `open Pages` can launch the app. Creating and verifying the document is still planned. [See the proposed interaction](docs/product.md).
+
 ## 0.6.0-dev.0 · Developer preview
 
 **On a Mac, open Open Source Skydive and click Try sample.** Keep the matching Skydive Reports app beside it. On first use you may see **Sample setup**. Choose **Open Practice** to try the private editor without permissions, or review the two Mac access requests and click **Check again**. With both permissions, the sample opens in a separate window and Assist prepares `Toggle Show details`. Click **Run once**, switch to Reports and hold still. Check the bottom line for “Row 1 of 4”. Try **Undo toggle or resize** the same way. [Manual test guide](docs/local-assist.md). No account or API key is needed.
@@ -73,7 +75,8 @@ The [company billing acceptance case](docs/company-billing.md) exercises the pro
 | [Agent Charter](AGENT.md) | North star, hard anti-drift rules, layout, and required verification |
 | [Skydive Deep Research](docs/skydive-research.md) | Full analysis of OpenAI Skydive, OSS alternatives, and modular real-time architecture |
 | [OSWorld & Modularity](docs/osworld-and-modularity.md) | OSWorld / OSWorld 2.0–2.1 ecosystem, SOTA lessons, and per-component fine-tuning & upgrade blueprint |
-| [Product RFC](docs/product.md) | Target users, first minute, visual language, explicit exclusions |
+| [Product decision](docs/product.md) | Compact desktop symbol, first minute, permissions, Stop and follow-up |
+| [B10 · First task](docs/first-task.md) | Launch versus document creation, negative cases and acceptance criteria |
 | [Architecture](docs/architecture.md) | Two-tier native/planner runtime, ADRs 01–04, per-window capabilities |
 | [Models and voice](docs/models.md) | Local VAD/ASR/VLM candidates, streaming, interruption, provider contracts |
 | [Memory and permissions](docs/memory-and-trust.md) | Retention, provenance, recovery, confirmation, and deletion |

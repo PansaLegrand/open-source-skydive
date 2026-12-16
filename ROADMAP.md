@@ -1,8 +1,40 @@
 # Open Source Skydive roadmap
 
-**Current release gate · M1 · open.** The release test is spoken interaction with a changing real application. Development continues across M1–M4 where the next result can be verified independently. Use the smallest repeatable experiment that settles a design question, record failures, commit the result and continue.
+**Next up · 0.7 · One place to ask.** Open Skydive, see one small symbol at the top of the desktop and ask for something in ordinary language. Skydive should keep the working app in view, ask only when it needs a decision and show exactly what it accomplished.
 
-Read [the engineering charter](AGENT.md), [the current capability matrix](README.md), [the model comparison](docs/model-selection.md) and [evidence log](docs/benchmarks.md). The targets below are proposed release thresholds, never implied by a green build.
+![Proposed symbol, composer, listening and checking states](docs/assets/compact-session.svg)
+
+**Current build · 0.6.** The panel in the [current instructions](docs/local-assist.md) still ships. In launcher-only mode, `open Pages` can launch an installed app. `open a new doc in pages` can be mistaken for an app name. The symbol and verified document creation below are **planned**. The [capability matrix](README.md) and [evidence log](docs/benchmarks.md) describe demonstrated behavior.
+
+## Delivery order
+
+**The first product test is the exact sentence “open a new doc in pages”.** Keep the original text, including the lowercase wording. Treat opening the application and creating a document as distinct outcomes. This test drives the next changes in the interface, speech path, agent and desktop driver.
+
+| Checkpoint | What the person can do | Evidence required before promoting it |
+|---|---|---|
+| **0.7 · Ask** | Invoke one compact control. Type or use available speech without choosing Launcher, Guide, Assist or Live. | The exact sentence reaches a create-document goal. If creation is unavailable, offer **Open Pages only** or **Cancel**. No guessed app launch, lost draft or silent upload. Typed use works without an account. |
+| **0.8 · Complete** | Ask once and get a blank Pages document, with previous work untouched. | The [B10 desktop trial](docs/first-task.md) finds exactly one new editable blank document. A launch receipt, template chooser or already open document cannot count. Interrupt and retry tests produce zero duplicates. |
+| **0.9 · Correct** | Say “Wait”, change the target or ask for help, then continue in the same conversation. | The app follows the corrected target, guides with live ink and verifies each authorized action. Repeat the [Finder and TextEdit test](#m1--one-spoken-task-across-a-real-desktop) with real speech, physical takeover and Undo. **M1 stays open** until all its gates pass. |
+| **M2 · Generalize** | Repeat the experience in unrelated apps and on Windows. | Same session and safety tests with an independent Windows editor and File Explorer, including mixed DPI and permission failures. Start the multi-app billing sandbox only after the core interaction is reusable. |
+| **M3 · Evaluate** | Rely on predictable recovery, timing and costs. | Matched device and model trials, real interruptions, pinned OSWorld evaluation and separate B09 safety evidence. |
+| **M4 · Distribute** | Install one app and complete a real task unaided. | Signed, recoverable builds, verified offline assets, measured first use and explicit approval before any real billing pilot. |
+
+Version numbers indicate proposed development checkpoints. M1–M4 remain evidence gates. A release number, a working mock or a completed implementation checkbox does not establish acceptance. [Product behavior](docs/product.md) · [Engineering ownership](docs/architecture.md#adr-05--one-request-across-speech-and-text) · [Model trials](docs/model-selection.md) · [Working rules](AGENT.md)
+
+## Next commits in order
+
+Each row should land with its regression tests and an updated evidence entry. These tasks are open.
+
+| Order | Change | Done when |
+|---|---|---|
+| [ ] 1 | **Reproduce the Pages failure first.** Record the current routing of launch, create, locate, explain, negation and correction. Add a fake desktop, an outbound request counter and a separate outcome checker. | The existing failure is reproducible. The checker rejects a launch-only “success”, a stale document and a duplicate effect. No personal documents or network needed. |
+| [ ] 2 | **Unify request handling in the native session.** Route typed text and final transcripts to the same goal, capability checks and response. Preserve the full request on failure. | Exact local launches still work. Compound requests never fall into the exact-name error. Unsupported work offers a safe, explicit smaller step. Both input paths pass the same cases. |
+| [ ] 3 | **Replace the default panel.** Add the small top symbol, one expandable field, microphone, short status and Stop. Put tutorial, settings and diagnostics in a menu. | Cold start leaves the active app focused and recording off. The native hit area shrinks with the symbol. Every current supported action remains reachable. No mode picker or mandatory tutorial. |
+| [ ] 4 | **Carry the target through the whole turn.** Remember the intended app before text entry, handle authorized focus return and make permissions contextual. | No routine window selection or timed switch back. A bystander window, missing language asset, denied permission or disconnected model leads to safe recovery in the same conversation. |
+| [ ] 5 | **Prove the Pages outcome on Mac.** Observe initial state, launch if necessary, resolve New and Blank semantically and verify the result. | Pass B10 cold, warm, chooser, existing unsaved work, cancellation, lost receipt and late-completion cases. Keep the launch-only fallback until this works. |
+| [ ] 6 | **Connect voice, guidance and action end to end.** Feed partial speech only to safe previews. Route stable requests through the same scoped controller. Qualify a usable speech path on a clean machine. | No model can post input. The user can interrupt before transcription ends and continue by typing. Pass spoken B10 and M1 separately. |
+
+**Priority rule.** Commit a verified step and continue the next deterministic test. Defer only the part that needs a person, unavailable device or external access. Record it in the TODOs below. While M1 is open, prioritize this sequence over more launcher aliases, additional practice screens, speculative billing simulations or provider expansion. Keep the current billing tests running. Independent work on later milestones is welcome when it removes a concrete blocker or fixes a regression.
 
 ## TODOs for human and hardware review
 
@@ -10,6 +42,9 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 | TODO | What needs a person or device | Evidence to collect |
 |---|---|---|
+| [ ] 0.7 · First use | Give ten new testers a goal without explaining any modes. Test microphone off, permission denial, local-only use and an unfamiliar app. | Proposed pilot targets are 9/10 finding how to ask within ten seconds, 10/10 locating Stop within two seconds of a cue and 10/10 identifying what is shared. |
+| [ ] 0.8 · Pages | Run B10 with cold and warm starts, two existing untitled documents, a nonblank default template and a changed target. Use disposable profiles only. | Record app version, document identities, evidence of editability, observed side effects and the full attempt count. Include cancellations and ambiguous results. |
+| [ ] 0.9 · Comprehension | Have a person shift between voice and typing mid-task without opening settings. Include missing speech support and display cutouts. | Record focus mistakes, lost corrections, hidden active indicators, time to first verified result and how many participants needed help. |
 | [ ] M1 · Voice | On a Mac with local US English available, grant microphone and speech access voluntarily. Try the correction below, interrupt during a change, undo, then repeat with permission denied. | First correct ink, mistaken selection, stop and teardown, 50 attempts including failures. |
 | [ ] M1 · Takeover | Move or reorder a real target and take control using the keyboard, mouse and speech while work is pending. | 100 timed interruptions and 100 target moves. Independently time visible ink and the last dispatch, including slow and missing readback. |
 | [ ] M1 · Experience | Test the first-run sample and review handoff. Judge whether the mark points to the intended object, stays legible and disappears promptly. Try quiet speech, noise and interruptions. | Record confusing steps and help needed. Keep subjective comments separate from timings. |
@@ -22,7 +57,9 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 ## M1 · One spoken task across a real desktop
 
-**Acceptance scenario.** In a disposable Finder folder, the user says “Find the second report.” Mark it over the actual window. Move or reorder a row. The user says “Wait, the blue one.” Invalidate the first target, refresh its identity, clarify ambiguity, and select the intended file. Continue into TextEdit, change one reversible display setting, verify the change and restore the original state on “Undo.” Repeat with an interruption, slow inference, a delayed AX query and physical takeover. No human transfer, practice window, app-specific script or external operator may complete any of these steps.
+**Both outcomes are required.** B10 measures a complete ordinary request. The following scenario measures changing targets, correction and reversal. A document-creation success alone cannot pass M1.
+
+**Acceptance scenario.** In a disposable Finder folder, the user says “Find the second report.” Mark it over the actual window. Move or reorder a row. The user says “Wait, the blue one.” Invalidate the first target, refresh its identity, clarify ambiguity and mark the new target. “Select it” grants the selection. A correction to a guidance request alone stays read-only. Continue into TextEdit, change one reversible display setting, verify the change and restore the original state on “Undo.” Repeat with an interruption, slow inference, a delayed AX query and physical takeover. No human transfer, practice window, app-specific script or external operator may complete any of these steps.
 
 | Action tier | May start during speech? | Test |
 |---|---|---|
@@ -30,7 +67,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 | Tier 1 · authorized reversible change | Only with stable explicit intent and a valid target | Bind a single-use permit to the exact operation. Aim for 50–150 ms independent readback when supported. An unknown outcome blocks dependent changes. |
 | Tier 2 · consequential | Never | Disabled. Only explicit, current and payload-bound approval could enable future commitments. |
 
-### Implemented engineering pieces
+### Implemented engineering pieces through 0.6
 
 - [x] Extract controller authority, independent computer-use drivers and a realtime media contract. Check replay ordering, negative display coordinates and unknown-result handling.
 - [x] Add macOS selected-window accessibility queries, memory-only ScreenCaptureKit snapshots, native tracking, a separate overlay and independent double-Escape polling. Test permissions, behavior and latency on real hardware before promotion.
@@ -62,6 +99,10 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 ### Remaining exit gates
 
+- [ ] Measure time from invocation to the first visible, usable control. Proposed target is p95 under 150 ms on 100 warm invocations per supported device. Measure cold start separately. Require zero idle capture, unsolicited network requests for task content, focus theft and clicks blocked outside the visible surface.
+- [ ] Complete the compact first-use and same-session checks in [the product brief](docs/product.md), including the novice pilot and accessibility tests.
+- [ ] Verify B10 with both input methods and independent observation. Record each failed or unsupported request in its own category. Do not credit a fallback as task completion.
+
 - [ ] Test the local English speech path on a Mac with a supported recognizer. The first test Mac reported no local English asset. Verify onboarding and recovery when speech is unavailable, and keep voice optional. A disabled microphone earns no speech success credit.
 - [ ] Prove a real user-approved live session end to end with moving targets. Ensure the microphone and selected-window transmission cease on local stop, permission loss, disconnect, window replacement and app exit. Test first-run grants and denial.
 - [ ] Replace repeated snapshots with a measured, bounded native frame stream where it improves latency or power. Coalesce frames, budget provider uploads, retain high-resolution target crops locally and bind pointer history to the time of the utterance. Never queue old video.
@@ -69,7 +110,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 - [ ] Run the full timed suite in the independent fixture and the unmodified apps above. Measure at least 100 timed interruptions and 100 movement cases. Require zero stale dispatches after acknowledgement, zero wrong-target mutations and zero unverified success claims. Target p95 under 150 ms onset-to-freeze and under 100 ms event-to-corrected-ink. A 12 ms polling interval is not evidence of either.
 - [ ] Verify at least 45 of 50 voice tasks without operator intervention, including all failure outcomes in the denominator. Demonstrate the corrected selection and successful Undo. Report actual runs, latency distributions and unsolved cases.
 
-**Keep M1 open** while a demo depends on screenshots or an operator completing the work. Continue independent development and leave each human check visible above. No expansion of launch shortcuts or live service integrations can substitute for this evidence.
+**Keep M1 open** while a demo depends on submitting a static screenshot or an operator completing the work. Continue independent development and leave each human check visible above. No expansion of launch shortcuts or live service integrations can substitute for this evidence.
 
 ## Cross-application acceptance case · B09
 
@@ -100,7 +141,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 **B09 requires a separate approval to release.** Start with an explicitly authorized read-only pilot. Do not enable consequential submissions until the full [billing contract](docs/company-billing.md) has external evidence. Always hand off card entry and confirmation, bank verification and legally binding submissions. No release claim from a mock test.
 
-Ship a signed and notarized Mac app and signed Windows installer with one clear default. No developer tools, account or credentials for first use. Qualify local weights, licenses, memory and accuracy, quarantine failed updates, support recovery and document uninstall. No silent switch to a remote service. Target nine of ten new testers completing practice within 60 seconds after launch and eight completing a real supported task unaided. Measure download and installation separately.
+Ship a signed and notarized Mac app and signed Windows installer with one clear default. No developer tools, account or credentials for first use. Qualify local weights, licenses, memory and accuracy, quarantine failed updates, support recovery and document uninstall. No silent switch to a remote service. Target nine of ten new testers completing a first useful request within 60 seconds after launch and eight completing a real supported task unaided. Keep the 9/10 within 60 seconds Practice check as a separate optional tutorial regression. Measure download and installation separately.
 
 ## Deferred until the core works
 

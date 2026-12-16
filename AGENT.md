@@ -2,18 +2,27 @@
 
 **Mission.** Build a cross-platform computer-use copilot that listens while it observes and acts in real applications. A person can correct the target mid-task, see the answer as a mark on their screen and take back control immediately. The native host owns authority regardless of which model supplies proposals.
 
-This is the working contract for maintainers and coding agents. Read [the roadmap](ROADMAP.md), [model decision](docs/model-selection.md), [reference research](docs/skydive-research.md), and [benchmark design](docs/osworld-and-modularity.md). Use the current implementation table in [README](README.md) for shipped behavior. Research describes possibilities. Only a measured result can close an acceptance gate.
+This is the working contract for maintainers and coding agents. Read [the roadmap](ROADMAP.md), [the interaction contract](docs/product.md), [the Pages acceptance test](docs/first-task.md), [model decision](docs/model-selection.md), [reference research](docs/skydive-research.md), and [benchmark design](docs/osworld-and-modularity.md). Use the current implementation table in [README](README.md) for shipped behavior. Research describes possibilities. Only a measured result can close an acceptance gate.
 
 ## 1. Admission test for every change
 
 Identify the utterance, what changes in the selected app, how the user can interrupt, and what independent observation will prove success. A change must advance a roadmap milestone, repair a regression, improve safety or make that evidence repeatable. Name the milestone and test in the change description.
 
-- **M1 release gate** — one integrated spoken correction and reversible operation in an external macOS app. Keep Windows compiling and test the shared contract on both systems from day one. A mock proves ordering only.
+- **M1 release gate** — one compact voice and text session, verified Pages document creation and a separate spoken correction and reversible operation in an external macOS app. Keep Windows compiling and test the shared contract on both systems from day one. A mock proves ordering only.
 - **M2** — generalize to unrelated apps and demonstrate the complete Windows path on hardware.
 - **M3** — compare correctness, latency, cost and reliability under matched workloads. Include real voices and independently scored tasks.
 - **M4** — qualify local inference and an approachable, signed, recoverable installer.
 
 When a test requires a person, a subjective judgment, a permission grant or unavailable hardware, record its exact TODO in ROADMAP.md. Commit completed work and continue the next independently testable outcome. Use a disposable scenario from the benchmark design or B09 when a decision needs evidence. Preserve all release thresholds. Defer new live SaaS connectors, app-specific plan variants, personal memory, recipe marketplaces, cosmetic practice features, unrelated provider integrations, extra platforms and robotics. Existing practice is a regression fixture. Keep application extensions outside the planner and controller even after the freeze. Do not use a connector or a human operator as proof of computer use.
+
+### Current development priority
+
+Follow the [next commits](ROADMAP.md#next-commits-in-order). Reproduce the exact user request `open a new doc in pages` before changing the router. For each change, name the B10 case or spoken correction it advances, what prior work stays untouched, the user-visible result, the refusal path and the independent check. Keep existing regression tests. Record any hardware or human dependency in the roadmap.
+
+- One entry point for speech and text. Keep the microphone off on startup. Do not add a launcher alias for a compound goal, a new mode selector, a default window picker or a mandatory tutorial.
+- One host owns scope and dispatch. Preserve the user's wording across a declined permission or an unavailable capability. An explicit local launch fallback earns no creation credit. Keep unsupported effects disabled.
+- A compact launcher must change the actual native hit area. Stop, a real sharing indicator, keyboard access, target identity and reconciliation must survive the redesign. Test loss of focus during planning and correction before dispatch.
+- Keep B09 and OSWorld in their assigned milestones. Prioritize passing the ordinary desktop journey over additional mock feature coverage. Keep the existing safety suite green.
 
 ### Supervised billing work
 

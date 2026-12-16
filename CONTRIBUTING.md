@@ -2,7 +2,7 @@
 
 Read [AGENT.md](AGENT.md) and the [roadmap](ROADMAP.md) first. Start with a reproducible failure. Keep each change tied to an outcome a user can see in a real desktop session.
 
-- **M1 · Integrated session.** Connect voice, scoped observation, a real reversible action, user takeover, independent verification and a live overlay in one flow. A guide-only demo or simulated actuator covers part of this milestone.
+- **M1 · Integrated session.** Start with the [Pages request and acceptance matrix](docs/first-task.md). Use one [compact interface](docs/product.md) for both input methods. Connect voice, scoped observation, a real reversible action, user takeover, independent verification and a live overlay in one flow. A guide-only demo or simulated actuator covers part of this milestone.
 - **M2 · Generalization.** Repeat on unrelated software, both target platforms and varied layouts. Identify application-specific dependencies.
 - **M3 · Performance.** Record timing, failures and cost for the complete session. Preserve independent readback and immediate local cancellation.
 - **M4 · Consumer delivery.** Qualify offline operation, onboarding, installation and signed updates on clean systems.

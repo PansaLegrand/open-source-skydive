@@ -65,7 +65,7 @@ Fine-tune only on licensed training data, synthetic variants or explicitly conse
 
 ## Delivery order
 
-1. **M1 · Real spoken workflow.** Prove the reversible, interruptible desktop scenario on macOS using a disposable fixture and an unrelated application. Keep Windows contracts compiling.
+1. **M1 · Real spoken workflow.** Prove [B10 document creation](first-task.md) and the reversible, interruptible Finder and TextEdit scenario on macOS. The sample is a regression test. Keep Windows contracts compiling.
 2. **M2 · Generalization.** Repeat on Windows and a second app family. Publish gaps by adapter. Add grounding evaluation and an isolated VM driver when the common contract is stable.
 3. **M3 · Reliability and performance.** Run matched Verified and V2.1 experiments after obtaining authorized assets. Publish budgets, task counts, full and partial results, costs, failures and operator interventions. Keep a separate spoken suite.
 4. **M4 · Consumer delivery.** Qualify selected models on ordinary machines. Test installation, offline behavior, permissions and updates. Mark future training or extension infrastructure separately.

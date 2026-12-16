@@ -33,6 +33,12 @@ The [Kie Terra](https://docs.kie.ai/market/chat/gpt-6-1-terra.md) and [Kie Sol](
 
 This is a turn-based connection with streaming output. It sends neither a live microphone feed nor continuously changing video. Use [the benchmark protocol](benchmarks.md#b08--responses-planner) for comparable results.
 
+## Voice readiness for the compact experience
+
+0.7 should use the same native request entry point for typed text and final speech whenever a local recognizer is already available. The first test Mac lacked the US English asset. Keep typing immediately available and retain an interrupted draft. An explicit user choice is required before any hosted audio path starts.
+
+For 0.9, test the OS recognizer and a redistributable offline recognizer against identical synthetic and consented recordings on clean hardware. Include missing assets, quiet corrections after loud speech, CPU load, cold start, installation size and language coverage. Select one tested default per platform. Use the [matched comparison](model-selection.md) for optional hosted routes. M4 packages the qualified assets with recovery and license information.
+
 ## Proposed local package
 
 | Job | Candidate | Qualification test |
@@ -62,7 +68,7 @@ A silence detector can confuse the user's hesitation with the end of an instruct
 
 ## Local versus remote execution
 
-- **Local** keeps tasks, audio, images and memory on device. Serve the practice task before model initialization. If a dependency is absent, show the features available and the size of the optional download.
+- **Local** keeps tasks, audio, images and memory on device. Make the symbol, typed entry and supported local launches available before model initialization. Keep Practice optional. If a dependency is absent, show the features available and the size of the optional download.
 - **Hybrid** transcribes locally and shares a scoped, redacted app description, plus an image crop only where necessary. Show the recipient and data categories before activation.
 - **Voice service** separately discloses outbound audio, transcript and synthesis text. A user can connect speech without connecting a remote planner and vice versa.
 
