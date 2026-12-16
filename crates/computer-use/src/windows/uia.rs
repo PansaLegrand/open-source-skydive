@@ -103,8 +103,13 @@ pub(super) fn available() -> bool {
     worker().is_some() && READY.load(Ordering::Acquire)
 }
 
-pub(crate) fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+pub(crate) fn observation(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     query(window, false)
+}
+pub(crate) fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
+    let (mut elements, available) = observation(window);
+    elements.retain(|e| e.role != "ProtectedSurface");
+    (elements, available)
 }
 pub(crate) fn document_text(window: &WindowInfo) -> Option<Vec<String>> {
     let (elements, available) = query(window, true);
@@ -251,6 +256,9 @@ fn visit(
         let ty = node.CachedControlType().ok()?;
         let password = node.CachedIsPassword().ok()?.as_bool();
         let hidden = node.CachedIsOffscreen().ok()?.as_bool();
+        if password && !hidden {
+            return Some(Visit::Emit(crate::privacy::marker(window)));
+        }
         let kind = if read_text
             && !password
             && !hidden

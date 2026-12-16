@@ -6,8 +6,8 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-pub(crate) use transition::editable_blank;
 pub use transition::{document_transition, SurfaceChange};
+pub(crate) use transition::{editable_blank, fill_text, text_editor};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct DocumentReadiness {
@@ -131,6 +131,67 @@ pub fn document_readiness(bundle: &Path) -> Result<DocumentReadiness, &'static s
         return Err(CHANGED);
     }
     Ok(report)
+}
+
+const TEXT_EDIT: &str = "/System/Applications/TextEdit.app";
+pub(crate) fn empty_app(pid: u32) -> bool {
+    if crate::frontmost_bundle_pid(Path::new(TEXT_EDIT)) != Some(pid) {
+        return false;
+    }
+    let Some(app) = (unsafe { CfOwned::from_create(AXUIElementCreateApplication(pid as i32)) })
+    else {
+        return false;
+    };
+    owner(&app, pid as i32) && actions::children(&app, "AXWindows", 1).is_some_and(|v| v.is_empty())
+}
+
+// Only Command-N on a newly launched, empty TextEdit. Resolve its semantic
+// menu item. Never post a key combination to whichever window happens to win.
+pub(crate) fn new_text_window(pid: u32, active: &dyn Fn() -> bool) -> Result<(), &'static str> {
+    if !empty_app(pid) {
+        return Err(CHANGED);
+    }
+    unsafe extern "C" {
+        fn AXUIElementPerformAction(el: *const c_void, name: *const c_void) -> i32;
+    }
+    let app =
+        unsafe { CfOwned::from_create(AXUIElementCreateApplication(pid as i32)) }.ok_or(CHANGED)?;
+    let bar = unsafe { ax_attr(app.as_ptr(), "AXMenuBar") }.ok_or(MISSING)?;
+    if !owner(&bar, pid as i32) {
+        return Err(CHANGED);
+    }
+    let mut found = vec![];
+    for entry in actions::children(&bar, "AXChildren", 24).ok_or(MISSING)? {
+        for menu in actions::children(&entry, "AXChildren", 2).unwrap_or_default() {
+            for item in actions::children(&menu, "AXChildren", 128).unwrap_or_default() {
+                let raw = item.as_ptr();
+                unsafe {
+                    if owner(&item, pid as i32)
+                        && ax_string(raw, "AXRole").as_deref() == Some("AXMenuItem")
+                        && command_n(
+                            ax_string(raw, "AXMenuItemCmdChar").as_deref(),
+                            ax_attr(raw, "AXMenuItemCmdModifiers")
+                                .and_then(|v| cf_to_i64(v.as_ptr())),
+                            ax_attr(raw, "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())),
+                        )
+                    {
+                        found.push(item);
+                    }
+                }
+            }
+        }
+    }
+    let [item] = found.as_slice() else {
+        return Err(MISSING);
+    };
+    let press = cf_str("AXPress").ok_or(MISSING)?;
+    if !actions::supports_action(item, "AXPress") || !empty_app(pid) || !active() {
+        return Err(CHANGED);
+    }
+    unsafe {
+        AXUIElementPerformAction(item.as_ptr(), press.as_ptr());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

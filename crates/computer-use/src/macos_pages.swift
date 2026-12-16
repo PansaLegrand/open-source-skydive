@@ -138,3 +138,86 @@ public func pagesBlank(_ pid: Int32, _ context: UnsafeRawPointer,
         return 2
     }
 }
+
+// Launch a fresh process only. A resident Pages process may instead be
+// brought forward for the empty-session check. Never send Reopen to it.
+@_cdecl("skydive_editor_pid")
+public func editorPID(_ pages: Bool) -> Int32 {
+    let apps = NSRunningApplication.runningApplications(withBundleIdentifier:
+        pages ? "com.apple.iWork.Pages" : "com.apple.TextEdit")
+    if apps.isEmpty { return 0 }
+    guard apps.count == 1, let app = apps.first, !app.isTerminated,
+          app.bundleURL?.resolvingSymlinksInPath().path ==
+            (pages ? "/Applications/Pages.app" : "/System/Applications/TextEdit.app") else { return -1 }
+    return app.processIdentifier
+}
+
+private final class EditorLaunch: @unchecked Sendable {
+    let done = DispatchSemaphore(value: 0)
+    var pid: Int32 = 0
+}
+
+@_cdecl("skydive_editor_start")
+public func startEditor(_ pages: Bool, _ expected: Int32, _ context: UnsafeRawPointer,
+                        _ active: @convention(c) (UnsafeRawPointer) -> Bool) -> Int32 {
+    autoreleasepool {
+        guard !Thread.isMainThread, expected >= 0, editorPID(pages) == expected,
+              AXIsProcessTrusted(), CGPreflightListenEventAccess() else { return -1 }
+        if expected > 0 {
+            guard pages, let app = NSRunningApplication(processIdentifier: expected),
+                  editorPID(true) == expected, active(context) else { return -1 }
+            return app.activate(options: []) ? expected : 0
+        }
+        let path = pages ? "/Applications/Pages.app" : "/System/Applications/TextEdit.app"
+        let config = NSWorkspace.OpenConfiguration()
+        config.addsToRecentItems = false
+        config.promptsUserIfNeeded = false
+        config.createsNewApplicationInstance = true
+        config.arguments = ["-ApplePersistenceIgnoreState", "YES"]
+        let receipt = EditorLaunch()
+        guard editorPID(pages) == 0, active(context) else { return -1 }
+        NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { app, error in
+            if error == nil { receipt.pid = app?.processIdentifier ?? 0 }
+            receipt.done.signal()
+        }
+        guard receipt.done.wait(timeout: .now() + .seconds(6)) == .success else { return 0 }
+        return receipt.pid
+    }
+}
+
+// The receipt is a process-local hash of the actual Pages document ID.
+// Resolve by unique ID again rather than writing to "document 1".
+private extension Pages {
+    func insert(token: UInt64, text: String, current: () -> Bool) -> Int32 {
+        guard !text.isEmpty, let template = blankTemplate(),
+              let ids = documents(), ids.numberOfItems == 1,
+              let id = ids.atIndex(1)?.stringValue,
+              let doc = spec("docu", "ID  ", Descriptor(string: id)),
+              let body = spec("prop", "prop", Descriptor(typeCode: code("pTxt")), doc),
+              readback(doc, template) == token else { return 0 }
+        let request = event("setd")
+        request.setParam(body, forKeyword: keyDirectObject)
+        request.setParam(Descriptor(string: text), forKeyword: code("data"))
+        guard Pages(pid) != nil, property("pTxt", doc)?.stringValue == "", current() else { return 0 }
+        _ = result(request)
+        guard Pages(pid) != nil, let after = documents(), after.numberOfItems == 1,
+              after.atIndex(1)?.stringValue == id,
+              let window = spec("cwin", "indx", Descriptor(int32: 1)),
+              let displayed = property("docu", window),
+              property("ID  ", displayed)?.stringValue == id,
+              property("file", doc)?.typeCodeValue == code("msng"),
+              property("pTxt", doc)?.stringValue == text,
+              property("imod", doc)?.booleanValue == true else { return 1 }
+        return 2
+    }
+}
+
+@_cdecl("skydive_pages_fill")
+public func fillPages(_ pid: Int32, _ token: UInt64, _ raw: UnsafePointer<CChar>,
+                      _ context: UnsafeRawPointer,
+                      _ active: @convention(c) (UnsafeRawPointer) -> Bool) -> Int32 {
+    autoreleasepool {
+        guard let pages = Pages(pid), let text = String(validatingUTF8: raw) else { return 0 }
+        return pages.insert(token: token, text: text) { active(context) }
+    }
+}

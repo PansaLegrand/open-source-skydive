@@ -6,6 +6,7 @@ mod agent;
 mod launcher;
 mod listening;
 mod live;
+mod vault;
 mod voice;
 use skydive_computer_use as native;
 mod overlay;
@@ -257,11 +258,22 @@ fn main() {
             if !smoke_requested() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
+            if !smoke_requested() {
+                if let Ok(dir) = app.path().app_local_data_dir() {
+                    skydive_local_asr::set_install_folder(dir.join("voice"));
+                }
+            }
             symbol::install(app.handle(), loop_runtime.clone());
             session::spawn_native_loop(app.handle().clone(), loop_runtime);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            session::playback::monitor_reply,
+            session::setup::planner_profile,
+            session::setup::install_voice,
+            session::organize::organize_file,
+            session::privacy::private_handoff,
+            session::sources::preview_source,
             session::session_status,
             session::pi::pi_exchange,
             session::excerpt::preview_text,

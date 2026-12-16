@@ -55,7 +55,8 @@ impl Protocol {
 
 pub type Answer<T> = Result<T, &'static str>;
 
-#[derive(Default, Clone, Deserialize)]
+#[derive(Default, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     #[serde(default)]
     pub protocol: Protocol,
@@ -295,6 +296,8 @@ pub enum Plan {
     /// Name the goal for a new blank document inside an app, never claiming in-app creation.
     CreateDocument {
         app: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
     },
     WindowAction {
         tool: WindowTool,
@@ -372,6 +375,22 @@ fn trusted_root(base: &str) -> Answer<reqwest::Url> {
     Ok(u)
 }
 
+pub async fn test_connection(cfg: &Settings) -> Answer<bool> {
+    let plan = plan_with_menu(
+        cfg,
+        "Reply with just the word READY.",
+        &[],
+        &DesktopContext::default(),
+        None,
+        None,
+        Menu::reference(Profile::Text),
+        true,
+        |_| {},
+    )
+    .await?;
+    Ok(matches!(plan, Plan::Answer{text} if text.trim()=="READY"))
+}
+
 pub fn same_origin(a: &str, b: &str) -> bool {
     match (reqwest::Url::parse(a.trim()), reqwest::Url::parse(b.trim())) {
         (Ok(ua), Ok(ub)) => ua.origin() == ub.origin(),
@@ -379,6 +398,28 @@ pub fn same_origin(a: &str, b: &str) -> bool {
     }
 }
 
+fn transport(cfg: &Settings) -> Answer<&'static Client> {
+    if !matches!(
+        trusted_root(&cfg.base)?.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]")
+    ) {
+        return client();
+    }
+    static LOCAL: OnceLock<Answer<Client>> = OnceLock::new();
+    LOCAL
+        .get_or_init(|| {
+            Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .connect_timeout(Duration::from_secs(3))
+                .timeout(Duration::from_secs(45))
+                .build()
+                .map_err(|_| "Cannot start the local client.")
+        })
+        .as_ref()
+        .map_err(|e| *e)
+}
 fn client() -> Answer<&'static Client> {
     // Reuse the HTTP connection pool, never carry credentials between calls.
     static HTTP: OnceLock<Answer<Client>> = OnceLock::new();
@@ -557,7 +598,7 @@ pub fn validate_with_context(
         }
         Plan::OpenApp { ref app }
         | Plan::OpenForTask { ref app }
-        | Plan::CreateDocument { ref app } => {
+        | Plan::CreateDocument { ref app, .. } => {
             if has_image {
                 return Err("Images cannot authorize application launches.");
             }
@@ -574,7 +615,17 @@ pub fn validate_with_context(
             } else if matches!(plan, Plan::OpenForTask { .. }) {
                 Plan::OpenForTask { app }
             } else {
-                Plan::CreateDocument { app }
+                let Plan::CreateDocument { body, .. } = plan else {
+                    unreachable!()
+                };
+                let body = body
+                    .map(|s| {
+                        normalize_multiline(&s, 4000)
+                            .filter(|s| crate::native::editor::valid_text(s))
+                            .ok_or("Invalid editor draft.")
+                    })
+                    .transpose()?;
+                Plan::CreateDocument { app, body }
             }
         }
         Plan::InspectControl { element_id } => {
@@ -861,6 +912,7 @@ pub async fn plan_with_menu(
         sections.push(ctx_block);
     }
     if let Some(obs) = observation {
+        obs.check_disclosure()?;
         sections.push(format_observation(obs));
         if image.is_some() {
             let badges = crate::native::grounding::badges(obs);
@@ -944,7 +996,7 @@ pub async fn plan_with_menu(
         }
         return validate_with_context(plan, observation, Some(context), image.is_some());
     }
-    let mut req = client()?
+    let mut req = transport(s)?
         .post(url)
         .header(
             reqwest::header::ACCEPT,
@@ -1142,6 +1194,7 @@ pub(super) mod tests {
                 app: "Safari".into(),
             },
             Plan::CreateDocument {
+                body: None,
                 app: "Pages".into(),
             },
             Plan::WriteDocument {
@@ -2023,6 +2076,7 @@ pub(super) mod tests {
             (
                 "open a new doc in pages",
                 Plan::CreateDocument {
+                    body: None,
                     app: "Pages".into(),
                 },
             ),

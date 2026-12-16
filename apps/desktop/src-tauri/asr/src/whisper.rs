@@ -1,4 +1,4 @@
-//! Offline English command recognition. The model loader authenticates the exact
+//! Offline multilingual recognition. The model loader authenticates the exact
 //! byte slice. Only the weights persist between utterances, never prompt history.
 use super::model::STOPPED;
 use std::{
@@ -26,9 +26,9 @@ static WEIGHTS: Cache<Mutex<WhisperContext>> = Mutex::new(None);
 
 // whisper-rs 0.16 stores the language as a raw C string. Pin it once and
 // clone only the immutable defaults, before attaching a per-call callback.
-static ENGLISH: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
+static MULTILINGUAL: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some("en"));
+    params.set_language(None);
     params
 });
 
@@ -100,7 +100,7 @@ impl Decoder {
         pcm: &[i16],
         current: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Option<String>, &'static str> {
-        self.decode(pcm, current, ENGLISH.clone())
+        self.decode(pcm, current, MULTILINGUAL.clone())
     }
 
     fn decode(
@@ -130,6 +130,8 @@ impl Decoder {
         let samples: Vec<_> = pcm.iter().map(|&x| f32::from(x) / 32768.0).collect();
         let mut state = context.create_state().map_err(|_| FAILED)?;
         params.set_translate(false);
+        // A null language runs auto-detection *and* recognition. Setting
+        // detect_language=true would stop whisper.cpp after detection.
         params.set_detect_language(false);
         params.set_no_context(true);
         params.set_temperature(0.0);
@@ -439,11 +441,11 @@ mod tests {
             .unwrap()
             .is_none());
         for (name, prompt) in [
-            ("English", ""),
+            ("Auto", ""),
             ("Glossary", "Pages, Finder, TextEdit, Word, PowerPoint, document, doc, presentation, wider, narrower, undo, select, toggle."),
             ("Nouns", "Pages, Finder, TextEdit, Word, PowerPoint, document, doc, presentation."),
         ] {
-            let mut params = ENGLISH.clone();
+            let mut params = MULTILINGUAL.clone();
             if !prompt.is_empty() {
                 params.set_initial_prompt(prompt);
             }
@@ -465,4 +467,22 @@ mod tests {
         }
         assert!(b.transcribe(&inputs[0].0, || true).unwrap() == first);
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Requires verified multilingual weights and synthetic fixtures"]
+fn language_trial() {
+    let dir = std::path::PathBuf::from(std::env::var_os("SKY_VOICE_FIXTURES_DIR").unwrap());
+    let mut decoder=Decoder::open(||true).unwrap();
+    let mut matches=0;
+    for (name,expected) in [("long-pages","document"),("french","document"),("chinese","会议"),("notes","meeting")] {
+        let bytes=std::fs::read(dir.join(format!("{name}.pcm"))).unwrap();
+        let samples:Vec<_>=bytes.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect();
+        let text=decoder.transcribe(&samples,||true).unwrap().unwrap_or_default();
+        let found=(text.to_lowercase().contains(expected) || (name=="chinese" && text.contains("會議"))) && (name!="french" || text.to_lowercase().contains("bonjour"));
+        println!("language_trial={name} matched={found}");
+        matches+=usize::from(found);
+    }
+    assert_eq!(matches,4);
 }

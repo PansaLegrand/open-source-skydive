@@ -31,7 +31,15 @@ fn location(exe: &Path, mac: bool, development: Option<PathBuf>) -> Option<PathB
     (!mac).then(|| dir.join(FILENAME))
 }
 
+static INSTALL:std::sync::OnceLock<PathBuf>=std::sync::OnceLock::new();
+pub fn set_install_folder(root:PathBuf){
+    if root.is_absolute(){let _=INSTALL.set(root.join(FILENAME));}
+}
+pub fn verify_install(path:&Path)->Result<(),&'static str>{
+    verified(path,SIZE,SHA256,&||true).map(drop)
+}
 fn path() -> Option<PathBuf> {
+    if let Some(local)=INSTALL.get().filter(|p|candidate(p,SIZE)){return Some(local.clone());}
     let development = if cfg!(debug_assertions) {
         std::env::var_os("SKY_WHISPER_MODEL_PATH").map(PathBuf::from)
     } else {

@@ -1,0 +1,196 @@
+//! A configuration test uses a fixed, text-only question. A failed test
+//! changes neither the saved profile nor the active endpoint.
+use super::*;
+use crate::vault::Slot;
+use std::io::Write;
+use tauri::Manager;
+
+const EXPIRED: &str = "Setup interrupted. Review the active settings.";
+const BAD: &str = "Provide the complete HTTPS Kie.ai endpoint, model and token.";
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Choice {
+    TestSave { settings: Settings },
+    Restore,
+    Offline,
+    Forget,
+}
+
+fn profile(cfg: Settings) -> Answer<Settings> {
+    let u = reqwest::Url::parse(&cfg.base).map_err(|_| BAD)?;
+    if !cfg.ready()
+        || cfg.key.trim().is_empty()
+        || u.scheme() != "https"
+        || !u
+            .domain()
+            .is_some_and(|d| d == "kie.ai" || d.ends_with(".kie.ai"))
+        || cfg.key.chars().any(char::is_control)
+        || cfg.model.chars().any(char::is_control)
+    {
+        return Err(BAD);
+    }
+    Ok(cfg)
+}
+
+fn claim(rt: &Runtime, expected: u64) -> Answer<u64> {
+    let mut s = lock_session(rt);
+    if !s.current(expected)
+        || s.handsfree.is_some()
+        || s.scope().is_some()
+        || s.capture.is_some()
+        || s.in_flight.is_some()
+        || smoke_requested()
+    {
+        return Err(EXPIRED);
+    }
+    s.begin_turn()
+}
+
+#[tauri::command]
+pub async fn planner_profile(
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    expected: u64,
+    choice: Choice,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    let turn = claim(&state, expected)?;
+    let rt = Arc::clone(&state);
+    if matches!(choice, Choice::Offline) {
+        return super::local::start(rt, turn).await;
+    }
+    let choice = if let Choice::TestSave { settings } = choice {
+        let settings = profile(settings)?;
+        let response = agent::test_connection(&settings).await?;
+        if !response || !lock_session(&rt).current(turn) {
+            return Err(
+                "Planner test did not return the expected tool answer. No credentials saved.",
+            );
+        }
+        Choice::TestSave { settings }
+    } else {
+        choice
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        // Keychain can prompt. Never hold the session mutex across OS calls.
+        if !lock_session(&rt).current(turn) {
+            return Err(EXPIRED);
+        }
+        let next = match choice {
+            Choice::Offline => return Err(EXPIRED),
+            Choice::TestSave { settings } => {
+                let bytes = serde_json::to_vec(&settings).map_err(|_| BAD)?;
+                Slot::Planner.save(&bytes)?;
+                settings
+            }
+            Choice::Restore => {
+                let bytes = Slot::Planner
+                    .read()?
+                    .ok_or("No saved planner connection.")?;
+                profile(serde_json::from_slice(&bytes).map_err(|_| BAD)?)?
+            }
+            Choice::Forget => {
+                Slot::Planner.remove()?;
+                Settings::default()
+            }
+        };
+        let mut s = lock_session(&rt);
+        if !s.current(turn) {
+            return Err(EXPIRED);
+        }
+        s.local = None;
+        s.settings = Arc::new(next);
+        s.history.clear();
+        Ok(s.status())
+    })
+    .await
+    .map_err(|_| EXPIRED)?
+}
+
+#[tauri::command]
+pub async fn install_voice(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, Runtime>,
+    expected: u64,
+) -> Answer<SessionStatus> {
+    check_main(&window)?;
+    let turn = claim(&state, expected)?;
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| EXPIRED)?
+        .join("voice");
+    std::fs::create_dir_all(&dir).map_err(|_| "Cannot prepare voice folder.")?;
+    let destination = dir.join("ggml-base.bin");
+    if destination.try_exists().map_err(|_| EXPIRED)? {
+        let copy = destination.clone();
+        tauri::async_runtime::spawn_blocking(move || skydive_local_asr::verify_install(&copy))
+            .await
+            .map_err(|_| EXPIRED)??;
+    } else {
+        let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| EXPIRED)?;
+        let mut download=reqwest::Client::builder().https_only(true).redirect(reqwest::redirect::Policy::limited(6))
+            .timeout(Duration::from_secs(600)).build().map_err(|_|EXPIRED)?
+            .get("https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin")
+            .send().await.map_err(|_|"Voice model server unavailable.")?.error_for_status().map_err(|_|"Voice download failed.")?;
+        let mut received = 0;
+        while let Some(chunk) = download
+            .chunk()
+            .await
+            .map_err(|_| "Voice download interrupted.")?
+        {
+            received += chunk.len();
+            if received > skydive_local_asr::MODEL_BYTES || !lock_session(&state).current(turn) {
+                return Err(EXPIRED);
+            }
+            file.write_all(&chunk)
+                .map_err(|_| "Not enough disk space.")?;
+        }
+        let rt = Arc::clone(&state);
+        tauri::async_runtime::spawn_blocking(move || {
+            file.as_file().sync_all().map_err(|_| EXPIRED)?;
+            skydive_local_asr::verify_install(file.path())?;
+            if !lock_session(&rt).current(turn) {
+                return Err(EXPIRED);
+            }
+            file.persist_noclobber(destination)
+                .map_err(|_| "A model already exists. Nothing was replaced.")?;
+            Ok::<_, &'static str>(())
+        })
+        .await
+        .map_err(|_| EXPIRED)??;
+    }
+    let s = lock_session(&state);
+    if !s.current(turn) {
+        return Err(EXPIRED);
+    }
+    Ok(s.status())
+}
+
+#[cfg(test)]
+#[test]
+fn credential_test_never_uses_an_untrusted_destination() {
+    for url in [
+        "http://kie.ai",
+        "https://kie.ai.invalid",
+        "https://kie.ai@other.invalid",
+        "https://other.invalid",
+        "http://127.0.0.1",
+    ] {
+        assert!(profile(Settings {
+            base: url.into(),
+            model: "test".into(),
+            key: "synthetic".into(),
+            ..Default::default()
+        })
+        .is_err());
+    }
+    assert!(profile(Settings {
+        base: "https://kie.ai".into(),
+        model: "test".into(),
+        key: "synthetic".into(),
+        ..Default::default()
+    })
+    .is_ok());
+}

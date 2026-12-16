@@ -262,52 +262,129 @@ impl Task {
     }
 }
 
-// Trial only. A failed or uncertain New cannot degrade to the launch-only
-// offer. The worker owns the receipt through cancellation and IPC loss.
-pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<String> {
-    use super::{lock_session, Duration, Instant, IssuingGuard};
-    use crate::native::{blank::BlankDriver, InputActuator};
-    tauri::async_runtime::spawn_blocking(move || {
-        let start = Instant::now();
-        std::thread::sleep(Duration::from_millis(750));
-        let (view, permit, until) = {
-            let mut s = lock_session(&rt);
-            if !s.current(turn) || s.issuing {
-                return Err("Document task was stopped.");
+// A trial uses separate one-shot operations for launch, New and text entry.
+// No later action can outlive a lost receipt, Stop or the creation deadline.
+pub(super) struct Job {
+    pub turn: u64,
+    pub until: super::Instant,
+    pub open: crate::native::editor::Open,
+    pub body: Option<String>,
+}
+struct Owner {
+    rt: super::Runtime,
+    turn: u64,
+    start: super::Instant,
+    until: super::Instant,
+}
+const STALE: &str = "Document request interrupted. Check the editor before continuing.";
+const UNKNOWN: &str =
+    "Editor result is uncertain. Inspect the window and reconcile. No step will be repeated.";
+impl Owner {
+    fn active(&self) -> bool {
+        super::Instant::now() < self.until
+            && super::lock_session(&self.rt).current(self.turn)
+            && crate::native::physical_input_age_ms()
+                .is_some_and(|age| u128::from(age) > self.start.elapsed().as_millis())
+    }
+
+    fn issue<Op: skydive_controller::ActionPolicy, T>(
+        &self,
+        op: Op,
+        view: View,
+        dispatch: impl FnOnce(ActionPermit<Op>, &dyn Fn() -> bool) -> Answer<Option<T>>,
+    ) -> Answer<T> {
+        if !self.active() {
+            return Err(STALE);
+        }
+        let permit = {
+            let mut s = super::lock_session(&self.rt);
+            if !s.current(self.turn) || !s.issuing || view.revision != s.revision {
+                return Err(STALE);
             }
-            let (id, ticket, view, until) = s.blank.take().ok_or("Document preview expired.")?;
-            if id != turn || Instant::now() >= until || view.revision != s.revision {
-                s.controller.cancel_through(turn);
-                return Err("Document task expired.");
-            }
-            let permit = s.controller.authorize(ticket, view).map_err(|d| d.as_str())?;
-            s.issuing = true;
-            (view, permit, until)
+            let id = s.alloc_id();
+            let ticket = s
+                .controller
+                .arm_action(id, Mode::Act, view, 1, op)
+                .ok_or(STALE)?;
+            s.controller.authorize(ticket, view).map_err(|_| STALE)?
         };
-        let _guard = IssuingGuard { rt: rt.clone() };
-        let result = BlankDriver(|| {
-            Instant::now() < until && lock_session(&rt).current(turn)
-                && crate::native::physical_input_age_ms().is_some_and(|age| {
-                    u128::from(age) > start.elapsed().as_millis()
-                })
-        }).execute(permit);
-        let evidence = match result {
+        let id = permit.id();
+        let result = dispatch(permit, &|| self.active());
+        let evidence = match &result {
             Ok(Some(_)) => Some(1),
             Ok(None) => None,
             Err(_) => Some(0),
         };
-        let mut s = lock_session(&rt);
+        let mut s = super::lock_session(&self.rt);
         s.revision += 1;
-        let after = View { revision: s.revision, ..view };
-        let decision = s.controller.observe(turn, after, evidence);
-        let outcome = match result {
-            Err(reason) => Err(reason),
-            Ok(Some(_)) if decision == Decision::Verified => Ok("Your blank document is ready.".to_owned()),
-            _ => Err("Creation is unverified. Check the editor and reconcile before continuing. New will not be repeated."),
+        let after = View {
+            revision: s.revision,
+            ..view
         };
-        s.record_tool_result(turn, &outcome);
+        let decision = s.controller.observe(id, after, evidence);
+        match result {
+            Err(reason) => Err(reason),
+            Ok(Some(value)) if decision == Decision::Verified && s.current(self.turn) => Ok(value),
+            _ => Err(UNKNOWN),
+        }
+    }
+    fn revision(&self) -> u64 {
+        super::lock_session(&self.rt).revision
+    }
+    fn run(&self, job: Job) -> Answer<String> {
+        use crate::native::editor::{Empty, Insert, Open, Ready, Shortcut};
+        let view = job.open.view(self.revision());
+        let ready = self.issue(job.open, view, Open::execute)?;
+        let empty = match ready {
+            Ready::Pages(op) => {
+                let view = op.view();
+                self.issue(op, view, Empty::create_pages)?
+            }
+            Ready::New(op) => {
+                let view = op.view(self.revision());
+                self.issue(op, view, Shortcut::press_shortcut)?
+            }
+            Ready::Blank(empty) => empty,
+        };
+        if let Some(body) = job.body {
+            let op = empty.bind(body)?;
+            let view = op.view(self.revision());
+            self.issue(op, view, Insert::type_text)?;
+            Ok("The new unsaved draft matches the requested text.".into())
+        } else {
+            Ok("Your new blank editor is ready.".into())
+        }
+    }
+}
+
+pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = {
+            let mut s = super::lock_session(&rt);
+            if !s.current(turn) || s.issuing {
+                return Err(STALE);
+            }
+            let job = s.blank.take().ok_or(STALE)?;
+            if job.turn != turn || super::Instant::now() >= job.until {
+                return Err(STALE);
+            }
+            s.issuing = true;
+            job
+        };
+        let _guard = super::IssuingGuard { rt: rt.clone() };
+        let owner = Owner {
+            rt: rt.clone(),
+            turn,
+            start: super::Instant::now(),
+            until: job.until,
+        };
+        std::thread::sleep(super::Duration::from_millis(750));
+        let outcome = owner.run(job);
+        super::lock_session(&rt).record_tool_result(turn, &outcome);
         outcome
-    }).await.map_err(|_| "Check the document before trying again.")?
+    })
+    .await
+    .map_err(|_| UNKNOWN)?
 }
 
 #[cfg(test)]

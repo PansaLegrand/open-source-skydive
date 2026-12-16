@@ -370,3 +370,11 @@ body[data-live="starting"] #live-stage { color: var(--danger); }
   text-align: left;
   overflow-wrap: anywhere;
 }
+
+#speaking { color:var(--accent); font-size:13px; margin:6px 8px; }
+#skill-list { width:100%; padding:7px; border-radius:8px; border:1px solid var(--line); }
+#config, #options { max-height:540px; overflow:auto; overscroll-behavior:contain; }
+#config .row, #options .row { flex-wrap:wrap; gap:6px; }
+#config > button, #privacy { border:1px solid var(--line); margin:4px 0; }
+#extensions label { display:block; margin-block:6px; }
+#extensions p, #organizer p, #config > p { font-size:13px; }

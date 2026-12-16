@@ -37,6 +37,7 @@ async fn transition(
     id: u64,
     frame: &WindowObservation,
     mark: &OverlayMark,
+    stream: &mut Option<native::Changes>,
 ) -> Answer<WindowObservation> {
     let scope = Scope::from(&frame.window);
     let mut focused = false;
@@ -87,8 +88,22 @@ async fn transition(
     // Ignore animations, hover and unchanged clicks. Require two settled
     // matching observations, then share only the new control surface.
     let mut previous = None;
-    for _ in 0..12 {
-        tokio::time::sleep(Duration::from_millis(90)).await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut fallback = Instant::now() + Duration::from_millis(250);
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(if stream.is_some() {
+            22
+        } else {
+            90
+        }))
+        .await;
+        if let Some(watch) = stream.as_mut() {
+            let changed = watch.changed()?;
+            if !changed && previous.is_none() && Instant::now() < fallback {
+                continue;
+            }
+            fallback = Instant::now() + Duration::from_millis(250);
+        }
         let now = read(scope, frame.revision + 1).await?;
         same(frame, &now)?;
         if !lock_session(rt).current(id) {
@@ -146,9 +161,18 @@ impl Walk {
             cfg: s.settings.clone(),
         })
     }
-    async fn run(mut self, rt: Runtime, app: AppHandle, id: u64) -> Answer<String> {
+    async fn run(mut self, rt: Runtime, app: AppHandle, id: u64, track: bool) -> Answer<String> {
         let mut bridge = Bridge::new(&rt, &app, id).scoped(agent::Profile::Guide);
         let scope = Scope::from(&self.frame.window);
+        let mut stream = if track {
+            Some(
+                tauri::async_runtime::spawn_blocking(move || native::Changes::start(scope))
+                    .await
+                    .map_err(|_| EXPIRED)??,
+            )
+        } else {
+            None
+        };
         let mut clicked = Vec::new();
         let mut call = bridge.exchange(Some((&self.request, false)), None).await?;
         let mut requests = 0;
@@ -172,7 +196,7 @@ impl Walk {
                 .find(|e| Some(&e.id) == self.mark.element_id.as_ref())
                 .ok_or(EXPIRED)?;
             clicked.push(before.label.clone());
-            self.frame = transition(&rt, &app, id, &self.frame, &self.mark).await?;
+            self.frame = transition(&rt, &app, id, &self.frame, &self.mark, &mut stream).await?;
             let query=format!("GUIDE_PROGRESS {}. The user clicked these controls in order. Guide the next visible step or answer if finished or uncertain. Original request: {}",serde_json::json!(clicked),self.request);
             let mut mismatch = None;
             let plan = loop {
@@ -276,6 +300,7 @@ pub async fn follow_guide(
     window: WebviewWindow,
     state: State<'_, Runtime>,
     id: u64,
+    track: Option<bool>,
 ) -> Answer<String> {
     check_main(&window)?;
     let handle = {
@@ -283,9 +308,12 @@ pub async fn follow_guide(
         let walk = Walk::take(&mut s, id)?;
         let rt = Arc::clone(&state);
         let handle = tokio::spawn(async move {
-            tokio::time::timeout(Duration::from_secs(120), walk.run(rt, app, id))
-                .await
-                .map_err(|_| EXPIRED)?
+            tokio::time::timeout(
+                Duration::from_secs(120),
+                walk.run(rt, app, id, track.unwrap_or(false)),
+            )
+            .await
+            .map_err(|_| EXPIRED)?
         });
         s.in_flight = Some((id, handle.abort_handle()));
         handle

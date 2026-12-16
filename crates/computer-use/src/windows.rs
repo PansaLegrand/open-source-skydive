@@ -2,6 +2,7 @@
 //! physical cursor position, and global Escape key state polling. Coordinates
 //! are physical virtual-screen pixels, including negative monitor origins.
 pub(crate) mod capture;
+pub(crate) mod editor;
 mod resize;
 pub(crate) mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};

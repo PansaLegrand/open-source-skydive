@@ -588,6 +588,7 @@ fn walk_elements(
                 && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
                     == Some("AXSecureTextField"))
         {
+            visit(&node, crate::privacy::marker(window));
             continue;
         }
         // Only add row metadata for supported Finder and fixture tables.

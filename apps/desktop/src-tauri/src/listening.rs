@@ -2,7 +2,10 @@
 //! A provider can emit words or a transient guide. It never receives an actuator.
 use crate::{
     live::{self, Event},
-    native::{self, Desktop, DisplaySurface, OverlayMark, Rect, Scope, UserPriorityMonitor},
+    native::{
+        self, Desktop, DisplaySurface, OverlayMark, Rect, Scope, SemanticSurface,
+        UserPriorityMonitor,
+    },
     overlay,
     session::{check_main, lock_session, Runtime},
     smoke_requested,
@@ -102,6 +105,7 @@ pub async fn start_live(
     if !s.live_config.ready() {
         return Err("Live provider is not configured.");
     }
+    s.check_live_scope()?;
     let id = s.begin_turn()?;
     let alive = Arc::new(AtomicBool::new(true));
     let (tx, rx) = tokio::sync::mpsc::channel(32);
@@ -383,7 +387,13 @@ async fn run(
                         let captured_ms=now_ms();
                         let frame=Desktop.resolve_window(scope).and_then(|window|{
                             if !active.load(Ordering::Acquire){return Err("Live ended.")}
+                            let view=Desktop.snapshot(scope,generation)?;
+                            view.check_disclosure()?;
+                            if !view.semantic_available {return Err("Cannot check private controls. Sharing stopped.");}
                             let captured=Desktop.capture_frame(scope)?;
+                            let after_view=Desktop.snapshot(scope,generation)?;
+                            after_view.check_disclosure()?;
+                            if !after_view.semantic_available{return Err("Window access lost.");}
                             let after=Desktop.resolve_window(scope)?;
                             if window.title!=after.title||window.bounds!=after.bounds{return Err("Window changed during Live capture.")}
                             Ok((generation,captured_ms,after,captured))

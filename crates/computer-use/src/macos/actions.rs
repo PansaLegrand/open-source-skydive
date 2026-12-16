@@ -409,7 +409,7 @@ fn binary_state(node: &CfOwned, kind: ControlKind) -> Option<i64> {
     matches!(raw, 0 | 1).then_some(raw)
 }
 
-fn supports_action(node: &CfOwned, expected: &str) -> bool {
+pub(super) fn supports_action(node: &CfOwned, expected: &str) -> bool {
     let mut raw: *const c_void = std::ptr::null();
     // SAFETY: node is a validated AXUIElement; the returned array is owned and released.
     if unsafe { AXUIElementCopyActionNames(node.as_ptr(), &raw mut raw) } != AX_ERROR_SUCCESS {

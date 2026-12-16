@@ -2,9 +2,15 @@
 # Local development bundle for the current CPU. No developer identity required.
 set -eu
 cd "$(dirname "$0")/.."
-app="dist/Open Source Skydive.app"
+output=dist
+if [ "${1:-}" = --preview ]; then
+  mkdir -p local-results
+  output=$(mktemp -d "local-results/preview-XXXXXX")
+  printf 'Developer preview in %s\n' "$output"
+fi
+app="$output/Open Source Skydive.app"
 sh scripts/m1-fixture/run.sh --build-only
-fixture='dist/Skydive Reports.app'
+fixture="$output/Skydive Reports.app"
 ditto --norsrc --noextattr '.local/Skydive Reports.app' "$fixture"
 codesign --verify --strict "$fixture"
 fixture_sha=$(shasum -a 256 "$fixture/Contents/MacOS/skydive-reports" | cut -d' ' -f1)
@@ -30,8 +36,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
 <key>CFBundleShortVersionString</key><string>0.7.3</string>
 <key>CFBundleVersion</key><string>13</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Recognize English requests on this Mac while you are listening hands-free or using Window actions.</string>
-<key>NSMicrophoneUsageDescription</key><string>Listen to your spoken commands on this device. Only the separate voice and screen sharing feature sends audio to a service you approve.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken requests on this Mac while you are listening hands-free or using Window actions.</string>
+<key>NSAppleEventsUsageDescription</key><string>Check and create an unsaved Pages document in a disposable editor trial.</string>
+<key>NSMicrophoneUsageDescription</key><string>Listen for requests or interrupt spoken replies when you enable the local microphone. Only the separate voice and screen sharing feature sends audio to a service you approve.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -44,7 +51,7 @@ if [ -f "$app/Contents/Resources/ggml-base.bin" ]; then
   "$app/Contents/MacOS/open-source-skydive" --verify-voice-model
 fi
 # Local users can open the side-by-side applications directly in dist.
-if [ "${1:-}" = "--apps-only" ]; then exit 0; fi
+if [ "${1:-}" = "--apps-only" ] || [ "${1:-}" = --preview ]; then exit 0; fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/pair"

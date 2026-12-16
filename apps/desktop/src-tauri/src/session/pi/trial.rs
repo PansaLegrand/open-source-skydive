@@ -193,7 +193,7 @@ impl Case {
     }
     fn accepts(self, plan: &Plan, checks: &agent::Evidence) -> bool {
         match (self, plan) {
-            (Self::Pages, Plan::CreateDocument { app }) => app == "Pages",
+            (Self::Pages, Plan::CreateDocument { app, body: None }) => app == "Pages",
             (Self::Find, Plan::GuideElement { element_id, .. }) => element_id == "row2",
             (Self::Correct, Plan::GuideElement { element_id, .. }) => element_id == "row4",
             (

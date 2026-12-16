@@ -27,6 +27,28 @@ fn main() {
                         grounding, Desktop, DisplaySurface, Scope, SemanticSurface,
                     };
                     let scope = Scope::from(w);
+                    if std::env::args().any(|v| v == "--track") {
+                        let mut stream =
+                            std::thread::spawn(move || skydive_computer_use::Changes::start(scope))
+                                .join()
+                                .unwrap()
+                                .expect("Scoped stream unavailable");
+                        std::thread::sleep(std::time::Duration::from_millis(400));
+                        let _ = stream.changed().unwrap();
+                        println!("stream_ready");
+                        let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+                        loop {
+                            if stream.changed().unwrap() {
+                                break;
+                            }
+                            assert!(
+                                std::time::Instant::now() < until,
+                                "No window change received"
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        println!("stream_changed");
+                    }
                     let observed = Desktop.snapshot(scope, 1).expect("Observation unavailable");
                     let pixels = std::thread::spawn(move || Desktop.capture_frame(scope))
                         .join()

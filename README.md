@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview.** Typing works on both platforms. Voice builds include experimental on-device English transcription for Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview.** Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -34,7 +34,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 | Benchmark infrastructure | 80% | 🟢 Strong | Versioned reports, regression checks and opt-in model tests |
 | Document processing | 70% | 🟢 Functional | Create Word files and edit saved Word and PowerPoint copies |
 | Desktop interface | 65% | 🟡 Functional | Compact request field, review and Stop. First-use testing remains open |
-| Speech recognition | 65% | 🟡 Functional | Local English transcription. Real speakers and noisy rooms need testing |
+| Speech recognition | 65% | 🟡 Functional | Whisper auto-detection. Real speakers and noisy rooms need testing |
 | Desktop observation | 55% | 🟡 Partial | Selected windows and accessible controls. Coverage varies by app |
 | Visual understanding | 55% | 🟡 Partial | Locate a control or summarize a screenshot with user approval |
 | Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
@@ -63,7 +63,9 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
-**Routine actions run automatically.** A direct request can launch an installed app or run up to three supported operations in one selected window. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
+**[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run build:preview:mac` creates a fresh developer app in `local-results`. [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).
+
+**Routine actions run automatically.** A direct request can launch an installed app or run up to ten distinct supported operations in one selected window. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
 
 **Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 
@@ -124,7 +126,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 | In this preview | macOS | Windows |
 |---|---|---|
-| Enter a request | Type or try experimental on-device English speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
+| Enter a request | Type or try experimental on-device speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
 | Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
 | Change a window | Resize and undo. Select supported Finder and Reports rows. Experimental native tab selection, disclosure triangles and vertical scrolling. The paired Reports app retains its own display controls. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). Native tab and scroll drivers need Windows device testing. |

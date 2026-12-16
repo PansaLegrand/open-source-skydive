@@ -30,7 +30,7 @@ impl Session {
                 if self
                     .blank
                     .as_ref()
-                    .is_some_and(|(turn, _, _, until)| *turn == id && Instant::now() < *until) =>
+                    .is_some_and(|job| job.turn == id && Instant::now() < job.until) =>
             {
                 Some(Automatic::Blank)
             }
@@ -88,7 +88,7 @@ mod tests {
         let turn = s.begin_turn().unwrap();
         document::arm_offer(&mut s, turn, app.clone()).unwrap();
         assert_eq!(
-            s.automatic(turn, &Plan::CreateDocument { app }, false),
+            s.automatic(turn, &Plan::CreateDocument { app, body: None }, false),
             None
         );
     }

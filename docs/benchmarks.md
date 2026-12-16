@@ -683,3 +683,18 @@ The last run took 5.475 s for Pages intent, 12.135 s to find, 6.989 s to correct
 **Interruption evidence.** Forty launcher interactions passed with simulated native IPC. The synthetic audio and window replay recorded 128 corrections, 128 blocks on unresolved work and zero stale effects, including 32 deliberate mismatches. Human speech, physical input, real menu transitions and live B10 creation still require independent checks. The [real desktop matrix](../benchmarks/core/README.md) has zero qualified trials in this run. Its completion rate and incident rate are unknown. M1 and milestones A–D remain open.
 
 The foreground Mac editor fixture classified all six transitions as expected. The blank candidate exposed a writable text area with unknown enablement, so it cannot pass the stricter Pages readback. The separate moving Reports trial matched both frames and observed zero selection changes. Reproduce with `npm run bench:b10:observe` and `npm run bench:m1:tracking`.
+
+## Desktop implementation trials
+
+**17 December 2026 · Apple Silicon Mac · development tree based on 402d212.** Keep these engineering checks separate from physical A–D acceptance. The development app loaded the bundled Whisper weights and completed the native WebView smoke test with effects disabled. Its ad hoc signature was verified locally.
+
+| Exercise | Observed | Boundary |
+|---|---|---|
+| Kie.ai Responses, Sol | Six synthetic Pi cases passed in 72.736 s across eight metered calls. Pages intent took 6.884 s, find 7.503 s, correction 8.964 s, selection 5.834 s, three conditional calls 19.900 s and vision 19.074 s. | No desktop effects or sub-two-second result. Earlier runs varied. |
+| Voice | Four synthetic language checks passed across English, French, Chinese and English. Whisper returned traditional Chinese. The separate six-command replay had five exact word matches and six handoffs or Stop. | The short Pages phrase missed the exact words. No acoustic timing or human coverage. |
+| Window changes | The isolated Chrome run received a Mac SCStream event and verified the selected green window, two static facts and excluded input values. | This checks a local signal and a separate JPEG. Windows frame pools and UIA were cross-compiled only. |
+| File moves | Twenty native no-replace moves and reversals passed with temporary files. Simulated receipt recovery passed before and after dispatch, with negative controls for editing, collision, denial, Stop and conflicting state. | Approval and journal storage were injected during the file test. A separate ephemeral macOS Keychain write, read and deletion passed. No real Tier 2 transaction. |
+| Extensions | A Chrome DOM test excluded form data, hidden text and password or checkout surfaces. Local WebSocket tests checked code and extension origin. Mock MCP read and substitution tests passed. | No real extension installation, authenticated MCP server or third-party mutation. |
+| Distribution | Release preflight refused missing real-app evidence. | No distribution signing identity, notarization, Windows installer or external evaluator run. |
+
+Reproduce with `npm run bench:languages`, `npm run bench:offline-voice`, `npm run bench:excerpt -- --capture --track`, `npm run test:companion`, `npm run test:interaction` and the [charter checks](../AGENT.md#4-verify-before-committing). The language test uses installed macOS voices. The explicitly ignored `vault::ephemeral_vault_roundtrip` test writes a temporary synthetic credential and removes it. See the [preview guide](desktop-preview.md) and [independent scorecards](../benchmarks/leaderboard/README.md).

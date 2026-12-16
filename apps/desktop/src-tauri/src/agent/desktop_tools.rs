@@ -14,7 +14,8 @@ pub(super) fn schema(name: &str, definition: &str) -> Answer<Value> {
     let nullable = json!({"type":["string","null"]});
     let props = match name {
         "answer" | "draft_message" => json!({"text":string}),
-        "open_app" | "open_for_task" | "create_document" => json!({"app":string}),
+        "open_app" | "open_for_task" => json!({"app":string}),
+        "create_document" => json!({"app":string,"body":nullable}),
         "write_document" => json!({"title":nullable,"body":string}),
         "edit_document_copy" => json!({"from":string,"to":string,"file_type":nullable}),
         "guide_element" => json!({"element_id":string,"label":string,"instruction":string}),

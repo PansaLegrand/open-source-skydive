@@ -1,0 +1,372 @@
+//! New-editor capabilities are minted from native observations, never deserialized.
+//! Opening/focusing, New, and filling an empty buffer consume separate permits.
+use crate::{blank::NewBlank, document::DocumentId, WindowInfo};
+use skydive_controller::{ActionPermit, ActionPolicy, RiskTier, View};
+use std::time::{Duration, Instant};
+pub type Result<T> = std::result::Result<T, &'static str>;
+const STALE: &str = "Editor changed or cannot be verified. No input was sent.";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Editor {
+    Pages,
+    TextEdit,
+    Notepad,
+}
+
+pub struct Open {
+    editor: Editor,
+    expected: i32,
+    source: u32,
+}
+
+pub enum Ready {
+    Pages(NewBlank),
+    Blank(Empty),
+    New(Shortcut),
+}
+
+pub struct Shortcut {
+    pid: u32,
+}
+pub struct Empty {
+    id: DocumentId,
+    editor: Editor,
+}
+pub struct Insert {
+    empty: Empty,
+    text: String,
+}
+
+impl ActionPolicy for Open {
+    fn risk_tier(&self) -> RiskTier {
+        if self.expected == 0 || (self.editor == Editor::Pages && self.expected > 0) {
+            RiskTier::Bounded
+        } else {
+            RiskTier::Consequential
+        }
+    }
+}
+impl ActionPolicy for Shortcut {
+    fn risk_tier(&self) -> RiskTier {
+        if self.pid > 0 {
+            RiskTier::Bounded
+        } else {
+            RiskTier::Consequential
+        }
+    }
+}
+impl ActionPolicy for Insert {
+    fn risk_tier(&self) -> RiskTier {
+        if self.empty.id.window == 0 || self.empty.id.document == 0 || !valid_text(&self.text) {
+            RiskTier::Consequential
+        } else {
+            RiskTier::Bounded
+        }
+    }
+}
+pub fn valid_text(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= 8192
+        && !text.chars().any(|c| {
+            c.is_control() && !matches!(c, '\n' | '\t')
+                || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        })
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn skydive_editor_pid(pages: bool) -> i32;
+    fn skydive_editor_start(
+        pages: bool,
+        expected: i32,
+        data: *const std::ffi::c_void,
+        active: extern "C" fn(*const std::ffi::c_void) -> bool,
+    ) -> i32;
+}
+
+fn unique(pid: u32) -> Option<WindowInfo> {
+    let mut wins = crate::list_windows().into_iter().filter(|w| w.pid == pid);
+    let w = wins.next()?;
+    (w.is_focused && wins.next().is_none()).then_some(w)
+}
+
+impl Open {
+    pub fn prepare(app: &str) -> Option<Self> {
+        if !crate::capabilities().global_stop || crate::physical_input_age_ms().is_none() {
+            return None;
+        }
+        let editor = match app {
+            "TextEdit" if cfg!(target_os = "macos") => Editor::TextEdit,
+            "Pages" if cfg!(target_os = "macos") => Editor::Pages,
+            "Notepad" if cfg!(windows) => Editor::Notepad,
+            _ => return None,
+        };
+        #[cfg(target_os = "macos")]
+        let expected = unsafe { skydive_editor_pid(editor == Editor::Pages) };
+        #[cfg(not(target_os = "macos"))]
+        let expected = 0;
+        if expected < 0 || (expected > 0 && editor != Editor::Pages) {
+            return None;
+        }
+        let source = crate::list_windows()
+            .into_iter()
+            .find(|w| w.is_focused)
+            .map_or(0, |w| w.pid);
+        Some(Self {
+            editor,
+            expected,
+            source,
+        })
+    }
+    pub fn view(&self, revision: u64) -> View {
+        View {
+            window: 0,
+            revision,
+            target: ((self.expected as u64) << 8) | (self.editor as u64 + 1),
+        }
+    }
+    pub fn execute(permit: ActionPermit<Self>, active: &dyn Fn() -> bool) -> Result<Option<Ready>> {
+        let op = permit.operation();
+        let source = || {
+            crate::list_windows()
+                .into_iter()
+                .find(|w| w.is_focused)
+                .map_or(0, |w| w.pid)
+        };
+        if permit.view() != op.view(permit.view().revision) || source() != op.source || !active() {
+            return Err(STALE);
+        }
+        let Some(pid) = op.start(active)? else {
+            return Ok(None);
+        };
+        if pid == 0 || pid == std::process::id() || (op.expected > 0 && op.expected as u32 != pid) {
+            return Ok(None);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut arrived = false;
+        while Instant::now() < deadline && active() {
+            let front = source();
+            if front != 0 && front != pid && (arrived || front != op.source) {
+                return Ok(None);
+            }
+            if front == pid {
+                arrived = true;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let pages = op.editor == Editor::Pages;
+                if unsafe { skydive_editor_pid(pages) } != pid as i32 {
+                    return Ok(None);
+                }
+                if pages {
+                    if let Some(blank) = NewBlank::prepare("Pages", permit.view().revision + 1) {
+                        return Ok(Some(Ready::Pages(blank)));
+                    }
+                } else if crate::macos::document::empty_app(pid) {
+                    std::thread::sleep(Duration::from_millis(300));
+                    if crate::macos::document::empty_app(pid) && active() {
+                        return Ok(Some(Ready::New(Shortcut { pid })));
+                    }
+                }
+            }
+            if op.editor != Editor::Pages {
+                if let Some(blank) = observe(pid, op.editor, "") {
+                    return Ok(Some(Ready::Blank(blank)));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        Ok(None)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start(&self, current: &dyn Fn() -> bool) -> Result<Option<u32>> {
+        extern "C" fn check(data: *const std::ffi::c_void) -> bool {
+            // SAFETY: synchronous, stack-owned reference, never retained by Swift.
+            unsafe { (&*data.cast::<&dyn Fn() -> bool>())() }
+        }
+        let pid = unsafe {
+            skydive_editor_start(
+                self.editor == Editor::Pages,
+                self.expected,
+                (&raw const current).cast(),
+                check,
+            )
+        };
+        match pid {
+            -1 => Err(STALE),
+            0 => Ok(None),
+            n => Ok(Some(n as u32)),
+        }
+    }
+    #[cfg(windows)]
+    fn start(&self, current: &dyn Fn() -> bool) -> Result<Option<u32>> {
+        crate::windows::editor::launch(current)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn start(&self, _: &dyn Fn() -> bool) -> Result<Option<u32>> {
+        Err(STALE)
+    }
+}
+
+fn observe(pid: u32, editor: Editor, expected: &str) -> Option<Empty> {
+    let w = unique(pid)?;
+    #[cfg(target_os = "macos")]
+    let document = crate::macos::document::text_editor(pid, expected)?;
+    #[cfg(windows)]
+    let document = crate::windows::editor::buffer(&w, expected)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let document = None::<u64>?;
+    if document == 0 || unique(pid).as_ref() != Some(&w) {
+        return None;
+    }
+    Some(Empty {
+        id: DocumentId {
+            window: w.id,
+            document,
+        },
+        editor,
+    })
+}
+
+impl Shortcut {
+    pub fn view(&self, revision: u64) -> View {
+        View {
+            window: 0,
+            revision,
+            target: u64::from(self.pid),
+        }
+    }
+    pub fn press_shortcut(
+        permit: ActionPermit<Self>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<Option<Empty>> {
+        let op = permit.operation();
+        if permit.view() != op.view(permit.view().revision) || !current() {
+            return Err(STALE);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::document::new_text_window(op.pid, current)?;
+            for _ in 0..35 {
+                if !current() {
+                    return Ok(None);
+                }
+                if let Some(editor) = observe(op.pid, Editor::TextEdit, "") {
+                    return Ok(Some(editor));
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        }
+        Ok(None)
+    }
+}
+impl Empty {
+    pub fn create_pages(
+        permit: ActionPermit<NewBlank>,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Option<Self>> {
+        use crate::{blank::BlankDriver, InputActuator};
+        Ok(BlankDriver(active).execute(permit)?.map(|id| Self {
+            id,
+            editor: Editor::Pages,
+        }))
+    }
+    pub fn id(&self) -> DocumentId {
+        self.id
+    }
+    pub fn bind(self, text: String) -> Result<Insert> {
+        if !valid_text(&text) {
+            return Err("The draft is empty, too long or contains unsupported controls.");
+        }
+        Ok(Insert { empty: self, text })
+    }
+}
+impl Insert {
+    pub fn view(&self, revision: u64) -> View {
+        View {
+            window: self.empty.id.window,
+            revision,
+            target: self.empty.id.document,
+        }
+    }
+    pub fn type_text(
+        permit: ActionPermit<Self>,
+        active: &dyn Fn() -> bool,
+    ) -> Result<Option<DocumentId>> {
+        let op = permit.operation();
+        if permit.view() != op.view(permit.view().revision) || !active() {
+            return Err(STALE);
+        }
+        let w = crate::find_window(op.empty.id.window)
+            .filter(|w| w.is_focused)
+            .ok_or(STALE)?;
+        let id = op.empty.id;
+        #[cfg(target_os = "macos")]
+        if op.empty.editor == Editor::Pages {
+            use std::ffi::{c_void, CString};
+            unsafe extern "C" {
+                fn skydive_pages_fill(
+                    pid: i32,
+                    id: u64,
+                    text: *const std::ffi::c_char,
+                    context: *const c_void,
+                    active: extern "C" fn(*const c_void) -> bool,
+                ) -> i32;
+            }
+            extern "C" fn check(context: *const c_void) -> bool {
+                // SAFETY: Swift invokes this synchronously while the reference is live.
+                unsafe { (&*context.cast::<&dyn Fn() -> bool>())() }
+            }
+            let text = CString::new(op.text.as_bytes()).map_err(|_| STALE)?;
+            let outcome = unsafe {
+                skydive_pages_fill(
+                    w.pid as i32,
+                    id.document,
+                    text.as_ptr(),
+                    (&raw const active).cast(),
+                    check,
+                )
+            };
+            return match outcome {
+                0 => Err(STALE),
+                2 if active() && unique(w.pid).is_some_and(|next| next.id == id.window) => {
+                    Ok(Some(id))
+                }
+                _ => Ok(None),
+            };
+        }
+        if observe(w.pid, op.empty.editor, "").is_none_or(|v| v.id != id) || !active() {
+            return Err(STALE);
+        }
+        #[cfg(target_os = "macos")]
+        crate::macos::document::fill_text(w.pid, id.document, &op.text, active)?;
+        #[cfg(windows)]
+        crate::windows::editor::fill(&w, id.document, &op.text, active)?;
+        Ok(observe(w.pid, op.empty.editor, &op.text)
+            .filter(|v| v.id == id && active())
+            .map(|v| v.id))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn content_is_never_a_keystroke_sequence_or_existing_buffer() {
+    use skydive_controller::{Controller, Mode};
+    let draft = || Empty {
+        id: DocumentId {
+            window: 42,
+            document: 7,
+        },
+        editor: Editor::TextEdit,
+    };
+    for invalid in ["", "\0", "draft\u{1b}", "test\u{202e}", "\r"] {
+        assert!(draft().bind(invalid.into()).is_err());
+    }
+    let op = draft().bind("Agenda\n1. Review".into()).unwrap();
+    let view = op.view(2);
+    let mut c = Controller::default();
+    let ticket = c.arm_action(1, Mode::Act, view, 1, op).unwrap();
+    let permit = c.authorize(ticket, view).unwrap();
+    assert!(Insert::type_text(permit, &|| false).is_err());
+}

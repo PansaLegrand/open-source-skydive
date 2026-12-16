@@ -2332,10 +2332,12 @@ version = "0.7.3-dev.0"
 dependencies = [
  "cpal",
  "futures-util",
+ "getrandom 0.4.4",
  "libc",
  "quick-xml",
  "reqwest",
  "rfd",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2",

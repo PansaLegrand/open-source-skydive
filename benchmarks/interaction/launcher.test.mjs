@@ -54,7 +54,7 @@ async function fixture(t, permission=true, previous=null) {
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*", route=>{
     const {origin,pathname}=new URL(route.request().url());
-    if (origin!=="https://launcher.invalid" || !["/launcher.html","/launcher.css","/launcher.js","/align.js","/pi-bridge.js","/pi-worker.js"].includes(pathname))
+    if (origin!=="https://launcher.invalid" || !["/launcher.html","/launcher.css","/launcher.js","/align.js","/speech-output.js","/pi-bridge.js","/pi-worker.js"].includes(pathname))
       return route.abort();
     const body=readFileSync(new URL("../../apps/desktop/ui"+pathname,import.meta.url));
     const contentType=pathname.endsWith(".js")?"text/javascript":pathname.endsWith(".css")?"text/css":"text/html";
@@ -88,6 +88,11 @@ async function fixture(t, permission=true, previous=null) {
         }
         state.listening=args.action==="voice";
         return;
+      case "private_handoff":
+        state.private=!args.resume;
+        state.selected_window=null;
+        retire();
+        return {...state};
       case "preview_text":
         if (args.expectedTurn!==state.turn_id || !args.task) throw Error("Stale excerpt");
         return {id:++state.turn_id,text:"Public units 314"};
@@ -875,4 +880,29 @@ test(journeys.follow, async t=>{
   await f.notify("session:guide",{id,label:"Late",instruction:"Ignore"});
   assert.equal(await f.page.locator("#review").isVisible(),false);
   assert.equal(f.starts.length,0);
+});
+
+test(journeys.skill,async t=>{
+  const f=await fixture(t);
+  await f.input.fill("Summarize monthly balances in a draft.");
+  await f.button("More options").click();
+  await f.page.locator("#extensions summary").click();
+  await f.button("Save request").click();
+  await f.input.fill("");
+  await f.button("Load").click();
+  await f.page.waitForFunction(()=>document.getElementById("request").value.startsWith("Summarize"));
+  assert.equal(f.state.selected_window,null);
+  assert.equal(f.plans.length,0);
+  assert.equal(f.starts.length,0);
+});
+test(journeys.privacy,async t=>{
+  const f=await fixture(t);
+  await f.button("More options").click();
+  await f.button("Pause for private work").click();
+  await f.button("Resume from private mode").waitFor();
+  assert.equal(await f.page.locator("#submit").isDisabled(),true);
+  await f.button("Resume from private mode").click();
+  await f.button("Pause for private work").waitFor();
+  assert.equal(f.state.selected_window,null);
+  assert.equal(f.plans.length,0);
 });

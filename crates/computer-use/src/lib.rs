@@ -6,9 +6,13 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 pub mod blank;
 pub mod browser;
+mod changes;
 pub mod document;
+pub use changes::Changes;
 mod driver;
+pub mod editor;
 mod fake;
+pub mod privacy;
 pub use fake::FakeDesktop;
 pub mod grounding;
 mod scroll;
@@ -352,6 +356,9 @@ pub fn document_excerpt(expected: &WindowInfo) -> Result<String, &'static str> {
 
 pub fn observe_window(window_id: u64, revision: u64) -> Result<WindowObservation, &'static str> {
     let window = find_window(window_id).ok_or("Selected window is no longer visible.")?;
+    #[cfg(windows)]
+    let (elements, semantic_available) = windows::uia::observation(&window);
+    #[cfg(not(windows))]
     let (elements, semantic_available) = query_elements(&window);
     Ok(WindowObservation {
         window,

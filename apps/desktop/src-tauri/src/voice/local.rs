@@ -121,7 +121,7 @@ impl LocalSpeech {
             stream.started();
             return Ok(Self {
                 accepting,
-                locale: "Whisper Base · English".into(),
+                locale: "Whisper Base · Auto language".into(),
                 _microphone: mic,
                 _offline: Some(stream),
             });

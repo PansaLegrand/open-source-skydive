@@ -68,6 +68,7 @@
       <span id="context" hidden></span>
       <button id="detach-window" type="button" hidden>Remove window</button>
       <button id="end-voice-window" type="button" hidden></button>
+      <p id="speaking" role="status" hidden></p>
       <p id="sharing" hidden></p>
       <p id="interim" role="status" aria-atomic="true" hidden><strong>Still listening</strong> <span id="interim-text"></span></p>
       <p id="heard" hidden><strong>Heard</strong> <span id="transcript"></span></p>
@@ -93,6 +94,20 @@
           <button id="attach" title="Preview an image instead of the selected window">Attach image…</button>
           <button id="live" disabled aria-controls="live-panel" title="Review shared audio and video first">Voice &amp; screen sharing…</button>
         </div>
+        <details id="extensions"><summary>Tab, MCP and Skills</summary>
+          <p>Type a question first and clear any selected window. Review the local excerpt before sharing.</p>
+          <button id="tab-preview">Pair one browser tab</button>
+          <label>Local MCP port<input type="number" min="1024" max="65535" id="mcp-port" /></label>
+          <label>Resource URI<input id="mcp-uri" autocomplete="off" placeholder="notes://project/summary" /></label>
+          <button id="mcp-preview">Read local resource</button>
+          <p>Skills save the request text only in this app on this device. Leave out private information. Loading a Skill never submits it.</p>
+          <select id="skill-list" aria-label="Saved Skills"></select>
+          <div class="row"><button id="skill-save">Save request</button><button id="skill-use">Load</button><button id="skill-remove">Remove</button></div>
+        </details>
+        <details id="organizer"><summary>Organize a local file</summary>
+          <p>Choose a file and folder on the same disk. Review both paths before moving. The OS credential store holds the last move for recovery.</p>
+          <div class="row"><button id="move-local">Move file…</button><button id="undo-local">Undo move…</button><button id="check-local">Check last move</button></div>
+        </details>
         <details id="help">
           <summary>Help &amp; examples</summary>
           <p id="voice-help"></p>
@@ -138,6 +153,7 @@
           </div>
           <div id="caps" class="caps" aria-live="polite"></div>
         </details>
+        <button id="privacy">Pause for private work</button>
         <div class="bottom">
           <button id="settings" aria-controls="config">Settings…</button>
           <button id="quit" title="Stop all tasks and quit">Quit Skydive</button>
@@ -251,6 +267,9 @@
         <label><input type="checkbox" id="voice-plan" disabled />
           This session, automatically send final speech from the open composer, local date, installed app names and default browser to the configured model. Routine tasks run automatically. Stop anytime.
         </label>
+        <label><input type="checkbox" id="track-guide" /> Follow steps uses a local single-window frame stream to detect changes. No frames are shared.</label>
+        <label><input type="checkbox" id="spoken-reply" /> Speak answers and guidance with a local voice</label>
+        <label><input type="checkbox" id="barge-in" disabled /> Use the microphone during replies to interrupt playback. Use headphones to avoid echo. This audio stays local.</label>
         <form id="credentials" autocomplete="off">
           <label
             >Connection type
@@ -281,10 +300,10 @@
               placeholder="Kept only when API origin is unchanged"
           /></label>
           <label class="inline-check"
-            ><input type="checkbox" id="clear-key" /> Clear stored key</label
+            ><input type="checkbox" id="clear-key" /> Clear session key</label
           >
           <p>
-            The host keeps this connection in memory for this session. Changing
+            Connect keeps this profile in memory. Test &amp; Save sends a fixed test prompt to Kie.ai and stores the connection in your OS credential store. Changing
             the API origin drops the previous key. Sending a request includes
             local date, installed app names, default browser, recent turns and any selected window’s control text and visible row names. The planner can check up to three supported controls, with one extra model request per check. Connecting
             clears the selected window.
@@ -294,7 +313,15 @@
             ><button type="button" id="disconnect">Disconnect</button
             ><button type="button" id="close">Close</button>
           </div>
+          <div class="row">
+            <button type="button" id="save-profile">Test &amp; Save</button>
+            <button type="button" id="restore-profile">Use saved</button>
+            <button type="button" id="forget-profile">Forget saved</button>
+          </div>
         </form>
+        <button type="button" id="start-local">Use installed offline planner</button>
+        <button type="button" id="install-voice">Download and verify Whisper Base (141 MiB)</button>
+        <p>Downloads the pinned voice model from Hugging Face. Audio stays on your device.</p>
       </section>
 
       <section id="picture" hidden>

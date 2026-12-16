@@ -181,3 +181,98 @@ public func activeBundlePid(_ path: UnsafePointer<CChar>) -> Int32 {
         return app.processIdentifier
     }
 }
+
+// Local change notifications only. Never keep or transmit a CMSampleBuffer.
+@available(macOS 14.0, *)
+private final class WindowChanges: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "skydive.window-changes")
+    private var stream: SCStream?
+    private var state: Int32 = 0
+    private var closed = false
+    let ready = DispatchSemaphore(value: 0)
+
+    func start(_ id: UInt32, _ pid: Int32) {
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { [self] content, error in
+            guard error == nil, let target = content?.windows.first(where: {
+                $0.windowID == id && $0.owningApplication?.processID == pid && $0.isOnScreen
+            }) else { fail(); return }
+            let config = SCStreamConfiguration()
+            config.width = 256
+            config.height = 144
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+            config.showsCursor = false
+            config.capturesAudio = false
+            config.queueDepth = 3
+            if #available(macOS 14.2, *) { config.includeChildWindows = false }
+            let filter = SCContentFilter(desktopIndependentWindow: target)
+            let capture = SCStream(filter: filter, configuration: config, delegate: self)
+            do { try capture.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) }
+            catch { fail(); return }
+            lock.lock()
+            guard !closed else { lock.unlock(); return }
+            stream = capture
+            lock.unlock()
+            capture.startCapture { [self] error in
+                if error != nil { fail(); return }
+                lock.lock()
+                let stopped = closed
+                lock.unlock()
+                if stopped { capture.stopCapture { _ in } }
+                ready.signal()
+            }
+        }
+    }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { fail() }
+    private func fail() {
+        lock.lock()
+        state = -1
+        lock.unlock()
+        ready.signal()
+    }
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid,
+              let info = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let raw = info.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete else { return }
+        lock.lock()
+        if !closed && state >= 0 { state = 1 }
+        lock.unlock()
+    }
+    func poll() -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = state
+        if state > 0 { state = 0 }
+        return value
+    }
+    func close() {
+        lock.lock()
+        closed = true
+        let previous = stream
+        stream = nil
+        lock.unlock()
+        previous?.stopCapture { _ in }
+    }
+}
+
+@_cdecl("skydive_change_start")
+public func changeStart(_ id: UInt32, _ pid: Int32) -> UnsafeMutableRawPointer? {
+    guard #available(macOS 14.0, *), pid > 0, pid != getpid(), id > 0,
+          !Thread.isMainThread, CGPreflightScreenCaptureAccess() else { return nil }
+    let source = WindowChanges()
+    source.start(id, pid)
+    guard source.ready.wait(timeout: .now() + .seconds(3)) == .success, source.poll() >= 0
+    else { source.close(); return nil }
+    return Unmanaged.passRetained(source).toOpaque()
+}
+
+@_cdecl("skydive_change_poll")
+public func changePoll(_ raw: UnsafeMutableRawPointer) -> Int32 {
+    guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess() else { return -1 }
+    return Unmanaged<WindowChanges>.fromOpaque(raw).takeUnretainedValue().poll()
+}
+@_cdecl("skydive_change_stop")
+public func changeStop(_ raw: UnsafeMutableRawPointer) {
+    guard #available(macOS 14.0, *) else { return }
+    Unmanaged<WindowChanges>.fromOpaque(raw).takeRetainedValue().close()
+}

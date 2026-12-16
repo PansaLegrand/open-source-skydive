@@ -1,3 +1,4 @@
+import {localSpeaker} from "./speech-output.js";
 import { connectPi } from "./pi-bridge.js";
 import { alignHint } from "./align.js";
 
@@ -62,6 +63,18 @@ let session = {
 let windowsList = [];
 let pixels = null;
 let image = null;
+const speaker=localSpeaker(window.speechSynthesis,window.SpeechSynthesisUtterance,
+  (turn,enable)=>invoke("monitor_reply",{turn,enable}),text=>{
+    $("speaking").textContent=text;
+    $("speaking").hidden=!text;
+    resize();
+  });
+$("spoken-reply").onchange=()=>{
+  $("barge-in").disabled=!$("spoken-reply").checked;
+  if ($("barge-in").disabled) { $("barge-in").checked=false; speaker.cancel(); }
+};
+$("barge-in").onchange=()=>speaker.cancel();
+window.addEventListener("pagehide",()=>speaker.cancel());
 let epoch = 0;
 let planning = false;
 let issuing = false;
@@ -121,6 +134,7 @@ function menu(open) {
 }
 
 async function shell(action, expectedTurn = session.turn_id) {
+  if (action==="voice" || action==="mute") speaker.cancel();
   if (action === "collapse" && (planning || issuing || session.controller_state === "issuing"))
     return false;
   try {
@@ -417,6 +431,7 @@ async function shareSpeech(review, withLabels = false, planTask = false, sharing
 }
 
 async function speechUpdate({ payload }) {
+  if (payload?.phase === "onset") speaker.cancel();
   if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
   const { phase, turn, text } = payload;
   const incoming = ["onset", "partial", "transcribing", "final"].includes(phase);
@@ -536,7 +551,7 @@ $("collapse").onclick = () => shell("collapse");
 $("quit").onclick = () => shell("quit");
 $("options").addEventListener("click", (e) => {
   const id = e.target.closest("button")?.id;
-  if (id && !["refresh-windows", "quit"].includes(id)) menu(false);
+  if (id && !["refresh-windows", "quit", "privacy", "skill-save", "skill-remove"].includes(id)) menu(false);
 }, true);
 $("options").addEventListener("toggle", resize, true);
 new ResizeObserver(() => resize()).observe(document.querySelector("main"));
@@ -626,6 +641,7 @@ async function enterAssist(review = null, sample = false) {
 // None of the proposal arguments are returned by the renderer. The native
 // session accepts only the current review or a fixed window shortcut.
 async function beginAssist(shortcut, inline = false, expectedTurn = session.turn_id, suggested = false, planNext = false, action = "") {
+  speaker.cancel();
   if (assisting || (!inline && $("assist-panel").hidden) || (!suggested && !session.selected_window)) return;
   inlineAction = inline;
   if (assistDraft && (shortcut || expectedTurn !== assistDraft.turn))
@@ -1141,7 +1157,20 @@ $("detach-window").onclick = async () => {
 };
 
 $("end-voice-window").onclick = () => stopAll("Voice sharing ended.");
+$("privacy").onclick=async()=>{
+  const resume=!!session.private;
+  if(!resume){speaker.cancel();if(!(await stopAll("")))return;}
+  try{
+    session=await invoke("private_handoff",{expected:session.turn_id,resume});
+    $("voice-plan").checked=false;
+    voiceScope=null;
+    cleanReview();
+    renderStatus();controls();resize();
+    status(resume?"Ready. Choose a clean window and resume your request.":"Private mode. Microphone, overlays and planner sharing are off.");
+  }catch(e){status(e,true);}
+};
 function renderStatus() {
+  $("privacy").textContent=session.private?"Resume from private mode":"Pause for private work";
   if (!approvedVoiceWindow(session)) voiceScope = null;
   $("end-voice-window").hidden = !voiceScope;
   $("end-voice-window").textContent = voiceScope ? "End voice sharing · " + windowTitle(voiceScope.target) : "";
@@ -1187,7 +1216,7 @@ function renderStatus() {
   const speechPlan = planning && !!voiceDraft;
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
-  $("sharing").hidden = !session.planner_connected || (hasVoice() && !planning);
+  $("sharing").hidden = session.private || !session.planner_connected || (hasVoice() && !planning);
   const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps" : "";
   $("sharing").textContent = speechPlan
     ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch && !win
@@ -1297,6 +1326,7 @@ function controls() {
   $("submit").disabled = switchingToVoice || locked || uneditedSpeech || !!documentReview;
   $("disconnect").disabled = busy || issuing;
   $("connect").disabled = busy || issuing;
+  for(const key of ["install-voice","start-local","save-profile","restore-profile","forget-profile"]) $(key).disabled=busy||issuing||planning;
   $("submit").textContent = planning ? "Stop" : "↑";
   $("submit").setAttribute("aria-label", planning ? "Stop" : "Send request");
   $("submit").title = listening && !voiceDraft ? "Listening for a complete request" :
@@ -1326,6 +1356,11 @@ function controls() {
     !session.selected_window ||
     !session.planner_connected ||
     !session.capabilities.screen_capture;
+  if(session.private) {
+    for(const id of ["mic","submit","attach","live","capture-window","assist","window-select","previous-window","preview-text","sample","settings"]) $(id).disabled=true;
+    $("mode").textContent="Private";
+    $("sharing").hidden=true;
+  }
   renderTranscript();
 }
 
@@ -1362,6 +1397,7 @@ async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
   editingTurn = null,
 ) {
+  speaker.cancel();
   voiceScope = null;
   nextGrant = null;
   ++speechRevision;
@@ -1419,7 +1455,7 @@ function toggleSettings(show) {
   if (show) {
     stopAll("");
     status(
-      "Review your planner connection. Values are used only for this session.",
+      "Connect for this session or test and save a Kie.ai profile.",
     );
   }
   $("credentials").reset();
@@ -1511,7 +1547,7 @@ async function applyLaunch(id, forTask = false, appName = "", blank = false) {
   issuing = true;
   controls();
   cleanReview();
-  status(blank ? "Creating and checking a blank document…" : appName ? "Opening " + appName + "…" : "Requesting the app launch…");
+  status(blank ? "Creating and checking the new document…" : appName ? "Opening " + appName + "…" : "Requesting the app launch…");
   try {
     const result = await invoke("apply_proposal", { id });
     const next = await invoke("session_status");
@@ -1667,12 +1703,13 @@ async function pickDocument(route, review, chooseSource) {
   }
 }
 
-function showOpenOnly(id, app) {
+function showOpenOnly(id, app, draft) {
   cleanReview();
   proposalId = id;
   $("review").hidden = false;
   $("heading").textContent = "Open " + app + " only?";
   $("body").textContent = "I can open " + app + ". I can’t create a document inside it yet. To save a separate file, try “Create a blank Word document”.";
+  if (draft) $("body").textContent += "\n\nDraft for manual use\n" + draft;
   choice("Open " + app + " only", () => applyLaunch(id), true);
   choice("Cancel", () => stopAll("Cancelled. Nothing was opened."));
   status("Nothing has been opened.");
@@ -1707,6 +1744,10 @@ function showProposal(reply) {
   cleanReview();
   showChecks(reply.checks);
   const { id, plan, marks, overlay_shown, assist_hint } = reply;
+  if ($("spoken-reply").checked && !smokeMode && session.turn_id===id &&
+      ["answer","guide_element","guide_region","clarify"].includes(plan.kind)) {
+    void speaker.speak(id,plan.instruction ?? plan.question ?? plan.text,$("barge-in").checked,navigator.language);
+  }
   proposalId = id;
   $("review").hidden = false;
   const heading = $("heading");
@@ -1730,7 +1771,7 @@ function showProposal(reply) {
         status("Follow steps is on. Click the mark in the selected window. Stop ends sharing.");
         controls();
         try {
-          const result = await invoke("follow_guide", { id });
+          const result = await invoke("follow_guide", { id,track:$("track-guide").checked });
           if (generation === epoch) status(result);
         } catch (error) {
           if (generation === epoch) status(error, true);
@@ -1815,7 +1856,7 @@ function showProposal(reply) {
   } else if (plan.kind === "create_document") {
     if (reply.automatic === "blank" && !image && !hasVoice() && session.turn_id === id)
       return applyLaunch(id, false, plan.app, true);
-    return showOpenOnly(id, plan.app);
+    return showOpenOnly(id, plan.app, plan.body);
   } else if (plan.kind === "open_app" || plan.kind === "open_for_task") {
     if (reply.automatic === "launch" && !image && !hasVoice() && session.turn_id === id)
       return applyLaunch(id, plan.kind === "open_for_task", plan.app);
@@ -1840,6 +1881,7 @@ function showProposal(reply) {
 }
 
 async function submit() {
+  speaker.cancel();
   if (switchingToVoice || assisting || documentReview || !$("interim").hidden || !$("assist-panel").hidden) return;
   if (
     issuing ||
@@ -1882,8 +1924,13 @@ async function submit() {
   return requestPlan(task, generation);
 }
 
-$("preview-text").onclick = async () => {
-  if ($("preview-text").disabled || !invoke) return;
+let pairing = null;
+$("preview-text").onclick = () => previewSource(null);
+$("tab-preview").onclick = () => previewSource({source:"tab"});
+$("mcp-preview").onclick = () => previewSource({source:"mcp",port:Number($("mcp-port").value),uri:$("mcp-uri").value.trim()});
+async function previewSource(request) {
+  if (busy || issuing || planning || !invoke || hasVoice() || session.private || !session.planner_connected || image) return;
+  if (request ? !!session.selected_window : $("preview-text").disabled) return status("Check the selected window first.",true);
   const task = $("request").value.trim();
   if (!task) return status("Type your question or summary request first.");
   const generation = ++epoch;
@@ -1892,14 +1939,17 @@ $("preview-text").onclick = async () => {
   cleanReview();
   controls();
   try {
-    const preview = await invoke("preview_text", { expectedTurn: session.turn_id, task });
+    if (request?.source==="tab") {pairing=generation;status("Preparing one-time pairing…");}
+    const preview = await (request?invoke("preview_source",{expected:session.turn_id,task,request}):invoke("preview_text", { expectedTurn: session.turn_id, task }));
     if (generation !== epoch) return;
     const next = await invoke("session_status");
     if (generation !== epoch || preview.id !== next.turn_id) return;
     session = next;
+    pairing=null;
+    cleanReview();
     proposalId = preview.id;
     $("review").hidden = false;
-    $("heading").textContent = "Page excerpt · local preview";
+    $("heading").textContent = "Excerpt · local preview";
     $("body").textContent = preview.text;
     $("details").textContent = "This excerpt may be incomplete. Share only this text and your request with " + session.model + " for a read-only answer?";
     choice("Share excerpt once", () => {
@@ -1911,7 +1961,7 @@ $("preview-text").onclick = async () => {
     status("Nothing shared yet.");
   } catch (e) {
     const next = await invoke("session_status").catch(() => session);
-    if (generation === epoch) {session = next; status(e,true);}
+    if (generation === epoch) {pairing=null; cleanReview(); session = next; status(typeof e==="string"?e:"Preview unavailable.",true);}
   } finally {
     if (generation === epoch) {busy = false; renderStatus(); controls(); resize();}
     else {busy = false; controls();}
@@ -1977,6 +2027,7 @@ $("command").onsubmit = async (e) => {
   if ($("request").value === draft) await submit();
 };
 $("request").oninput = () => {
+  speaker.cancel();
   if (voiceDraft && $("request").value.trim() === voiceDraft.trim()) return;
   ++speechRevision;
   clearInterim();
@@ -2087,6 +2138,96 @@ async function connect(disconnect) {
   }
 }
 
+const skillsKey="skydive.reviewed-skills.v1";
+function loadSkills(){
+  try {
+    const list=JSON.parse(localStorage.getItem(skillsKey)??"[]");
+    return Array.isArray(list)?list.filter(v=>typeof v==="string"&&v.trim()&&v.length<=900).slice(0,24):[];
+  } catch {return [];}
+}
+function presentSkills(list){
+  $("skill-list").replaceChildren(...list.map((s,i)=>new Option(s.slice(0,60),String(i))));
+  $("skill-use").disabled=$("skill-remove").disabled=!list.length;
+}
+function saveSkills(list){
+  try{ localStorage.setItem(skillsKey,JSON.stringify(list));presentSkills(list); }
+  catch{ status("Local storage unavailable.",true); }
+}
+$("skill-save").onclick=()=>{
+  const value=$("request").value.trim();
+  if(!value || value.length>900 || voiceDraft || session.private || hasVoice() || busy || planning || issuing) return status("Type a short reusable request first.");
+  const list=loadSkills();
+  if(list.length>=24) return status("Remove a saved request first.");
+  saveSkills([value,...list.filter(v=>v!==value)]);
+};
+$("skill-remove").onclick=()=>saveSkills(loadSkills().filter((_,i)=>i!==$("skill-list").selectedIndex));
+$("skill-use").onclick=async()=>{
+  const value=loadSkills()[$("skill-list").selectedIndex];
+  if(!value||session.private||busy||planning||issuing||hasVoice())return;
+  if($("request").value.trim())return status("Clear your draft before loading a Skill.");
+  if(!(await stopAll("")))return;
+  if(session.selected_window && !(await changeScope(null))) return;
+  $("request").value=value;typedDraft=true;menu(false);$("request").focus();
+  status("Review this request and choose the window before submitting.");
+};
+presentSkills(loadSkills());
+
+async function organize(choice) {
+  if (busy || planning || issuing || hasVoice() || smokeMode || livePhase!=="idle") return;
+  if (session.selected_window || image) return status("Clear the selected window and image first.",true);
+  if (!(await stopAll(""))) return;
+  const generation=++epoch;
+  issuing=true;
+  controls();
+  try {
+    const result=await invoke("organize_file",{expected:session.turn_id,choice});
+    if(generation===epoch) status(result);
+  } catch(error) {
+    if(generation===epoch) status(typeof error==="string"?error:"Check both locations before continuing.",true);
+  } finally {
+    const next=await invoke("session_status").catch(()=>null);
+    if (next && next.turn_id>=session.turn_id) session=next;
+    issuing=false;
+    renderStatus(); controls(); resize();
+  }
+}
+$("move-local").onclick=()=>organize("move");
+$("undo-local").onclick=()=>organize("undo");
+$("check-local").onclick=()=>organize("check");
+
+async function setup(action) {
+  if (busy || planning || issuing || hasVoice() || smokeMode) return;
+  const choice = action === "test_save" ? {action,settings:{
+    protocol:$("protocol").value,base:$("base").value.trim(),model:$("model").value.trim(),key:$("key").value.trim()
+  }} : {action};
+  $("credentials").reset();
+  $("voice-plan").checked=false;
+  if (session.selected_window && !(await changeScope(null))) return;
+  const generation=++epoch;
+  busy=true;
+  controls();
+  status(action==="voice" ? "Checking and installing the local voice model…" : "Checking your profile…");
+  try {
+    const expected=session.turn_id;
+    const next=await (action==="voice" ? invoke("install_voice",{expected}) : invoke("planner_profile",{expected,choice}));
+    if (epoch!==generation) return;
+    session=next;
+    status(({offline:"Local planner ready.",voice:"Verified local speech model.",test_save:"Connection tested and saved.",restore:"Saved profile connected.",forget:"Saved profile removed. Disconnected."})[action]);
+  } catch (error) {
+    const next=await invoke("session_status").catch(()=>session);
+    if (generation===epoch) {session=next; status(typeof error==="string"?error:"Setup failed.",true);}
+  } finally {
+    busy=false;
+    renderStatus();
+    controls();
+    resize();
+  }
+}
+$("start-local").onclick=()=>setup("offline");
+$("install-voice").onclick=()=>setup("voice");
+$("save-profile").onclick=()=>setup("test_save");
+$("restore-profile").onclick=()=>setup("restore");
+$("forget-profile").onclick=()=>setup("forget");
 $("credentials").onsubmit = (e) => {
   e.preventDefault();
   connect(false);
@@ -2399,6 +2540,15 @@ async function init() {
     await listen("handsfree:update", speechUpdate);
     await listen("assist:update", assistUpdate);
     await listen("live:update", liveUpdate);
+    await listen("reply:quiet",({payload})=>speaker.cancel(payload));
+    await listen("tab:pair",({payload})=>{
+      if (!busy || pairing!==epoch || !payload?.code) return;
+      $("review").hidden=false;
+      $("heading").textContent="One-time browser code";
+      $("body").textContent=payload.code;
+      $("details").textContent="Copy this code into the Skydive extension on your intended tab. It expires in 90 seconds.";
+      status("Waiting for one local excerpt. Stop cancels pairing.");resize();
+    });
     await listen("session:preview", showPreview);
     await listen("session:guide", ({ payload }) => {
       if (!planning || payload.id !== proposalId || payload.id !== session.turn_id) return;
@@ -2407,6 +2557,7 @@ async function init() {
       resize();
     });
     await listen("session:stopped", async (event) => {
+      speaker.cancel();
       voiceScope = null;
       nextGrant = null;
       ++speechRevision;

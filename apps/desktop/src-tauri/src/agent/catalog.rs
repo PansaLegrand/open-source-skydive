@@ -128,7 +128,6 @@ impl Menu {
         }
         prompt
     }
-    #[cfg(test)]
     pub(super) fn reference(profile: Profile) -> Self {
         Self {
             profile,

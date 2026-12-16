@@ -266,3 +266,23 @@ mod mac {
 
 pub(crate) mod local;
 pub use local::{CommandEvent, LocalSpeech};
+
+pub(crate) fn interrupt_monitor(
+    accepting: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    deadline: std::time::Instant,
+) -> Result<Microphone, &'static str> {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let vad = std::sync::Mutex::new(skydive_realtime_session::AdaptiveVad::default());
+        Microphone::start_guarded(Some((accepting.clone(), deadline)), move |pcm| {
+            if vad.lock().map_or(true, |mut v| v.observe(&pcm)) {
+                accepting.store(false, std::sync::atomic::Ordering::Release);
+            }
+        })
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = (accepting, deadline);
+        Err("Voice unavailable.")
+    }
+}

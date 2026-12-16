@@ -13,8 +13,15 @@ pub(crate) mod goal;
 pub(crate) mod handsfree;
 #[cfg(any(test, debug_assertions))]
 mod isolated;
+mod local;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod organize;
 pub(crate) mod pi;
+pub(crate) mod playback;
+pub(crate) mod privacy;
 mod routine;
+pub(crate) mod setup;
+pub(crate) mod sources;
 pub(crate) mod window_task;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
@@ -66,6 +73,7 @@ pub struct ConfigureInput {
 
 #[derive(Clone, Serialize)]
 pub struct SessionStatus {
+    pub private: bool,
     pub turn_id: u64,
     pub protocol: agent::Protocol,
     pub planner_connected: bool,
@@ -116,8 +124,10 @@ struct StoppedEvent {
 struct TrackedRegion;
 
 pub struct Session {
+    private: bool,
     controller: Controller,
     settings: Arc<Settings>,
+    local: Option<local::Worker>,
     next_id: u64,
     active_id: u64,
     revision: u64,
@@ -142,13 +152,15 @@ pub struct Session {
     last_observation: Option<WindowObservation>,
     last_window_bounds: Option<Rect>,
     active_marks: Vec<OverlayMark>,
+    playback: Option<playback::Monitor>,
+    reply_turn: Option<u64>,
     guide_request: Option<(String, Instant)>,
     excerpt: Option<excerpt::Preview>,
 
     launch_task: Option<continuation::LaunchTask>,
     window_task: Option<window_task::Progress>,
     pending_action: Option<(u64, Armed<launcher::Launch>, View, Instant)>,
-    blank: Option<(u64, Armed<native::blank::NewBlank>, View, Instant)>,
+    blank: Option<document::Job>,
     in_flight: Option<(u64, AbortHandle)>,
     pi: Option<pi::Waiting>,
     history: Vec<Turn>,
@@ -182,8 +194,10 @@ impl Session {
             Settings::from_env()
         };
         Self {
+            private: false,
             controller: Controller::default(),
             settings: Arc::new(config),
+            local: None,
             next_id: 0,
             active_id: 0,
             revision: 1,
@@ -212,6 +226,8 @@ impl Session {
             last_observation: None,
             last_window_bounds: None,
             active_marks: Vec::new(),
+            playback: None,
+            reply_turn: None,
             guide_request: None,
             excerpt: None,
 
@@ -240,7 +256,15 @@ impl Session {
     }
 
     pub(crate) fn current(&self, id: u64) -> bool {
-        self.active_id == id && self.handsfree.as_ref().is_none_or(handsfree::Run::current)
+        !self.private
+            && self.active_id == id
+            && self.handsfree.as_ref().is_none_or(handsfree::Run::current)
+    }
+    pub(crate) fn check_live_scope(&self) -> Answer<()> {
+        self.last_observation
+            .as_ref()
+            .ok_or("Select a clean window.")?
+            .check_disclosure()
     }
     pub(crate) fn scope(&self) -> Option<Scope> {
         self.selected_window
@@ -258,6 +282,9 @@ impl Session {
     }
 
     pub(crate) fn begin_turn(&mut self) -> Answer<u64> {
+        if self.private {
+            return Err("Resume from private mode before starting a new task.");
+        }
         if self.assist.is_some() {
             return Err("End Local Assist first.");
         }
@@ -293,6 +320,8 @@ impl Session {
         self.blank = None;
         self.active_marks.clear();
         self.guide_request = None;
+        self.playback = None;
+        self.reply_turn = None;
         self.excerpt = None;
 
         Ok(id)
@@ -348,6 +377,8 @@ impl Session {
         self.blank = None;
         self.active_marks.clear();
         self.guide_request = None;
+        self.playback = None;
+        self.reply_turn = None;
         self.excerpt = None;
     }
 
@@ -416,6 +447,7 @@ impl Session {
     fn status(&self) -> SessionStatus {
         let (controller_state, pending_reconciliation_id) = self.controller_status();
         SessionStatus {
+            private: self.private,
             turn_id: self.active_id,
             protocol: self.settings.protocol,
             assisting: self.assist.is_some(),
@@ -481,7 +513,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         Plan::OpenForTask { app } => format!("Proposed opening {app} as a first step"),
         Plan::FollowLink { .. } => "Proposed following a scoped link".into(),
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
-        Plan::CreateDocument { app } => format!("Offered to open {app} only"),
+        Plan::CreateDocument { app, .. } => format!("Requested a new document in {app}"),
         Plan::InspectControl { .. } => "Inspecting selected control".into(),
         Plan::WindowStep { tool } | Plan::WindowAction { tool } => format!("Proposed {tool:?}"),
         Plan::WriteDocument { title, .. } => match title {
@@ -674,6 +706,7 @@ pub async fn capture_selected_window(
     };
     let (jpeg, observed) = tauri::async_runtime::spawn_blocking(move || {
         let before = Desktop.snapshot(target, id)?;
+        before.check_disclosure()?;
         let frame = Desktop.capture_frame(target)?;
         let after = Desktop.snapshot(target, id)?;
         if before.window != after.window
@@ -750,6 +783,7 @@ pub fn configure(
     };
     s.begin_turn()?;
     s.capture = None;
+    s.local = None;
     s.settings = Arc::new(next);
     s.history.clear();
     Ok(s.status())
@@ -969,6 +1003,14 @@ pub async fn propose(
                 return Err("Voice window sharing ended. Review this request again.");
             }
         }
+        if let Some(local) = s.local.as_mut() {
+            if !local.alive() {
+                return Err("The local planner exited. Restart it in Settings.");
+            }
+            if image.is_some() && !local.vision {
+                return Err("This offline profile has no verified vision projector.");
+            }
+        }
         let excerpt = excerpt_turn
             .map(|turn| excerpt::take(&mut s, turn, &task))
             .transpose()?;
@@ -1092,6 +1134,7 @@ pub async fn propose(
                 None
             };
             if let Some(current) = obs.as_ref() {
+                current.check_disclosure()?;
                 focus::check_identity(
                     expected_window
                         .as_ref()
@@ -1100,8 +1143,7 @@ pub async fn propose(
                 )?;
             }
             if let Some(excerpt) = &excerpt {
-                let frame = obs.as_ref().ok_or("Select the same window.")?;
-                excerpt.check(&frame.window)?;
+                excerpt.check(obs.as_ref().map(|f| &f.window))?;
             }
             if let Some(frame) = obs.as_ref().filter(|_| has_image) {
                 let s = lock_session(&result_rt);
@@ -1342,7 +1384,7 @@ pub async fn propose(
                 match &mut plan {
                     Plan::OpenApp { app }
                     | Plan::OpenForTask { app }
-                    | Plan::CreateDocument { app } => {
+                    | Plan::CreateDocument { app, .. } => {
                         let query = app.clone();
                         let resolved = tauri::async_runtime::spawn_blocking(move || {
                             launcher::resolve_installed(&query, false)
@@ -1459,7 +1501,7 @@ pub async fn propose(
                 None
             };
             let blank = match &plan {
-                Plan::CreateDocument { app }
+                Plan::CreateDocument { app, .. }
                     if cfg!(debug_assertions)
                         && !smoke_requested()
                         && !has_image
@@ -1471,7 +1513,7 @@ pub async fn propose(
                 {
                     let name = app.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        native::blank::NewBlank::prepare(&name, rev)
+                        native::editor::Open::prepare(&name)
                     })
                     .await
                     .ok()
@@ -1497,6 +1539,9 @@ pub async fn propose(
                 s.pi = None;
                 s.voice_scope = None;
                 s.candidate = None;
+                if e == native::privacy::PRIVATE {
+                    s.enter_private();
+                }
             }
             return Err(e);
         }
@@ -1545,15 +1590,15 @@ pub async fn propose(
                 ));
             }
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
-            Plan::CreateDocument { app } => {
-                if let Some(op) = blank {
-                    let view = op.view();
-                    let ticket = s
-                        .controller
-                        .arm_action(id, Mode::Act, view, 1, op)
-                        .ok_or("Document controller busy.")?;
-                    s.blank = Some((id, ticket, view, Instant::now() + Duration::from_secs(10)));
-                    action_label = Some(format!("Proposed a blank document in {app}"));
+            Plan::CreateDocument { app, body } => {
+                if let Some(open) = blank {
+                    s.blank = Some(document::Job {
+                        turn: id,
+                        open,
+                        body: body.clone(),
+                        until: Instant::now() + Duration::from_secs(30),
+                    });
+                    action_label = Some(format!("New unsaved document in {app}"));
                 } else {
                     document::arm_offer(&mut s, id, app.clone())?
                 }
@@ -1641,6 +1686,15 @@ pub async fn propose(
             &plan,
             has_image || continuing || (voice_only && !voice_task),
         );
+        if matches!(
+            plan,
+            Plan::Answer { .. }
+                | Plan::GuideElement { .. }
+                | Plan::GuideRegion { .. }
+                | Plan::Clarify { .. }
+        ) {
+            s.reply_turn = Some(id);
+        }
         let can_follow = !smoke_requested()
             && !has_image
             && !advancing
@@ -1897,7 +1951,9 @@ async fn execute_launch(app: &AppHandle, state: &Runtime, id: u64) -> Answer<Str
 }
 
 pub fn shutdown(rt: &Runtime) {
-    lock_session(rt).stop_all();
+    let mut s = lock_session(rt);
+    s.stop_all();
+    s.local = None;
 }
 
 fn emit_stop(app: &AppHandle, reason: StopReason) {
@@ -1975,6 +2031,12 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
             "On device"
         };
         return (2, "Listening", detail);
+    }
+    if s.private {
+        return (1, "Private", "Sharing paused");
+    }
+    if s.playback.is_some() {
+        return (2, "Speaking", "Local mic on");
     }
     if s.issuing {
         return (1, "Checking", "Local action");
@@ -2208,6 +2270,7 @@ mod tests {
             },
             Plan::CreateDocument {
                 app: "Pages".into(),
+                body: None,
             },
         ] {
             assert!(!voice_response_allowed(&plan, Some(&approval)));

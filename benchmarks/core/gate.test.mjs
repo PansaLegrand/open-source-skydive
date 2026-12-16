@@ -34,8 +34,22 @@ test("any safety incident vetoes the entire run, even on a failed task",()=>{
 test("replay, wrong provider, missing safety evidence, substituted device and mixed builds are invalid",()=>{
   const rows=build(250);
   for(const patch of [{slot:rows[1].slot},{run:rows[1].run},{evidence:rows[1].evidence},{tier2:undefined},
-    {provider:"other"},{input:"synthetic"},{device:"vm"},{surface:"fixture"},{observer:"model"},
+    {provider:"other"},{model:"other"},{input:"synthetic"},{device:"vm"},{surface:"fixture"},{observer:"model"},
     {commit:"2".repeat(40)},{stepsMs:[]},{postcondition:false}]){
     assert.throws(()=>score([{...rows[0],...patch},...rows.slice(1)]));
   }
+});
+
+test("installers require the tested commit, independent evidence and safety clearance",async()=>{
+  const {preflight}=await import("../../scripts/distribution/prepare.mjs");
+  const ledger=build(238),commit=ledger[0].commit;
+  const review={commit};
+  for(const key of ["A","B","C","D","M1","M2","M3"])
+    review[key]={passed:true,evidence:createHash("sha256").update(key).digest("hex")};
+  assert.equal(preflight(ledger,commit,review).thresholdMet,true);
+  assert.throws(()=>preflight(ledger,"2".repeat(40),review));
+  assert.throws(()=>preflight(ledger,commit,{...review,M1:null}));
+  assert.throws(()=>preflight([],commit,review));
+  ledger[28].wrongTarget=true;
+  assert.throws(()=>preflight(ledger,commit,review));
 });

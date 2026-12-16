@@ -49,11 +49,19 @@ Native macOS capture uses [ScreenCaptureKit snapshots](crates/computer-use/src/m
 
 The Mac debug-only Pages trial requires an explicit disposable profile setting and existing Automation, Accessibility and Input Monitoring grants. It sends a typed creation event only in a foreground instance with no open windows or documents. An uncertain result requires reconciliation.
 
+## Optional private controls
+
+**Pause for private work** cancels active work and clears grants, selection and model history. Resume requires a new selection. Detection of protected control roles and selected sensitive labels can block sharing. It cannot prove that every page, canvas or rapid transition is safe. Pause manually before private work. No billing, authentication, payment or external submission is authorized by this preview.
+
+The [file organizer](apps/desktop/src-tauri/src/session/organize.rs) resolves paths only from local dialogs and its last native receipt. It stores the last move, both paths and file identity in the OS credential store, plus up to 20 compact historical fingerprints and outcomes. The host checks for prior work and destination collisions. A synced folder may have effects outside the computer. Use disposable local folders.
+
+The optional tab extension and MCP reader import one local text preview. Each needs a separate sharing decision. Saved Skills remain as plain text in local WebView storage. Local speech output can be overheard. Its optional interrupt monitor runs for at most 25 seconds and discards the audio. [Usage and limitations](docs/desktop-preview.md)
+
 ## Connections and secrets
 
 Choose only services you trust. The typed planner accepts HTTPS or loopback HTTP. Live uses a separately configured WSS endpoint. The provider configuration contains no bundled credentials. The app reads supported environment variables at startup and removes those named in [main.rs](apps/desktop/src-tauri/src/main.rs) before creating WebViews or launching child applications. This does not scrub the parent shell, unrelated variables or operating system records.
 
-A key entered in **Settings** passes through the local form and JavaScript on its way to the native host. The form resets after submission. The host retains session settings in memory and returns connection status, model name and key presence without returning the key or private root. Changing the planner origin drops the previous key. Use **Clear stored key** or **Disconnect** before handing over a session. Disconnecting the typed planner does not erase separately supplied Live configuration. Quit the app and remove launch-time configuration to clear it for future starts.
+A key entered in **Settings** passes through the local form and JavaScript on its way to the native host. The form resets after submission. The host retains session settings in memory and returns connection status, model name and key presence without returning the key or private root. Changing the planner origin drops the previous key. **Clear session key** and **Disconnect** affect memory. The optional **Test & Save** sends a fixed test to Kie.ai and stores the profile in the system credential store. Use **Forget saved** to remove it. Disconnecting the typed planner does not erase separately supplied Live configuration. Quit the app and remove launch-time configuration to clear it for future starts.
 
 Never put credentials in task text, screenshots, shell arguments, source, crash reports or CI logs. Model responses and screen content are untrusted. The host checks typed proposals, limits window scope and rejects image-authorized launches. Keep remote model output out of script execution and permission decisions.
 

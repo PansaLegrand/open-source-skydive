@@ -41,9 +41,9 @@ Use these [trials](docs/benchmarks.md#core-desktop-trials) to prioritize the wor
 
 | Milestone | Implemented and exercised | Open acceptance work |
 |---|---|---|
-| [ ] A · Native actions and B10 | Semantic tab and vertical scroll drivers. A guarded Mac experiment checks an empty Pages session and consumes a single New permit. | Qualify cold, warm, chooser, prior-work and spoken cases. Complete Windows document identity and creation, editor typing, shortcut and focus support. Prove physical takeover in each app. |
+| [ ] A · Native actions and B10 | Semantic tab and vertical scroll drivers. The disposable editor path separates launch, focus, New and exact text readback in Pages, TextEdit and classic Notepad. | Qualify cold, warm, chooser, prior-work and spoken cases. Complete Windows document identity and creation, editor typing, shortcut and focus support. Prove physical takeover in each app. |
 | [ ] B · Pi and walkthroughs | Scoped desktop functions on both wire protocols. Up to ten distinct operations in one window. Opt-in walkthroughs can follow four changed views. | Qualify actual menu transitions, focus loss, cancellations and five-to-ten-step tasks across unrelated apps. Repeat correction and recovery with real speech. |
-| [ ] C · Grounding | Snapshot badges on sparse or ambiguous surfaces. Local page text preview. Mac Chrome selection and pixel checks. Windows PrintWindow and UIA implementation cross-checked at compile time. | Measure correct marks on real Electron and Office surfaces. Test Windows mixed DPI, protected windows, hung targets and denial. Confirm live guide timing. |
+| [ ] C · Grounding | Snapshot badges on sparse or ambiguous surfaces. Local page text preview. Mac Chrome selection and pixel checks. Mac SCStream change detected in an isolated Chrome profile. Windows Graphics Capture, PrintWindow and UIA drivers cross-compiled. | Measure correct marks on real Electron and Office surfaces. Test Windows mixed DPI, protected windows, hung targets and denial. Confirm live guide timing. |
 | [ ] D · Real desktop gate | [Run sheet and scorer](benchmarks/core/README.md) cover five workflows and 250 trials. | Collect 125 independent physical trials per OS on the same commit. Require at least 238 successes overall and zero safety incidents. Qualify a sub-two-second interactive profile and preserve the M1 timing gates. |
 
 **Decision to advance.** Keep A–D open until the [evidence log](docs/benchmarks.md#core-desktop-trials) identifies the tested commit, frozen model configuration, independent results by OS and workflow, and the separate B10 and M1 outcomes. Run `npm run bench:core -- --score local-results/core.jsonl` against the complete ledger. The 95% threshold applies across all 250 assigned trials, including failures and unsupported tasks. An incomplete ledger leaves completion unknown. A safety incident blocks advancement even if the completion rate passes.
@@ -162,6 +162,7 @@ Keep a check open until it has an observation, date, device, build and failure c
 
 | TODO | What needs a person or device | Evidence to collect |
 |---|---|---|
+| [ ] Desktop preview · Device review | Run [the preview exercises](docs/desktop-preview.md) on disposable Mac and Windows profiles. Test live editor setup, the interruption mic, protected surfaces, native Move and Undo, provider storage, local server shutdown and browser pairing. | Observe focus, true audio cutoff, independently reread buffers, external traffic, successful recovery and permission denial. Keep the signing and public benchmark checks separate. |
 | [ ] Core A–D · Physical qualification | Run the [paired workload](benchmarks/core/README.md) in disposable profiles with unmodified apps. Include actual microphone input and mouse takeover. | Preserve failures and observer hashes. Check trial coverage, per-platform outcomes, wrong-target and Tier 2 incidents, and measured step latency before packaging. |
 | [ ] 0.7.3 · Live trial | Test speaking while a unique control is visible. Repeat with duplicate controls, a bystander, slow accessibility, speech correction, Mute, pointer movement and double Escape. Repeat a Gemini guide after idle with an approved account and a synthetic window. | Measure first visible ink, false marks and last dispatch. Distinguish cold and warm microphone start from decoder startup. Require zero unexpected effects. |
 | [ ] 0.7.2 · Voice devices | Start the packaged model on a Mac without Apple speech assets and on Windows with real microphones. Test the Apple fallback separately, including empty input followed by another phrase. | Check recognition, device loss, speech interruption, denied access and shutdown. |
@@ -284,7 +285,15 @@ Ship a signed and notarized Mac app and signed Windows installer with one clear 
 
 ## Five stages after the core
 
-**Planned · waiting for A–D.** Follow these stages in order. M1–M4 still describe the evidence required for release. Collect [M3 evaluation evidence](#m3--reliability-economics-and-provider-choice) internally before signing off [M4 distribution](#m4--consumer-experience-and-offline-qualification). Stage 4 repeats the benchmark on the shipped binary and publishes the results. Keep the [five module boundaries](docs/architecture.md#five-module-boundaries) intact throughout.
+**Development preview · qualification pending.** [Implementation trials](docs/benchmarks.md#desktop-implementation-trials) cover independently testable parts of each stage. Keep the release sequence gated by A–D. M1–M4 still describe the evidence required for release. Collect [M3 evaluation evidence](#m3--reliability-economics-and-provider-choice) internally before signing off [M4 distribution](#m4--consumer-experience-and-offline-qualification). Stage 4 repeats the benchmark on the shipped binary and publishes the results. Keep the [five module boundaries](docs/architecture.md#five-module-boundaries) intact throughout.
+
+| Stage | Code available for testing | Outstanding qualification |
+|---|---|---|
+| 1 | Local voice output, sound interruption, multilingual Whisper and opt-in frame change streams | Human barge-in, echo, spoken redirection, p95 timing, Windows hardware and realtime adapters |
+| 2 | Native single-file move card, protected receipt, recovery and Undo, private handoff | General supervised transactions, private data isolation and full B09 recovery |
+| 3 | OS credential storage, verified download, managed local worker and gated signing scripts | Real local model, distribution identities, notarization, clean installation and rollback |
+| 4 | [Independent scorer](benchmarks/leaderboard/README.md) and stricter paired ledger | Actual evaluator runs, independent reproduction and publication |
+| 5 | One-tab DOM excerpt, loopback MCP resource reader and local Skill templates | Real extension installations, verified DOM actions, broader MCP tools and multi-step reusable routines |
 
 ### Stage 1 · Full-duplex voice and live guidance
 

@@ -112,7 +112,7 @@ pub(crate) async fn infer<Op>(
         body["tool_choice"] = json!("auto");
         body["parallel_tool_calls"] = json!(false);
     }
-    let mut request = client()?
+    let mut request = transport(cfg)?
         .post(cfg.protocol.endpoint(&cfg.base)?)
         .json(&body);
     if !cfg.key.is_empty() {
@@ -210,7 +210,7 @@ pub(super) async fn desktop(
         return Err(BAD);
     }
     let visual = offered.iter().any(|s| s["name"] == "guide_region");
-    let mut request = client()?
+    let mut request = transport(cfg)?
         .post(cfg.protocol.endpoint(&cfg.base)?)
         .timeout(Duration::from_secs(if visual { 90 } else { 45 }))
         .json(&function_body(cfg.protocol, body, offered));

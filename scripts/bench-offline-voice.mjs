@@ -14,6 +14,8 @@ const phrases = {
   notes: "Create a document titled Meeting notes with text Review the July metrics.",
   pages: "open a new doc in pages",
   "long-pages": "open a new document in pages",
+  french: "Bonjour, pouvez-vous ouvrir un nouveau document et préparer le compte rendu de notre réunion ?",
+  chinese: "你好，请打开一个新的文档，帮我整理今天的会议记录。",
   stop: "Stop.",
   wider: "Make it wider.",
   replace: "Replace Draft with Final in my presentation.",
@@ -67,24 +69,26 @@ function extractPcm(wave) {
 function generate(directory) {
   const scratch = mkdtempSync(join(directory, ".synthesis-"));
   try {
-    const samples = Object.entries(phrases).map(([name, phrase]) => {
+    const samples = Object.entries(phrases).filter(([key])=>
+      process.argv.includes("--multilingual") || !["french","chinese"].includes(key)).map(([name, phrase]) => {
       const aiff = join(scratch, name + ".aiff");
       const wave = join(scratch, name + ".wav");
-      synthesize("/usr/bin/say", ["-v", "Samantha", "-r", "170", "-o", aiff, phrase]);
+      synthesize("/usr/bin/say", ["-v", ({french:"Thomas",chinese:"Tingting"})[name] ?? "Samantha", "-r", "170", "-o", aiff, phrase]);
       synthesize("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wave]);
       return [name, extractPcm(readFileSync(wave))];
     });
     for (const [name, pcm] of samples)
       writeFileSync(join(directory, name + ".pcm"), pcm, { flag: "wx", mode: 0o600 });
-    console.log("Generated six speech fixtures with Samantha at 170 words per minute.");
+    console.log("Generated " + samples.length + " synthetic speech fixtures at 170 words per minute.");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
 function run(directory, vocabulary) {
-  const test = vocabulary ? "whisper::tests::vocabulary_trial" : benchmark;
-  const manifest = vocabulary ? "apps/desktop/src-tauri/asr/Cargo.toml" : "apps/desktop/src-tauri/Cargo.toml";
+  const multilingual = process.argv.includes("--multilingual");
+  const test = multilingual ? "whisper::language_trial" : vocabulary ? "whisper::tests::vocabulary_trial" : benchmark;
+  const manifest = (multilingual || vocabulary) ? "apps/desktop/src-tauri/asr/Cargo.toml" : "apps/desktop/src-tauri/Cargo.toml";
   const model = resolve(process.env.SKY_WHISPER_MODEL_PATH || join(root, "models/ggml-base.bin"));
   const result = spawnSync("cargo", [
     "test", "--locked", "--manifest-path", manifest,
@@ -109,7 +113,7 @@ function run(directory, vocabulary) {
 function main(args) {
   if (process.platform !== "darwin") throw Error("Fixture synthesis requires macOS.");
   const vocabulary = args.length === 1 && args[0] === "--vocabulary";
-  if (args.length && !vocabulary) {
+  if (args.length && !vocabulary && args[0] !== "--multilingual") {
     if (args.length !== 2 || args[0] !== "--fixtures-only" || !isAbsolute(args[1]))
       throw Error("Use --fixtures-only with an absolute path to an empty directory.");
     const directory = resolve(args[1]);

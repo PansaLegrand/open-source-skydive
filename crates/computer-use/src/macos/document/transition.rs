@@ -219,6 +219,71 @@ pub fn document_transition(
     Ok(classify(&before, &after))
 }
 
+fn text_surface(pid: u32, expected: &str) -> Option<(CfOwned, u64)> {
+    let mut windows = snapshot(Path::new(TEXT_EDIT), pid).ok()?;
+    if windows.len() != 1 {
+        return None;
+    }
+    let surface = windows.pop()?;
+    let window = &surface.window.0;
+    let node = surface.editor.0;
+    if !surface.focused
+        || !surface.settable
+        || surface.enabled == Some(false)
+        || surface.empty != Some(expected.is_empty())
+        || role(&node, "AXSubrole").as_deref() == Some("AXSecureTextField")
+        || attr(window, "AXDocument").is_some()
+        || attr(window, "AXURL").is_some()
+        || (expected.is_empty()
+            && attr(window, "AXEdited").and_then(|v| unsafe { cf_to_bool(v.as_ptr()) })
+                != Some(false))
+        || !unsafe { cf_to_string(attr(&node, "AXValue")?.as_ptr()) }.is_some_and(|v| v == expected)
+    {
+        return None;
+    }
+    let mut key = DefaultHasher::new();
+    unsafe {
+        (pid, CFHash(window.as_ptr()), CFHash(node.as_ptr())).hash(&mut key);
+    }
+    Some((node, key.finish()))
+}
+
+pub(crate) fn text_editor(pid: u32, expected: &str) -> Option<u64> {
+    text_surface(pid, expected).map(|(_, id)| id)
+}
+
+pub(crate) fn fill_text(
+    pid: u32,
+    id: u64,
+    text: &str,
+    active: &dyn Fn() -> bool,
+) -> Result<(), &'static str> {
+    unsafe extern "C" {
+        fn AXUIElementSetAttributeValue(
+            el: *const c_void,
+            key: *const c_void,
+            value: *const c_void,
+        ) -> i32;
+    }
+    let value = cf_str(text).ok_or(MISSING)?;
+    let (node, observed) = text_surface(pid, "").ok_or(CHANGED)?;
+    let key = actions::writable(&node, "AXValue")?;
+    if observed != id
+        || crate::frontmost_bundle_pid(Path::new(TEXT_EDIT)) != Some(pid)
+        || attr(&node, "AXNumberOfCharacters").and_then(|v| unsafe { cf_to_i64(v.as_ptr()) })
+            != Some(0)
+        || !active()
+    {
+        return Err(CHANGED);
+    }
+    // Only the revalidated editor receives the string. The caller reacquires
+    // the window and compares the entire actual buffer even on AX timeout.
+    unsafe {
+        AXUIElementSetAttributeValue(node.as_ptr(), key.as_ptr(), value.as_ptr());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
