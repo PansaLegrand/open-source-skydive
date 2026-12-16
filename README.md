@@ -6,15 +6,11 @@
 
 **First task.** Type [“open a new doc in pages”](docs/first-task.md). If Pages is installed, the local router offers **Open Pages only** or **Cancel** and keeps the full request. No document is created by Skydive. See the [roadmap](ROADMAP.md) and [interaction design](docs/product.md).
 
-## 0.6.0-dev.0 · Developer preview
+## 0.7.0-dev.0 · Developer preview
 
-**On a Mac, open Open Source Skydive and click Try sample.** Keep the matching Skydive Reports app beside it. On first use you may see **Sample setup**. Choose **Open Practice** to try the private editor without permissions, or review the two Mac access requests and click **Check again**. With both permissions, the sample opens in a separate window and Assist prepares `Toggle Show details`. Click **Run once**, switch to Reports and hold still. Check the bottom line for “Row 1 of 4”. Try **Undo toggle or resize** the same way. [Manual test guide](docs/local-assist.md). No account or API key is needed.
+**Open the app and look near the top of your desktop.** Click the small symbol to type. On macOS hover over it and click the microphone, or use **Command Shift Space** if available, to start a local hands-free session. Click the microphone again to mute. **Stop** retires the task. The app starts with microphone and screen capture off.
 
-On either platform, choose an ordinary disposable window, click **Assist**, choose **Wider +80** and return to that window. After it changes, try **Undo resize**. Use **Stop** to interrupt pending work.
-
-Try a correction in **Assist**. Ask “Find the second report”, change the order in Skydive Reports, then say or type “Wait, the blue one”. Check the corrected guide. “Select it” requests one selection. Finder checks the matched item’s local file identity before selection. A second match prompts for the full name. Voice references are valid only for the next utterance.
-
-**Live is experimental and guide-only.** It cannot click, type into applications or edit documents. The first complete voice-controlled task is still [M1](ROADMAP.md). The former Notion and document-specific workflows were removed from the core. Start with a disposable test window and no personal data.
+Use **…** for preferences, an explicit target, attachments or optional hosted guidance. **Help & examples** contains Practice and the paired Mac sample. Ordinary requests go in the same field. Voice is experimental and currently needs the US English on-device recognizer. There is no automatic upload when recognition is unavailable. Windows has a native symbol and text entry. Its microphone backend is pending.
 
 | Feature | macOS | Windows |
 |---|---|---|
@@ -28,14 +24,11 @@ Try a correction in **Assist**. Ask “Find the second report”, change the ord
 
 ### Try it
 
-1. Type `open Calculator` using the installed name on your machine. No model required. The local matcher checks visible app bundles on Mac or AppsFolder names on Windows. It rejects paths, URLs, arguments and ambiguous matches.
-2. For a typed guide, choose Chat Completions or [OpenAI Responses](docs/models.md#responses-planner) in Settings and enter your trusted service root, model and key if required. Select one window and ask “Where is the format control?” Review the data disclosure. A semantic mark can follow an accessible control after you return to the target. A static image mark stays on the image.
-3. On a Mac, use the app bundle and [Live setup](docs/models.md#live-setup) for the opt-in microphone experiment. You must provide a separate supported Gemini Live connection. Selecting a window or launching the app alone starts no transmission.
-4. Use Stop to discard pending work. Stop cannot recall an OS operation already dispatched. Check unresolved outcomes before continuing. Practice is a separate offline rehearsal with its own controller.
-
-On Windows, choose a standard, unmaximized disposable window fully on one display. Open **Assist**, choose **Wider +80**, return to the selected window and hold still. Try **Undo resize** after checking the result. See [supported window types](docs/local-assist.md#windows-resize).
-
-Windows Guide can index supported buttons, checkboxes, radio buttons, menu items and tabs in a selected window. It does not operate those controls. See the [Windows test](docs/benchmarks.md#windows-control-discovery) and hardware TODOs.
+1. Click the symbol and type `open Calculator`. This local command needs no endpoint or microphone.
+2. Try `open a new doc in pages`. Check the offer and press **Cancel**. If you explicitly choose **Open Pages only**, the verified outcome is an application launch.
+3. On Mac use **… → Help & examples → Try a task** to exercise the [paired Reports app](docs/local-assist.md). **Practice** opens a private sample editor and requires no global permissions.
+4. To ask a configured model for guidance, use **… → Settings** and review the destination before sending. The separate **Voice & screen sharing** experiment sends microphone and window data with permission. It only guides.
+5. Collapse with the up arrow. Choose **… → Quit Skydive** to exit. On Windows the optional Ctrl+Alt+Space shortcut opens typing or stops active work.
 
 **Privacy.** Selected content and submitted images can contain sensitive text. Live sends microphone audio and images of the selected window to the chosen service after confirmation. The model has no input-posting permission. No endpoint, account, key or model weights are included. See [security](SECURITY.md), [architecture](docs/architecture.md) and [provider evidence](docs/model-selection.md).
 

@@ -10,77 +10,124 @@
   <body>
     <main>
       <header>
-        <strong><i></i><span id="mode">Local launcher</span></strong>
-        <nav>
-          <button id="stop" class="danger" hidden>■ Stop</button
-          ><button id="sample" title="Open the local Skydive Reports app in Assist" hidden>Try sample</button
-          ><button id="practice">Practice ↗</button
-          ><button id="settings">Settings</button>
-        </nav>
+        <form id="command" aria-label="Ask Skydive">
+          <input
+            id="request"
+            placeholder="What can I help with?"
+            maxlength="1024"
+            aria-label="Ask Skydive"
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <button
+            id="mic"
+            type="button"
+            class="icon"
+            title="Start listening"
+            aria-label="Start listening"
+            aria-pressed="false"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="13" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0M12 17v5M9 22h6" />
+            </svg>
+          </button>
+          <button id="submit" type="submit" aria-label="Send request" title="Send request">↑</button>
+        </form>
+        <button id="stop" type="button" class="danger" hidden>■ Stop</button>
+        <strong id="mode" role="status">Skydive</strong>
+        <button
+          type="button"
+          id="more"
+          class="icon"
+          aria-controls="options"
+          aria-expanded="false"
+          aria-label="More options"
+          title="More options"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="dots">
+            <circle cx="5" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="19" cy="12" r="1.8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="collapse"
+          class="icon"
+          aria-label="Collapse Skydive"
+          title="Collapse without stopping the task"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+        </button>
       </header>
 
-      <div class="scope-bar" id="scope-bar">
-        <label class="sr-only" for="window-select">Target window</label>
-        <select id="window-select" aria-label="Target window">
-          <option value="">No target window</option>
-        </select>
-        <button
-          id="refresh-windows"
-          aria-label="Refresh open windows"
-          title="Refresh open desktop windows"
-        >
-          ↻
-        </button>
-        <span id="caps" class="caps" aria-live="polite"></span>
-      </div>
+      <span id="context" hidden></span>
+      <p id="sharing" hidden></p>
+      <p role="status" id="result"></p>
+      <p id="preview" hidden></p>
 
-      <form id="command">
-        <input
-          id="request"
-          placeholder="Open Notion or select a window to guide…"
-          maxlength="1024"
-          aria-label="Desktop request"
-          spellcheck="false"
-          autocomplete="off"
-          autofocus
-        />
-        <button id="submit">Run ↵</button>
-      </form>
-
-      <div class="row" id="tools">
-        <button id="assist" disabled>Assist</button>
-        <button id="live" disabled aria-controls="live-panel">Live</button>
-        <button id="capture-window" disabled>Capture window</button
-        ><button
-          id="attach"
-          title="Attach an image for preview only. Clears the window selection."
-        >
-          + Static image
-        </button>
-        <span class="ink-dots" role="group" aria-label="Guide ink color">
-          <button
-            type="button"
-            class="swatch active"
-            data-color="#ffe05c"
-            aria-label="Yellow ink"
-            aria-pressed="true"
-          ></button
-          ><button
-            type="button"
-            class="swatch"
-            data-color="#80edc9"
-            aria-label="Mint ink"
-            aria-pressed="false"
-          ></button
-          ><button
-            type="button"
-            class="swatch"
-            data-color="#ffaccc"
-            aria-label="Pink ink"
-            aria-pressed="false"
-          ></button>
-        </span>
-      </div>
+      <section id="options" hidden aria-label="More options">
+        <label for="window-select" class="caption">Change target</label>
+        <div class="scope-bar" id="scope-bar">
+          <select id="window-select" aria-label="Target window">
+            <option value="">Choose a window</option>
+          </select>
+          <button id="refresh-windows" class="icon" aria-label="Refresh windows" title="Refresh windows">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 11a8 8 0 1 0-1.6 6M20 5v6h-6" />
+            </svg>
+          </button>
+        </div>
+        <div id="tools">
+          <button id="assist" disabled aria-controls="assist-panel">Window actions</button>
+          <button id="capture-window" disabled>Preview window</button>
+          <button id="attach" title="Preview an image instead of the selected window">Attach image…</button>
+          <button id="live" disabled aria-controls="live-panel" title="Review shared audio and video first">Voice &amp; screen sharing…</button>
+        </div>
+        <details id="help">
+          <summary>Help &amp; examples</summary>
+          <p>Ask by voice or type a request, like “Open Calculator”. Stop ends the task. Collapse keeps it running.</p>
+          <div class="row">
+            <button id="sample" title="Open a separate window with invented reports" hidden>Try a task</button>
+            <button id="practice" title="Use the built-in sample editor">Practice ↗</button>
+          </div>
+        </details>
+        <details id="diagnostics">
+          <summary>Ink &amp; diagnostics</summary>
+          <div class="row">
+            <span class="caption">Guide color</span>
+            <span class="ink-dots" role="group" aria-label="Guide ink color">
+              <button
+                type="button"
+                class="swatch active"
+                data-color="#ffe05c"
+                aria-label="Yellow ink"
+                aria-pressed="true"
+              ></button
+              ><button
+                type="button"
+                class="swatch"
+                data-color="#80edc9"
+                aria-label="Mint ink"
+                aria-pressed="false"
+              ></button
+              ><button
+                type="button"
+                class="swatch"
+                data-color="#ffaccc"
+                aria-label="Pink ink"
+                aria-pressed="false"
+              ></button>
+            </span>
+          </div>
+          <div id="caps" class="caps" aria-live="polite"></div>
+        </details>
+        <div class="bottom">
+          <button id="settings" aria-controls="config">Settings…</button>
+          <button id="quit" title="Stop all tasks and quit">Quit Skydive</button>
+        </div>
+      </section>
 
       <input
         id="file"
@@ -88,13 +135,10 @@
         accept="image/png,image/jpeg,image/webp"
         hidden
       />
-      <p id="sharing" hidden></p>
-      <p role="status" id="result"></p>
-      <p id="preview" hidden></p>
 
       <section id="sample-setup" hidden aria-label="Set up the Mac sample">
         <h2>Try a real window change</h2>
-        <p>macOS needs two permissions for this copy of Open Source Skydive. You control both in System Settings → Privacy &amp; Security.</p>
+        <p>Allow Accessibility for this copy of Skydive, then check again. You decide in System Settings → Privacy &amp; Security.</p>
         <div class="permission">
           <div><b>Accessibility</b><p>Inspect and change the selected control.</p></div>
           <button id="grant-accessibility">Request Accessibility</button>
@@ -103,7 +147,7 @@
           <div><b>Input Monitoring</b><p>Detect double Escape and when you take over.</p></div>
           <button id="grant-input">Request Input Monitoring</button>
         </div>
-        <p>Enable Open Source Skydive in both lists. If macOS asks you to quit, reopen the app and choose Try sample again.</p>
+        <p>If macOS asks you to quit, reopen the app and try again. Input Monitoring is offered only if access to Stop is still missing.</p>
         <p id="sample-advice" role="status">No microphone, screen recording or API key is needed.</p>
         <div class="row">
           <button class="primary" id="sample-recheck">Check again</button>
@@ -187,10 +231,9 @@
       </section>
 
       <section id="reconcile" class="warn" hidden>
-        <h2>Reconciliation required</h2>
+        <h2>Check what happened</h2>
         <p id="reconcile-text">
-          The previous action ended with an unknown outcome. Check the target
-          application before resuming.
+          Skydive could not verify the last change. Check the app before continuing.
         </p>
         <div class="row">
           <button id="reconcile-confirm" class="primary">
@@ -200,14 +243,14 @@
       </section>
 
       <section id="config" hidden>
-        <h2>Planner connection (session only)</h2>
+        <h2>Advanced settings</h2>
         <p id="connected"></p>
         <form id="credentials" autocomplete="off">
           <label
-            >Planner protocol
+            >Connection type
             <select id="protocol">
               <option value="chat">Chat Completions</option>
-              <option value="responses">OpenAI Responses · Kie GPT-6</option>
+              <option value="responses">OpenAI Responses</option>
             </select>
           </label>
           <label

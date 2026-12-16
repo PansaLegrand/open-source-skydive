@@ -5,6 +5,7 @@
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
 pub(crate) mod goal;
+pub(crate) mod handsfree;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -67,6 +68,8 @@ pub struct SessionStatus {
     pub controller_state: &'static str,
     pub pending_reconciliation_id: Option<u64>,
     pub assisting: bool,
+    pub listening: bool,
+    pub starting_voice: bool,
     pub capabilities: CapabilityReport,
 }
 
@@ -99,6 +102,7 @@ pub struct Session {
     pub(crate) live_config: live::Config,
     pub(crate) live: Option<listening::Running>,
     assist: Option<assist::Run>,
+    pub(crate) handsfree: Option<handsfree::Run>,
     undo: Option<assist::Inverse>,
     guided: Option<assist::Reference>,
     control_review: Option<assist::ControlReview>,
@@ -151,6 +155,7 @@ impl Session {
             },
             live: None,
             assist: None,
+            handsfree: None,
             undo: None,
             guided: None,
             control_review: None,
@@ -179,7 +184,7 @@ impl Session {
     }
 
     pub(crate) fn current(&self, id: u64) -> bool {
-        self.active_id == id
+        self.active_id == id && self.handsfree.as_ref().is_none_or(handsfree::Run::current)
     }
     pub(crate) fn scope(&self) -> Option<Scope> {
         self.selected_window
@@ -227,6 +232,7 @@ impl Session {
     }
 
     fn stop_all(&mut self) {
+        self.handsfree.take();
         self.guided = None;
         self.control_review = None;
         self.capture = None;
@@ -288,6 +294,11 @@ impl Session {
             turn_id: self.active_id,
             protocol: self.settings.protocol,
             assisting: self.assist.is_some(),
+            listening: self
+                .handsfree
+                .as_ref()
+                .is_some_and(handsfree::Run::listening),
+            starting_voice: self.handsfree.as_ref().is_some_and(|v| !v.listening()),
             planner_connected: self.settings.ready(),
             has_key: !self.settings.key.is_empty(),
             model: if self.settings.ready() {
@@ -614,6 +625,9 @@ pub async fn propose(
 
     let (id, cfg, history, selected_window, rev) = {
         let mut s = lock_session(&state);
+        if s.handsfree.is_some() {
+            return Err("Mute local speech before sharing anything with a planner.");
+        }
         if let (Some(target), Some(data)) = (s.scope(), image.as_ref()) {
             if !s
                 .capture
@@ -896,7 +910,7 @@ pub async fn try_sample(
         return Err("The sample needs both packaged Mac apps.");
     }
     if !sample_ready(&native::capabilities()) {
-        return Err("Enable Accessibility and Input Monitoring before opening the sample.");
+        return Err("Allow Accessibility, then check again for global Stop access.");
     }
     let (id, rev) = {
         let mut s = lock_session(&state);
@@ -1023,6 +1037,93 @@ fn emit_stop(app: &AppHandle, reason: StopReason) {
     let _ = app.emit_to("main", "session:stopped", StoppedEvent { reason });
 }
 
+pub(crate) fn panel_stop(app: &AppHandle, rt: &Runtime) {
+    let live = {
+        let mut s = lock_session(rt);
+        let live = s.live.is_some();
+        s.stop_all();
+        live
+    };
+    emit_stop(app, StopReason::UserButton);
+    if live {
+        listening::notify(app, "closed", "Stopped locally.");
+    }
+}
+
+pub(crate) fn mute_handsfree(app: &AppHandle, rt: &Runtime) {
+    let turn = handsfree::mute(rt);
+    let _ = app.emit_to(
+        "main",
+        "handsfree:update",
+        serde_json::json!({"phase":"muted","turn":turn,"text":"Microphone off."}),
+    );
+}
+
+pub(crate) fn toggle_handsfree(app: &AppHandle, rt: &Runtime, expected: Option<u64>) -> Answer<()> {
+    let (turn, active) = {
+        let s = lock_session(rt);
+        if expected.is_some_and(|id| id != s.active_id) {
+            return Err("Request changed. Try again.");
+        }
+        (s.active_id, s.handsfree.is_some())
+    };
+    if active {
+        mute_handsfree(app, rt);
+        return Ok(());
+    }
+    if let Some(message) = crate::voice::LocalSpeech::unavailable() {
+        return Err(message);
+    }
+    handsfree::start(app, rt, turn).map(|_| ())
+}
+
+pub(crate) fn current_turn(rt: &Runtime) -> u64 {
+    lock_session(rt).active_id
+}
+
+pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
+    let s = lock_session(rt);
+    if let Some(live) = s.live.as_ref() {
+        return if live.capturing() {
+            (2, "Sharing", "Gemini · mic + window")
+        } else {
+            (1, "Connecting", "Gemini Live")
+        };
+    }
+    if let Some(h) = s.handsfree.as_ref() {
+        if !h.listening() {
+            return (1, "Starting microphone", "On device");
+        }
+        let detail = if s.pending_action.is_some() {
+            "On device · Review"
+        } else if s.assist.is_some() || s.issuing {
+            "On device · Working"
+        } else {
+            "On device"
+        };
+        return (2, "Listening", detail);
+    }
+    if s.issuing {
+        return (1, "Checking", "Local action");
+    }
+    if s.assist.is_some() {
+        return (1, "Assisting", "Selected window");
+    }
+    if s.in_flight.is_some() {
+        return (1, "Thinking", "Planner request");
+    }
+    if s.pending_action.is_some() || s.control_review.is_some() {
+        return (3, "Review request", "Click to review");
+    }
+    if s.controller_status().1.is_some() {
+        return (3, "Check outcome", "Click to inspect");
+    }
+    if !s.active_marks.is_empty() {
+        return (1, "Guiding", "Selected window");
+    }
+    (0, "", "")
+}
+
 pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
     if smoke_requested() {
         return;
@@ -1035,6 +1136,10 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
         let mut esc = DoubleEscapeDetector::default();
         loop {
             timer.tick().await;
+            if panel_status(&srt).0 == 0 {
+                esc = DoubleEscapeDetector::default();
+                continue;
+            }
             if esc.update(Desktop.escape_down(), Instant::now()) {
                 let live = {
                     let mut s = lock_session(&srt);

@@ -1,10 +1,10 @@
 # Open Source Skydive roadmap
 
-**Next up · 0.7 · One place to ask.** Open Skydive, see one small symbol at the top of the desktop and ask for something in ordinary language. Skydive should keep the working app in view, ask only when it needs a decision and show exactly what it accomplished.
+**In development · 0.7 · One place to ask.** Open Skydive, see one small symbol at the top of the desktop and ask for something in ordinary language. Skydive should keep the working app in view, ask only when it needs a decision and show exactly what it accomplished.
 
 ![Proposed symbol, composer, listening and checking states](docs/assets/compact-session.svg)
 
-**Current build · 0.6.** The panel in the [current instructions](docs/local-assist.md) still ships. In launcher-only mode, `open Pages` can launch an installed app. `open a new doc in pages` can be mistaken for an app name. The symbol and verified document creation below are **planned**. The [capability matrix](README.md) and [evidence log](docs/benchmarks.md) describe demonstrated behavior.
+**Current build · 0.7 preview.** The native symbol and compact request field replace the default 0.6 panel. [B10](docs/first-task.md) now offers an explicit launch-only fallback. Creating and independently verifying the document remain open. The [manual guide](docs/local-assist.md) covers the paired sample.
 
 ## Delivery order
 
@@ -29,7 +29,7 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 |---|---|---|
 | [x] 1 | **Reproduce the Pages failure first.** Record the current routing of launch, create, locate, explain, negation and correction. Add a fake desktop, an outbound request counter and a separate outcome checker. | The existing failure is reproducible. The checker rejects a launch-only “success”, a stale document and a duplicate effect. No personal documents or network needed. |
 | [x] 2 | **Unify request handling in the native session.** Route typed text and final transcripts to the same goal, capability checks and response. Preserve the full request on failure. | Exact local launches still work. Compound requests never fall into the exact-name error. Unsupported work offers a safe, explicit smaller step. Both input paths pass the same cases. |
-| [ ] 3 | **Replace the default panel.** Add the small top symbol, one expandable field, microphone, short status and Stop. Put tutorial, settings and diagnostics in a menu. | Cold start leaves the active app focused and recording off. The native hit area shrinks with the symbol. Every current supported action remains reachable. No mode picker or mandatory tutorial. |
+| [x] 3 | **Replace the default panel.** Add the small top symbol, one expandable field, microphone, short status and Stop. Put tutorial, settings and diagnostics in a menu. | Cold start leaves the active app focused and recording off. The native hit area shrinks with the symbol. Every current supported action remains reachable. No mode picker or mandatory tutorial. |
 | [ ] 4 | **Carry the target through the whole turn.** Remember the intended app before text entry, handle authorized focus return and make permissions contextual. | No routine window selection or timed switch back. A bystander window, missing language asset, denied permission or disconnected model leads to safe recovery in the same conversation. |
 | [ ] 5 | **Prove the Pages outcome on Mac.** Observe initial state, launch if necessary, resolve New and Blank semantically and verify the result. | Pass B10 cold, warm, chooser, existing unsaved work, cancellation, lost receipt and late-completion cases. Keep the launch-only fallback until this works. |
 | [ ] 6 | **Connect hands-free voice, guidance and action end to end.** Feed partial speech only to safe previews. Route stable requests through the same scoped controller. Qualify a usable speech path on a clean machine. | No model can post input. The user can interrupt before transcription ends and continue by typing. Pass spoken B10 and M1 separately. |
@@ -66,6 +66,13 @@ Keep a check open until it has an observation, date, device, build and failure c
 | Tier 0 · local read / mark | Yes, within scope | Correct first useful mark before the end of an intentionally long phrase in at least 8 of 10 eligible trials. Count wrong early hints. |
 | Tier 1 · authorized reversible change | Only with stable explicit intent and a valid target | Bind a single-use permit to the exact operation. Aim for 50–150 ms independent readback when supported. An unknown outcome blocks dependent changes. |
 | Tier 2 · consequential | Never | Disabled. Only explicit, current and payload-bound approval could enable future commitments. |
+
+### 0.7 integration
+
+- [x] Route whole requests through the native goal contract. Preserve compound requests and offer a separately confirmed launch.
+- [x] Start with a nonactivating native symbol and a hidden composer. Register a shortcut when available, remove the default picker, and make the sample and diagnostics optional.
+- [x] Add an explicit 90-second on-device hands-free session on Mac. Replay superseded and duplicate speech, lost audio, mute and Stop without a physical microphone. Real language assets and human qualification remain open.
+- [ ] Verify on end-user hardware that clicking the symbol never steals focus for speech or Stop, that hover works around display cutouts, and that the shortcut handles conflicts correctly.
 
 ### Implemented engineering pieces through 0.6
 

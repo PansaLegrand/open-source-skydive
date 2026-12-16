@@ -6,6 +6,8 @@ Open Source Skydive is a developer preview. The native app can launch installed 
 
 The Mac sample shortcut can open only the companion packaged beside the launcher. The host checks the fixture digest, running code and control identity. Only Show details and the two display modes can receive control presses. Unknown controls, including the synthetic sharing checkbox, remain read-only. A text-only guide can open a bounded review and cannot run it automatically. Keep the development pair in a trusted folder. Ad hoc signing does not authenticate the developer.
 
+The 0.7 desktop symbol opens the local composer. Hovering does not start audio. On supported Macs, explicitly clicking the microphone or using the registered voice shortcut starts a bounded on-device session. Local speech never selects a remote service. Stop ends pending work and capture even if the composer is collapsed. A submitted effect may still need verification. Only choose hosted sharing for a trusted service and a disposable window.
+
 ## What leaves the device
 
 | Feature | Access and transfer |

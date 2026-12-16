@@ -12,6 +12,12 @@ An independent [document checker](../crates/computer-use/src/document.rs) compar
 
  The original 0.6 request was interpreted as an application lookup. There is no verified new-document result. Report routing, app visibility, verified creation, guidance, fallback and failure separately. Use the [roadmap TODOs](../ROADMAP.md#todos-for-human-and-hardware-review) for pending device and first-use checks. A synthetic replay cannot satisfy the spoken gate.
 
+## 0.7 compact desktop entry
+
+On this Mac the first non-smoke startup exposed a missing Swift concurrency runtime search path. The build now links the system Swift runtime and the Mac smoke test constructs the real panel before exposing the composer. A manual packaged run displayed one accessible request button. Clicking it opened a 460 × 66 point field. Entering the original B10 sentence produced the explicit partial choice. Cancel preserved the sentence, issued no launch and collapsed back to the symbol on request.
+
+Synthetic speech tests cover final-only delivery, duplicate and stale events, onset revocation, full queues and mute. These results do not measure speech accuracy, hardware latency or an actual voice session.
+
 ## 0.6 control and media checks
 
 The Mac test used two real processes and typed commands against synthetic data. The initial trial found an opening-window race and a checkbox change whose result was uncertain. The revised launcher retries only the new window observation. A press has a bounded messaging timeout and requires a fresh independent read. It is never repeated on a lost reply.

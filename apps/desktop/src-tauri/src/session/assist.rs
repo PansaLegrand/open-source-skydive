@@ -473,17 +473,21 @@ impl Host {
         }
     }
     fn command(&self, intent: Intent, g: u64, onset: Option<Instant>) -> Answer<String> {
-        let previous = {
+        let (previous, voice_lease) = {
             let mut s = lock_session(&self.rt);
             if !s.current(self.token) || !self.guard.valid(g) {
                 return Err(STOPPED);
             }
-            s.guided.take()
+            (
+                s.guided.take(),
+                s.handsfree.as_ref().map(handsfree::Run::lease),
+            )
         };
         let w = self.wait_focus(g)?;
         let start = onset.unwrap_or_else(Instant::now);
         let safe = || {
             self.guard.valid(g)
+                && voice_lease.as_ref().is_none_or(handsfree::Lease::current)
                 && self.review.as_ref().is_none_or(|r| r.fresh(Instant::now()))
                 && (intent != Intent::SelectGuided
                     || previous
@@ -970,7 +974,7 @@ pub async fn local_voice_status(window: WebviewWindow) -> Answer<Option<&'static
 fn check_platform(caps: &native::CapabilityReport, typed: Option<&Intent>) -> Answer<()> {
     match caps.platform {
         "macos" if !caps.accessibility || !caps.global_stop => {
-            Err("Grant Accessibility and Input Monitoring to use local Assist.")
+            Err("Check Accessibility and global Stop access before acting.")
         }
         "macos" => Ok(()),
         "windows" if !caps.global_stop => {
@@ -1017,7 +1021,11 @@ pub async fn start_assist(
         return Err("Use Stop to cancel.");
     }
     check_platform(&caps, typed.as_ref())?;
-    if s.live.is_some() || s.assist.is_some() || s.capture.is_some() {
+    if (typed.is_none() && s.handsfree.is_some())
+        || s.live.is_some()
+        || s.assist.is_some()
+        || s.capture.is_some()
+    {
         return Err("End the other session and clear any captured image first.");
     }
     let target = s

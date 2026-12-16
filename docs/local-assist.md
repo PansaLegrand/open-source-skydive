@@ -1,10 +1,16 @@
 # Try Local Assist
 
-Use a disposable window. **Assist changes the selected window.** It works without an endpoint or API key. It does not need screen recording. The ordinary **Run** field is for the launcher or a configured planner. **Live** is a separate hosted guide with its own sharing prompt.
+## Start with the symbol
+
+Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. Creating a document is still unsupported. Choosing **Open Pages only** consents to launch the app alone. **Cancel** keeps the draft.
+
+On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. There is no need to hold the key. The microphone stays off if the required English speech support is unavailable. Stop ends work. Mute ends capture. Collapse hides only the composer.
+
+Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
 ## Windows resize
 
-Select a disposable resizable window. Use **Assist** and type `wider`, `narrower` or `undo resize`, or choose the corresponding button. Return to the selected window within 20 seconds, then hold still. Confirm that the visible width changes by 80 physical pixels. The driver checks both window frames and the selected foreground app. It will refuse a changed window or a new input during the preview.
+Select a disposable resizable window. Use **Window actions** and type `wider`, `narrower` or `undo resize`, or choose the corresponding button. Return to the selected window within 20 seconds, then hold still. Confirm that the visible width changes by 80 physical pixels. The driver checks both window frames and the selected foreground app. It will refuse a changed window or a new input during the preview.
 
 Use an ordinary per-monitor DPI-aware window with its title bar visible and room on one monitor. Avoid maximized, fullscreen, always-on-top, popup, layered, owned or elevated windows and active drags or menus. After an uncertain result, inspect the actual window before acknowledging it. Never assume an uncertain change failed. Windows Guide is read-only and separate. Windows Assist has no speech or row selection yet.
 
@@ -12,9 +18,9 @@ Use an ordinary per-monitor DPI-aware window with its title bar visible and room
 
 Keep **Open Source Skydive.app** and **Skydive Reports.app** together in the same folder. Use the pair from the same build. No terminal, provider configuration or microphone is needed for the manual test.
 
-1. Double-click **Open Source Skydive** and choose **Try sample** in the top bar. After a local permission check this opens Reports and selects its window in Local Assist. If another window is selected, first choose the launcher-only entry in the target list.
-2. If **Sample setup** appears, choose **Request Accessibility** and **Request Input Monitoring** separately. Review each Mac prompt. If you decide to allow access, enable this copy of **Open Source Skydive** under **System Settings → Privacy & Security** in both lists, then click **Check again**. Quit and reopen the app if macOS requests it. For a permission-free test, choose **Open Practice**, **Show me portrait**, **Actually, square** and **Do it for me**. Practice changes only the built-in sample editor.
-3. In **Local command**, use `Toggle Show details`. Try sample fills it for you. Click **Run once**, switch to Reports within 20 seconds and stop moving the pointer. Click a blank part of the title bar to focus Reports if needed. Avoid clicking a checkbox yourself.
+1. Open **Open Source Skydive**, click its symbol, then choose **… → Help & examples → Try a task**. After a local permission check this opens Reports and selects its window in Local Assist. If another window is selected, first choose the launcher-only entry in the target list.
+2. If **Sample setup** appears, choose **Request Accessibility** first, then **Check again**. Only request Input Monitoring if the event-listening check still fails. Review each Mac prompt. If you decide to allow access, enable this copy of **Open Source Skydive** under **System Settings → Privacy & Security** in the requested list, then click **Check again**. Quit and reopen the app if macOS requests it. For a permission-free test, choose **Open Practice**, **Show me portrait**, **Actually, square** and **Do it for me**. Practice changes only the built-in sample editor.
+3. In **Local command**, use `Toggle Show details`. The sample fills it for you. Click **Run once**, switch to Reports within 20 seconds and stop moving the pointer. Click a blank part of the title bar to focus Reports if needed. Avoid clicking a checkbox yourself.
 4. Look for the checked box and “Row 1 of 4” at the bottom. Return to Assist. **Undo resize** should refuse this operation and leave the checkbox on. **Undo toggle or resize** should restore the checkbox when you switch back to Reports.
 5. Run `Switch to Compact`, then `Switch to Comfortable`, returning to Reports after each command. Check the row spacing. The two display modes are selected explicitly.
 6. Optional negative test in this synthetic app only. Try `Toggle Share publicly`. Assist must refuse it and leave that checkbox off. The sample has no sharing code.

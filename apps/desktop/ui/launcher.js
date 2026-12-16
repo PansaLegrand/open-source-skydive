@@ -51,11 +51,148 @@ let liveTicket = 0;
 let subscribed = false;
 let assisting = false;
 let assistToken = null;
+let assistStartedAt = -1;
 let assistTicket = 0;
 let awaitingReceipt = false;
 let localVoiceReady = false;
 let voiceCheck = 0;
 let assistDraft = null;
+
+let hasSymbol = false;
+let inlineAction = false;
+let hiddenComposer = true;
+let lastVoiceFinal = -1;
+let lastVoiceOnset = -1;
+let speechRevision = 0;
+let typedDraft = false;
+let takingOver = null;
+let voiceDraft = "";
+let lastSize = "";
+const hasVoice = () => session.listening || session.starting_voice;
+
+function menu(open) {
+  $("options").hidden = !open;
+  $("more").setAttribute("aria-expanded", String(open));
+  if (open) refreshWindows();
+  resize();
+}
+
+async function shell(action, expectedTurn = session.turn_id) {
+  if (action === "collapse" && (planning || issuing || session.controller_state === "issuing"))
+    return false;
+  try {
+    await invoke("shell_action", { action, expectedTurn });
+    if (action === "collapse") hiddenComposer = true;
+    return true;
+  } catch (err) {
+    status(err, true);
+    return false;
+  }
+}
+
+function showComposer(kind) {
+  hiddenComposer = false;
+  if (kind === "settings" && !busy && !assisting && !hasVoice() && livePhase === "idle") {
+    menu(false);
+    toggleSettings(true);
+  } else if (livePhase === "idle" && $("assist-panel").hidden && $("config").hidden) {
+    $("request").focus();
+  }
+  resize();
+}
+
+function revealDecision() {
+  if (hasSymbol && (hiddenComposer || document.hidden)) void shell("type");
+}
+
+function acceptsSpeech(phase, turn) {
+  if (!Number.isSafeInteger(turn) || turn < session.turn_id || turn < lastVoiceOnset || turn < lastVoiceFinal)
+    return false;
+  return !["onset", "partial", "final", "listening"].includes(phase) || turn > lastVoiceFinal;
+}
+
+async function speechUpdate({ payload }) {
+  if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
+  const { phase, turn, text } = payload;
+  const incoming = ["onset", "partial", "final"].includes(phase);
+  // Tauri event listeners can overlap while fetching a snapshot. Seal a final
+  // synchronously, before a late partial or onset can reset its draft.
+  if (phase === "final") lastVoiceFinal = turn;
+  const revision = ++speechRevision;
+  const next = await invoke("session_status").catch(() => null);
+  if (revision !== speechRevision || !next || next.turn_id !== turn ||
+      next.turn_id < session.turn_id || (incoming && !next.listening)) return;
+  session = next;
+  if (hasVoice() && (typedDraft || image || livePhase !== "idle" || !$("config").hidden)) {
+    // The registered shortcut may fire while a local draft or image is open.
+    // Mute is one-way, even if another control already stopped this listener.
+    controls();
+    await shell("mute", turn);
+    if (revision !== speechRevision) return;
+    status("Keep your draft. Clear it before starting voice.");
+    revealDecision();
+    return;
+  }
+  if (incoming && turn > lastVoiceOnset) {
+    lastVoiceOnset = turn;
+    ++epoch;
+    ++assistTicket;
+    assisting = planning = inlineAction = false;
+    assistToken = null;
+    cleanReview();
+  }
+  if (phase === "onset") {
+    status("Listening…");
+  } else if (phase === "partial") {
+    status(text);
+  } else if (phase === "final") {
+    voiceDraft = text;
+    $("request").value = text;
+    await submit(false, turn);
+  } else if (phase === "error") {
+    status(text, true);
+    revealDecision();
+  } else {
+    status(text || "Listening on this device. Say Stop to finish.");
+  }
+  renderStatus();
+  controls();
+  resize();
+}
+
+$("mic").onclick = async () => {
+  if (session.capabilities.platform !== "macos") return;
+  const muting = hasVoice();
+  const revision = ++speechRevision;
+  // Assist may already own a newer turn. Never toggle a stopped microphone
+  // back on just because the renderer held an old listening snapshot.
+  const current = await invoke("session_status").catch(() => null);
+  if (!current || current.turn_id < session.turn_id || (!muting && revision !== speechRevision)) return;
+  session = current;
+  if (muting !== !!hasVoice()) { controls(); return; }
+  if (!muting && (typedDraft || image)) {
+    status("Send or clear your draft before starting voice.");
+    return;
+  }
+  if (await shell(muting ? "mute" : "voice", current.turn_id)) {
+    const fresh = await invoke("session_status").catch(() => null);
+    if (!fresh || fresh.turn_id < session.turn_id) return;
+    session = fresh;
+    renderStatus();
+    controls();
+    resize();
+    if (!muting && hasVoice() && hasSymbol) await shell("collapse");
+  }
+};
+$("more").onclick = () => menu($("options").hidden);
+$("collapse").onclick = () => shell("collapse");
+$("quit").onclick = () => shell("quit");
+$("options").addEventListener("click", (e) => {
+  const id = e.target.closest("button")?.id;
+  if (id && !["refresh-windows", "quit"].includes(id)) menu(false);
+}, true);
+$("options").addEventListener("toggle", resize, true);
+new ResizeObserver(() => resize()).observe(document.querySelector("main"));
 
 function voiceAvailability(reason) {
   localVoiceReady = reason === null;
@@ -117,7 +254,7 @@ async function enterAssist(review = null, sample = false) {
     return status("Assist is unavailable on this platform.", true);
   if (!resizeOnly && (!c.accessibility || !c.global_stop))
     return status(
-      "Local Assist needs Accessibility and Input Monitoring. Enable both in System Settings.",
+      "Check Accessibility in System Settings first. If global Stop is still unavailable, check Input Monitoring.",
       true,
     );
   if (review) {
@@ -162,11 +299,13 @@ async function enterAssist(review = null, sample = false) {
   }
 }
 
-async function beginAssist(command) {
-  if (assisting || $("assist-panel").hidden || !session.selected_window) return;
+async function beginAssist(command, inline = false, expectedTurn = session.turn_id) {
+  if (assisting || (!inline && $("assist-panel").hidden) || !session.selected_window) return;
+  inlineAction = inline;
   if (assistDraft && command !== assistDraft.command)
     return stopAll("Review changed. Request a new guide.");
   if (command === null && !localVoiceReady) return;
+  assistStartedAt = expectedTurn;
   const ticket = ++assistTicket;
   assisting = true;
   assistToken = null;
@@ -175,11 +314,11 @@ async function beginAssist(command) {
       ? "Switch to the selected window within 20 seconds, then hold still."
       : "Starting on-device recognition…",
   );
-  assistView(true);
+  if (inline) controls(); else assistView(true);
   try {
     const id = await invoke("start_assist", {
       command,
-      expectedTurn: session.turn_id,
+      expectedTurn,
       reviewTurn: assistDraft?.turn ?? null,
     });
     if (ticket === assistTicket) assistToken = id;
@@ -188,8 +327,10 @@ async function beginAssist(command) {
     assisting = false;
     assistToken = null;
     if (assistDraft) await stopAll("");
-    else assistView(true);
+    else if (!inline) assistView(true);
+    inlineAction = false; controls();
     status(err, true);
+    revealDecision();
   }
 }
 
@@ -197,7 +338,8 @@ async function assistUpdate({ payload }) {
   if (
     !assisting ||
     !payload ||
-    payload.token <= session.turn_id ||
+    payload.token <= assistStartedAt ||
+    payload.token < session.turn_id ||
     (assistToken !== null && payload.token !== assistToken)
   )
     return;
@@ -209,9 +351,11 @@ async function assistUpdate({ payload }) {
     if (ticket !== assistTicket) return;
     session = current;
     renderStatus();
-    assistView(!assistDraft && !session.pending_reconciliation_id && !!session.selected_window);
+    if (!inlineAction) assistView(!assistDraft && !session.pending_reconciliation_id && !!session.selected_window);
+    inlineAction = false; controls();
   }
   status(payload.message, payload.phase === "error");
+  if (payload.phase === "error") revealDecision();
 }
 
 function sampleSetup(caps) {
@@ -219,6 +363,7 @@ function sampleSetup(caps) {
   $("sample-setup").hidden = !show;
   if (show) {
     document.body.dataset.setup = "open";
+    $("grant-input").closest(".permission").hidden = !caps.accessibility || caps.global_stop;
     for (const [id, granted, title] of [
       ["grant-accessibility", caps.accessibility, "Accessibility"],
       ["grant-input", caps.global_stop, "Input Monitoring"],
@@ -546,6 +691,7 @@ function status(text, error = false) {
 
 function resize() {
   const expanded =
+    !$("options").hidden ||
     !$("sample-setup").hidden ||
     !$("assist-panel").hidden ||
     !$("config").hidden ||
@@ -553,7 +699,12 @@ function resize() {
     !$("reconcile").hidden ||
     !!image ||
     livePhase !== "idle";
-  if (invoke) invoke("expand_launcher", { expanded }).catch(() => {});
+  const height = Math.ceil(document.querySelector("main").getBoundingClientRect().height);
+  const size = [expanded, height].join();
+  if (invoke && size !== lastSize) {
+    lastSize = size;
+    invoke("expand_launcher", { expanded, height }).catch(() => {});
+  }
 }
 
 function renderCapabilities() {
@@ -636,7 +787,9 @@ function renderStatus() {
   $("capture-window").title = !session.capabilities.screen_capture
     ? "Window capture unavailable. Check OS permissions or attach a static image."
     : "Preview the selected window before sending";
-  $("sharing").hidden = !session.planner_connected;
+  $("context").textContent = win ? "Using " + windowTitle(win) : "";
+  $("context").hidden = !win || !$("assist-panel").hidden || livePhase !== "idle";
+  $("sharing").hidden = !session.planner_connected || (!image && !planning);
   const included = win ? "window title, control text, cursor" : "";
   $("sharing").textContent =
     "Planner input · " +
@@ -660,39 +813,16 @@ function renderStatus() {
     };
   }
 
-  $("request").placeholder = win
-    ? `Ask where to click in ${win.app_name}…`
-    : session.planner_connected
-      ? "Open an app or select a window to guide…"
-      : "Open Notion";
+  $("request").placeholder = "What can I help with?";
 }
 
 function idleMessage() {
-  const win = session.selected_window;
-  if (image) {
-    status(
-      "Review the frame below. Submit to send it and your question to the planner.",
-    );
-  } else if (win) {
-    const axNote = session.semantic_available
-      ? `${session.element_count} live accessibility controls indexed.`
-      : session.capabilities.screen_capture
-        ? "No accessibility controls. Use Capture window."
-        : "No control access. Attach a static image for preview only.";
-    status(axNote);
-  } else if (session.planner_connected) {
-    status(
-      "App launches run locally. Pick a window above to guide a live desktop app.",
-    );
-  } else {
-    status(
-      "Open installed apps locally, try Practice, or connect a planner in Settings.",
-    );
-  }
+  status(image ? "Review this image before sharing it." : "");
 }
 
 function controls() {
   const activeWork =
+    hasVoice() || issuing || session.controller_state === "issuing" ||
     assisting ||
     busy ||
     planning ||
@@ -700,6 +830,13 @@ function controls() {
     !!proposalId ||
     ["starting", "active", "stopping"].includes(livePhase);
   $("stop").hidden = !activeWork;
+  $("mic").setAttribute("aria-pressed",String(!!hasVoice()));
+  const micLabel = hasVoice() ? "Mute microphone" : "Start hands-free listening";
+  $("mic").title = micLabel;
+  $("mic").setAttribute("aria-label",micLabel);
+  if (hasVoice()) $("mode").textContent = session.listening ? "Listening · On device" : "Starting microphone";
+  else if (activeWork && livePhase === "idle" && $("assist-panel").hidden)
+    $("mode").textContent = issuing ? "Checking…" : proposalId ? "Review" : "Working…";
   $("stop").disabled = livePhase === "stopping";
   const locked =
     !$("sample-setup").hidden ||
@@ -721,11 +858,14 @@ function controls() {
   $("submit").disabled = locked;
   $("disconnect").disabled = busy || issuing;
   $("connect").disabled = busy || issuing;
-  $("submit").textContent = planning
-    ? "Stop"
-    : image || session.selected_window
-      ? "Send ↵"
-      : "Run ↵";
+  $("submit").textContent = planning ? "Stop" : "↑";
+  $("submit").setAttribute("aria-label", planning ? "Stop" : "Send request");
+  $("submit").title = planning ? "Stop" : "Send request";
+  $("mic").hidden = session.capabilities.platform !== "macos";
+  $("mic").disabled = $("mic").hidden || (!hasVoice() && (locked || planning || !!image));
+  $("collapse").disabled = planning || issuing || session.controller_state === "issuing";
+  $("collapse").hidden = !hasSymbol;
+  $("more").disabled = hasVoice() || planning || locked || assisting;
   for (const id of [
     "request",
     "settings",
@@ -758,7 +898,9 @@ function cleanReview() {
 async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
 ) {
-  if (!$("assist-panel").hidden) {
+  ++speechRevision;
+  if (inlineAction || !$("assist-panel").hidden) {
+    inlineAction = false;
     if (assisting)
       message = "Stopped. Inspect the window for any change already issued.";
     ++assistTicket;
@@ -889,15 +1031,16 @@ async function applyLaunch(id) {
   }
 }
 
-async function launchDirect(text) {
+async function launchDirect(text, expectedTurn) {
   if (issuing) return;
   issuing = true;
   controls();
   status("Looking for the installed app…");
   try {
-    status(await invoke("launch_application", { text, expectedTurn: session.turn_id }));
+    status(await invoke("launch_application", { text, expectedTurn }));
   } catch (e) {
     status(e, true);
+    revealDecision();
   } finally {
     session = await invoke("session_status").catch(() => session);
     issuing = false;
@@ -993,7 +1136,14 @@ function showProposal(reply) {
   resize();
 }
 
-async function submit(plannerOnly = false) {
+async function submit(plannerOnly = false, speechTurn = null) {
+  const localOnly = speechTurn !== null || hasVoice() ||
+    (!!voiceDraft && $("request").value === voiceDraft);
+  if (localOnly && (plannerOnly || image)) {
+    status("This voice request stays on your device. Type a new request to share an image.");
+    revealDecision();
+    return;
+  }
   if (assisting || !$("assist-panel").hidden) return;
   if (
     issuing ||
@@ -1008,6 +1158,8 @@ async function submit(plannerOnly = false) {
     await stopAll("Stopped the pending request.");
     return;
   }
+  if (speechTurn !== null && speechTurn !== session.turn_id) return;
+  menu(false);
   const task = $("request").value.trim();
   if (!task) return status("Enter an app command or describe a task.", true);
   if (/^(stop|cancel|pause)[.!]?$/i.test(task)) return stopAll();
@@ -1015,7 +1167,9 @@ async function submit(plannerOnly = false) {
   $("config").hidden = true;
   $("credentials").reset();
   cleanReview();
+  typedDraft = false;
   const generation = ++epoch;
+  const expectedTurn = speechTurn ?? session.turn_id;
 
   if (!plannerOnly && !image) {
     planning = true;
@@ -1023,10 +1177,13 @@ async function submit(plannerOnly = false) {
     let route;
     try {
       route = await invoke("route_request", {
-        text: task, expectedTurn: session.turn_id,
+        text: task, expectedTurn,
       });
     } catch (error) {
-      if (generation === epoch) status(error, true);
+      if (generation === epoch) {
+        status(error, true);
+        revealDecision();
+      }
       return;
     } finally {
       if (generation === epoch) {
@@ -1038,16 +1195,19 @@ async function submit(plannerOnly = false) {
     if (route.kind === "stop") return stopAll("Stopped. No new action will run.");
     if (route.kind === "reply") {
       status(route.message);
+      revealDecision();
       return;
     }
     if (route.kind === "offer") {
-      session = await invoke("session_status");
-      if (generation !== epoch || session.turn_id !== route.id) return;
+      const fresh = await invoke("session_status");
+      if (generation !== epoch || fresh.turn_id !== route.id) return;
+      session = fresh;
       showOpenOnly(route.id, route.app);
+      revealDecision();
       return;
     }
     if (route.kind === "launch") {
-      await launchDirect(task);
+      await launchDirect(task, expectedTurn);
       if (generation === epoch && $("result").dataset.error !== "true")
         $("request").value = "";
       resize();
@@ -1055,19 +1215,35 @@ async function submit(plannerOnly = false) {
     }
     if (route.kind === "control") {
       if (!session.selected_window) {
-        status("Which window should I use? Choose it, then repeat the request.");
+        status(hasVoice()
+          ? "Mute the microphone and choose a window in More, then repeat the request."
+          : "Which window should I use? Choose a window in More, then repeat the request.");
+        revealDecision();
         return;
       }
-      await enterAssist();
-      if (!$("assist-panel").hidden && !assistDraft) {
-        $("assist-entry").value = task;
-        await beginAssist(task);
-      }
+      await beginAssist(task, true, expectedTurn);
       return;
     }
     if (route.kind !== "ask") return status("I couldn’t confirm this request.", true);
+    if (localOnly || hasVoice()) {
+      status("I can’t do that locally. Your words stayed on this device.");
+      revealDecision();
+      return;
+    }
+    if (session.planner_connected && task !== "smoke guide") {
+      $("review").hidden = false;
+      $("heading").textContent = "Ask the configured planner?";
+      $("body").textContent = "Share this request and recent turns with " + session.model +
+        (session.selected_window ? ", including labels from " + targetLabel() : "") + "?";
+      choice("Ask planner", () => submit(true), true);
+      choice("Cancel", () => stopAll("Nothing was sent."));
+      resize();
+      return;
+    }
   }
 
+  // Every path to remote inference crosses this boundary, including images.
+  if (localOnly || hasVoice()) return;
   if (!session.planner_connected && task !== "smoke guide") {
     status("I can open installed apps locally. Ask for a specific action, or connect a planner in Settings for more help.");
     return;
@@ -1112,13 +1288,18 @@ async function submit(plannerOnly = false) {
   }
 }
 
-$("command").onsubmit = (e) => {
+$("command").onsubmit = async (e) => {
   e.preventDefault();
-  submit();
+  const draft = $("request").value;
+  if (takingOver && !(await takingOver)) return;
+  if ($("request").value === draft) await submit();
 };
 $("request").oninput = () => {
-  if (planning || proposalId || !$("review").hidden) {
-    stopAll("Previous request cleared.");
+  ++speechRevision;
+  typedDraft = !!$("request").value;
+  voiceDraft = "";
+  if (!takingOver && (hasVoice() || assisting || planning || proposalId || !$("review").hidden)) {
+    takingOver = stopAll("Previous request cleared.").finally(() => { takingOver = null; });
   }
 };
 $("stop").onclick = () => (livePhase === "idle" ? stopAll() : endLive());
@@ -1355,11 +1536,15 @@ document.addEventListener("paste", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (!$("stop").hidden) return void (livePhase === "idle" ? stopAll() : endLive());
+  if (!$("options").hidden) return menu(false);
   if (livePhase !== "idle") return void endLive();
   if (!$("config").hidden) {
     toggleSettings(false);
     return;
   }
+  if (hasSymbol && $("assist-panel").hidden && $("sample-setup").hidden && !image && $("review").hidden)
+    return void shell("collapse");
   stopAll();
 });
 
@@ -1369,12 +1554,17 @@ async function init() {
     return status("Open the native app to run desktop tasks.", true);
   }
   if (listen) {
+    await listen("symbol:open", ({payload}) => showComposer(payload));
+    await listen("symbol:notice", ({payload}) => status(payload,true));
+    await listen("handsfree:update", speechUpdate);
     await listen("assist:update", assistUpdate);
     await listen("live:update", liveUpdate);
     await listen("session:preview", showPreview);
     await listen("session:stopped", async (event) => {
+      ++speechRevision;
       const reason = event.payload?.reason;
-      if (!$("assist-panel").hidden) {
+      if (inlineAction || !$("assist-panel").hidden) {
+        inlineAction = false;
         ++assistTicket;
         assisting = false;
         assistToken = null;
@@ -1403,6 +1593,8 @@ async function init() {
       }
     });
   }
+  hasSymbol = await invoke("shell_ready");
+  hiddenComposer = hasSymbol;
   session = await invoke("session_status");
   if (session.assisting) {
     session = await invoke("emergency_stop");
@@ -1478,6 +1670,28 @@ async function init() {
       ) {
         throw Error("Launcher could access the isolated practice controller.");
       }
+      // A native hotkey bypasses the webview microphone button. A final must
+      // never route an existing attachment or a local transcript to a provider.
+      const initial = session;
+      session = { ...session, planner_connected: true, listening: true };
+      $("request").value = "open Pages";
+      replay = { actions: [], outbound: 0 };
+      image = "synthetic";
+      await submit(false, session.turn_id);
+      image = null;
+      await submit(true, session.turn_id);
+      if (replay.outbound || replay.actions.length)
+        throw Error("Voice escaped the local-only route.");
+      replay = null;
+      lastVoiceFinal = session.turn_id;
+      for (const phase of ["partial", "onset", "final"])
+        if (acceptsSpeech(phase, session.turn_id))
+          throw Error("A late or duplicate transcript could replace a completed request.");
+      lastVoiceFinal = -1;
+      session = initial;
+      controls();
+      if ($("mic").hidden !== (session.capabilities.platform !== "macos"))
+        throw Error("A voice affordance was offered on an unsupported platform.");
       // B10.02 exercises the same submission path as a person typing.
       const original = "open a new doc in pages";
       $("request").value = original;
@@ -1551,7 +1765,7 @@ async function init() {
     return;
   }
 
-  await refreshWindows();
+  if (!hasSymbol) showComposer("type");
 }
 
 init().catch(() =>

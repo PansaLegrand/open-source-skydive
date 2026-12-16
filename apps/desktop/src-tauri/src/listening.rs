@@ -37,6 +37,11 @@ pub struct Running {
     microphone: Option<Microphone>,
     worker: AbortHandle,
 }
+impl Running {
+    pub(crate) fn capturing(&self) -> bool {
+        self.microphone.is_some()
+    }
+}
 impl Drop for Running {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Release);
@@ -90,6 +95,9 @@ pub async fn start_live(
     }
     overlay::hide(&app);
     let mut s = lock_session(&state);
+    if s.handsfree.is_some() {
+        return Err("Mute local speech before switching to hosted guidance.");
+    }
     let scope = s.scope().ok_or("Choose a window before starting Live.")?;
     if !s.live_config.ready() {
         return Err("Live provider is not configured.");

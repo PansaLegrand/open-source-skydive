@@ -10,6 +10,7 @@ mod voice;
 use skydive_computer_use as native;
 mod overlay;
 mod session;
+mod symbol;
 
 use skydive_controller::{Controller, Mode, View};
 use std::sync::{
@@ -33,11 +34,25 @@ fn check_practice(w: &WebviewWindow) -> Result<(), &'static str> {
 }
 
 #[tauri::command]
-fn expand_launcher(window: WebviewWindow, expanded: bool) -> Result<(), &'static str> {
+fn expand_launcher(
+    window: WebviewWindow,
+    expanded: bool,
+    height: Option<u32>,
+) -> Result<(), &'static str> {
     session::check_main(&window)?;
-    let height = if expanded { 640.0 } else { 295.0 };
+    let width = if expanded { 514.0 } else { 460.0 };
+    let height = f64::from(height.unwrap_or(66).clamp(66, 680));
+    let size = window.inner_size().ok().and_then(|size| {
+        window
+            .scale_factor()
+            .ok()
+            .map(|scale| size.to_logical::<f64>(scale))
+    });
+    if size.is_none_or(|s| s.width != width) {
+        symbol::position(&window, width);
+    }
     window
-        .set_size(tauri::LogicalSize::new(560.0, height))
+        .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|_| "Window resize unavailable")
 }
 
@@ -187,6 +202,7 @@ fn main() {
     tauri::Builder::default()
         .on_window_event(move |win, event| {
             if win.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                symbol::close();
                 session::shutdown(&cleanup);
                 win.app_handle().exit(0);
             }
@@ -194,6 +210,11 @@ fn main() {
         .manage(PracticeSession::default())
         .manage(runtime)
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if !smoke_requested() {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            symbol::install(app.handle(), loop_runtime.clone());
             session::spawn_native_loop(app.handle().clone(), loop_runtime);
             Ok(())
         })
@@ -212,6 +233,8 @@ fn main() {
             session::propose,
             session::apply_proposal,
             expand_launcher,
+            symbol::shell_ready,
+            symbol::shell_action,
             session::launch_application,
             session::try_sample,
             session::request_assist_permission,

@@ -1,6 +1,6 @@
 {
   "productName": "Open Source Skydive",
-  "version": "0.6.0-dev.0",
+  "version": "0.7.0-dev.0",
   "identifier": "io.github.pansalegrand.opensourceskydive",
   "build": {
     "frontendDist": "../ui"
@@ -10,10 +10,16 @@
       {
         "label": "main",
         "title": "Open Source Skydive",
-        "width": 560,
-        "height": 295,
-        "minWidth": 420,
-        "minHeight": 260,
+        "width": 460,
+        "height": 66,
+        "minWidth": 360,
+        "minHeight": 60,
+        "visible": false,
+        "focus": false,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "decorations": false,
+        "shadow": true,
         "url": "launcher.html"
       }
     ],

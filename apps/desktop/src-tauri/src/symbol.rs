@@ -1,0 +1,236 @@
+//! Native, nonactivating command surface. The Tauri webview is hidden until
+//! typing, settings or an actionable explanation needs a focusable window.
+use crate::{
+    session::{self, Runtime},
+    smoke_requested,
+};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use self::windows as platform;
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::{
+        ffi::{c_char, CString},
+        sync::{mpsc::Sender, OnceLock},
+    };
+    unsafe extern "C" {
+        fn skydive_panel_start(action: extern "C" fn(i32)) -> bool;
+        fn skydive_panel_update(phase: i32, label: *const c_char, scope: *const c_char);
+        fn skydive_panel_close();
+    }
+    static CALLBACK: OnceLock<Sender<u8>> = OnceLock::new();
+    extern "C" fn event(code: i32) {
+        if let (Some(tx), Ok(code)) = (CALLBACK.get(), u8::try_from(code)) {
+            let _ = tx.send(code);
+        }
+    }
+    pub(super) fn install(tx: Sender<u8>) -> bool {
+        // SAFETY: setup runs on the AppKit thread and the callback is static.
+        CALLBACK.set(tx).is_ok() && unsafe { skydive_panel_start(event) }
+    }
+    pub(super) fn update(phase: u8, label: &str, scope: &str) {
+        let (Ok(label), Ok(scope)) = (CString::new(label), CString::new(scope)) else {
+            return;
+        };
+        // SAFETY: the bridge copies these strings before scheduling work.
+        unsafe { skydive_panel_update(phase.into(), label.as_ptr(), scope.as_ptr()) }
+    }
+    pub(super) fn close() {
+        unsafe { skydive_panel_close() }
+    }
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod platform {
+    pub(super) fn install(_: std::sync::mpsc::Sender<u8>) -> bool {
+        false
+    }
+    pub(super) fn update(_: u8, _: &str, _: &str) {}
+    pub(super) fn close() {}
+}
+static AVAILABLE: AtomicBool = AtomicBool::new(false);
+static OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn position(window: &WebviewWindow, width: f64) {
+    if let Ok(Some(monitor)) = window
+        .current_monitor()
+        .or_else(|_| window.primary_monitor())
+    {
+        let work = monitor.work_area();
+        let scale = monitor.scale_factor();
+        let pos = work.position.to_logical::<f64>(scale);
+        let size = work.size.to_logical::<f64>(scale);
+        let _ = window.set_position(tauri::LogicalPosition::new(
+            (pos.x + (size.width - width).max(0.) / 2.).round(),
+            pos.y + 10.,
+        ));
+    }
+}
+fn show(app: &AppHandle, kind: &str) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    if !OPEN.swap(true, Ordering::AcqRel) {
+        position(&win, 460.);
+    }
+    let _ = win.unminimize();
+    if win.show().is_err() {
+        OPEN.store(false, Ordering::Release);
+        return;
+    }
+    let _ = win.set_focus();
+    let _ = app.emit_to("main", "symbol:open", kind);
+}
+
+pub fn collapse(window: &WebviewWindow) -> Result<(), &'static str> {
+    if !AVAILABLE.load(Ordering::Acquire) {
+        return Err("The desktop symbol is unavailable.");
+    }
+    window
+        .hide()
+        .map_err(|_| "Could not hide the request field.")?;
+    OPEN.store(false, Ordering::Release);
+    Ok(())
+}
+
+pub fn close() {
+    platform::close();
+}
+
+pub fn install(app: &AppHandle, rt: Runtime) {
+    if smoke_requested() {
+        #[cfg(target_os = "macos")]
+        {
+            let (tx, _rx) = mpsc::channel();
+            assert!(
+                platform::install(tx),
+                "Native Mac panel did not become visible"
+            );
+            platform::update(5, "", "");
+        }
+        show(app, "type");
+        return;
+    }
+    let (tx, rx) = mpsc::channel::<u8>();
+    if !platform::install(tx) {
+        show(app, "type");
+        return;
+    }
+    AVAILABLE.store(true, Ordering::Release);
+    let host = app.clone();
+    let control = rt.clone();
+    // Dispatch Stop on its own receiver. A speech readiness check or a Tauri
+    // focus request may block, but neither may delay revoking a pending permit.
+    let (normal, events) = mpsc::sync_channel::<(u8, u64)>(4);
+    let priority_rt = control.clone();
+    let priority_host = host.clone();
+    let priority = std::thread::Builder::new()
+        .name("skydive-stop".into())
+        .spawn(move || {
+            while let Ok(event) = rx.recv() {
+                if event == 3 {
+                    session::panel_stop(&priority_host, &priority_rt);
+                } else if event == 5 {
+                    session::shutdown(&priority_rt);
+                    priority_host.exit(0);
+                    break;
+                } else {
+                    let _ = normal.try_send((event, session::current_turn(&priority_rt)));
+                }
+            }
+        });
+    let task = std::thread::Builder::new()
+        .name("skydive-control".into())
+        .spawn(move || {
+            while let Ok((event, turn)) = events.recv() {
+                if turn != session::current_turn(&control) {
+                    continue;
+                }
+                match event {
+                    1 => show(&host, "type"),
+                    2 => {
+                        let result = session::toggle_handsfree(&host, &control, Some(turn));
+                        if let Err(reason) = result {
+                            show(&host, "type");
+                            let _ = host.emit_to("main", "symbol:notice", reason);
+                        }
+                    }
+
+                    4 => show(&host, "settings"),
+
+                    _ => {}
+                }
+            }
+        });
+    if task.is_err() || priority.is_err() {
+        AVAILABLE.store(false, Ordering::Release);
+        close();
+        show(app, "type");
+        return;
+    }
+    let composer = app.get_webview_window("main");
+    tauri::async_runtime::spawn(async move {
+        let mut previous = None;
+        loop {
+            let activity = session::panel_status(&rt);
+            let mut visible = OPEN.load(Ordering::Acquire);
+            if visible && activity.0 != 0 {
+                visible = composer.as_ref().is_some_and(|w| {
+                    w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true)
+                });
+            }
+            let state = if visible { (5, "", "") } else { activity };
+            if previous != Some(state) {
+                platform::update(state.0, state.1, state.2);
+                previous = Some(state);
+            }
+            tokio::time::sleep(Duration::from_millis(45)).await;
+        }
+    });
+}
+
+#[tauri::command]
+pub fn shell_action(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, Runtime>,
+    action: String,
+    expected_turn: u64,
+) -> Result<(), &'static str> {
+    session::check_main(&window)?;
+    if smoke_requested() {
+        return Err("Shell actions are disabled in the smoke test.");
+    }
+    match action.as_str() {
+        "collapse" => collapse(&window),
+        "type" => {
+            show(&app, "type");
+            Ok(())
+        }
+        "voice" => session::toggle_handsfree(&app, &state, Some(expected_turn)),
+        "mute" => {
+            session::mute_handsfree(&app, &state);
+            Ok(())
+        }
+        "quit" => {
+            session::shutdown(&state);
+            app.exit(0);
+            Ok(())
+        }
+        _ => Err("Unsupported shell action."),
+    }
+}
+
+#[tauri::command]
+pub fn shell_ready(window: WebviewWindow) -> Result<bool, &'static str> {
+    session::check_main(&window)?;
+    Ok(AVAILABLE.load(Ordering::Acquire))
+}

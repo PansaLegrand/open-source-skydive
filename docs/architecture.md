@@ -2,6 +2,12 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
+## Compact desktop entry · 0.7 preview
+
+The [native symbol](../apps/desktop/src-tauri/src/symbol.rs) uses an AppKit nonactivating panel on Mac and a separate Win32 no-activate window on Windows. The main Tauri window starts hidden, expands for editing or consent and can collapse without destroying the session. The host publishes short trusted activity labels. Stop has a dedicated receiver and does not require a provider reply. Idle leaves microphone and capture off and skips Escape polling. Explicit shortcuts use OS registration.
+
+The [local listener](../apps/desktop/src-tauri/src/session/handsfree.rs) leases one microphone session. Only one final per current onset can become a request. The [goal classifier](../apps/desktop/src-tauri/src/session/goal.rs) receives typed requests and local transcripts. Model launch and document proposals use the same validated goal types and remain subject to human review. Existing launch, controller, Guide and sample boundaries remain below.
+
 ## Implemented boundary · 0.6.0-dev.0
 
 The desktop is a host for three separate windows. The main window chooses a target and requests work. Practice can only use a simulation state. The overlay can listen and fetch the most recent read-only marks. [AppManifest](../apps/desktop/src-tauri/build.rs), [capability lists](../apps/desktop/src-tauri/capabilities/) and native checks work together. Listening does not imply permission to emit or launch. The custom command manifest matters because [Tauri permits registered commands by default](https://v2.tauri.app/security/capabilities/).

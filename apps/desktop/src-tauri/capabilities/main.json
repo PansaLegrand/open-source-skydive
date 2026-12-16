@@ -21,6 +21,8 @@
     "allow-propose",
     "allow-apply-proposal",
     "allow-expand-launcher",
+    "allow-shell-ready",
+    "allow-shell-action",
     "allow-launch-application",
     "allow-try-sample",
     "allow-request-assist-permission",

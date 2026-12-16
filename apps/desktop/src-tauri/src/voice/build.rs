@@ -22,6 +22,8 @@ pub fn compile() {
         return;
     }
     const SOURCE: &str = "src/voice/Microphone.swift";
+    const PANEL: &str = "src/voice/CompactPanel.swift";
+    println!("cargo:rerun-if-changed={PANEL}");
     const LOCAL: &str = "src/voice/LocalSpeech.swift";
     println!("cargo:rerun-if-changed={SOURCE}");
     println!("cargo:rerun-if-changed={LOCAL}");
@@ -54,6 +56,7 @@ pub fn compile() {
             "SkydiveMicrophone",
             SOURCE,
             LOCAL,
+            PANEL,
             "-o",
         ])
         .arg(out.join("libskydive_mic.a"))
@@ -70,7 +73,16 @@ pub fn compile() {
     println!("cargo:rustc-link-search=native={}", runtime.display());
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-lib=static=skydive_mic");
-    for framework in ["Foundation", "AVFoundation", "AVFAudio", "Speech"] {
+    // Swift actor isolation uses @rpath/libswift_Concurrency.dylib.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    for framework in [
+        "Foundation",
+        "AVFoundation",
+        "AVFAudio",
+        "Speech",
+        "AppKit",
+        "Carbon",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

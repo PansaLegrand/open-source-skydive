@@ -13,6 +13,8 @@ fn main() {
         "dispatch_step",
         "emergency_stop",
         "expand_launcher",
+        "shell_ready",
+        "shell_action",
         "is_smoke",
         "launch_application",
         "list_desktop_windows",
