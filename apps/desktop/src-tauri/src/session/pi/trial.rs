@@ -1,5 +1,5 @@
-//! Debug-only end-to-end protocol benchmark. Fixed inputs, no OS observations
-//! or actuators. The trial settings are never installed in a desktop session.
+//! Debug-only protocol benchmark. The report mode uses a separate intercepted
+//! browser and temporary output. No credentials enter the desktop session.
 use super::*;
 use agent::{DesktopContext, Inspection, Profile, Protocol, WindowTool};
 use sha2::{Digest, Sha256};
@@ -42,16 +42,22 @@ struct Trial {
     image: String,
     calls: AtomicUsize,
     limit: usize,
+    report: bool,
+    show: bool,
 }
 
 // Called before main drops provider variables, and only with the explicit
 // benchmark switch. Normal smoke and ordinary launches cannot enter this mode.
-pub(crate) fn prepare(live: bool) -> Answer<()> {
-    let limit = match std::env::var("SKY_PI_TRIAL_LIMIT").as_deref() {
-        Ok("8") => 8,
-        Ok("2") => 2,
-        Ok("1") => 1,
-        _ => return Err(FAILED),
+pub(crate) fn prepare(live: bool, report: bool) -> Answer<()> {
+    let limit = if report {
+        4
+    } else {
+        match std::env::var("SKY_PI_TRIAL_LIMIT").as_deref() {
+            Ok("8") => 8,
+            Ok("2") => 2,
+            Ok("1") => 1,
+            _ => return Err(FAILED),
+        }
     };
     let settings = Settings::from_env();
     let url = reqwest::Url::parse(&settings.base).map_err(|_| FAILED)?;
@@ -72,21 +78,28 @@ pub(crate) fn prepare(live: bool) -> Answer<()> {
     {
         return Err(FAILED);
     }
-    let image = std::env::var("SKY_TEST_JPEG").map_err(|_| FAILED)?;
-    // SHA-256 of the exact bundled synthetic JPEG data URL.
-    let digest: [u8; 32] = Sha256::digest(image.as_bytes()).into();
-    if digest
-        != [
-            154, 251, 72, 70, 141, 122, 127, 50, 91, 192, 36, 182, 44, 156, 162, 69, 67, 214, 35,
-            41, 124, 133, 33, 177, 244, 82, 113, 26, 154, 101, 87, 105,
-        ]
-    {
-        return Err(FAILED);
-    }
+    let image = if report {
+        String::new()
+    } else {
+        let image = std::env::var("SKY_TEST_JPEG").map_err(|_| FAILED)?;
+        // SHA-256 of the exact bundled synthetic JPEG data URL.
+        let digest: [u8; 32] = Sha256::digest(image.as_bytes()).into();
+        if digest
+            != [
+                154, 251, 72, 70, 141, 122, 127, 50, 91, 192, 36, 182, 44, 156, 162, 69, 67, 214,
+                35, 41, 124, 133, 33, 177, 244, 82, 113, 26, 154, 101, 87, 105,
+            ]
+        {
+            return Err(FAILED);
+        }
+        image
+    };
     TRIAL
         .set(Mutex::new(Some(Trial {
             settings,
             limit,
+            report,
+            show: !live && std::env::var("SKY_SHOW_REPORT").as_deref() == Ok("1"),
             image,
             calls: AtomicUsize::new(0),
         })))
@@ -317,6 +330,9 @@ pub(super) async fn run(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
     let Some(trial) = state.lock().map_err(|_| FAILED)?.take() else {
         return Ok(());
     };
+    if trial.report {
+        return super::report::run(rt, app, id, trial.settings, trial.show).await;
+    }
     let mut history = Vec::new();
     let mut passed = 0;
     let pair = trial.limit == 2;

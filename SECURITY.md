@@ -16,6 +16,8 @@ A disposable launcher worker runs Pi Agent Core. It receives the current task, a
 
 The debug [Pi trial](benchmarks/pi/README.md) has isolated local and hosted modes. The default runs a local Responses server with no credentials. The paid option requires a complete Kie profile, explicit opt-in and a pinned synthetic image. Trial settings stay outside the interactive session and are cleared from the environment before any WebView starts. Reports contain timings, decision names, usage counts and status codes. The runner does not archive raw responses or credentials.
 
+The separate developer report demo starts Chrome with an empty profile and an intercepted synthetic site. Its only text target is a local filter without a form. The live option shares the fixture controls, verified page text and report image with the configured Kie Responses endpoint. It has a four-call cap. The summary has no tools. The native writer makes a fresh directory under `local-results/report-demo`. Results include the summary, Word file and a local verification record. No existing user browser session, clipboard, arbitrary URL or model-provided output path is accepted.
+
 ## What leaves the device
 
 Task calendar context includes the current and previous local dates. It omits the timezone identifier, UTC offset and time of day. Text-only speech questions and read-only speech guides omit the dates.

@@ -42,7 +42,7 @@ export async function connectPi(listen, invoke) {
     if (active?.ticket === ticket) active.controller.abort();
   });
   await listen("pi:start", ({ payload }) => {
-    const { ticket, task, canInspect, canStep, scope } = payload;
+    const { ticket, task, canInspect, canStep, scope, functions } = payload;
     let turn = payload.turn;
     if (!Number.isSafeInteger(ticket) || ticket <= latest) return;
     latest = ticket;
@@ -55,7 +55,7 @@ export async function connectPi(listen, invoke) {
       if (call.op === "await_step" && reply.kind === "verified") turn = reply.turn;
       return reply;
     };
-    runPi({ task, canInspect, canStep, scope }, exchange, controller.signal)
+    runPi({ task, canInspect, canStep, scope, functions }, exchange, controller.signal)
       .catch(async () => {
         if (!controller.signal.aborted) await exchange({ op: "abort" }).catch(() => {});
       })

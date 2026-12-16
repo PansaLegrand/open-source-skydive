@@ -10,7 +10,7 @@ pub(crate) mod document;
 pub(crate) mod focus;
 pub(crate) mod goal;
 pub(crate) mod handsfree;
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 mod isolated;
 pub(crate) mod pi;
 mod routine;

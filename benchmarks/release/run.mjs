@@ -118,6 +118,10 @@ if (values.browser && binary) {
   run("browser_tools","isolated Chrome, real input and readback",binary,["--ignored","--exact",name],
     output=>rust(output,[name]),{},60_000);
 } else skip("browser_tools","isolated Chrome","requires --browser and successful build");
+if (values.browser && binary) {
+  run("pi_report", "Pi + Chrome + Word, local provider",process.execPath, ["benchmarks/browser/demo.mjs"],
+    output=>({ok:output.split(/\r?\n/).filter(line=>line==="pi_report=verified requests=4 actions=3 readback=1").length===1}),{},120_000);
+} else skip("pi_report","Chrome to Word","requires --browser and successful build");
 if (values.browser && values.live) probes.unshift("chrome_recovery");
 else skip("chrome_recovery","isolated Chrome, live model","requires --browser --live");
 for (const id of probes) {

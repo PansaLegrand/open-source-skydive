@@ -608,3 +608,20 @@ Run `npm run bench:release -- --browser` with Chrome. In a disposable profile th
 The Rust controller checks the original tab, document and revision before granting each operation. It compares the actual field value or scroll position against the requested result. Missing and wrong-surface receipts leave the controller locked. Tests cover cancellation before and after dispatch and deny a submission argument. The driver is for synthetic data only. There is no general typing permission.
 
 The Responses parser also tolerates inert metadata and formatting differences that decode to the identical typed proposal. A stream terminator alone, changed arguments, unknown output events and provider errors still fail closed.
+
+## Pi Chrome to Word
+
+**December 17, 2026 · Mac · Kie Responses · gpt-6-1-terra.** One four-request live run took 96.031 seconds including startup and independent verification. The [demo](../benchmarks/browser/README.md) launched an isolated Chrome process with a fresh profile and intercepted pages. It used a fixed task clock of December 16 and the original request to find yesterday’s sales report, summarize it and prepare a Word document.
+
+| Evidence | Result |
+|---|---|
+| Native function call for text entry | Verified the actual filter value at revision 2 |
+| Scroll | Verified a changed viewport and three visible links at revision 3 |
+| Click | Verified the December 15 destination at revision 4 |
+| Read | Read the page text and captured that same document |
+| Summary | Tool-free final turn returned structured text from the observed report |
+| Word | The writer created a fresh file. A separate XML checker confirmed the text, date, facts and corruption controls. macOS text extraction independently reproduced the summary. |
+
+The file contained 300 orders, $31,500 gross, $1,500 refunds, $30,000 net, 20% growth and $18,000 Online. The live run used the work in progress based on `5f961e9`. The separate loopback test supplies deterministic function calls and a prewritten summary. Both use actual Chrome and the native writer.
+
+The host launched Chrome and preauthorized the synthetic archive and a new local output. Each screen offered only approved operations. Pi used genuine provider call IDs and returned each verified result as a function output. The final read-only response had no action tools. This exercise does not establish an arbitrary website workflow, interactive voice latency or Windows support.

@@ -5,6 +5,8 @@ use tokio::sync::oneshot;
 #[cfg(debug_assertions)]
 mod comparison;
 #[cfg(debug_assertions)]
+mod report;
+#[cfg(debug_assertions)]
 pub(crate) mod trial;
 #[cfg(debug_assertions)]
 pub(super) use comparison::once as compare_smoke;
@@ -20,6 +22,16 @@ pub enum Call {
         menu: agent::Menu,
         after: Option<u64>,
     },
+    #[cfg(debug_assertions)]
+    Model {
+        results: Vec<report::Proof>,
+    },
+    #[cfg(debug_assertions)]
+    Perform {
+        id: String,
+        name: String,
+        args: serde_json::Value,
+    },
     AwaitStep {},
     Observe {},
     Inspect {
@@ -34,12 +46,36 @@ pub enum Call {
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
-    InspectControl { element_id: String },
-    State { on: bool },
+    InspectControl {
+        element_id: String,
+    },
+    State {
+        on: bool,
+    },
     WindowStep,
-    Observed { stable: bool },
-    Verified { turn: u64, receipt: u64 },
-    Proposed { decision: &'static str },
+    Observed {
+        stable: bool,
+    },
+    Verified {
+        turn: u64,
+        receipt: u64,
+    },
+    Proposed {
+        decision: &'static str,
+    },
+    #[cfg(debug_assertions)]
+    Function {
+        id: String,
+        name: String,
+        args: serde_json::Value,
+    },
+    #[cfg(debug_assertions)]
+    ToolResult {
+        id: String,
+        revision: u64,
+    },
+    #[cfg(debug_assertions)]
+    Summary,
     Closed,
 }
 
@@ -123,6 +159,7 @@ pub(super) struct Bridge<'a> {
     profile: agent::Profile,
     launched: Option<&'a mut WindowObservation>,
     parked: bool,
+    functions: bool,
 }
 impl<'a> Bridge<'a> {
     pub(super) fn new(rt: &'a Runtime, app: &'a AppHandle, turn: u64) -> Self {
@@ -140,6 +177,7 @@ impl<'a> Bridge<'a> {
             profile: agent::Profile::Task,
             launched: None,
             parked: false,
+            functions: false,
         }
     }
 
@@ -187,7 +225,7 @@ impl<'a> Bridge<'a> {
         }
         self.seq += 1;
         if let Some((task, can_inspect)) = start {
-            let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect,"canStep":self.can_step,"scope":self.profile});
+            let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect,"canStep":self.can_step,"scope":self.profile,"functions":self.functions});
             self.app
                 .emit_to("main", "pi:start", message)
                 .map_err(|_| LOST)?;
@@ -353,6 +391,8 @@ impl Bridge<'_> {
                         .map_err(|_| LOST)?;
                     return Ok((outcome.0, outcome.1, None));
                 }
+                #[cfg(debug_assertions)]
+                Call::Model { .. } | Call::Perform { .. } => return Err(STALE),
                 Call::Abort {} => return Err(LOST),
             };
             call = self.exchange(None, Some(reply)).await?;

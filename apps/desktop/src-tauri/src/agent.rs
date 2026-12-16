@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 mod catalog;
+#[cfg(debug_assertions)]
+pub(crate) mod functions;
 pub use catalog::{Menu, Profile};
 mod chat;
 #[cfg(debug_assertions)]

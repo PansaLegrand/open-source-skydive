@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runFunctions } from "../apps/desktop/pi/functions.mjs";
 import { runDesktopTurn } from "../apps/desktop/pi/loop.mjs";
 
 const task = "Check Comfortable view first. Only then inspect details.";
@@ -256,5 +257,68 @@ test("Pi discards a superseded guide and resolves one fresh view", async () => {
       assert.deepEqual(call.checks, []);
       assert.equal(call.menu.profile, "launch");
     }
+  }
+});
+
+test("browser functions preserve provider call IDs and consume only verified results", async () => {
+  const calls = [];
+  const actions = [
+    { kind: "function", id: "idA", name: "type_text", args: { element_id: "filter", text: "Sales" } },
+    { kind: "function", id: "idB", name: "scroll", args: {} },
+    { kind: "function", id: "idC", name: "click_element", args: { element_id: "link-2" } },
+  ];
+  let index = 0;
+  await runFunctions(
+    "Read the report.",
+    async (call) => {
+      calls.push(call);
+      if (call.op === "model") return actions[index] ?? { kind: "summary" };
+      if (call.op === "perform") return { kind: "tool_result", id: call.id, revision: ++index + 1 };
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    calls.filter((c) => c.op === "perform"),
+    actions.map(({ kind, ...fn }) => ({ op: "perform", ...fn })),
+  );
+  assert.deepEqual(calls.at(-2).results, [
+    { id: "idA", revision: 2 },
+    { id: "idB", revision: 3 },
+    { id: "idC", revision: 4 },
+  ]);
+  assert.equal(calls.at(-1).op, "finish");
+});
+
+test("browser functions stop on takeover, missing or substituted receipts and replayed IDs", async () => {
+  for (const mode of ["stop", "missing", "wrong", "duplicate", "unsupported"]) {
+    const abort = new AbortController(),
+      calls = [];
+    await assert.rejects(
+      runFunctions(
+        "Find the report.",
+        async (call) => {
+          calls.push(call.op);
+          if (call.op === "model")
+            return {
+              kind: "function",
+              id: "single",
+              name: mode === "unsupported" ? "send_mail" : "scroll",
+              args: {},
+            };
+          if (mode === "stop") abort.abort();
+          if (mode === "missing") return { kind: "unknown" };
+          return { kind: "tool_result", id: mode === "wrong" ? "different" : "single", revision: 2 };
+        },
+        abort.signal,
+      ),
+    );
+    assert.deepEqual(
+      calls,
+      mode === "unsupported"
+        ? ["model"]
+        : mode === "duplicate"
+          ? ["model", "perform", "model"]
+          : ["model", "perform"],
+    );
   }
 });

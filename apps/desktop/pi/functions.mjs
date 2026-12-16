@@ -1,0 +1,87 @@
+// A real Responses tool call reaches Pi with the provider's ID and typed
+// arguments. Only Rust can bind it to a native permit or inspect a page.
+import { runAgentLoop } from "@earendil-works/pi-agent-core";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import definitions from "./functions.json" with { type: "json" };
+
+const model = { id: "desktop", provider: "skydive", api: "responses" };
+const text = (value) => ({ type: "text", text: value });
+
+export async function runFunctions(task, exchange, signal) {
+  const ask = async (request) => {
+    signal.throwIfAborted();
+    const reply = await exchange(request);
+    signal.throwIfAborted();
+    return reply;
+  };
+  const tools = definitions.map((def) => ({
+    ...def,
+    label: def.name,
+    async execute(id, args) {
+      const observed = await ask({ op: "perform", id, name: def.name, args });
+      if (
+        observed.kind !== "tool_result" ||
+        observed.id !== id ||
+        !Number.isSafeInteger(observed.revision) ||
+        observed.revision <= 0
+      )
+        throw Error("Missing native receipt");
+      // Keep raw page content and captured pixels on the host.
+      const details = { id, revision: observed.revision };
+      return { content: [text(JSON.stringify(details))], details };
+    },
+  }));
+  const seen = new Set();
+  const stream = async (_model, { messages }) => {
+    const results = messages.filter((m) => m.role === "toolResult");
+    if (results.some((r) => r.isError || !r.details || r.toolCallId !== r.details.id))
+      throw Error("Unsettled operation");
+    const reply = await ask({ op: "model", results: results.map((r) => r.details) });
+    const output = createAssistantMessageEventStream();
+    let content, stopReason;
+    if (reply.kind === "function") {
+      if (!reply.id || seen.has(reply.id) || !tools.some((t) => t.name === reply.name))
+        throw Error("Unknown or replayed call");
+      seen.add(reply.id);
+      content = [{ type: "toolCall", id: reply.id, name: reply.name, arguments: reply.args }];
+      stopReason = "toolUse";
+    } else if (reply.kind === "summary") {
+      content = [text("Verified page summary")];
+      stopReason = "stop";
+    } else throw Error("Invalid provider reply");
+    output.push({
+      type: "done",
+      reason: stopReason,
+      message: {
+        role: "assistant",
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        content,
+        stopReason,
+        timestamp: Date.now(),
+      },
+    });
+    return output;
+  };
+  const messages = await runAgentLoop(
+    [{ role: "user", content: [text(task)], timestamp: Date.now() }],
+    { messages: [], tools },
+    {
+      model,
+      toolExecution: "sequential",
+      convertToLlm: (items) => items,
+      beforeToolCall: () => {
+        signal.throwIfAborted();
+      },
+      finishTurn: ({ toolResults }) => {
+        if (toolResults.some((result) => result.isError)) throw Error("No verified readback");
+      },
+    },
+    () => {},
+    signal,
+    stream,
+  );
+  if (messages.at(-1)?.stopReason !== "stop") throw Error("No complete answer");
+  await ask({ op: "finish", decision: "answer" });
+}

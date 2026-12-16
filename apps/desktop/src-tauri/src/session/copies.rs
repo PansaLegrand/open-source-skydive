@@ -331,7 +331,26 @@ pub async fn save_document_copy(
     .map_err(|_| UNCERTAIN)?
 }
 
-#[cfg(test)]
+#[cfg(debug_assertions)]
+pub(super) fn demo_document(text: &str, folder: PathBuf) -> Answer<String> {
+    if !smoke_requested() {
+        return Err(STOPPED);
+    }
+    let rt = build_runtime();
+    let turn = {
+        let mut s = lock_session(&rt);
+        let id = s.begin_turn()?;
+        s.remember_image_answer(id, &Plan::Answer { text: text.into() });
+        let draft = s.draft_image_answer(id, "North Pier daily sales".into())?;
+        if draft.body != text {
+            return Err(STOPPED);
+        }
+        draft.id
+    };
+    benchmark_save(&rt, turn, folder)
+}
+
+#[cfg(any(test, debug_assertions))]
 pub(super) fn benchmark_save(rt: &Runtime, id: u64, folder: PathBuf) -> Answer<String> {
     let (_guard, stage, deadline) = claim(rt, id, false)?;
     save(rt, id, stage, folder, deadline)

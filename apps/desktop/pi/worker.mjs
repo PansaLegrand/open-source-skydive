@@ -1,3 +1,4 @@
+import { runFunctions } from "./functions.mjs";
 import { runDesktopTurn } from "./loop.mjs";
 
 // One worker per request across verified native steps. Only one outstanding request at a time.
@@ -14,9 +15,10 @@ function exchange(call) {
 self.onmessage = ({ data }) => {
   if (!started && data?.start) {
     started = true;
-    runDesktopTurn(data.start, exchange, controller.signal).catch(() =>
-      self.postMessage({ failed: true }),
-    );
+    const running = data.start.functions
+      ? runFunctions(data.start.task, exchange, controller.signal)
+      : runDesktopTurn(data.start, exchange, controller.signal);
+    running.catch(() => self.postMessage({ failed: true }));
   } else if (pending && data?.reply) {
     const { resolve } = pending;
     pending = null;

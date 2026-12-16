@@ -142,6 +142,8 @@ The planner accepts Kie stream heartbeats while it waits for a validated final r
 
 In isolated Chrome, Skydive can fill a local filter, scroll to results, open an observed link and read the verified destination. The developer trial uses sample data in a disposable profile. [Evidence](docs/benchmarks.md#isolated-browser-primitives)
 
+**Try the browser-to-Word demo.** Run `npm run demo:report -- --show` with Chrome. Watch Pi filter a sample archive, scroll, open the requested report and write a checked Word file. This local replay uses scripted model responses. The separate live Terra run completed in 96 seconds. [Evidence](docs/benchmarks.md#pi-chrome-to-word)
+
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 
 ~~~mermaid

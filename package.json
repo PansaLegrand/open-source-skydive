@@ -38,6 +38,7 @@
     "bench:m1": "node scripts/m1-fixture/verify.mjs",
     "bench:release": "node benchmarks/release/run.mjs",
     "demo:brain": "node benchmarks/brain/demo.mjs",
+    "demo:report": "node benchmarks/browser/demo.mjs",
     "test:interaction": "npm run build:pi && node --test --test-reporter=tap benchmarks/interaction/launcher.test.mjs",
     "build:pi": "node scripts/build-pi.mjs",
     "bench:pi": "node benchmarks/pi/run.mjs",
