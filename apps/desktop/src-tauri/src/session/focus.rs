@@ -38,6 +38,18 @@ pub(crate) enum Focus {
     Composer,
 }
 
+/// A reused OS handle can refer to a different tab or document. Check this
+/// before disclosing the observation, independently of execution checks.
+pub(super) fn check_identity(expected: &WindowInfo, fresh: &WindowInfo) -> Answer<()> {
+    if Scope::from(expected) != Scope::from(fresh)
+        || expected.title != fresh.title
+        || expected.app_name != fresh.app_name
+    {
+        return Err("The window or document changed. Choose the target again before sharing.");
+    }
+    Ok(())
+}
+
 impl Candidate {
     pub(crate) fn capture(windows: &[WindowInfo], own_pid: u32, now: Instant) -> Option<Self> {
         let mut focused = windows.iter().filter(|w| w.is_focused);
@@ -122,9 +134,27 @@ pub(super) struct Suggestion {
 }
 
 impl Session {
+    fn matches_selection(&self, candidate: &Candidate) -> bool {
+        match (self.scope(), self.last_observation.as_ref()) {
+            (None, None) => true,
+            (Some(scope), Some(obs)) => {
+                scope == candidate.scope()
+                    && !obs.window.title.trim().is_empty()
+                    && check_identity(candidate.window(), &obs.window).is_ok()
+                    && candidate.window().bounds == obs.window.bounds
+            }
+            _ => false,
+        }
+    }
     pub(super) fn clear_suggestion(&mut self) {
         self.candidate = None;
-        self.suggestion = None;
+        // A focus loss must also revoke the reviewed action. Never silently
+        // switch an approved return to a manual focus wait.
+        if self.suggestion.take().is_some() {
+            self.pending_tool = None;
+            self.control_review = None;
+            self.guided = None;
+        }
     }
 
     #[cfg(test)]
@@ -144,7 +174,7 @@ impl Session {
         candidate: Candidate,
         command: super::agent::WindowTool,
     ) -> Option<String> {
-        if candidate.captured.elapsed() >= LIFETIME || self.scope().is_some() {
+        if candidate.captured.elapsed() >= LIFETIME || !self.matches_selection(&candidate) {
             return None;
         }
         let name = candidate.window().app_name.clone();
@@ -157,11 +187,14 @@ impl Session {
         turn: u64,
         command: &super::agent::WindowTool,
     ) -> Answer<Candidate> {
-        if !self.current(turn) || self.scope().is_some() {
+        if !self.current(turn) {
             return Err(CHANGED);
         }
         let suggestion = self.suggestion.take().ok_or(CHANGED)?;
-        if &suggestion.command != command {
+        if &suggestion.command != command
+            || !self.matches_selection(&suggestion.candidate)
+            || suggestion.candidate.captured.elapsed() >= LIFETIME
+        {
             return Err(CHANGED);
         }
         Ok(suggestion.candidate)
@@ -177,7 +210,7 @@ pub(crate) fn forget(rt: &Runtime) {
 pub(crate) fn remember(rt: &Runtime, turn: u64) {
     let available = |s: &Session| {
         s.current(turn)
-            && s.scope().is_none()
+            && s.pending_tool.is_none()
             && s.assist.is_none()
             && s.live.is_none()
             && s.handsfree.is_none()
@@ -199,7 +232,7 @@ pub(crate) fn remember(rt: &Runtime, turn: u64) {
     let candidate = Candidate::capture(&native::list_windows(), std::process::id(), then);
     let mut s = lock_session(rt);
     if available(&s) {
-        s.candidate = candidate;
+        s.candidate = candidate.filter(|c| s.matches_selection(c));
         s.feedback = None;
     }
 }
@@ -652,6 +685,58 @@ mod tests {
             ReturnCheck::default().observe(&c, &other, false, Some(500), since, at(50)),
             Err(CHANGED)
         );
+    }
+
+    #[test]
+    fn selected_return_needs_the_exact_invocation_and_current_review() {
+        use crate::agent::WindowTool;
+        let original = window(2, 10, true);
+        let candidate =
+            || Candidate::capture(std::slice::from_ref(&original), OWN, Instant::now()).unwrap();
+        let mut s = Session::new();
+        let id = s.begin_turn().unwrap();
+        s.selected_window = Some(Scope::from(&original));
+        let mut fresh = original.clone();
+        fresh.is_focused = false;
+        let observe = |window| native::WindowObservation {
+            window,
+            revision: 1,
+            captured_at_ms: 0,
+            elements: vec![],
+            semantic_available: true,
+            cursor: None,
+        };
+        s.last_observation = Some(observe(fresh.clone()));
+        assert!(s
+            .suggest_with_candidate(candidate(), WindowTool::Wider)
+            .is_some());
+        assert!(s.accept_suggestion(id, &WindowTool::Wider).is_ok());
+        assert!(s.accept_suggestion(id, &WindowTool::Wider).is_err());
+        for field in 0..5 {
+            let mut changed = fresh.clone();
+            match field {
+                0 => changed.pid += 1,
+                1 => changed.id += 1,
+                2 => changed.app_name.push('X'),
+                3 => changed.title.push('X'),
+                _ => changed.bounds.x += 5.,
+            }
+            assert_eq!(check_identity(&original, &changed).is_ok(), field == 4);
+            s.last_observation = Some(observe(changed));
+            assert!(s
+                .suggest_with_candidate(candidate(), WindowTool::Wider)
+                .is_none());
+        }
+        s.last_observation = Some(observe(fresh));
+        s.suggest_with_candidate(candidate(), WindowTool::Wider)
+            .unwrap();
+        s.pending_tool = Some(super::super::assist::PendingTool {
+            tool: WindowTool::Wider,
+            expires: Instant::now() + LIFETIME,
+        });
+        s.clear_suggestion();
+        assert!(s.pending_tool.is_none());
+        assert!(s.accept_suggestion(id, &WindowTool::Wider).is_err());
     }
 
     #[test]

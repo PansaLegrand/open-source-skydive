@@ -33,6 +33,8 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 Submitting a typed task sends the request, recent turns, installed app names, default browser and selected context to the configured model. Check the sharing line before sending. A missing model leaves the draft in place.
 
+**Return to your window.** With a window already selected, focus it, reopen the symbol and request a resize. If the window still matches, review **Return to** and choose **Use**. The host hides the composer and checks where focus landed. A changed title requires a fresh window selection. [Evidence](docs/benchmarks.md#selected-window-return)
+
 **Try a conditional task on Mac.** In the paired Reports sample, ask “Check Show details and turn it on if it’s off.” The model can request a native state check, then answer or propose a change to that exact control. Review the proposed effect before **Run once**. A permission failure leaves the control unchanged. This [synthetic model test](docs/benchmarks.md#typed-desktop-tools) still needs a live desktop trial.
 
 **Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).

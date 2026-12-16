@@ -369,3 +369,7 @@ Keep the configured Sol profile. One pass per prompt provides little evidence of
 The Mac Samantha and Whisper replay matched 5 of 6 normalized transcripts. The short Pages request differed. Five finals reached the disclosure boundary and Stop latched locally. A fixed document proposal saved and reopened successfully. These separate checks do not demonstrate a spoken task completed by a live agent. The older grammar and provisional ink scores are historical.
 
 Run `npm run bench:offline-voice` for synthetic recognition and `npm run bench:b10` for the effects-disabled desktop replay. Paid tests require an explicit private process profile and consent. The conditional control test supplies synthetic states, so a real paired Reports run remains open.
+
+## Selected window return
+
+The native test `selected_return_needs_the_exact_invocation_and_current_review` covers a selected foreground window, a consumed review, a changed process, handle, title, application, geometry and a revoked handoff. Geometry can change for read-only observation. Returning focus requires the original bounds. The original candidate stays in the session during planning so a blur can retire it. The foreground checker revalidates the target after the composer yields. A manual switch remains available when no eligible foreground match was captured. These are deterministic tests. Verify actual focus return with a disposable editor on both hosts.

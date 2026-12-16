@@ -745,7 +745,7 @@ pub async fn propose(
     }
     let scoped_task = voice_task && speech_window.is_some();
     let contextual = !voice_only || scoped_task;
-    let (id, cfg, history, selected_window, saved_candidate, guided, rev) = {
+    let (id, cfg, history, selected_window, expected_window, guided, rev) = {
         let mut s = lock_session(&state);
         if let Some(grant) = &speech_window {
             if !voice_only || Some(grant.check(s.last_observation.as_ref())?) != s.scope() {
@@ -769,7 +769,7 @@ pub async fn propose(
             }
         }
         let prior_candidate =
-            if (!voice_only || voice_task) && image.is_none() && s.selected_window.is_none() {
+            if (!voice_only || voice_task) && image.is_none() && s.in_flight.is_none() {
                 s.candidate.take()
             } else {
                 None
@@ -782,6 +782,8 @@ pub async fn propose(
             None
         };
         let id = s.begin_turn()?;
+        // Keep this revocable on focus loss while inference is pending.
+        s.candidate = prior_candidate;
         s.revision += 1;
         (
             id,
@@ -796,7 +798,7 @@ pub async fn propose(
             } else {
                 s.selected_window
             },
-            prior_candidate,
+            s.last_observation.as_ref().map(|o| o.window.clone()),
             guided,
             s.revision,
         )
@@ -823,6 +825,14 @@ pub async fn propose(
             } else {
                 None
             };
+            if let Some(current) = obs.as_ref() {
+                focus::check_identity(
+                    expected_window
+                        .as_ref()
+                        .ok_or("Select a window before sharing.")?,
+                    &current.window,
+                )?;
+            }
             let mut rows = Vec::new();
             if let Some(o) = obs.as_mut().filter(|o| {
                 contextual
@@ -1100,6 +1110,7 @@ pub async fn propose(
             let mut s = lock_session(&state);
             if s.in_flight.as_ref().is_some_and(|(fid, _)| *fid == id) {
                 s.in_flight = None;
+                s.candidate = None;
             }
             return Err(e);
         }
@@ -1120,6 +1131,7 @@ pub async fn propose(
         let (marks, tracked_region) =
             build_marks(&plan, s.last_observation.as_ref(), s.revision, &s.ink_color);
 
+        let saved_candidate = s.candidate.take();
         s.guided = row;
         let mut action_label = None;
         let mut target_app = None;
@@ -1163,10 +1175,8 @@ pub async fn propose(
                     }
                     _ => {}
                 }
-                if s.selected_window.is_none() {
-                    if let Some(cand) = saved_candidate {
-                        target_app = s.suggest_with_candidate(cand, tool.clone());
-                    }
+                if let Some(cand) = saved_candidate {
+                    target_app = s.suggest_with_candidate(cand, tool.clone());
                 }
                 action_label = Some(review.as_ref().map(|r| r.hint().effect).unwrap_or(label));
                 if s.selected_window.is_some() || target_app.is_some() {
@@ -1521,6 +1531,7 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
         || s.pending_action.is_some()
         || s.control_review.is_some()
         || s.suggestion.is_some()
+        || s.pending_tool.is_some()
     {
         return (3, "Review request", "Click to review");
     }

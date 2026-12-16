@@ -1319,7 +1319,8 @@ function showTarget(id, app, task, original = task) {
   cleanReview();
   proposalId = id;
   $("review").hidden = false;
-  $("heading").textContent = "Use the previous window in " + app + "?";
+  const selected = session.selected_window;
+  $("heading").textContent = selected ? "Return to " + windowTitle(selected) + "?" : "Use the previous window in " + app + "?";
   $("body").textContent = "“" + task + "” will run once on this device. Skydive will return focus and check the window first.";
   choice("Use " + app, () => {
     const draft = $("request").value;
@@ -1328,7 +1329,7 @@ function showTarget(id, app, task, original = task) {
     void beginAssist(null, true, id, true);
   }, true);
   choice("Cancel", () => stopAll("Cancelled. Nothing was changed."));
-  status("No window contents will be shared.");
+  status(selected ? "Review the window and action. Move the pointer during preview to cancel." : "No window contents will be shared.");
   controls();
   resize();
 }
@@ -1540,7 +1541,7 @@ function showProposal(reply) {
     return showDocumentReview({ id, from: plan.from, to: plan.to });
   } else if (plan.kind === "window_action") {
     const original = $("request").value;
-    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, original.trim());
+    if (reply.target_app) return showTarget(id, reply.target_app, reply.action_label, voiceDraft ? original : original.trim());
     if (!session.selected_window) {
       heading.textContent = "Choose a window in More, then ask again.";
       body.textContent = reply.action_label;

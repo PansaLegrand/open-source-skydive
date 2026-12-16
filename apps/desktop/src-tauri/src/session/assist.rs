@@ -652,11 +652,14 @@ pub async fn start_assist(
     if s.live.is_some() || s.assist.is_some() {
         return Err(STOPPED);
     }
-    let (target, handoff) = if let Some(observation) = &s.last_observation {
-        (observation.window.clone(), None)
-    } else {
+    let (target, handoff) = if s.suggestion.is_some() {
         let candidate = s.accept_suggestion(expected_turn, &typed)?;
         (candidate.window().clone(), Some((candidate, window)))
+    } else {
+        (
+            s.last_observation.as_ref().ok_or(CHANGED)?.window.clone(),
+            None,
+        )
     };
     let token = s.begin_assist_turn(expected_turn)?;
     let guard = Guard {
