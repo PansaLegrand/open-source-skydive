@@ -10,7 +10,7 @@ import { compare, javascript, markdown, required, rust, schema, voice } from "./
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
 const { values } = parseArgs({ options: {
-  live: { type: "boolean" }, voice: { type: "boolean" }, baseline: { type: "string" },
+  browser: { type: "boolean" }, live: { type: "boolean" }, voice: { type: "boolean" }, baseline: { type: "string" },
 }});
 const { version } = JSON.parse(readFileSync("package.json"));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
@@ -36,7 +36,7 @@ if (values.live) {
   if (keys.some(k => !live[k]?.trim()) || !["responses","chat"].includes(live.SKY_LLM_PROTOCOL) ||
       !/^[\w./-]{1,96}$/.test(live.SKY_LLM_MODEL)) throw Error("Supply one complete planner profile.");
 }
-const profile = ["offline", values.voice && "voice", values.live && "live"].filter(Boolean).join("+");
+const profile = ["offline", values.browser && "browser", values.voice && "voice", values.live && "live"].filter(Boolean).join("+");
 const report = {
   schema, version, commit: git("rev-parse", "HEAD"),
   dirty: Boolean(git("status","--porcelain","--untracked-files=no")),
@@ -93,7 +93,7 @@ if (values.voice) {
 } else skip("speech", "synthetic audio", "opt in on Mac");
 const probes = ["intent", "correction", "row_tools", "inspect_tool", "vision", "sales_launch", "sales_summary"];
 let binary;
-if (values.live && report.suites.every(s => s.status !== "fail")) {
+if ((values.live || values.browser) && report.suites.every(s => s.status !== "fail")) {
   // Build before introducing any planner credentials. Only the selected test binary gets the profile.
   const built = execute("cargo", ["test","--locked",...manifest,"--no-run","--message-format=json"]);
   if (built.code === 0) {
@@ -104,17 +104,29 @@ if (values.live && report.suites.every(s => s.status !== "fail")) {
     }
   }
 }
+const chrome = "session::copies::tests::browser::";
+if (values.browser && binary) {
+  const name = chrome + "isolated_chrome_replay";
+  run("browser", "isolated Chrome, scripted planner", binary, ["--ignored","--exact",name],
+    output => rust(output,[name]), {}, 60_000);
+} else skip("browser", "isolated Chrome", values.browser ? "offline or build failure" : "requires --browser");
+if (values.browser && values.live) probes.unshift("chrome_recovery");
+else skip("chrome_recovery","isolated Chrome, live model","requires --browser --live");
 for (const id of probes) {
   const kind = "live model, synthetic input";
-  if (!binary) {
+  if (!values.live || !binary) {
     skip(id, kind, values.live ? "offline or build failure" : "paid opt-in");
     continue;
   }
-  const name = (id === "sales_summary" ? "session::copies" : "agent") + "::tests::live_" + id;
+  if (id === "chrome_recovery" && report.suites.some(s => s.id === "browser" && s.status !== "pass")) {
+    skip(id, kind, "browser unavailable");
+    continue;
+  }
+  const name = id === "chrome_recovery" ? chrome + "live_chrome_recovery" : (id === "sales_summary" ? "session::copies" : "agent") + "::tests::live_" + id;
   const extra = { ...live };
   if (id === "vision") extra.SKY_TEST_JPEG = "data:image/jpeg;base64," +
     readFileSync("benchmarks/fixtures/export.jpg").toString("base64");
-  run(id, kind, binary, ["--ignored","--exact",name], output => rust(output,[name]), extra, 200_000);
+  run(id, id === "chrome_recovery" ? "isolated Chrome, live model" : kind, binary, ["--ignored","--exact",name], output => rust(output,[name]), extra, 200_000);
 }
 if (baseline) report.changes = compare(report, baseline);
 const tag = process.env.GITHUB_REF_TYPE === "tag" ? process.env.GITHUB_REF_NAME : undefined;
@@ -122,7 +134,7 @@ if (tag && tag !== "v" + version && tag !== version)
   report.suites.push({id:"version",kind:"metadata",status:"fail",reason:"package and tag disagree"});
 report.complete = true;
 report.ok = report.suites.every(s => s.status !== "fail") &&
-  (!values.live || Boolean(binary)) && !report.changes?.some(c => c.regressed);
+  (!(values.live || values.browser) || Boolean(binary)) && !report.changes?.some(c => c.regressed);
 save();
 if (process.env.GITHUB_STEP_SUMMARY)
   writeFileSync(process.env.GITHUB_STEP_SUMMARY, markdown(report), { flag: "a" });

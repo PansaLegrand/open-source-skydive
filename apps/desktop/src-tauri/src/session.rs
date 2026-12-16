@@ -413,6 +413,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
             candidates,
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
         Plan::OpenForTask { app } => format!("Proposed opening {app} as a first step"),
+        Plan::FollowLink { .. } => "Proposed following a scoped link".into(),
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
         Plan::CreateDocument { app } => format!("Offered to open {app} only"),
         Plan::InspectControl { .. } => "Inspecting selected control".into(),
@@ -502,6 +503,7 @@ fn build_marks(
             }
         }
         Plan::OpenApp { .. }
+        | Plan::FollowLink { .. }
         | Plan::OpenForTask { .. }
         | Plan::CreateDocument { .. }
         | Plan::InspectControl { .. }

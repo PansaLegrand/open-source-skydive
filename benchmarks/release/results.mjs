@@ -2,6 +2,8 @@
 export const schema = 1;
 export const required = {
   core: [
+    "browser::tests::browser_receipt_requires_fresh_same_tab_destination",
+    "browser::tests::review_rejects_changed_target_duplicate_ids_and_late_stop",
     "replay_assist", "deterministic_mixed_replay",
     "all_takeover_paths_revoke_before_next_step",
     "document::tests::stop_before_dispatch_or_while_waiting_never_creates_twice",
@@ -17,6 +19,7 @@ export const required = {
     "session::copies::tests::synthetic_sales_draft_survives_word_readback",
     "session::copies::tests::image_answer_requires_separate_fresh_draft_and_save_choices",
     "agent::tests::vision_catalog_excludes_every_effect_even_with_valid_arguments",
+    "agent::tests::link_proposals_require_current_isolated_page",
     "agent::tests::calendar_context_is_optional_and_handles_leap_days_and_new_year",
   ],
 };

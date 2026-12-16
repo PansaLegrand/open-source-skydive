@@ -403,3 +403,9 @@ The native regression enumerates prohibited image proposals with valid-looking a
 ## Version benchmark reports
 
 The [release runner](../benchmarks/release/README.md) gathers both locked Cargo suites, the JavaScript checks and the real WebView in smoke mode. Negative controls cover removed tests, missing receipts, incompatible profiles and interrupted reports. A local Mac rehearsal recorded 28 JavaScript passes and one TODO, 55 core and 138 desktop Rust passes, plus WebView smoke. Six synthetic speech fixtures reached handoff or Stop, and five transcripts matched exactly. A speech handoff gives no credit for subsequent desktop effects. Hosted artifacts and physical desktop checks remain unverified.
+
+## Isolated browser recovery
+
+On this Mac, a Playwright-driven Chrome session loaded a private synthetic archive with three dates. The [driver](../benchmarks/browser/driver.mjs) changed the order and IDs after the first proposal. The [controller](../crates/computer-use/src/browser.rs) rejected the stale review before dispatch. Kie Responses received the new labels and IDs, then the host allowed one click. The test independently checked December 15, captured the resulting live page, sent that capture to the read-only planner and verified the generated Word package. The three-call live run took 50.79 seconds. The [sales checker](../benchmarks/sales-report/check.py) confirmed 300 orders, $31,500 gross, $1,500 refunds, $30,000 net, 20% growth and $18,000 Online.
+
+User approvals and folder selection were simulated. The archive was intercepted in memory, used no account, and received no real sales data. The offline version uses scripted planning and summary text, exercises the same Chrome link change, click and capture, and checks the file independently. A missing or wrong-tab receipt cannot be retried as a fresh navigation. No general browser privileges were added to the desktop composer.

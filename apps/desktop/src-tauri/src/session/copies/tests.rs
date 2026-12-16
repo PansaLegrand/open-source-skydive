@@ -226,8 +226,7 @@ const SUMMARY: &str = concat!(
     "Net sales grew 20% from December 14. Online led with $18,000 in net sales."
 );
 
-fn sales_trial(plan: Plan, folder: &Path) {
-    let rt = build_runtime();
+fn sales_trial(rt: Runtime, plan: Plan, folder: &Path) {
     let mut s = lock_session(&rt);
     let turn = s.begin_turn().unwrap();
     let Plan::Answer { text } = &plan else {
@@ -269,6 +268,7 @@ fn sales_trial(plan: Plan, folder: &Path) {
 fn synthetic_sales_draft_survives_word_readback() {
     let dir = tempfile::tempdir().unwrap();
     sales_trial(
+        build_runtime(),
         Plan::Answer {
             text: SUMMARY.into(),
         },
@@ -310,6 +310,8 @@ fn live_sales_summary() {
         .prefix("run-")
         .tempdir_in(root)
         .unwrap();
-    sales_trial(result, dir.path());
+    sales_trial(build_runtime(), result, dir.path());
     println!("Synthetic document verified in {}", dir.keep().display());
 }
+
+mod browser;
