@@ -408,7 +408,7 @@ test("a reviewed app can resume the same goal with verified window steps and fre
       assert(call.menu.decisions.includes("window_step"));
       assert(call.menu.decisions.includes("inspect_control"));
       assert(call.menu.decisions.includes("edit_draft"));
-      for (const forbidden of ["open_app","open_for_task","search_site","move_files"])
+      for (const forbidden of ["open_app","open_for_task","request_search_scope","move_files"])
         assert(!call.menu.decisions.includes(forbidden));
       if (call.after === 1) return {kind:"window_step"};
       return {kind:"proposed",decision:"window_action"};
@@ -422,10 +422,10 @@ test("a public search can be proposed without a selected window and never schedu
   await runDesktopTurn({ task:"search sport in youtube", canInspect:false, canStep:false }, async call => {
     calls.push(call);
     if (call.op === "infer") {
-      assert(call.menu.decisions.includes("search_site"));
-      return {kind:"proposed",decision:"search_site"};
+      assert(call.menu.decisions.includes("request_search_scope"));
+      return {kind:"proposed",decision:"request_search_scope"};
     }
   }, new AbortController().signal);
   assert.deepEqual(calls.map(c => c.op), ["infer","finish"]);
-  assert.equal(calls.at(-1).decision,"search_site");
+  assert.equal(calls.at(-1).decision,"request_search_scope");
 });

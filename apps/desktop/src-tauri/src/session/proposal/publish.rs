@@ -292,7 +292,7 @@ pub(super) fn finish(
         let mut target_app = None;
         match &plan {
             Plan::WindowAction {
-                tool: agent::WindowTool::SearchSite { host, query },
+                tool: agent::WindowTool::RequestSearchScope { host, query },
             } => {
                 if has_image
                     || grounded

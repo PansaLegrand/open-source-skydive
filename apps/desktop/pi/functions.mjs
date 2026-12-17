@@ -2,10 +2,15 @@
 // arguments. Only Rust can bind it to a native permit or inspect a page.
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import browser from "./browser.json" with { type: "json" };
 import definitions from "./functions.json" with { type: "json" };
 
 const model = { id: "desktop", provider: "skydive", api: "responses" };
 const text = (value) => ({ type: "text", text: value });
+
+export function runBrowser(task, exchange, signal) {
+  return runScopedFunctions(task, exchange, signal, browser.tools);
+}
 
 export function runFunctions(task, exchange, signal) {
   return runScopedFunctions(task, exchange, signal, definitions);

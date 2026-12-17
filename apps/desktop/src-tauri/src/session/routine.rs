@@ -67,7 +67,7 @@ impl Session {
                     }) =>
             {
                 let bound = match tool {
-                    WindowTool::SearchSite { .. } => false,
+                    WindowTool::RequestSearchScope { .. } => false,
                     WindowTool::Wider { .. }
                     | WindowTool::Narrower { .. }
                     | WindowTool::Undo

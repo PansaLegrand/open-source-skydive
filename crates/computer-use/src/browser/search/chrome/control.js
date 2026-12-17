@@ -25,13 +25,6 @@
   if (target.origin !== location.origin || target.username || target.password ||
       target.search || target.hash || !/^\/[a-zA-Z0-9/_-]{0,120}$/.test(target.pathname)) return null;
   const key = input.name, path = target.pathname;
-  const prior = globalThis.__skydiveField;
-  if (!prior) {
-    if (expected) return null;
-    globalThis.__skydiveField = { input, form, path, key };
-  } else if (prior.input !== input || prior.form !== form || prior.path !== path || prior.key !== key) {
-    return null;
-  }
   const field = { path, key };
   if (resultPath) {
     const values = new URLSearchParams(location.search);
@@ -48,15 +41,23 @@
     return null;
   }
   if (location.pathname !== "/" || location.search || location.hash) return null;
+  // Pin the editable node only in the source document. The destination
+  // is read-only and may replace placeholders while rendering results.
+  const prior = globalThis.__skydiveField;
+  if (!prior) {
+    if (expected) return null;
+    globalThis.__skydiveField = { input, form, path, key };
+  } else if (prior.input !== input || prior.form !== form || prior.path !== path || prior.key !== key) {
+    return null;
+  }
   if (action === "observe") {
     if (!input.value) return { ...field, state:document.activeElement === input ? "focus" : "home" };
-    return document.activeElement === input && input.value === query ? { ...field, state:"fill" } : null;
+    return input.value === query ? { ...field, state:"fill" } : null;
   }
   if (action === "focus" && !input.value) {
     input.focus({preventScroll:true});
     return true;
   }
-  if (document.activeElement !== input) return null;
   if (action === "fill" && !input.value) {
     input.value = query;
     input.dispatchEvent(new InputEvent("input", { bubbles:true, inputType:"insertText", data:query }));

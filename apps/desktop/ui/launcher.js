@@ -850,7 +850,11 @@ async function init() {
       status(payload, true);
       resize();
     });
-    await connectPi(listen, nativeInvoke);
+    await connectPi(listen, nativeInvoke, (turn, count) => {
+      if (!state.issuing || state.session.turn_id !== turn) return;
+      const progress = count ? count + (count === 1 ? " browser step checked. " : " browser steps checked. ") : "";
+      status(progress + "Checking your request… Move the pointer or press Stop to interrupt.");
+    });
     await listen("handsfree:update", speechUpdate);
     await listen("handsfree:activity", voice.activityUpdate);
     await listen("assist:update", assist.assistUpdate);

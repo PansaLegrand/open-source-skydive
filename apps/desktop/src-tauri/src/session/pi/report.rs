@@ -12,13 +12,6 @@ const GOAL: &str =
     "Find yesterday's sales report in the archive, summarize it and prepare a Word document.";
 const MAX: usize = 4;
 const INVALID: &str = "The isolated report could not be verified.";
-#[derive(Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Proof {
-    id: String,
-    revision: u64,
-}
-
 fn view(page: &Page) -> Value {
     let links: Vec<_> = page
         .links
@@ -81,7 +74,7 @@ pub(super) async fn run(
     show: bool,
 ) -> Answer<()> {
     let mut bridge = Bridge::new(rt, app, turn);
-    bridge.functions = true;
+    bridge.functions = Some("report");
     let mut w = tauri::async_runtime::spawn_blocking(move || Workspace::start(show))
         .await
         .map_err(|_| INVALID)??;

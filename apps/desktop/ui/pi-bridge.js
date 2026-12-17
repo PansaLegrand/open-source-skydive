@@ -35,7 +35,7 @@ export function runPi(start, exchange, signal) {
   });
 }
 
-export async function connectPi(listen, invoke) {
+export async function connectPi(listen, invoke, onBrowserProgress = () => {}) {
   let active,
     latest = 0;
   await listen("pi:retire", ({ payload: ticket }) => {
@@ -51,6 +51,8 @@ export async function connectPi(listen, invoke) {
     active = { ticket, controller };
     let seq = 0;
     const exchange = async (call) => {
+      if (functions === "browser" && call.op === "model" && !controller.signal.aborted)
+        onBrowserProgress(turn, call.results.length);
       const reply = await invoke("pi_exchange", { turn, ticket, seq: seq++, call });
       if (call.op === "await_step" && reply.kind === "verified") turn = reply.turn;
       return reply;

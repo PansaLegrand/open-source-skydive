@@ -42,11 +42,17 @@ export async function searchForm(browser) {
     assert.equal(await control("focus", true), true);
     assert.equal(await control("fill", true), true);
     assert.equal((await control("observe", true)).state, "fill");
+    await load(field);
+    await control("observe");
+    assert.equal(await control("fill", true), true);
+    assert.equal((await control("observe", true)).state, "fill");
     const populated = field.replace("<input", '<input value="snow &amp; ice"');
     const link = '<main><a href="/item">One result</a></main>';
     const path = "/lookup?term=snow+%26+ice";
     await load(populated, path);
     assert.equal(await control("observe", false, true), null);
+    await page.evaluate(html => { document.body.innerHTML = html; }, populated + link);
+    assert.equal((await control("observe", false, true)).state, "results");
     await load(populated + link, path + "&term=another");
     assert.equal(await control("observe", false, true), null);
     await load(populated + link, path);

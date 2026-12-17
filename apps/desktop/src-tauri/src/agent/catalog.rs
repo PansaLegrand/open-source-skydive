@@ -221,8 +221,8 @@ impl Plan {
             Self::GuideRegion { .. } => "guide_region",
             Self::Clarify { .. } => "clarify",
             Self::WindowAction {
-                tool: super::WindowTool::SearchSite { .. },
-            } => "search_site",
+                tool: super::WindowTool::RequestSearchScope { .. },
+            } => "request_search_scope",
             Self::WindowAction { .. } => "window_action",
             Self::WindowStep { .. } => "window_step",
             Self::InspectControl { .. } => "inspect_control",

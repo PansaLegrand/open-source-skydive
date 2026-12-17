@@ -200,7 +200,7 @@ impl Task {
                 tool,
                 WindowTool::Undo
                     | WindowTool::UndoResize
-                    | WindowTool::SearchSite { .. }
+                    | WindowTool::RequestSearchScope { .. }
                     | WindowTool::EditText { .. }
             )
         {

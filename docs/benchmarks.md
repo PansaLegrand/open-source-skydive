@@ -2,6 +2,21 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.6
+
+**17 December 2026 · Mac · Core B/C.** The [scoped browser agent](../apps/desktop/pi/browser.json) chooses one operation per model request. For `search sport in youtube`, the live Kie planner proposed a review, then chose `open_window`, `navigate`, `fill_field` and `submit_form`. It omitted a separate focus action. The native browser checked the visible results. The test used a synthetic app inventory, simulated the review click and ran the production Pi loop over stdin in place of the launcher bridge.
+
+| Attempt | Evidence |
+|---|---|
+| Visible 1 and 2 | Interrupted before the first browser action, after 8.43 and 6.97 seconds. Each produced an initial proposal. Full token counts unavailable. |
+| Headless 1 | Five completed calls, 3,210 reported tokens. The result was unverified after 54.12 seconds. No automated resubmission. |
+| Headless 2 | Verified in 41.97 seconds with five calls and 3,262 tokens. |
+| Visible 3 | Verified in 43.48 seconds with five calls and 3,237 tokens, including 7.81 seconds to propose the review. |
+
+The final two trials followed changes to allow result-page placeholders to be replaced during rendering and poll navigation readback for up to 30 seconds. The original failure cause is unconfirmed. Costs are unknown. The previous 23.60-second run used a fixed native sequence after a single model call. These are individual development runs. The headless check has no physical takeover test. Neither path earns physical release credit.
+
+Offline tests exercise two valid action paths from the same view, stopping before submission, missing inference, late cancellation, target replacement, invalid receipts, tool substitution and refusal of a stale token. Run `npm run test:interaction` for the packaged worker and launcher with simulated IPC. On Mac with Chrome and an exported provider profile, the ignored `public_search_from_text` and `public_search_headless` tests make paid model requests and a real public search. The visible test needs Input Monitoring and a quiet desktop.
+
 ## Developer preview 0.7.3-dev.5
 
 **17 December 2026 · Apple Silicon Mac · Core B/C development checks.** The exact task was `search sport in youtube`. One paid Kie Responses text probe used a synthetic app list and the normal native tool registration. Its four requests selected the expected search twice and answered the how-to and negated variants without an action. Durations were 7.49, 11.74, 6.06 and 7.63 seconds in test order. A separate combined run used one more paid call, the native publication path, simulated approval and a real visible signed-out Chrome session. The search proposal took 9.64 seconds and the verified result took 23.60 seconds total. The native review rejected reuse. No usage or cost figures were exposed by this harness. The combined run did not drive a physical click or microphone.
@@ -10,7 +25,7 @@ Development attempts are separate from those five text calls. Before the driver 
 
 The [launcher tests](../benchmarks/interaction/launch-review.mjs) use synthetic IPC for typed and final speech review, cancellation, edits, duplicate clicks and the choice between labels and window actions. [Offline Chrome controls](../benchmarks/interaction/search-form.mjs) include hidden, ambiguous, replaced and password fields, a modal, a POST, a foreign origin, and incomplete or mismatched results. Pi and Rust tests cover a verified launch followed by scoped steps, late Stop, a stale target, missing evidence and a separately reviewed final edit. Physical takeover, Windows parity, general shortcuts, signed-in sessions and arbitrary webpage interaction remain open.
 
-Run `npm run test:interaction` for the offline launcher checks. On a Mac with Input Monitoring and Chrome, `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p open-source-skydive visible_search -- --ignored --nocapture` opens a disposable window and sends a real public query. The separate `public_search_from_text` test also uses one paid call with the exported development planner profile. These diagnostics close their own browser and do not count toward the 250-trial ledger.
+This historical implementation at `22789c6` used a fixed browser sequence. See the newer [agent-driven trials](#developer-preview-073-dev6) for current behavior.
 
 ## Reading the component assessment
 

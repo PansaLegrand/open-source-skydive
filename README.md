@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview · 0.7.3-dev.5** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev5). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.6** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev6). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -63,7 +63,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
-**Search a public site on Mac.** With Chrome in Applications and Input Monitoring available, type “search sport in youtube”. Check the host and words, then choose **Search once**. Leave the pointer still while Skydive opens a separate signed-out Chrome window. It checks the search box and waits for a results page with the same query and visible links. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev5)
+**Search a public site on Mac.** With Chrome in Applications and Input Monitoring available, type “search sport in youtube”. Check the host and words, then choose **Search once**. The agent chooses each action in a separate signed-out Chrome window. It receives the latest control state and verified steps. Leave the pointer still during the task. Skydive checks the submitted query and visible results locally. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev6)
 
 **Direct a presentation by typing.** In the separate [presentation benchmark](benchmarks/presentation/README.md), run `npm run demo:present` with the configured Kie planner, or use the [Mac launcher](scripts/try-presentations.command). Load the synthetic brief, submit, press Escape after slide two, then try “Make the title bigger”, “A little smaller” and “Continue”. Review the result and export an editable PowerPoint file. Requests use paid text inference. The [Keynote experiment](benchmarks/presentation/README.md#keynote-experiment) runs separately against a disposable local copy. [Results and limitations](docs/benchmarks.md#continuous-presentation-work)
 
@@ -81,7 +81,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Try a multi-step request.** Ask “Open my browser and find yesterday’s sales report.” If Skydive verifies one focused window, check its title and choose **Continue with labels** for guidance or **Stop here**. The next turn can point to an exposed report link. You still navigate the page. [Evidence](docs/benchmarks.md#verified-launch-continuation)
 
-**Continue with actions.** For a request like “Open my editor and widen its window”, choose **Run window steps** after launch if offered. This lets Skydive return to the verified window and use supported controls. It checks each change before asking the model for the next step. Any final focused text edit needs separate review. [Limits and checks](docs/benchmarks.md#developer-preview-073-dev5)
+**Continue with actions.** For a request like “Open my editor and widen its window”, choose **Run window steps** after launch if offered. This lets Skydive return to the verified window and use supported controls. It checks each change before asking the model for the next step. Any final focused text edit needs separate review. [Limits and checks](docs/benchmarks.md#developer-preview-073-dev6)
 
 **Try the [synthetic sales report](benchmarks/sales-report/report.jpg).** Attach the image, ask for a summary and check the numbers. Name the document and choose **Review as Word draft**. Check the text before choosing **Save document** and a folder. Creating a draft uses the answer already on screen. [Evidence](docs/benchmarks.md#visual-report-to-word)
 
@@ -129,7 +129,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Choose what to share.** Speech recognition stays on the device. **Share text only** asks for an answer. **Guide with labels** adds selected window context. **Plan in** the named window shares its visible labels, row names, control states and recent turns in addition to the app list. When starting from a suggested window, the first request omits recent turns. Use this choice for a spoken correction or action. The app-list-only option excludes window contents and history. In Settings you can opt into automatic task planning for final speech in the open composer for this session. Listening ends when planning starts.
 
-**Developer preview · 0.7.3-dev.5** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.6** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
