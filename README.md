@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview · 0.7.3-dev.9** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev9). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.11** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev11). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -63,13 +63,13 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
-**Search a public site on Mac.** With Chrome in Applications, say or type “search sport in youtube”. If prompted, review Input Monitoring and recheck access. Check the host and words, then choose **Search once**. The agent chooses each action in a separate signed-out Chrome window. It receives the latest control state and verified steps. Leave the pointer still during the task. Skydive checks the submitted query and visible results locally. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev9)
+**Search a public site on Mac.** With Chrome in Applications, say or type “search sport in youtube”. Recheck Global stop after allowing Accessibility. Review Input Monitoring only if needed. Check the host and words, then choose **Search once**. The agent chooses each action in a separate signed-out Chrome window. It receives the latest control state and verified steps. Leave the pointer still during the task. Skydive checks the submitted query and visible results locally. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev9)
 
 **Direct a presentation by typing.** In the separate [presentation benchmark](benchmarks/presentation/README.md), run `npm run demo:present` with the configured Kie planner, or use the [Mac launcher](scripts/try-presentations.command). Load the synthetic brief, submit, press Escape after slide two, then try “Make the title bigger”, “A little smaller” and “Continue”. Review the result and export an editable PowerPoint file. Requests use paid text inference. The [Keynote experiment](benchmarks/presentation/README.md#keynote-experiment) runs separately against a disposable local copy. [Results and limitations](docs/benchmarks.md#continuous-presentation-work)
 
 **Test in your current login.** `npm run bench:workspace` runs local file tests in a fresh temporary workspace. Use `-- --manual` for disposable drafts, a Review folder and two synthetic pages. The runner checks identities and contents before cleaning up. [Run the workspace checks](docs/desktop-preview.md#testing-in-your-current-login)
 
-**[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run build:preview:mac` creates a fresh developer app in `local-results`. [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).
+**[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run dev:mac` rebuilds and reopens the same signed preview. [One-time setup](docs/desktop-preview.md#try-it-on-a-mac). [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).
 
 **Routine actions run automatically.** A direct request can launch an installed app or run up to ten supported operations in one selected window. It can keep scrolling in the same direction after checking that the last step moved the same scroll bar. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
 
@@ -129,7 +129,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **What the mic shares.** Each fresh request sends the final words, local date, platform, installed app names and default browser to the configured model. Listening ends when planning starts. Audio, images, window contents and prior turns stay local. Routine actions can run immediately. For a narrower text-only answer or a specific window grant, enable **Review speech before sending** in Settings before starting the mic. [Privacy details](SECURITY.md)
 
-**Developer preview · 0.7.3-dev.9** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.11** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
@@ -237,11 +237,12 @@ git clone https://github.com/PansaLegrand/open-source-skydive.git
 cd open-source-skydive
 ~~~
 
-**macOS** — Build the app bundle for microphone access and the paired sample. Keep both apps together in `dist/`.
+**macOS** — Set up a local signing identity once per Mac. Subsequent builds keep the same certificate and app location. See [local signing](docs/desktop-preview.md#try-it-on-a-mac) to use an existing Apple identity.
 
 ~~~sh
-npm run build:voice:mac
-open "dist/Open Source Skydive.app"
+npm run setup:preview:mac
+npm run voice:setup
+npm run dev:mac
 ~~~
 
 **Windows** — Run from the repository root.

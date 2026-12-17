@@ -602,24 +602,6 @@ public func skydiveYieldComposer(_ expected: UnsafeMutableRawPointer) -> Bool {
   return Thread.isMainThread ? yieldOnMain() : DispatchQueue.main.sync(execute: yieldOnMain)
 }
 
-// A single small pointer move at the end of a confirmation can settle before
-// the composer yields. Never discount a key, click, drag, scroll or tablet.
-@_cdecl("skydive_motion_count")
-public func skydiveMotionCount() -> UInt32 {
-  CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
-}
-
-@_cdecl("skydive_only_motion")
-public func skydiveOnlyMotion(_ seconds: Double) -> Bool {
-  let discrete: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel,
-    .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
-    .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
-    .tabletPointer, .tabletProximity]
-  return CGPreflightListenEventAccess() && discrete.allSatisfy {
-    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= seconds
-  }
-}
-
 // One point-in-time foreground check. Includes Skydive's own PID when the
 // composer is active. No activation, permission request or window enumeration.
 @_cdecl("skydive_foreground_pid")

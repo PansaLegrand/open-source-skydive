@@ -36,9 +36,9 @@ export function showSearchReview(reply, task, ui) {
       }, true);
       status("Check the website and search terms. Approval expires one minute after the original proposal.");
     } else {
-      $("heading").textContent = "Input Monitoring needed to search " + host;
+      $("heading").textContent = "Global stop needed to search " + host;
       $("details").textContent =
-        "Skydive needs to detect mouse and keyboard interruptions. Enable this copy in System Settings → Privacy & Security → Input Monitoring. Then recheck here.";
+        "Skydive needs to detect mouse and keyboard interruptions. If you already granted Accessibility, recheck access. Otherwise you can grant Input Monitoring in System Settings → Privacy & Security.";
       status("Nothing sent to the site. You have one minute to recheck this request.");
       choice("Review Input Monitoring", async () => {
         if (pending || !current() || state.session.capabilities.global_stop) return;
@@ -66,7 +66,7 @@ export function showSearchReview(reply, task, ui) {
         ) return stopAll("The session changed. Ask for the search again.");
         state.session = fresh;
         if (fresh.capabilities.global_stop) render();
-        else status("Input Monitoring is still unavailable. If macOS asks for a restart, reopen Skydive and ask again.");
+        else status("Global stop is still unavailable. If macOS asks for a restart, reopen Skydive and ask again.");
       });
     }
     choice("Cancel", () => current() && stopAll("Cancelled. No search was sent."));

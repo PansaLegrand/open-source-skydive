@@ -46,6 +46,7 @@ pub fn compile() {
             &sdk,
         ])
         .arg(&source)
+        .arg(source.with_file_name("macos_access.swift"))
         .arg(source.with_file_name("macos_actions.swift"))
         .arg(source.with_file_name("macos_pages.swift"))
         .arg("-o")
@@ -62,6 +63,7 @@ pub fn compile() {
         .expect("Swift toolchain");
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed=src/build_mac.rs");
+    println!("cargo:rerun-if-changed=src/macos_access.swift");
     println!("cargo:rerun-if-changed=src/macos_actions.swift");
     println!("cargo:rerun-if-changed=src/macos_pages.swift");
     println!("cargo:rustc-link-search=native={out}");

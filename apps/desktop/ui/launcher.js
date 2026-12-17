@@ -1,3 +1,4 @@
+import { bindAccessChecks } from "./access-checks.js";
 import { connectPi } from "./pi-bridge.js";
 import { bindAssistPanel } from "./assist-panel.js";
 import { bindLivePanel } from "./live-panel.js";
@@ -213,7 +214,7 @@ $("options").addEventListener(
   "click",
   (e) => {
     const id = e.target.closest("button")?.id;
-    if (id && !["refresh-windows", "quit", "privacy", "skill-save", "skill-remove"].includes(id))
+    if (id && !["access-request", "access-refresh", "refresh-windows", "quit", "privacy", "skill-save", "skill-remove"].includes(id))
       menu(false);
   },
   true,
@@ -268,23 +269,7 @@ function resize() {
   }
 }
 
-function renderCapabilities() {
-  const c = state.session.capabilities || {};
-  const pills = [
-    ["Controls", c.accessibility],
-    ["Capture", c.screen_capture],
-    ["Global stop", c.global_stop],
-  ];
-  const el = $("caps");
-  el.replaceChildren();
-  for (const [label, ok] of pills) {
-    const span = document.createElement("span");
-    span.className = "cap " + (ok ? "ok" : "off");
-    span.textContent = label + (ok ? " · on" : " · off");
-    span.title = ok ? `${label} available` : `${label} unavailable or not granted`;
-    el.append(span);
-  }
-}
+const renderCapabilities = bindAccessChecks(ui);
 
 // Stopping retires the worker's UI ticket immediately. If a write was already
 // authorized, keep controls locked until its independent readback settles.

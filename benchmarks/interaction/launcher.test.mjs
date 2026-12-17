@@ -20,7 +20,7 @@ const assets = new Set([
   "/launcher.html", "/launcher.css", "/launcher.js", "/align.js", "/speech-output.js",
   "/pi-bridge.js", "/pi-worker.js", "/assist-panel.js", "/live-panel.js",
   "/voice-ui.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
-  "/answer-review.js", "/editor-recovery.js", "/search-review.js",
+  "/answer-review.js", "/editor-recovery.js", "/search-review.js", "/access-checks.js",
 ]);
 let browser;
 const goal = "Make the window wider, then select Blue Report.";
@@ -368,6 +368,22 @@ test(journeys.denied,async t=>{
   assert.deepEqual(f.permissions,["accessibility"]);
   assert.equal(await f.input.inputValue(),goal);
   assert.equal(f.plans.length+f.starts.length,0);
+});
+
+test(journeys.accessRefresh,async t=>{
+  const f = await fixture(t, false);
+  await f.button("More options").click();
+  await f.page.locator("#diagnostics summary").click();
+  const access = f.page.locator("#access-request");
+  assert.equal(await access.innerText(), "Review Accessibility");
+  Object.assign(f.state.capabilities, {accessibility:true,global_stop:true});
+  await f.page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await f.page.locator("#caps").filter({hasText:"Global stop · on"}).waitFor();
+  assert.equal(await access.isVisible(),false);
+  f.state.capabilities.global_stop=false;
+  await f.page.locator("#access-refresh").click();
+  await access.filter({hasText:"Review Input Monitoring"}).waitFor();
+  assert.equal(f.plans.length+f.launches.length+f.permissions.length+f.audio.starts.length,0);
 });
 
 test(journeys.cancel,async t=>{

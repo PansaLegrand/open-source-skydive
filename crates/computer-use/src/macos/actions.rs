@@ -49,7 +49,7 @@ pub(crate) fn pointer_activation() -> bool {
     }
 }
 pub(crate) fn activation_age_ms() -> Option<u64> {
-    if !unsafe { CGPreflightListenEventAccess() } {
+    if !event_access() {
         return None;
     }
     // Mouse-down, mouse-up and key-down timestamps, including trackpad
@@ -65,7 +65,7 @@ pub(crate) fn activation_age_ms() -> Option<u64> {
         .min()
 }
 pub(crate) fn physical_input_age_ms() -> Option<u64> {
-    if !unsafe { CGPreflightListenEventAccess() } {
+    if !event_access() {
         return None;
     }
     // kCGAnyInputEventType includes drags, scrolls and tablet events in
@@ -184,7 +184,7 @@ fn identity(element: &CfOwned, expected: u32) -> bool {
 }
 
 fn guard(current: &impl Fn() -> bool) -> Result<()> {
-    if !current() || !unsafe { CGPreflightListenEventAccess() } {
+    if !current() || !event_access() {
         return Err(STOPPED);
     }
     Ok(())

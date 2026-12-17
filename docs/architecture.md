@@ -2,6 +2,12 @@
 
 See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this architecture.
 
+## Mac access and rebuilds
+
+[One native check](../crates/computer-use/src/macos_access.swift) covers the editor, focused controls, event timestamps and motion checks. macOS can grant event listening through Accessibility even without a separate Input Monitoring row. The fallback verifies keyboard access using an unscheduled listen-only tap. The priority Stop thread uses a local availability flag to avoid waiting on an Accessibility call. This flag cannot authorize an effect. The composer refreshes only the capability report on focus and rejects a response for an older turn.
+
+[The managed preview](../scripts/mac-preview/manage.mjs) checks the certificate, bundle identifiers and both designated requirements before swapping the verified application pair. A changed signer stops installation. A local identity cannot establish public distribution trust.
+
 ## Voice and screen · 0.7.3 preview
 
 [Whisper](../apps/desktop/src-tauri/asr/src/whisper.rs) verifies and loads one immutable set of weights per process on first use. A cancelled or failed load does not populate the cache. Native access is serialized with cancellation checks. Each call creates an isolated state, detects the spoken language automatically and omits prompt history. Static vocabulary bias is restricted to a [negative-control experiment](benchmarks.md#voice-and-screen-review).

@@ -24,7 +24,7 @@ private struct Pages {
     let target: Descriptor
 
     init?(_ pid: Int32, foreground: Bool = true) {
-        guard pid > 0, pid != getpid(), AXIsProcessTrusted(), CGPreflightListenEventAccess(),
+        guard pid > 0, pid != getpid(), AXIsProcessTrusted(), skydiveEventAccess(),
               let app = NSRunningApplication(processIdentifier: pid),
               !foreground || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               !app.isTerminated, app.bundleIdentifier == "com.apple.iWork.Pages",
@@ -320,7 +320,7 @@ public func startEditor(_ pages: Bool, _ expected: Int32, _ context: UnsafeRawPo
                         _ active: @convention(c) (UnsafeRawPointer) -> Bool) -> Int32 {
     autoreleasepool {
         guard !Thread.isMainThread, expected >= 0, editorPID(pages) == expected,
-              AXIsProcessTrusted(), CGPreflightListenEventAccess() else { return -1 }
+              AXIsProcessTrusted(), skydiveEventAccess() else { return -1 }
         if expected > 0 {
             guard pages, let app = NSRunningApplication(processIdentifier: expected),
                   editorPID(true) == expected, active(context) else { return -1 }

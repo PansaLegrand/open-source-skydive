@@ -1,0 +1,66 @@
+// The OS may grant event listening through Accessibility without a separate
+// Input Monitoring entry. Never infer that a working event source exists
+// solely from the name of an enabled app in System Settings.
+import ApplicationServices
+import Foundation
+
+// Only used when the direct preflight failed for an AX-trusted process.
+// A single requested event type prevents a partially permitted mouse tap
+// from masquerading as keyboard access. No run loop ever receives the tap.
+private func keyboardAccess() -> Bool {
+    guard let port = CGEvent.tapCreate(
+        tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+        eventsOfInterest: CGEventMask(1) << CGEventType.keyDown.rawValue,
+        callback: { _, _, _, _ in nil }, userInfo: nil
+    ) else { return false }
+    defer { CFMachPortInvalidate(port) }
+    return CFMachPortIsValid(port) && CGEvent.tapIsEnabled(tap: port)
+}
+
+// Avoid creating a tap for every takeover poll. Recheck AX trust even when
+// the probe is cached. A denial clears the proof immediately.
+final class EventAccess {
+    private let lock = NSLock()
+    private var verifiedUntil: TimeInterval = 0
+
+    func allowed(direct: Bool, trusted: () -> Bool, now: TimeInterval, probe: () -> Bool) -> Bool {
+        if direct { return true }
+        let authorized = trusted()
+        lock.lock()
+        defer { lock.unlock() }
+        guard authorized else {
+            verifiedUntil = 0
+            return false
+        }
+        if now < verifiedUntil { return true }
+        guard probe() else { return false }
+        verifiedUntil = now + 0.5
+        return true
+    }
+}
+
+private let access = EventAccess()
+
+@_cdecl("skydive_event_access")
+public func skydiveEventAccess() -> Bool {
+    access.allowed(direct: CGPreflightListenEventAccess(), trusted: { AXIsProcessTrusted() },
+                   now: ProcessInfo.processInfo.systemUptime, probe: keyboardAccess)
+}
+
+// A single small pointer move at the end of a confirmation can settle before
+// the composer yields. Never discount a key, click, drag, scroll or tablet.
+@_cdecl("skydive_motion_count")
+public func skydiveMotionCount() -> UInt32 {
+  CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
+}
+
+@_cdecl("skydive_only_motion")
+public func skydiveOnlyMotion(_ seconds: Double) -> Bool {
+  let discrete: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel,
+    .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+    .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+    .tabletPointer, .tabletProximity]
+  return skydiveEventAccess() && discrete.allSatisfy {
+    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= seconds
+  }
+}

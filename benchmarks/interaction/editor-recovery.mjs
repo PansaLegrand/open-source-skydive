@@ -17,7 +17,7 @@ export async function editorRecovery(t, fixture) {
     await f.button("Review Accessibility").waitFor();
     const body = await f.page.locator("#body").innerText();
     assert.match(body, /Accessibility/);
-    assert.match(body, /Input Monitoring/);
+    assert.doesNotMatch(body, /Input Monitoring/);
     assert.doesNotMatch(body, /Word|can’t create/);
     assert.equal(await f.page.locator("#request").inputValue(), task);
     assert.deepEqual(f.permissions, []);
@@ -25,8 +25,8 @@ export async function editorRecovery(t, fixture) {
     const stale = await f.button("Recheck and create").elementHandle();
     await f.button("Review Accessibility").click();
     await f.page.locator("#result").filter({hasText:"Access is still unconfirmed"}).waitFor();
-    await f.button("Review Input Monitoring").click();
-    assert.deepEqual(f.permissions, ["accessibility","input"]);
+    assert.equal(await f.button("Review Input Monitoring").count(),0);
+    assert.deepEqual(f.permissions, ["accessibility"]);
     assert.deepEqual(f.effects, []);
     assert.equal(f.plans.length, 1);
     await f.button("Recheck and create").click();
@@ -43,7 +43,7 @@ export async function editorRecovery(t, fixture) {
     assert.equal(f.plans.length, 2);
     await f.button("Review Pages Automation").click();
     await f.page.locator("#result").filter({hasText:"Access is still unconfirmed"}).waitFor();
-    assert.deepEqual(f.permissions, ["accessibility","input","pages"]);
+    assert.deepEqual(f.permissions, ["accessibility","pages"]);
     Object.assign(f.state.capabilities,{accessibility:true,global_stop:true});
     await f.button("Recheck and create").click();
     await f.eventually(() => f.plans.length === 3);

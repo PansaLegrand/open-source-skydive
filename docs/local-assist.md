@@ -16,7 +16,7 @@ A question like “How do I open Pages?” should display an answer immediately 
 
 ## Document access on Mac
 
-Open **… → Ink & diagnostics** to see which checks are on. **Controls** corresponds to Accessibility and **Global stop** to Input Monitoring. Under **System Settings → Privacy & Security**, check the copy of Open Source Skydive you are running. Page capture is unnecessary for creating a blank document.
+Open **… → Ink & diagnostics** to see which checks are on. **Controls** shows Accessibility. **Global stop** reports whether Skydive can detect interrupts. Returning from System Settings refreshes both. Grant Accessibility first and use **Recheck access**. Input Monitoring is a fallback if Global stop remains off. Under **System Settings → Privacy & Security**, check the copy of Open Source Skydive you are running. Page capture is unnecessary for creating a blank document.
 
 When a document request needs access, choose the relevant **Review** button. macOS controls whether permission is granted. Pages may also require **Review Pages Automation** once Pages is running. If a file picker is open, dismiss it before trying again. **Recheck and create** checks the stored request locally and proceeds only when ready. It does not send another model request. The review expires after one minute. If you need to restart the app or the review expires, make a fresh request after checking the editor.
 

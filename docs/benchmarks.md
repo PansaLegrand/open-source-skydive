@@ -2,6 +2,12 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.11
+
+**17 December 2026 · Mac · M1 permission continuity.** Two successive development installations used the same user Applications folder and the same pinned local certificate. After the second build the executable CDHash changed and its designated requirement was identical. Both pairs passed strict verification with the expected bundle identifiers and certificate. Repeating signing setup reused the existing identity. The managed updater refuses a changed signer or extra files before quitting a running preview.
+
+The [access test](../scripts/mac-preview/access-test.swift) used synthetic permission and tap results for direct access, an Accessibility fallback, denial, expiry and revocation. The [signing tests](../benchmarks/mac-signing.test.mjs) reject an invalid, ambiguous, expired or missing pin. All 74 launcher journeys passed, including refresh after returning from Settings without transmission or dispatch, Accessibility before a separate input grant and the original document review after interruption. These checks leave real macOS authorization persistence, physical interruption and the signed distribution gate open.
+
 ## Developer preview 0.7.3-dev.9
 
 **17 December 2026 · macOS · M1 / Core B.** The operator saw “Open Google Chrome only?” after requesting a YouTube search. That screen precedes any site access. The original function choice and exact transcript were not recorded. The earlier dev.7 intent probe used JSON proposals. The new [desktop-function probe](../apps/desktop/src-tauri/src/session/proposal/publish/tests/spoken.rs) uses synthetic final text, 99 synthetic app names, the initial task function menu, native plan validation and proposal publication. It makes no desktop changes and does not check microphone recognition or editor readiness.

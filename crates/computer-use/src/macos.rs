@@ -95,7 +95,7 @@ extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
-    fn CGPreflightListenEventAccess() -> bool;
+    fn skydive_event_access() -> bool;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
     fn CGRectMakeWithDictionaryRepresentation(dict: *const c_void, rect: *mut CGRect) -> bool;
     fn CGEventCreate(source: *const c_void) -> *const c_void;
@@ -222,17 +222,28 @@ unsafe fn dict_val(dict: *const c_void, key: &str) -> *const c_void {
     CFDictionaryGetValue(dict, k.as_ptr())
 }
 
+// Stop only observes one key. Never block its priority thread on AX trust
+// checks or on the fallback probe. This hint cannot authorize a mutation.
+// Every action and input-age check still needs fresh effective access.
+static STOP_LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn event_access() -> bool {
+    // SAFETY: the native preflight takes no arguments and schedules no event delivery.
+    let available = unsafe { skydive_event_access() };
+    STOP_LISTENING.store(available, std::sync::atomic::Ordering::Release);
+    available
+}
+
 pub fn capabilities() -> CapabilityReport {
     let screen_capture = unsafe { skydive_capture_supported() && CGPreflightScreenCaptureAccess() };
     let accessibility = unsafe { AXIsProcessTrusted() != 0 };
-    let listen_access = unsafe { CGPreflightListenEventAccess() };
+    let listen_access = event_access();
     CapabilityReport {
         platform: "macos",
         window_listing: true,
         accessibility,
         screen_capture,
         overlay: true,
-        // Report the explicit event-listening preflight, never infer it from AX.
         global_stop: listen_access,
         input_post_allowed: false,
     }
@@ -333,14 +344,11 @@ pub(super) fn primary_button_down() -> bool {
     unsafe extern "C" {
         fn CGEventSourceButtonState(source: i32, button: u32) -> bool;
     }
-    unsafe {
-        CGPreflightListenEventAccess()
-            && CGEventSourceButtonState(CG_EVENT_SOURCE_COMBINED_SESSION, 0)
-    }
+    unsafe { event_access() && CGEventSourceButtonState(CG_EVENT_SOURCE_COMBINED_SESSION, 0) }
 }
 pub fn is_escape_down() -> bool {
     unsafe {
-        CGPreflightListenEventAccess()
+        STOP_LISTENING.load(std::sync::atomic::Ordering::Acquire)
             && CGEventSourceKeyState(CG_EVENT_SOURCE_COMBINED_SESSION, MAC_KEYCODE_ESCAPE)
     }
 }

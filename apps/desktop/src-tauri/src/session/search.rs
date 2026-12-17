@@ -110,7 +110,7 @@ pub(super) async fn execute(
         return Err(UNAVAILABLE);
     }
     let priority = native::focus::Priority::capture().map_err(|_| {
-        "Enable Input Monitoring in Settings so you can interrupt the search. Nothing opened."
+        "I couldn’t verify global Stop. Recheck access under Ink & diagnostics. Nothing opened."
     })?;
     let start = Instant::now();
     tokio::time::sleep(Duration::from_millis(220)).await;

@@ -97,7 +97,7 @@ export async function searchReview(t, fixture) {
     await f.eventually(() => f.state.listening);
     await f.speak(task, true);
     await f.deliver(0, { plan: { kind: "window_action", tool } });
-    assert.match(await f.page.locator("#heading").innerText(), /Input Monitoring.*www.youtube.com/);
+    assert.match(await f.page.locator("#heading").innerText(), /Global stop.*www.youtube.com/);
     assert.equal(await f.page.locator("#body").innerText(), "sport");
     assert.equal(await f.button("Search once").count(), 0);
     assert.deepEqual(f.permissions, []);

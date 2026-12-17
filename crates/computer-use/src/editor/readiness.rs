@@ -23,7 +23,7 @@ impl Blocker {
         if mac && (!accessibility || !global_stop) {
             return Some(Self::MacAccess {
                 accessibility: !accessibility,
-                input: !global_stop,
+                input: accessibility && !global_stop,
             });
         }
         (!global_stop || !input_available).then_some(Self::InputUnavailable)
@@ -102,7 +102,7 @@ mod tests {
                 Blocker::permissions(true, ax, listen, listen),
                 Some(Blocker::MacAccess {
                     accessibility: !ax,
-                    input: !listen
+                    input: ax && !listen
                 })
             );
         }

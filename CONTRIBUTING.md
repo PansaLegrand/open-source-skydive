@@ -51,12 +51,12 @@ xcrun swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice
 .local/voice-check
 ~~~
 
-Use `npm run desktop` for typed interaction. To test microphone permissions use a packaged Mac app with the usage description. After `npm run test:desktop`, run `sh scripts/package-mac.sh`. The script creates an ad-hoc debug app and verifies its ZIP after extraction. This is not a notarized release.
+Use `npm run desktop` for raw typed debugging. For repeatable Mac testing, follow the [one-time signing setup](docs/desktop-preview.md#try-it-on-a-mac) and use `npm run dev:mac`. Save any unsent draft before restarting. The unqualified ZIP from `sh scripts/package-mac.sh` remains an ad-hoc CI artifact with a separate build identity.
 
 For a manual Live test use a trusted development shell with SKY_LIVE_URL, SKY_LIVE_KEY and SKY_LIVE_MODEL already set. Launch the packaged binary from that shell so it inherits those values.
 
 ~~~sh
-"dist/Open Source Skydive.app/Contents/MacOS/open-source-skydive"
+"$HOME/Applications/Skydive Preview/Open Source Skydive.app/Contents/MacOS/open-source-skydive"
 ~~~
 
 Choose one disposable window on macOS 14 or newer with Screen Recording access. Select **Live**, verify the named window and sharing disclosure, then choose **Start sharing**. The service can incur charges. Check the microphone and screen indicators, ask for a visible control, interrupt, move the window and end the session. Confirm that capture and the guide stop. Report the actual device and provider coverage without publishing private endpoint values. On Windows, test that unavailable capture and Live features are clearly identified.

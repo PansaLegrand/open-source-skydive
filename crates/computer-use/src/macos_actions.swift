@@ -12,7 +12,7 @@ public func requestAssistPermission(_ accessibility: Bool) {
     if accessibility {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-    } else if !CGPreflightListenEventAccess() {
+    } else if !skydiveEventAccess() {
         _ = CGRequestListenEventAccess()
     }
 }
@@ -142,7 +142,7 @@ public func focusExisting(_ pid: Int32, _ context: UnsafeRawPointer,
               app.activationPolicy == .regular else { return false }
         return DispatchQueue.main.sync {
             guard let source = NSApp, source.isActive,
-                  AXIsProcessTrusted(), CGPreflightListenEventAccess(),
+                  AXIsProcessTrusted(), skydiveEventAccess(),
                   current(context), !app.isTerminated, !app.isHidden, !app.isActive,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
             else { return false }

@@ -123,6 +123,13 @@ jobs:
       - name: Reconcile interrupted synthetic requests using generated PDF evidence
         if: runner.os == 'macOS'
         run: npm run bench:billing:mac
+      - name: Check Mac access and preview tools without requesting permissions
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -swift-version 5 -warnings-as-errors -parse-as-library crates/computer-use/src/macos_access.swift scripts/mac-preview/access-test.swift -o "$RUNNER_TEMP/access-check"
+          "$RUNNER_TEMP/access-check"
+          xcrun swiftc -swift-version 5 -typecheck scripts/mac-preview/install.swift
+          xcrun swiftc -swift-version 5 -typecheck scripts/mac-preview/import.swift
       - name: Check microphone frame conversion on synthetic PCM
         if: runner.os == 'macOS'
         run: |

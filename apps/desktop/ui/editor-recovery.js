@@ -17,11 +17,10 @@ export function showEditorRecovery(reply, originalTask, ui) {
   switch (problem.kind) {
     case "mac_access":
       if (problem.accessibility) permissions.push(["Accessibility", "accessibility"]);
-      if (problem.input) permissions.push(["Input Monitoring", "input"]);
-      reason = [
-        problem.accessibility && "Accessibility lets Skydive control the editor and check the new document.",
-        problem.input && "Input Monitoring lets you interrupt Skydive with the keyboard or pointer.",
-      ].filter(Boolean).join(" ");
+      else if (problem.input) permissions.push(["Input Monitoring", "input"]);
+      reason = problem.accessibility
+        ? "Allow Accessibility for this copy of Skydive, then recheck. This can also enable interruption with your keyboard or pointer."
+        : problem.input ? "Global stop is still unavailable. Check Input Monitoring so you can interrupt Skydive." : "";
       break;
     case "pages_automation":
       reason = "Skydive needs Automation access to create and verify an unsaved document in " + app + ".";

@@ -36,6 +36,7 @@ export const journeys = Object.freeze({
   "staleHint": "a stale previous-window choice never falls back to another window",
   "contextAccess": "a missing grant is explained at the window task before any OS prompt",
   "escape": "Escape interrupts the planner and discards a late reply",
+  "accessRefresh": "returning from Settings refreshes access without submitting work or asking for permission",
   "denied": "denying Accessibility keeps the draft and never asks the planner",
   "cancel": "cancel a different fallback goal and keep the request editable",
   "single": "one ordinary window action runs without a prompt or follow-up",

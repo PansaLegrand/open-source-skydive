@@ -21,7 +21,21 @@ Use disposable local data. The preview does real file moves when you approve the
 
 ## Try it on a Mac
 
-Run `npm run build:preview:mac` with Node 22.19 or newer, Rust, the Apple developer tools and installed project dependencies. A new directory in `local-results` contains the developer app and its matching Reports fixture. If you ran `npm run voice:setup`, the build stages the verified Whisper model. This ad hoc build has no distribution identity or notarization.
+Use Node 22.19 or newer, Rust, the Apple developer tools and the project dependencies. On the first run, set up the signing identity and install the verified speech weights. The microphone starts off.
+
+~~~sh
+npm run setup:preview:mac
+npm run voice:setup
+npm run dev:mac
+~~~
+
+**Every subsequent iteration uses `npm run dev:mac`.** It builds and verifies the app and Reports before quitting the previous managed preview normally. Save any unsent request first. It installs both apps together under `~/Applications/Skydive Preview/` and opens the request field. Close Reports and older test copies before restarting. The launcher refuses to quit another installation. The command uses the checkout you build from, including its local development profile.
+
+- **Signing** — Setup creates a dedicated self-signed identity in the login Keychain. To select an existing code-signing identity in that Keychain instead, run `npm run setup:preview:mac -- --identity SHA1` with its 40-character fingerprint on the first run. If Keychain asks, review the request from the system codesign tool for this specific key. Repeating setup checks the pin. A missing identity stops the build. Preserve the Keychain item between builds.
+- **Build without launching** — With the preview closed, use `npm run build:preview:mac` or `npm run build:voice:mac` to include voice setup. Use `npm run verify:preview:mac` to recheck both installed signatures against the pin.
+- **Permissions** — When moving from an older ad-hoc copy, macOS may ask once for the newly signed app. Use **… → Ink & diagnostics → Review Accessibility** and authorize the app in the managed folder. Return and use **Recheck access**. If **Controls** and **Global stop** are on, leave Input Monitoring alone. If access still belongs to an older copy, use the plus button in Privacy & Security → Accessibility to select the managed application and reopen it. Screen capture and Pages Automation have their own grants.
+
+These builds are for local development. A self-signed identity provides continuity for a developer and does not qualify a public release.
 
 1. Open **… → Settings**. **Connect** uses the current session. **Test & Save** sends a fixed, text-only test to the entered Kie.ai endpoint. Only a valid answer enables storage in macOS Keychain or Windows Credential Manager. **Use saved** restores the profile explicitly. **Forget saved** removes it and disconnects. Development builds can still load a separate private environment configuration on startup.
 2. **Download and verify Whisper Base** installs the pinned model in application data on request. It refuses a corrupt or competing file. No recording starts during installation. Turn on **Speak answers and guidance** to use a local WebView voice, when available. With headphones, enable **Use the microphone during replies** to interrupt speech. This short-lived local listener detects sound and cancels playback. It cannot dispatch a command. Use the regular microphone to give a new instruction.
