@@ -394,3 +394,38 @@ test("Teach follows four updated views without offering an actuator", async () =
   assert.deepEqual(trace,["infer","observe","infer","observe","infer","observe","infer","finish"]);
   await assert.rejects(runDesktopTurn({task,scope:"guide"},async()=>({kind:"window_step"}),new AbortController().signal));
 });
+
+test("a reviewed app can resume the same goal with verified window steps and fresh IDs", async () => {
+  const calls = [];
+  let receipt = 0;
+  await runDesktopTurn({ task: "Open my editor, widen its window and select Layout.", canInspect: false, canStep: false },
+    async call => {
+      calls.push(call);
+      if (call.op === "await_step") return { kind: "verified", receipt: ++receipt, window_actions: true, can_inspect: true };
+      if (call.op === "finish") return;
+      if (!call.after) return {kind:"proposed",decision:"open_for_task"};
+      assert.equal(call.menu.profile, "progress");
+      assert(call.menu.decisions.includes("window_step"));
+      assert(call.menu.decisions.includes("inspect_control"));
+      assert(call.menu.decisions.includes("edit_draft"));
+      for (const forbidden of ["open_app","open_for_task","search_site","move_files"])
+        assert(!call.menu.decisions.includes(forbidden));
+      if (call.after === 1) return {kind:"window_step"};
+      return {kind:"proposed",decision:"window_action"};
+    }, new AbortController().signal);
+  assert.deepEqual(calls.map(c=>c.op),["infer","await_step","infer","await_step","infer","finish"]);
+  assert.equal(calls.at(-1).decision,"window_action");
+});
+
+test("a public search can be proposed without a selected window and never schedules a generic app launch", async () => {
+  const calls = [];
+  await runDesktopTurn({ task:"search sport in youtube", canInspect:false, canStep:false }, async call => {
+    calls.push(call);
+    if (call.op === "infer") {
+      assert(call.menu.decisions.includes("search_site"));
+      return {kind:"proposed",decision:"search_site"};
+    }
+  }, new AbortController().signal);
+  assert.deepEqual(calls.map(c => c.op), ["infer","finish"]);
+  assert.equal(calls.at(-1).decision,"search_site");
+});

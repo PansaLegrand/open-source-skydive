@@ -47,6 +47,7 @@ pub(crate) struct VoiceDuplexState {
 
 #[derive(Default)]
 pub(crate) struct ReviewLedger {
+    pub(super) search: Option<search::Pending>,
     pub(super) choices: Option<choices::Pending>,
     pub(super) transfer: Option<document::transfer::Pending>,
     pub(super) files: Option<organize::Request>,
@@ -92,6 +93,7 @@ impl TurnExecution {
 }
 impl ReviewLedger {
     pub(super) fn retire(&mut self) {
+        self.search = None;
         self.choices = None;
         self.transfer = None;
         self.files = None;

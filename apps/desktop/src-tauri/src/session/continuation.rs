@@ -1,5 +1,6 @@
 //! Carry an original request across one verified app launch. Only an
-//! explicit review may disclose the new scope. No effect can be chained.
+//! explicit review can disclose the new scope. Guidance and action grants
+//! are separate. A launch receipt alone never permits a window change.
 use super::*;
 
 const EXPIRED: &str = "This launch review expired or changed. Choose the window again.";
@@ -141,6 +142,7 @@ impl Session {
         request: &str,
     ) -> Answer<(WindowInfo, LaunchTask)> {
         if !self.current(turn)
+            || self.voice.live.is_some()
             || self.target.capture.is_some()
             || self.voice.handsfree.is_some()
             || self.execution.in_flight.is_some()
@@ -159,6 +161,21 @@ impl Session {
 #[cfg(test)]
 pub(crate) fn prompt(request: &str) -> String {
     format!("VERIFIED_LAUNCH. The app is open. This is a read-only follow-up to the original request. Use only current observed IDs. Return guide_element or clarify for the next visible step, or answer with a precise blocker. No new launch, inspection, change or claim of reading an unseen report. Original request: {request}")
+}
+
+pub(super) fn action_target(
+    expected: &WindowInfo,
+    windows: &[WindowInfo],
+    priority: Option<assist::Priority>,
+) -> Answer<native::focus::Focus> {
+    if !priority.is_some_and(|p| p.current())
+        || windows
+            .iter()
+            .any(|w| w.is_focused && Scope::from(w) != Scope::from(expected))
+    {
+        return Err("You took over or the window changed. No further action ran.");
+    }
+    native::focus::Focus::bind(expected, windows)
 }
 
 pub(crate) fn check(plan: &Plan) -> Answer<()> {
@@ -545,4 +562,23 @@ mod tests {
         })
         .is_ok());
     }
+}
+
+#[test]
+fn window_actions_need_the_original_target_and_uninterrupted_grant() {
+    let w = assist::tests::target();
+    let mut other = w.clone();
+    other.id += 1;
+    other.pid += 1;
+    other.app_name = "Other".into();
+    other.is_focused = true;
+    let live = Some(assist::Priority::Synthetic(true));
+    assert!(action_target(&w, std::slice::from_ref(&w), live).is_ok());
+    for priority in [None, Some(assist::Priority::Synthetic(false))] {
+        assert!(action_target(&w, std::slice::from_ref(&w), priority).is_err());
+    }
+    assert!(action_target(&w, &[w.clone(), other], live).is_err());
+    let mut changed = w.clone();
+    changed.title.push_str(" changed");
+    assert!(action_target(&w, &[changed], live).is_err());
 }

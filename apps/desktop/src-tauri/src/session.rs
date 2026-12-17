@@ -24,6 +24,7 @@ pub(crate) mod pi;
 pub(crate) mod playback;
 pub(crate) mod privacy;
 mod routine;
+mod search;
 pub(crate) mod setup;
 pub(crate) mod sources;
 #[cfg(all(test, debug_assertions))]
@@ -874,6 +875,9 @@ pub async fn apply_proposal(
     check_main(&window)?;
     if smoke_requested() {
         return Err("Effects are disabled during smoke tests.");
+    }
+    if lock_session(&state).reviews.search.is_some() {
+        return search::apply(Arc::clone(&state), id, reviewed_task).await;
     }
     if reviewed_task.is_none() && lock_session(&state).reviews.blank.is_some() {
         return document::create_blank(Arc::clone(&state), id).await;

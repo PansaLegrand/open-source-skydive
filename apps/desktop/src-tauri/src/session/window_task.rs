@@ -185,6 +185,7 @@ impl Task {
     pub(crate) fn allow(&self, proposal: &Plan) -> Answer<()> {
         let (tool, more) = match proposal {
             Plan::Answer { .. } | Plan::Clarify { .. } | Plan::GuideElement { .. } => return Ok(()),
+            Plan::EditDraft { .. } if self.verified.len() < LIMIT => return Ok(()),
             Plan::WindowStep { tool } => (tool, true),
             Plan::WindowAction { tool } => (tool, false),
             _ => return Err(BLOCKED),
@@ -195,7 +196,13 @@ impl Task {
     fn allow_tool(&self, tool: &WindowTool, more: bool) -> Answer<()> {
         if self.verified.len() + 1 + usize::from(more) > LIMIT
             || tool.width_app().is_some()
-            || matches!(tool, WindowTool::Undo | WindowTool::UndoResize)
+            || matches!(
+                tool,
+                WindowTool::Undo
+                    | WindowTool::UndoResize
+                    | WindowTool::SearchSite { .. }
+                    | WindowTool::EditText { .. }
+            )
         {
             return Err(BLOCKED);
         }

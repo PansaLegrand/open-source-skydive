@@ -20,7 +20,11 @@ export function checkBoundaries(packages) {
     assert.equal(matches.length, 1, "Expected a single workspace package for " + name);
     for (const dep of matches[0].dependencies) {
       const kind = dep.kind ?? "normal";
-      assert(rules[kind]?.includes(dep.name),
+      // The private Mac browser pipe needs descriptor duplication, bounded
+      // JSON messages and a temporary profile. No HTTP or Tauri dependencies.
+      const macDriver = name === "skydive-computer-use" && kind === "normal" &&
+        dep.target === 'cfg(target_os = "macos")' && ["libc", "serde_json", "tempfile"].includes(dep.name);
+      assert(macDriver || rules[kind]?.includes(dep.name),
         `${name} has an unreviewed ${kind} dependency on ${dep.name}. Check the module boundary in AGENT.md.`);
     }
   }

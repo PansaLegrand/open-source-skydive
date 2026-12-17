@@ -63,6 +63,8 @@ pub enum Reply {
     Verified {
         turn: u64,
         receipt: u64,
+        window_actions: bool,
+        can_inspect: bool,
     },
     Proposed {
         decision: &'static str,
@@ -304,6 +306,8 @@ impl Bridge<'_> {
                     Some(Reply::Verified {
                         turn: self.turn,
                         receipt,
+                        window_actions: self.profile == agent::Profile::Task && self.can_step,
+                        can_inspect,
                     }),
                 )
                 .await?

@@ -88,3 +88,54 @@ export async function launchReview(t, fixture) {
     assert.deepEqual(f.effects, [id]);
   }
 }
+
+export async function searchReview(t, fixture) {
+  const task = "search sport in youtube";
+  const tool = { operation: "search_site", host: "www.youtube.com", query: "sport" };
+  for (const mode of ["cancel", "edit", "accept", "voice"]) {
+    const f = await fixture(t);
+    if (mode === "voice") {
+      await f.page.locator("#mic").click();
+      await f.eventually(() => f.state.listening);
+      await f.speak(task);
+      await f.button("Plan task with app list").click();
+      await f.eventually(() => f.plans.length === 1);
+    } else await f.submit(task);
+    await f.deliver(0, { plan: { kind: "window_action", tool } });
+    const submit = await f.button("Search once").elementHandle();
+    assert.equal(await f.page.locator("#heading").textContent(), "Search www.youtube.com?");
+    assert.equal(await f.page.locator("#body").textContent(), "sport");
+    assert.deepEqual(f.effects, []);
+    if (mode === "cancel" || mode === "edit") {
+      if (mode === "edit") await f.input.fill("wait, change that");
+      else await f.button("Cancel").click();
+      await f.stopped();
+      await submit.evaluate(b => b.click());
+      assert.deepEqual(f.effects, []);
+    } else {
+      await submit.evaluate(b => Promise.all([b.onclick(), b.onclick()]));
+      assert.deepEqual(f.launches, [{id:f.plans[0].id, reviewedTask:task}]);
+    }
+  }
+}
+
+export async function launchActions(t, fixture) {
+  const f = await fixture(t);
+  const task = "Open Pages and widen its window.";
+  const { open } = await ask(f, task);
+  const id = f.plans[0].id;
+  f.state.continuation_window = { id: 88, pid: 52, app_name: "Pages", title: "Untitled" };
+  await open.evaluate(button => button.click());
+  await f.button("Run window steps").click();
+  await f.eventually(() => f.plans.length === 2);
+  assert.equal(f.plans[1].args.continueTurn, id);
+  assert.equal(f.plans[1].args.continueActions, true);
+  assert.equal(f.plans[1].args.task, task);
+  f.state.selected_window = f.state.continuation_window;
+  await f.deliver(1, {
+    plan: { kind: "window_action", tool: { operation: "wider", app: null } },
+    automatic: "window", action_label: "Widen window by 80",
+  });
+  await f.eventually(() => f.starts.length === 1);
+  assert.equal(f.launches.length, 1);
+}

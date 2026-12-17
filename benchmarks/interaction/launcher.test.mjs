@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { journeys } from "./cases.mjs";
 import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typed-desktop.mjs";
 import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
-import { launchReview } from "./launch-review.mjs";
+import { searchForm } from "./search-form.mjs";
+import { launchReview, searchReview, launchActions } from "./launch-review.mjs";
 import { micActivity, micRestore } from "./voice-activity.mjs";
 import { excerptEvidence, excerptMissing, excerptRetired, sourceDisclosure } from "./excerpt-evidence.mjs";
 import { chromium } from "playwright-core";
@@ -217,6 +218,10 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         launches.push(args);
         effects.push(args.id);
         const step=plans.find(p=>p.id===args.id);
+        if (step?.answer?.plan.tool?.operation==="search_site") {
+          assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});
+          return "Search results are open.";
+        }
         if (step?.answer?.plan.kind!=="open_for_task" && Object.keys(args).join()!=="id")
           errors.push("A simple launch sent additional data");
         const draft=desktop ? desktop.apply(step) : state.nextDraft;
@@ -410,7 +415,12 @@ test(journeys.doubleClick,async t=>{
   assert.equal(f.starts.length,0);
 });
 
-test(journeys.launchReview,t=>launchReview(t,fixture));
+test(journeys.launchReview, async t => {
+  await launchReview(t, fixture);
+  await launchActions(t, fixture);
+  await searchReview(t, fixture);
+  await searchForm(browser);
+});
 test(journeys.launch,async t=>{
   const f=await fixture(t);
   await f.submit("Bring up my browser");

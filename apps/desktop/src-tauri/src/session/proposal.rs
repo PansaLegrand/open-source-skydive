@@ -86,6 +86,7 @@ pub async fn propose(
     speech_plan: Option<bool>,
     speech_sharing: Option<SpeechSharing>,
     continue_turn: Option<u64>,
+    continue_actions: Option<bool>,
     task_turn: Option<u64>,
     excerpt_turn: Option<u64>,
     review_turn: Option<u64>,
@@ -102,6 +103,10 @@ pub async fn propose(
         return Err("Enter a request up to 16 KB.");
     }
     let continuing = continue_turn.is_some();
+    let continue_actions = continue_actions.unwrap_or(false);
+    if continue_actions && (!continuing || smoke_requested()) {
+        return Err("Review one newly opened window before continuing.");
+    }
     let advancing = task_turn.is_some();
     if advancing
         && (continuing
@@ -203,7 +208,7 @@ pub async fn propose(
         let kind = approved.as_ref().map(|p| p.kind);
         // Start before any asynchronous observation. Input during an AX/UIA
         // delay or while waiting for the launcher must retire this approval.
-        let priority = if kind == Some(Kind::Window) {
+        let priority = if kind == Some(Kind::Window) || continue_actions {
             Some(assist::Priority::Device(native::focus::Priority::capture()?))
         } else {
             None

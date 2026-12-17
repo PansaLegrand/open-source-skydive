@@ -91,7 +91,8 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     if s.execution.in_flight.is_some() {
         return (1, "Thinking", "Planner request");
     }
-    if s.reviews.blank.is_some()
+    if s.reviews.search.is_some()
+        || s.reviews.blank.is_some()
         || copy_waiting
         || s.reviews.pending_action.is_some()
         || s.reviews.control_review.is_some()

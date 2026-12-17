@@ -397,6 +397,9 @@ impl Host {
         let mut undo_after = None;
 
         let (op, bounds, caption) = match &intent {
+            WindowTool::SearchSite { .. } => {
+                return Err("This request requires a separate search review.")
+            }
             WindowTool::Press { element_id } => {
                 let menu = native::press::read(&w, element_id)?;
                 let caption = format!("Open {} menu", menu.label);
@@ -755,14 +758,23 @@ pub async fn start_assist(
     let guard = Guard::new(pending);
     let activation = pending.and_then(|p| p.activation.clone());
     let typed = s.take_tool(expected_turn, shortcut)?;
-    if typed.width_app().is_some()
-        || (activation.is_some()
-            && (!matches!(
-                typed,
-                WindowTool::Wider { .. } | WindowTool::Narrower { .. }
-            ) || s.target.suggestion.is_some()))
-    {
+    if typed.width_app().is_some() {
         return Err(CHANGED);
+    }
+    if activation.is_some() {
+        let supported = match typed {
+            WindowTool::Wider { .. } | WindowTool::Narrower { .. } => true,
+            WindowTool::Press { .. }
+            | WindowTool::ScrollDown { .. }
+            | WindowTool::ScrollUp { .. }
+            | WindowTool::Toggle { .. }
+            | WindowTool::SelectTab { .. }
+            | WindowTool::SelectRow { .. } => s.execution.window_task.is_some(),
+            _ => false,
+        };
+        if !supported || s.target.suggestion.is_some() {
+            return Err(CHANGED);
+        }
     }
     let review = match &typed {
         WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id } => {

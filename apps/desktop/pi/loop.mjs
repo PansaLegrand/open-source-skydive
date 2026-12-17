@@ -44,6 +44,10 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
       if (result.kind !== "verified" || !Number.isSafeInteger(result.receipt) || result.receipt < 1)
         throw Error("Unverified step");
       const details = { receipt: result.receipt };
+      if (result.window_actions === true) {
+        details.windowActions = true;
+        details.canInspect = result.can_inspect === true;
+      }
       return { content: [text(JSON.stringify(details))], details };
     },
   };
@@ -55,8 +59,11 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     description: "Wait for verified launch and an explicit grant to share the new window.",
     async execute() {
       const result = await step.execute();
-      scope = "launch";
-      canInspect = canStep = false;
+      // The host can resume with a new scoped grant. Missing flags always
+      // mean guidance only, regardless of the previous window's permissions.
+      canStep = result.details.windowActions === true;
+      canInspect = canStep && result.details.canInspect;
+      scope = canStep ? "task" : "launch";
       return result;
     },
   };
@@ -163,8 +170,8 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     {
       messages: [],
       tools: [
-        ...(canInspect ? [inspect] : []),
-        ...(canStep ? [step] : []),
+        ...(canInspect || scope === "task" ? [inspect] : []),
+        ...(canStep || scope === "task" ? [step] : []),
         ...(["launch","guide"].includes(scope) ? [observe] : scope === "task" ? [launch, observe] : []),
       ],
     },

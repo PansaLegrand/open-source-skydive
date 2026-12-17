@@ -2,6 +2,16 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.5
+
+**17 December 2026 · Apple Silicon Mac · Core B/C development checks.** The exact task was `search sport in youtube`. One paid Kie Responses text probe used a synthetic app list and the normal native tool registration. Its four requests selected the expected search twice and answered the how-to and negated variants without an action. Durations were 7.49, 11.74, 6.06 and 7.63 seconds in test order. A separate combined run used one more paid call, the native publication path, simulated approval and a real visible signed-out Chrome session. The search proposal took 9.64 seconds and the verified result took 23.60 seconds total. The native review rejected reuse. No usage or cost figures were exposed by this harness. The combined run did not drive a physical click or microphone.
+
+Development attempts are separate from those five text calls. Before the driver focused the fresh tab, three headless probes could not identify the search field and one startup variant could not attach. The next headless probe passed. The first visible session test failed to verify the field within its wait. A visible driver diagnostic passed in 6.79 seconds, then a visible session check passed in 16.09 seconds. The final driver allows up to 18 seconds of readback polling per navigation, with a 45-second check before continuing. Timing varies. There is no retry of a mutation.
+
+The [launcher tests](../benchmarks/interaction/launch-review.mjs) use synthetic IPC for typed and final speech review, cancellation, edits, duplicate clicks and the choice between labels and window actions. [Offline Chrome controls](../benchmarks/interaction/search-form.mjs) include hidden, ambiguous, replaced and password fields, a modal, a POST, a foreign origin, and incomplete or mismatched results. Pi and Rust tests cover a verified launch followed by scoped steps, late Stop, a stale target, missing evidence and a separately reviewed final edit. Physical takeover, Windows parity, general shortcuts, signed-in sessions and arbitrary webpage interaction remain open.
+
+Run `npm run test:interaction` for the offline launcher checks. On a Mac with Input Monitoring and Chrome, `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -p open-source-skydive visible_search -- --ignored --nocapture` opens a disposable window and sends a real public query. The separate `public_search_from_text` test also uses one paid call with the exported development planner profile. These diagnostics close their own browser and do not count toward the 250-trial ledger.
+
 ## Reading the component assessment
 
 The [README estimates](../README.md#where-we-stand) describe engineering maturity as of December 16, 2026. The local release run at `ceed6ce` passed all 14 requested suites, including eight live model probes, with 5 of 6 exact synthetic transcripts. A suite pass can mean a correct refusal or a scripted result. Use the [release profiles](../benchmarks/release/README.md) to interpret those counts. OSWorld has no reported score.

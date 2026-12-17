@@ -39,6 +39,7 @@ impl WindowTool {
     }
     pub fn describe(&self, obs: Option<&WindowObservation>) -> Answer<String> {
         let verb = match self {
+            Self::SearchSite { .. } => return Err("Review a public search separately."),
             Self::Press { .. } => "Open menu",
             Self::EditText { mode, text, .. } => {
                 if !crate::native::editor::valid_text(text) {
@@ -343,6 +344,23 @@ pub fn validate_with_context(
             }
             tool.describe(observation)?;
             Plan::WindowStep { tool }
+        }
+        Plan::WindowAction {
+            tool: WindowTool::SearchSite { host, query },
+        } => {
+            if has_image
+                || !cfg!(target_os = "macos")
+                || !context.is_some_and(|c| c.platform == "macos")
+            {
+                return Err("A public search needs a separate Mac task without a screenshot.");
+            }
+            let goal = crate::native::browser::search::Goal::new(&host, &query)?;
+            Plan::WindowAction {
+                tool: WindowTool::SearchSite {
+                    host: goal.host().into(),
+                    query,
+                },
+            }
         }
         Plan::WindowAction { mut tool } => {
             if has_image {

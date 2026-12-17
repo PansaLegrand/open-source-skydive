@@ -59,7 +59,7 @@ function showSourceEvidence($, evidence) {
 
 export function showAnswer(reply, { $, state, choice, draftFromAnswer, reviewDestination }) {
   const { id, plan, excerpt_answer: excerpt } = reply;
-  $("heading").textContent = "Planner reply";
+  $("heading").textContent = "Skydive";
   $("body").textContent = plan.text;
   if (plan.kind !== "answer" || (!state.image && !excerpt)) return;
 

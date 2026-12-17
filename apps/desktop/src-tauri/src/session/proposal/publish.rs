@@ -85,6 +85,42 @@ pub(super) fn finish(
             s.check_spoken_target(id, token)?;
         }
         let switching = kind == Some(Kind::Window);
+        let acting = continuing && priority.is_some();
+        if acting {
+            let w = &fresh_obs.as_ref().ok_or("Missing window.")?.window;
+            let dest = destination
+                .as_ref()
+                .ok_or("Missing launch review.")?
+                .window();
+            focus::check_identity(dest, w)?;
+            if dest.bounds != w.bounds
+                || !priority.is_some_and(|p| p.current())
+                || has_image
+                || grounded
+                || advancing
+                || reading
+                || kind.is_some()
+                || voice_only
+                || !matches!(
+                    plan,
+                    Plan::WindowAction { .. }
+                        | Plan::EditDraft { .. }
+                        | Plan::Answer { .. }
+                        | Plan::GuideElement { .. }
+                        | Plan::Clarify { .. }
+                )
+            {
+                return Err("The approved window changed. No action was sent.");
+            }
+            if matches!(plan, Plan::WindowAction { .. }) {
+                let run = remaining
+                    .as_ref()
+                    .ok_or("No verified launch for this step.")?;
+                run.allow(&plan)?;
+            }
+            s.target = Default::default();
+            s.voice.voice_scope = None;
+        }
         if switching {
             if !priority.is_some_and(|p| p.current()) {
                 return Err("Window switch interrupted.");
@@ -138,14 +174,16 @@ pub(super) fn finish(
         if has_image || supported_read || grounded {
             s.remember_image_answer(id, &plan);
         }
+        // A focused text change can end a verified sequence, but it never
+        // inherits the preceding step's permission to edit a field.
+        let final_edit = (acting || advancing) && matches!(plan, Plan::EditDraft { .. });
         let offered = if local_scope.is_some() {
             Some(Kind::Frame)
         } else if kind.is_none()
             && !resumed_guide
             && !has_image
             && !reading
-            && !continuing
-            && !advancing
+            && ((!continuing && !advancing) || final_edit)
             && (!voice_only || voice_task)
             && !smoke_requested()
         {
@@ -253,6 +291,25 @@ pub(super) fn finish(
         let mut action_label = None;
         let mut target_app = None;
         match &plan {
+            Plan::WindowAction {
+                tool: agent::WindowTool::SearchSite { host, query },
+            } => {
+                if has_image
+                    || grounded
+                    || reading
+                    || continuing
+                    || advancing
+                    || resumed_guide
+                    || kind.is_some()
+                    || (voice_only && !voice_task)
+                    || smoke_requested()
+                    || consent_card.is_some()
+                    || remaining.is_some()
+                {
+                    return Err("Ask for the search separately without an image.");
+                }
+                search::stage(&mut s, id, &task, host, query)?;
+            }
             Plan::OpenForTask { app } => {
                 let worker = launch_waiter.ok_or("Missing Pi launch follow-up.")?;
                 if continuing
@@ -339,7 +396,7 @@ pub(super) fn finish(
                             tool: tool.clone(),
                         });
                     s.reviews.pending_tool = Some(assist::PendingTool {
-                        activation: if switching {
+                        activation: if switching || acting {
                             destination.take().zip(priority)
                         } else {
                             None
@@ -385,7 +442,11 @@ pub(super) fn finish(
         let automatic = s.automatic(
             id,
             &plan,
-            grounded || has_image || continuing || resumed_guide || (voice_only && !voice_task),
+            grounded
+                || has_image
+                || (continuing && !acting)
+                || resumed_guide
+                || (voice_only && !voice_task),
         );
         if matches!(
             plan,
@@ -455,6 +516,7 @@ pub(super) mod tests {
     #[cfg(debug_assertions)]
     mod workflows;
 
+    mod resumed;
     fn request(id: u64) -> TurnScope {
         TurnScope {
             priority: None,

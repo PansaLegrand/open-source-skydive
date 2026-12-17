@@ -70,35 +70,43 @@ export function bindConsentCards(
     $("review").hidden = false;
     $("heading").textContent = "Continue in " + windowTitle(win) + "?";
     $("body").textContent = draft;
+    const caps = state.session.capabilities;
+    const canAct = caps.global_stop && caps.accessibility && caps.overlay && caps.window_listing;
     $("details").textContent =
-      "Share the original request, task date, app, title, layout, cursor and accessible control labels and states with " +
-      state.session.model +
-      ". If the controls change, share updated labels once for a fresh guide. This selects the window. No screenshot or prior messages. Review expires after 60 seconds.";
-    choice(
-      "Continue with labels",
-      () => {
-        if (
-          id !== state.proposalId ||
-          state.session.turn_id !== id ||
-          draft !== $("request").value ||
-          hasVoice() ||
-          state.image ||
-          state.planning ||
-          state.issuing ||
-          state.busy
-        )
-          return;
-        cleanReview();
-        return requestPlan(task, ++state.epoch, id);
-      },
-      true,
-    );
-    choice("Stop here", () => stopAll("App opened. Nothing else shared."));
+      "Share the request, date, app, title, layout, cursor and control labels and states with " +
+      state.session.model + ". Continue with labels gives guidance only, with one refresh if needed. " +
+      (canAct ? "Run window steps can focus this window and share updated controls and results for up to ten actions. Text edits need review. " : "") +
+      "No screenshot or prior messages. Expires in 60 seconds.";
+    const resume = (act) => {
+      if (
+        state.scopeReview !== "continuation" ||
+        state.hiddenComposer ||
+        state.session.private ||
+        id !== state.proposalId ||
+        state.session.turn_id !== id ||
+        draft !== $("request").value ||
+        hasVoice() ||
+        state.image ||
+        state.planning ||
+        state.issuing ||
+        state.busy
+      )
+        return;
+      cleanReview();
+      return requestPlan(task, ++state.epoch, id, null, null, null, act);
+    };
+    choice("Continue with labels", () => resume(false), true);
+    if (canAct)
+      choice("Run window steps", () => resume(true));
+    choice("Stop here", () => {
+      if (state.scopeReview === "continuation" && id === state.proposalId)
+        return stopAll("App opened. Nothing else shared.");
+    });
     status("App opened. The rest of your request is pending.");
     return true;
   }
 
-  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null } = {}) {
+  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = false } = {}) {
     if (state.issuing || state.busy || id !== state.proposalId) return;
     const draft = $("request").value;
     const generation = state.epoch;
@@ -107,11 +115,13 @@ export function bindConsentCards(
     controls();
     cleanReview();
     status(
-      blank
-        ? "Creating and checking the new document…"
-        : appName
-          ? "Opening " + appName + "…"
-          : "Requesting the app launch…",
+      search
+        ? "Searching in a separate Chrome window… Move the pointer or press Stop to interrupt."
+        : blank
+          ? "Creating and checking the new document…"
+          : appName
+            ? "Opening " + appName + "…"
+            : "Requesting the app launch…",
     );
     try {
       const result = await invoke("apply_proposal", reviewedTask === null ? { id } : { id, reviewedTask });
@@ -124,7 +134,7 @@ export function bindConsentCards(
         state.typedDraft = false;
       }
       renderStatus();
-      if (reviewedTask === null) status(result);
+      if (search || reviewedTask === null) status(result);
       else if (!showContinuation(id, draft, reviewedTask))
         status(result + " I couldn’t verify a unique window to continue. Select it in More.");
     } catch (e) {
@@ -736,6 +746,36 @@ export function bindConsentCards(
       return showDocumentReview({ id, from: "", to: plan.body, title: plan.title });
     } else if (plan.kind === "edit_document_copy") {
       return showDocumentReview({ id, from: plan.from, to: plan.to });
+    } else if (plan.kind === "window_action" && plan.tool?.operation === "search_site") {
+      const { host, query } = plan.tool;
+      const draft = $("request").value;
+      const epoch = state.epoch;
+      if (!originalTask || originalTask !== (state.voiceDraft || draft.trim()) ||
+          state.image || hasVoice() || reply.automatic || state.smokeMode ||
+          !host || !query || state.session.capabilities.platform !== "macos")
+        return stopAll("Ask for the search again in a new task.");
+      if (!state.session.capabilities.global_stop) return showPermission("input");
+      $("sharing").hidden = true;
+      state.scopeReview = "search";
+      heading.textContent = "Search " + host + "?";
+      body.textContent = query;
+      details.textContent =
+        "This sends the words above to " + host + " in a separate, signed-out Chrome window. Your existing tabs stay untouched. No page content goes to the model.";
+      choice("Search once", () => {
+        if (epoch !== state.epoch || id !== state.proposalId || id !== state.session.turn_id ||
+            state.planning || state.issuing || state.busy || state.image || hasVoice() ||
+            state.hiddenComposer || state.session.private || state.livePhase !== "idle" ||
+            state.scopeReview !== "search" || draft !== $("request").value) return;
+        return applyLaunch(id, { reviewedTask: originalTask, search: true });
+      }, true);
+      choice("Cancel", () => {
+        if (state.scopeReview === "search" && id === state.proposalId && epoch === state.epoch)
+          return stopAll("Cancelled. No search was sent.");
+      });
+      status("Check the website and search terms. This choice expires in one minute.");
+      controls();
+      resize();
+      return;
     } else if (plan.kind === "window_action") {
       if (state.session.capabilities.platform === "macos" && !state.session.capabilities.accessibility)
         return showPermission("accessibility");
@@ -776,7 +816,7 @@ export function bindConsentCards(
       status("No app was opened.", true);
     } else {
       showAnswer(reply, { $, state, choice, draftFromAnswer, reviewDestination });
-      status("Informational reply only.");
+      status("You can edit your request and try again.");
     }
 
     choice("Clear", () => stopAll());

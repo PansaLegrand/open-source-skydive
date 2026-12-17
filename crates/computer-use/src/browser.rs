@@ -1,6 +1,7 @@
 //! Host-bound navigation for isolated browsers. The driver supplies opaque,
 //! allowlisted destinations. The planner receives only element IDs and labels.
 mod list;
+pub mod search;
 pub use list::{ListTool, Viewport};
 use serde::Deserialize;
 use skydive_controller::{ActionPermit, Armed, Controller, Decision, Mode, View};

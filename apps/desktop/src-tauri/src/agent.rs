@@ -208,6 +208,10 @@ pub enum SourceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WindowTool {
+    SearchSite {
+        host: String,
+        query: String,
+    },
     Press {
         element_id: String,
     },

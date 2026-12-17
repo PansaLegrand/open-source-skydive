@@ -66,6 +66,18 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
         ),
         "clarify" => (0, typed!(Clarify,question:String,candidates:Vec<String>)),
         "inspect_control" => (0, typed!(InspectControl,element_id:String)),
+        "search_site" => (1, |raw| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                host: String,
+                query: String,
+            }
+            let Args { host, query } = serde_json::from_str(raw).map_err(|_| INVALID)?;
+            Ok(Plan::WindowAction {
+                tool: WindowTool::SearchSite { host, query },
+            })
+        }),
         "open_app" => (1, typed!(OpenApp,app:String)),
         "open_for_task" => (1, typed!(OpenForTask,app:String)),
         "create_document" => (1, typed!(CreateDocument,app:String,body:Option<String>)),
@@ -97,6 +109,7 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
     let string = json!({"type":"string"});
     let nullable = json!({"type":["string","null"]});
     let props = match name {
+        "search_site" => json!({"host":string,"query":string}),
         "move_files" => {
             json!({"folder":nullable,"count":{"type":["integer","null"],"minimum":1,"maximum":32}})
         }
@@ -240,6 +253,7 @@ pub(crate) fn restrict(
     // The model can request review with edit_draft, including on sparse editors.
     let actions = std::cell::OnceCell::new();
     tools.retain_mut(|schema| match schema["name"].as_str() {
+        Some("search_site")=>cfg!(target_os="macos"),
         Some("read_window")=>obs.is_some(),
         Some("guide_element")=> !available.is_empty(),
         Some("clarify")=> available.len()>=2,
@@ -582,4 +596,41 @@ fn scoped_actions_never_offer_an_ambiguous_disabled_or_offscreen_id() {
         Some("inspect_control" | "guide_element" | "clarify")
     )));
     assert!(!tools.iter().any(|s| s.to_string().contains("current-")));
+}
+
+#[test]
+fn site_search_has_one_binding_and_no_ambient_scope() {
+    use crate::agent::{Menu, Profile};
+    let raw = r#"{"host":"www.example.org","query":"test"}"#;
+    let (_, plan) = bind("search_site", raw).unwrap();
+    assert!(Menu::reference(Profile::Task).contains(&plan));
+    for p in [
+        Profile::Launch,
+        Profile::Progress,
+        Profile::Text,
+        Profile::Checked,
+        Profile::Vision,
+        Profile::Guide,
+        Profile::Links,
+        Profile::Source,
+    ] {
+        assert!(!Menu::reference(p).contains(&plan));
+    }
+    for invalid in [
+        r#"{"host":"www.example.org","host":"other.com","query":"test"}"#,
+        r#"{"host":"www.example.org","query":"test","url":"https://example.org"}"#,
+        r#"{"host":"www.example.org","query":"test","approved":true}"#,
+    ] {
+        assert!(bind("search_site", invalid).is_err());
+    }
+    assert!(bind(
+        "window_action",
+        r#"{"tool":{"operation":"search_site","host":"www.example.org","query":"test"}}"#
+    )
+    .is_err());
+    let ctx = crate::agent::DesktopContext {
+        platform: "macos",
+        ..Default::default()
+    };
+    assert!(crate::agent::validate_with_context(plan, None, Some(&ctx), true).is_err());
 }

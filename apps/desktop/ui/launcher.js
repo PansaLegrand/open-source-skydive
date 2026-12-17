@@ -683,6 +683,7 @@ async function requestPlan(
   taskTurn = null,
   excerptTurn = null,
   review = null,
+  continueActions = false,
 ) {
   state.planning = true;
   controls();
@@ -728,6 +729,7 @@ async function requestPlan(
       image: state.image,
       ...(review ? { reviewTurn: review.id, ...(review.labelsOnly ? { labelsOnly: true } : {}) } : {}),
       continueTurn,
+      ...(continueActions ? { continueActions: true } : {}),
       taskTurn,
       ...(excerptTurn === null ? {} : { excerptTurn }),
       expectedTurn: state.session.turn_id,

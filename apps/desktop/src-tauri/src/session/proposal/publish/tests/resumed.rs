@@ -1,0 +1,236 @@
+use super::*;
+
+#[tokio::test]
+async fn only_a_reviewed_launch_binds_the_new_target_to_a_window_step() {
+    for mode in [
+        "approved",
+        "takeover",
+        "stopped",
+        "renamed",
+        "no_task",
+        "unavailable",
+    ] {
+        let rt = build_runtime();
+        let mut scope = {
+            let mut s = lock_session(&rt);
+            let id = s.begin_turn().unwrap();
+            s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
+            request(id)
+        };
+        scope.continuing = true;
+        scope.priority = Some(assist::Priority::Synthetic(mode != "takeover"));
+        let w = assist::tests::target();
+        let tool = agent::WindowTool::Wider { app: None };
+        let mut obs = WindowObservation {
+            revision: 1,
+            captured_at_ms: 1,
+            window: w.clone(),
+            elements: vec![],
+            cursor: None,
+            semantic_available: true,
+        };
+        if mode == "renamed" {
+            obs.window.title.push('!');
+        }
+        let plan = Plan::WindowAction { tool: tool.clone() };
+        let goal = "Open the app, widen its window and then scroll";
+        let outcome = Outcome {
+            fresh_obs: Some(obs),
+            destination: (mode != "unavailable")
+                .then(|| native::focus::Focus::bind(&w, std::slice::from_ref(&w)).unwrap()),
+            remaining: (mode != "no_task").then(|| window_task::Task::new(goal, &w, None).unwrap()),
+            ..completed(plan)
+        };
+        if mode == "stopped" {
+            lock_session(&rt).stop_all();
+        }
+        let result = finish(&rt, scope, goal.into(), Ok(outcome));
+        let mut session = lock_session(&rt);
+        if mode == "approved" {
+            let reply = result.unwrap();
+            assert!(reply.more_steps);
+            assert_eq!(reply.automatic, Some(routine::Automatic::Window));
+            assert!(session
+                .reviews
+                .pending_tool
+                .as_ref()
+                .unwrap()
+                .activation
+                .is_some());
+            assert!(session.take_step(scope.id, &tool, &w).is_ok());
+            assert!(session.take_step(scope.id, &tool, &w).is_err());
+        } else {
+            assert!(result.is_err());
+            assert!(session.reviews.pending_tool.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn search_review_is_never_automatic_or_an_image_effect() {
+    for mode in [
+        "typed",
+        "voice",
+        "image",
+        "late",
+        "continuation",
+        "voice_question",
+        "progress",
+    ] {
+        let rt = build_runtime();
+        let mut scope = {
+            let mut s = lock_session(&rt);
+            let id = s.begin_turn().unwrap();
+            s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
+            request(id)
+        };
+        scope.has_image = mode == "image";
+        scope.continuing = mode == "continuation";
+        scope.advancing = mode == "progress";
+        scope.voice_only = mode == "voice" || mode == "voice_question";
+        scope.voice_task = mode == "voice";
+        if mode == "late" {
+            lock_session(&rt).stop_all();
+        }
+        let plan = Plan::WindowAction {
+            tool: agent::WindowTool::SearchSite {
+                host: "www.youtube.com".into(),
+                query: "sport".into(),
+            },
+        };
+        let result = finish(
+            &rt,
+            scope,
+            "search sport in youtube".into(),
+            Ok(completed(plan)),
+        );
+        let s = lock_session(&rt);
+        let supported = matches!(mode, "typed" | "voice");
+        assert_eq!(result.is_ok(), supported);
+        assert_eq!(s.reviews.search.is_some(), supported);
+        assert!(s.reviews.pending_tool.is_none() && s.reviews.pending_action.is_none());
+        assert!(result.is_err() || result.unwrap().automatic.is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_final_field_edit_needs_separate_review_and_cannot_be_substituted() {
+    let rt = build_runtime();
+    let w = assist::tests::target();
+    let mut scope = {
+        let mut s = lock_session(&rt);
+        s.target.selected_window = Some(Scope::from(&w));
+        let id = s.begin_turn().unwrap();
+        s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
+        request(id)
+    };
+    scope.advancing = true;
+    let goal = "Make the window wider and type a short title";
+    let task = window_task::Task::new(goal, &w, None).unwrap();
+    let mode = native::buffer::Mode::Insert;
+    let text = "Title".to_owned();
+    let plan = Plan::EditDraft {
+        mode,
+        text: text.clone(),
+    };
+    task.allow(&plan).unwrap();
+    assert!(task
+        .allow(&Plan::WindowAction {
+            tool: agent::WindowTool::EditText {
+                mode,
+                text,
+                element_id: "draft:1".into()
+            }
+        })
+        .is_err());
+    let reply = finish(
+        &rt,
+        scope,
+        goal.into(),
+        Ok(Outcome {
+            binding: Some(native::UiElement {
+                id: "draft:1".into(),
+                role: "DraftBuffer".into(),
+                label: "Focused".into(),
+                bounds: w.bounds,
+                enabled: true,
+                value: None,
+            }),
+            fresh_obs: Some(WindowObservation {
+                revision: 1,
+                captured_at_ms: 1,
+                window: w,
+                elements: vec![],
+                cursor: None,
+                semantic_available: true,
+            }),
+            ..completed(plan)
+        }),
+    )
+    .unwrap();
+    assert!(reply.automatic.is_none());
+    assert_eq!(reply.review.unwrap().kind, Kind::Edit);
+    let mut s = lock_session(&rt);
+    assert!(s.reviews.pending_tool.is_none());
+    assert!(consent::take(&mut s, reply.id, "a different request").is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+#[ignore = "One paid synthetic text request and a visible signed-out Chrome search. Simulated review."]
+async fn public_search_from_text() {
+    let rt = build_runtime();
+    let scope = {
+        let mut s = lock_session(&rt);
+        let id = s.begin_turn().unwrap();
+        s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
+        request(id)
+    };
+    let ctx = agent::DesktopContext {
+        platform: "macos",
+        catalog: launcher::AppCatalog {
+            apps: vec!["Google Chrome".into()],
+            default_browser: Some("Google Chrome".into()),
+        },
+        ..Default::default()
+    };
+    let task = "search sport in youtube";
+    let start = Instant::now();
+    let plan = agent::plan_with_menu(
+        &Settings::from_env(),
+        task,
+        &[],
+        &ctx,
+        None,
+        None,
+        agent::Menu::reference(agent::Profile::Task),
+        true,
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        plan,
+        Plan::WindowAction {
+            tool: agent::WindowTool::SearchSite {
+                host: "www.youtube.com".into(),
+                query: "sport".into()
+            }
+        }
+    );
+    let reply = finish(&rt, scope, task.into(), Ok(completed(plan))).unwrap();
+    assert!(reply.automatic.is_none());
+    eprintln!("search proposal {}ms", start.elapsed().as_millis());
+    let result = search::apply(rt.clone(), reply.id, Some(task.into())).await;
+    eprintln!(
+        "search result {result:?} total {}ms",
+        start.elapsed().as_millis()
+    );
+    assert!(result.is_ok());
+    assert!(search::apply(rt.clone(), reply.id, Some(task.into()))
+        .await
+        .is_err());
+    let s = lock_session(&rt);
+    assert!(!s.execution.issuing);
+    assert_eq!(s.controller.state(), ControllerState::Idle);
+}

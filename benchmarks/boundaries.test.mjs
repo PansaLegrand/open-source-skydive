@@ -52,3 +52,14 @@ test("inline Plan variants count once each, nested fields do not", () => {
   assert.throws(() => check(variant(18)), /18 variants/);
   assert.throws(() => check("pub enum Other { X }"), /locate/);
 });
+
+test("the browser pipe dependencies are restricted to the macOS driver", () => {
+  for (const name of ["libc", "serde_json", "tempfile"]) {
+    const packages = fixture();
+    const dep = {name, kind:null, target:'cfg(target_os = "macos")'};
+    packages[1].dependencies.push(dep);
+    checkBoundaries(packages);
+    dep.target = null;
+    assert.throws(() => checkBoundaries(packages), /unreviewed normal dependency/);
+  }
+});

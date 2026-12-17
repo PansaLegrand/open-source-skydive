@@ -194,7 +194,7 @@ impl Menu {
         }
         prompt
     }
-    pub(super) fn reference(profile: Profile) -> Self {
+    pub(crate) fn reference(profile: Profile) -> Self {
         Self {
             profile,
             decisions: catalog().profiles[&profile].decisions.clone(),
@@ -220,6 +220,9 @@ impl Plan {
             Self::GuideElement { .. } => "guide_element",
             Self::GuideRegion { .. } => "guide_region",
             Self::Clarify { .. } => "clarify",
+            Self::WindowAction {
+                tool: super::WindowTool::SearchSite { .. },
+            } => "search_site",
             Self::WindowAction { .. } => "window_action",
             Self::WindowStep { .. } => "window_step",
             Self::InspectControl { .. } => "inspect_control",

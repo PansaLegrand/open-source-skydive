@@ -44,6 +44,7 @@ pub(super) async fn run(
         approved,
         excerpt,
     } = inputs;
+    let acting = continuing && priority.is_some();
     if priority.is_some_and(|p| !p.current()) {
         return Err("Window switch interrupted.");
     }
@@ -80,6 +81,17 @@ pub(super) async fn run(
         excerpt.check(obs.as_ref().map(|f| &f.window))?;
     }
     let mut destination = approved.as_ref().and_then(|p| p.destination.clone());
+    if acting {
+        let current = obs.as_ref().ok_or("No verified window.")?;
+        let expected = expected_window.as_ref().ok_or("The app window changed.")?;
+        if expected.bounds != current.window.bounds || !current.semantic_available {
+            return Err("The app window changed or its controls are unavailable.");
+        }
+        let windows = tauri::async_runtime::spawn_blocking(native::list_windows)
+            .await
+            .map_err(|_| "Window lookup interrupted.")?;
+        destination = Some(continuation::action_target(expected, &windows, priority)?);
+    }
     let resumed = if let Some(p) = &approved {
         if labels_only {
             p.check(obs.as_ref().map(|v| &v.window))?;
@@ -178,7 +190,7 @@ pub(super) async fn run(
     let mut rows = Vec::new();
     if let Some(o) = obs.as_mut().filter(|o| {
         contextual
-            && !continuing
+            && (!continuing || acting)
             && !has_image
             && o.semantic_available
             && o.elements.iter().any(|e| e.role == "AXRow")
@@ -257,7 +269,7 @@ pub(super) async fn run(
         answer
     } else if let Some(plan) = resumed {
         plan
-    } else if continuing {
+    } else if continuing && !acting {
         let frame = obs.as_mut().ok_or("The launched window is unavailable.")?;
         let (worker, receipt) = launch_worker.ok_or("The original Pi session expired.")?;
         pi::Bridge::new(&result_rt, &event_app, id)
@@ -303,11 +315,15 @@ pub(super) async fn run(
             (_, true, false) => agent::Profile::Text,
             _ => agent::Profile::Task,
         };
-        let prompt = progress
-            .as_ref()
-            .map_or_else(|| input.clone(), window_task::Task::prompt);
+        let prompt = if acting {
+            format!("VERIFIED_STEPS [verified app launch]. The user approved routine window actions only. Never repeat the launch or claim the whole task is complete. Original request: {input}")
+        } else {
+            progress
+                .as_ref()
+                .map_or_else(|| input.clone(), window_task::Task::prompt)
+        };
         let preview = |preview: &Plan| {
-            if let Some(correlation) = preview_id.filter(|_| !advancing) {
+            if let Some(correlation) = preview_id.filter(|_| !advancing && !continuing) {
                 if lock_session(&result_rt).current(id)
                     && matches!(
                         preview,
@@ -326,7 +342,9 @@ pub(super) async fn run(
             }
         };
         let snapshot = obs.as_ref().filter(|_| !reading);
-        let resume = if let Some(receipt) = task_turn {
+        let resume = if acting {
+            Some(launch_worker.ok_or("The launch review expired.")?)
+        } else if let Some(receipt) = task_turn {
             let waiting = progress
                 .as_mut()
                 .and_then(|task| task.paused.take())
@@ -342,7 +360,22 @@ pub(super) async fn run(
             && snapshot.is_some_and(|o| {
                 o.semantic_available && o.elements.iter().any(native::has_binary_control_shape)
             });
+        let approved_target = destination.as_ref().filter(|_| acting);
+        let recheck_launch = || async {
+            if let Some(target) = approved_target {
+                let windows = tauri::async_runtime::spawn_blocking(native::list_windows)
+                    .await
+                    .map_err(|_| "Window lookup interrupted.")?;
+                target.recheck(&windows)?;
+                continuation::action_target(target.window(), &windows, priority)?;
+                if !lock_session(runtime).current(id) {
+                    return Err("Task stopped.");
+                }
+            }
+            Ok(())
+        };
         let inspect = |element_id: String| async move {
+            recheck_launch().await?;
             let frame = snapshot
                 .ok_or("Choose a window before inspecting a control.")?
                 .clone();
@@ -383,6 +416,7 @@ pub(super) async fn run(
                     run.recheck(rt, id, &snapshot.ok_or("Missing window.")?.window)
                         .await?;
                 }
+                recheck_launch().await?;
                 agent::plan_with_menu(
                     cfg, &query, history, context, snapshot, image, menu, true, preview,
                 )
@@ -396,7 +430,7 @@ pub(super) async fn run(
             bridge = bridge.resume(waiting, receipt);
         }
         let report = |checks: &[String]| {
-            if let Some(correlation) = preview_id.filter(|_| !advancing) {
+            if let Some(correlation) = preview_id.filter(|_| !advancing && !continuing) {
                 let message = serde_json::json!({
                     "id": correlation,
                     "text": format!("Checked {}", checks.join(" · "))
@@ -407,6 +441,16 @@ pub(super) async fn run(
         let (result, checks, waiting) = bridge
             .run(&prompt, can_inspect, infer, inspect, report)
             .await?;
+        if acting {
+            recheck_launch().await?;
+            let run = window_task::Task::new(
+                &input,
+                &snapshot.ok_or("Missing window.")?.window,
+                request_date,
+            )?;
+            run.allow(&result)?;
+            progress = Some(run);
+        }
         paused = waiting;
         evidence = checks;
         result
@@ -486,7 +530,7 @@ pub(super) async fn run(
     }
     let mut remaining = None;
     if let Plan::WindowStep { tool } = plan {
-        if !contextual || continuing || has_image {
+        if !contextual || (continuing && !acting) || has_image {
             return Err("Choose a window for this task.");
         }
         let w = &obs.as_ref().ok_or("Select a window for this task.")?.window;
@@ -552,7 +596,7 @@ pub(super) async fn run(
     let mut row = None;
     if let Some(o) = obs
         .as_ref()
-        .filter(|_| !continuing && !has_image && contextual)
+        .filter(|_| (!continuing || acting) && !has_image && contextual)
     {
         let target = match &plan {
             Plan::WindowAction {
@@ -580,7 +624,7 @@ pub(super) async fn run(
     }
     // Bind the completed proposal to a fresh native control and state.
     let checks = evidence.labels();
-    let review = if !continuing
+    let review = if (!continuing || acting)
         && (!advancing || matches!(plan, Plan::WindowAction { .. }))
         && contextual
         && !has_image

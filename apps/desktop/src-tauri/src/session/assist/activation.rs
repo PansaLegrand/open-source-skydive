@@ -1,5 +1,5 @@
 //! An approved change of window gets a separate one-use focus permit.
-//! Even a verified focus receipt cannot authorize the requested resize.
+//! The requested control or resize always needs a separate permit.
 use super::*;
 use native::focus::Focus;
 
@@ -73,7 +73,7 @@ pub(super) fn issue(
     result?;
     if decision != Decision::Verified {
         return Err(
-            "Could not verify focus. Inspect the window before continuing. No resize sent.",
+            "Could not verify focus. Inspect the window before continuing. No window action sent.",
         );
     }
     if !s.current(turn) || !dispatch::selected_window(&s, destination.window()) || !active() {
