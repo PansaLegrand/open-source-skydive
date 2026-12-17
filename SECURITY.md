@@ -20,6 +20,8 @@ Before an effect, the model can receive one additional request to reconsider a p
 
 Event monitoring accepts a direct macOS listening grant or current Accessibility trust plus a successful check for a listen-only keyboard event tap. The probe never attaches to a run loop or consumes input. Positive probes expire after half a second, and a failed trust check invalidates the cached proof. The global Stop thread polls only Escape while active. Action paths must recheck access and still validate takeover timing.
 
+Search approval uses the same short gesture check as focus handoff. Before any browser action, one pointer motion of at most one point in the first 110 ms may finish the click. A discrete input or other movement stops the operation. Strict takeover detection starts before the gesture check finishes and stays active during inference and dispatch. No interruption automatically approves another attempt.
+
 ## Local Pi worker
 
 The same worker can wait for approval and resume the exact task after a verified change. Tool calls carry a scoped token and a short public activity label. Each iteration may share the original request, approved scope and a compact description of verified steps with the configured provider. A verified editor, launch or search can return to the desktop menu for another decision using the task and app inventory. The resumed menu cannot launch another app directly or inherit the previous window or screen. Each new resource needs its own review. The active worker can traverse up to four resource scopes. Each resource permits up to eight tool invocations plus a result decision. Window tasks retain the separate ten-operation bound. A hosted run may incur multiple charges.

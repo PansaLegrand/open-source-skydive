@@ -121,6 +121,29 @@ export async function searchReview(t, fixture) {
     } else assert.equal(await f.button("Search once").count(), 0);
   }
 
+  for (const mode of ["enter", "space", "blur", "stop"]) {
+    const f = await fixture(t);
+    await f.submit(task);
+    await f.deliver(0, { plan: { kind: "window_action", tool } });
+    const submit = f.button("Search once");
+    await submit.focus();
+    assert.match(await f.page.locator("#result").innerText(), /pointer still/);
+    const key = mode === "space" ? "Space" : "Enter";
+    await f.page.keyboard.down(key);
+    if (key === "Enter") await f.page.keyboard.down(key);
+    assert.equal(f.launches.length, 0);
+    if (mode === "blur") {
+      await f.button("Cancel").focus();
+      await submit.focus();
+    }
+    if (mode === "stop") await f.page.keyboard.press("Escape");
+    await f.page.keyboard.up(key);
+    if (mode === "enter" || mode === "space") {
+      await f.eventually(() => f.launches.length === 1);
+      assert.deepEqual(f.launches, [{ id: f.plans[0].id, reviewedTask: task }]);
+    } else assert.equal(f.effects.length, 0);
+  }
+
   for (const mode of ["cancel", "edit", "accept", "voice"]) {
     const f = await fixture(t);
     if (mode === "voice") {

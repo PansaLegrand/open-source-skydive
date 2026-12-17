@@ -30,11 +30,28 @@ export function showSearchReview(reply, task, ui) {
       $("details").textContent =
         "Allow a search on " + host + " in a separate signed-out Chrome window. " + session.model +
         " chooses each step using your request, approved terms and basic control states. Up to eight actions and a result review. No page text or screenshots.";
-      choice("Search once", () => {
+      const submit = choice("Search once", () => {
         if (!current() || pending || !state.session.capabilities.global_stop) return;
         return applyLaunch(id, { reviewedTask: task, search: true });
       }, true);
-      status("Check the website and search terms. Approval expires one minute after the original proposal.");
+      // Enter normally clicks on keydown. Its matching keyup would look
+      // like a new user action to the native takeover monitor. Activate
+      // on release instead, just like the native Space and pointer paths.
+      let pressed = false;
+      submit.onkeydown = event => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        if (!event.repeat) pressed = current() && !event.isComposing;
+      };
+      submit.onblur = () => { pressed = false; };
+      submit.onkeyup = event => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        const active = pressed && document.activeElement === submit && document.hasFocus();
+        pressed = false;
+        if (active && !event.isComposing && submit.isConnected && current()) submit.click();
+      };
+      status("After approving, leave the pointer still. Moving or typing stops the search. Approval expires in one minute.");
     } else {
       $("heading").textContent = "Global stop needed to search " + host;
       $("details").textContent =

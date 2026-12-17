@@ -92,6 +92,31 @@ fn direct_tracking_latches_bystanders_title_motion_input_and_sample_loss() {
 }
 
 #[test]
+fn approval_release_can_share_a_clock_tick_but_real_takeover_survives_settling() {
+    let end = Duration::from_millis(115);
+    let ms = Duration::from_millis;
+    assert!(settled(end, ms(115), 0, 0., true));
+    let same_tick = end + Duration::from_micros(890);
+    assert!(settled(same_tick, ms(115), 0, 0., true));
+    assert!(!settled(same_tick, ms(115), 0, 0., false));
+    assert!(settled(end, ms(116), 0, 0., true));
+    assert!(settled(end, ms(5), 1, 1., true));
+    // A second or late movement, a cursor jump, or any discrete input fails.
+    for (age, count, distance, motion) in [
+        (110, 2, 0., true),
+        (110, 1, 1.1, true),
+        (4, 1, 0.5, true),
+        (110, 1, 0.5, false),
+        (115, 0, 0., false),
+        (120, 0, 2., true),
+        (112, 0, 0., true),
+        (120, 0, f64::NAN, true),
+    ] {
+        assert!(!settled(end, ms(age), count, distance, motion));
+    }
+}
+
+#[test]
 fn only_one_small_confirming_motion_is_eligible_before_yield() {
     let at = Duration::from_millis(60);
     assert!(tiny_motion(1, 1., true, at));

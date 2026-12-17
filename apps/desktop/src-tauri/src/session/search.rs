@@ -66,6 +66,8 @@ fn take(s: &mut Session, id: u64, task: Option<&str>) -> Answer<Goal> {
 #[cfg(any(test, target_os = "macos"))]
 mod conversation;
 #[cfg(any(test, target_os = "macos"))]
+mod interruption;
+#[cfg(any(test, target_os = "macos"))]
 use pi::tools::Channel;
 
 pub(super) async fn apply(
@@ -109,26 +111,34 @@ pub(super) async fn execute(
     if !native::browser::search::Chrome::installed() {
         return Err(UNAVAILABLE);
     }
-    let priority = native::focus::Priority::capture().map_err(|_| {
-        "I couldn’t verify global Stop. Recheck access under Ink & diagnostics. Nothing opened."
-    })?;
+    // Finish the click before the first browser-planning call. Start
+    // strict observation *before* closing the gesture check so even input
+    // at the boundary invalidates the task. Never reset it during a search.
+    let gesture = focus::Confirmation::start().ok_or(interruption::ACCESS)?;
+    tokio::time::sleep(focus::Confirmation::INTERVAL).await;
+    let priority = native::focus::Priority::capture().map_err(|_| interruption::ACCESS)?;
+    let settled = gesture.finished();
+    if !lock_session(rt).current(id) {
+        return Err(CHANGED);
+    }
+    interruption::ready(settled)?;
     let start = Instant::now();
-    tokio::time::sleep(Duration::from_millis(220)).await;
+    let stop = interruption::Watch::default();
+    let guard = stop.clone();
     let driver = Arc::new(Mutex::new(native::browser::search::Chrome::default()));
     let session = conversation::SessionRun {
         rt: rt.clone(),
         turn: id,
         goal,
         task: task.ok_or(STALE)?,
-        uninterrupted: move || {
-            start.elapsed() < Duration::from_secs(180) && priority.uninterrupted()
-        },
+        uninterrupted: move || guard.clear(start.elapsed(), || priority.check_input()),
     };
     let mut result = session.run(driver.clone(), worker, &*cfg).await;
-    if result.is_err() && !priority.uninterrupted() {
-        result = Err("Input detected. Search interrupted. Check the browser before retrying.");
-    } else if result.is_err() && start.elapsed() >= Duration::from_secs(180) {
-        result = Err("The search timed out. Check the browser before asking again.");
+    // Never sample input after an error and overwrite it with a later event.
+    // An uncertain controller receipt always takes precedence.
+    if result.is_err() && lock_session(rt).controller.state() == ControllerState::Idle {
+        let opened = driver.lock().map_or(true, |tab| tab.has_window());
+        result = result.map_err(|reason| stop.reason(reason, opened));
     }
     #[cfg(not(test))]
     if let Some(tab) = Arc::into_inner(driver) {

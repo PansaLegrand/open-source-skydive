@@ -2,6 +2,14 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.13
+
+**18 December 2026 · Mac · Core B/C.** The operator reported an interruption immediately after clicking **Search once**. The previous search timer started before a 220 ms pause. A click release in the same millisecond or a slight pointer movement could stop the search. The original event was not recorded. The old error path sampled input again after a failure and could obscure an unrelated error.
+
+[Approval checks](../apps/desktop/src-tauri/src/session/focus/tests.rs) exercise a shared clock tick, a single small motion, a second or late movement, changed cursor position and a concurrent button or keyboard event. [Search checks](../apps/desktop/src-tauri/src/session/search/interruption.rs) distinguish lost access, timeout, early takeover and failure without a takeover. The [launcher replay](../benchmarks/interaction/launch-review.mjs) tests Enter release, held Enter, Space, blur, Stop, pointer clicks and one-use approval.
+
+**One authorized visible Chrome trial.** The [native test](../apps/desktop/src-tauri/src/session/proposal/publish/tests/resumed.rs) used synthetic text “search sport in youtube”, a simulated confirmation and real input monitoring. The Kie Responses model gpt-6-sol requested search access in 8.77 seconds, then chose to open an isolated window, navigate, fill and submit. The driver verified the reviewed query and visible result links. One attempt succeeded in 58.88 seconds, with six calls and 4,316 reported tokens. Cost was unavailable. The test closed its temporary profile. A final sub-millisecond comparison adjustment was tested offline. This does not qualify physical clicking, voice or real takeover.
+
 ## Developer preview 0.7.3-dev.12
 
 **17 December 2026 · Mac · M1 permission identity.** After a grant and restart, dev.11 still displayed Controls and Global stop off. The running bundle passed signature verification. macOS privacy diagnostics were matching a previous executable hash and rejected the app with OSStatus −67050. The managed preview now has a dedicated bundle identifier ending in `.preview` and the display name **Skydive Preview**. The old ad-hoc packaging identifier stays separate. Two different executables using the new identifier passed the same certificate requirement after a restart. macOS listed the new entry separately, using the same app filename as the older entry. The first access probe reported controls and global Stop off while the new entry was disabled. No privacy database or trust settings were edited.

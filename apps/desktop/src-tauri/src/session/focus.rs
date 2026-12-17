@@ -444,30 +444,76 @@ fn tiny_motion(moves: u32, distance: f64, only_motion: bool, when: Duration) -> 
     only_motion && moves == 1 && distance <= 1.0 && when <= Duration::from_millis(110)
 }
 
-// Resolve the confirming gesture while Skydive still owns focus. Do not
-// introduce an input grace period during handoff, preview or dispatch.
+// Sample both ends of an approval before dispatch. A click release and
+// the start of the native turn can occupy the same millisecond. Movement
+// is eligible only during this settling step, never during the task.
+#[cfg(target_os = "macos")]
+pub(super) struct Confirmation {
+    start: Instant,
+    moves: u32,
+    pointer: native::Point,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn settled(
+    elapsed: Duration,
+    latest: Duration,
+    moves: u32,
+    distance: f64,
+    only_motion: bool,
+) -> bool {
+    if !only_motion || !distance.is_finite() {
+        return false;
+    }
+    if moves == 0 {
+        // Quartz age was rounded down to whole milliseconds. Compare at
+        // the same precision only after independently ruling out key,
+        // button, wheel and pointer events during this interval.
+        return distance == 0. && latest.as_millis() >= elapsed.as_millis();
+    }
+    tiny_motion(moves, distance, only_motion, elapsed.saturating_sub(latest))
+}
+
+#[cfg(target_os = "macos")]
+impl Confirmation {
+    pub(super) const INTERVAL: Duration = Duration::from_millis(115);
+    pub(super) fn start() -> Option<Self> {
+        let start = Instant::now();
+        // SAFETY: only a motion count, no key data or input posting.
+        let moves = unsafe { skydive_motion_count() };
+        let pointer = native::cursor_position()?;
+        Some(Self {
+            start,
+            moves,
+            pointer,
+        })
+    }
+
+    pub(super) fn finished(self) -> Option<bool> {
+        let after = native::cursor_position()?;
+        let distance = (self.pointer.x - after.x).hypot(self.pointer.y - after.y);
+        let elapsed = self.start.elapsed();
+        let latest = Duration::from_millis(native::physical_input_age_ms()?);
+        // SAFETY: only event counts and ages. Each discrete event including
+        // a new click, drag, scroll or keypress independently vetoes dispatch.
+        let (moves, motion) = unsafe {
+            (
+                skydive_motion_count().wrapping_sub(self.moves),
+                skydive_only_motion(self.start.elapsed().as_secs_f64()),
+            )
+        };
+        Some(settled(elapsed, latest, moves, distance, motion))
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn settle_click() -> Answer<()> {
-    let start = Instant::now();
-    // SAFETY: these read only event counts and ages, never key data.
-    let count = unsafe { skydive_motion_count() };
-    let before = native::cursor_position().ok_or(PAUSED)?;
-    std::thread::sleep(Duration::from_millis(115));
-    let elapsed = start.elapsed();
-    let latest = Duration::from_millis(native::physical_input_age_ms().ok_or(PAUSED)?);
-    if latest >= elapsed {
-        return Ok(());
-    }
-    let after = native::cursor_position().ok_or(PAUSED)?;
-    let distance = (before.x - after.x).hypot(before.y - after.y);
-    let (moves, motion) = unsafe {
-        (
-            skydive_motion_count().wrapping_sub(count),
-            skydive_only_motion(start.elapsed().as_secs_f64()),
-        )
-    };
-    tiny_motion(moves, distance, motion, elapsed.saturating_sub(latest))
-        .then_some(())
+    let confirmation = Confirmation::start().ok_or(PAUSED)?;
+    std::thread::sleep(Confirmation::INTERVAL);
+    confirmation
+        .finished()
+        .filter(|clear| *clear)
+        .map(|_| ())
         .ok_or(PAUSED)
 }
 

@@ -39,13 +39,21 @@ impl Priority {
     }
 
     pub fn uninterrupted(&self) -> bool {
+        self.check_input() == Some(true)
+    }
+
+    /// None means access was lost. It must stop the operation without
+    /// claiming that the user moved the pointer or pressed a key.
+    pub fn check_input(&self) -> Option<bool> {
         #[cfg(windows)]
         {
-            same_input(self.approved, self.input, crate::windows::priority_sample())
+            let sample = crate::windows::priority_sample()?;
+            Some(same_input(self.approved, self.input, Some(sample)))
         }
         #[cfg(not(windows))]
         {
-            quiet_since(crate::physical_input_age_ms(), self.approved.elapsed())
+            let age = crate::physical_input_age_ms()?;
+            Some(quiet_since(Some(age), self.approved.elapsed()))
         }
     }
 }

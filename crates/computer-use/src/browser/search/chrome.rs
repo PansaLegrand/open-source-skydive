@@ -34,6 +34,9 @@ impl Chrome {
     pub fn installed() -> bool {
         std::path::Path::new(pipe::BIN).is_file()
     }
+    pub fn has_window(&self) -> bool {
+        self.tab.is_some()
+    }
     pub fn hand_back(mut self) {
         if let Some(tab) = self.tab.take() {
             tab.hand_back();
