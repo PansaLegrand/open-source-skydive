@@ -1,5 +1,5 @@
-//! Classic Win32 Notepad only. Packaged app redirection, existing process,
-//! restored tabs, RichEdit, password controls and file-backed titles fail closed.
+//! Classic Win32 Notepad and verified packaged Notepad have independent proofs.
+mod modern;
 use crate::{editor::Result, WindowInfo};
 use ::windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
@@ -9,7 +9,7 @@ use ::windows::Win32::{
         GUITHREADINFO, GWL_STYLE, SMTO_ABORTIFHUNG, WM_GETTEXT, WM_GETTEXTLENGTH, WS_DISABLED,
     },
 };
-const CHANGED: &str = "Notepad is not a fresh empty classic editor.";
+const CHANGED: &str = "Notepad did not expose a verified unsaved editor.";
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetSystemDirectoryW(path: *mut u16, size: u32) -> u32;
@@ -36,10 +36,51 @@ pub(crate) fn launch(active: &dyn Fn() -> bool) -> Result<Option<u32>> {
     if !editor.is_absolute() || !active() {
         return Err(CHANGED);
     }
-    let child = std::process::Command::new(editor)
+    if crate::list_windows()
+        .iter()
+        .any(|w| modern::packaged(w.pid))
+        || !active()
+    {
+        return Err(CHANGED);
+    }
+    let started = modern::timestamp();
+    let mut child = std::process::Command::new(editor)
         .spawn()
         .map_err(|_| CHANGED)?;
-    Ok(Some(child.id()))
+    // A cold System32 launch can be redirected to the packaged app.
+    // Require a new, unambiguous foreground window and single empty tab.
+    for _ in 0..60 {
+        if !active() {
+            return Ok(None);
+        }
+        let all = crate::list_windows();
+        if all.iter().any(|w| w.pid == child.id() && is_classic(w)) {
+            return Ok(Some(child.id()));
+        }
+        let mut packaged = all
+            .iter()
+            .filter(|w| w.app_name.eq_ignore_ascii_case("notepad") && modern::packaged(w.pid));
+        if let Some(w) = packaged.next() {
+            if packaged.next().is_some() || !modern::started_since(w.pid, started) {
+                return Ok(None);
+            }
+            if w.pid != child.id() {
+                match child.try_wait() {
+                    Ok(Some(status)) if status.success() => {}
+                    Ok(None) => {
+                        std::thread::sleep(std::time::Duration::from_millis(60));
+                        continue;
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            if w.is_focused && buffer(w, "").is_some() {
+                return Ok(Some(w.pid));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    Ok(None)
 }
 
 fn class(hwnd: HWND) -> Option<String> {
@@ -104,6 +145,16 @@ fn focused(w: &WindowInfo) -> Option<HWND> {
     }
 }
 pub(crate) fn buffer(w: &WindowInfo, text: &str) -> Option<u64> {
+    if modern::packaged(w.pid) {
+        let state = modern::read(w, true, true)?;
+        return (state
+            .text
+            .iter()
+            .copied()
+            .eq(text.replace('\n', "\r\n").encode_utf16())
+            && (!text.is_empty() || !w.title.starts_with('*')))
+        .then_some(state.document);
+    }
     let hwnd = focused(w)?;
     if text.is_empty() && w.title.starts_with('*') {
         return None;
@@ -125,6 +176,14 @@ pub(crate) fn fill(
     text: &str,
     active: &dyn Fn() -> bool,
 ) -> Result<()> {
+    if modern::packaged(w.pid) {
+        let state = modern::read(w, true, true)
+            .filter(|t| t.text.is_empty() && t.document == identity)
+            .ok_or(CHANGED)?;
+        let edit = crate::buffer::Edit::bind(w, state, crate::buffer::Mode::Insert, text)?;
+        modern::change(w, &edit, active)?;
+        return Ok(());
+    }
     const EM_REPLACESEL: u32 = 0x00c2;
     let data: Vec<_> = text
         .replace('\n', "\r\n")
@@ -186,6 +245,9 @@ pub(crate) fn read_buffer(w: &WindowInfo, focus: bool) -> Option<crate::buffer::
     if super::word::is_word(w.pid) {
         return super::word::buffer(w, focus);
     }
+    if modern::packaged(w.pid) {
+        return modern::read(w, focus, false);
+    }
     let child = selected(w, focus)?;
     let n = send(child, WM_GETTEXTLENGTH, 0, 0)?;
     if n > 16384 {
@@ -215,6 +277,9 @@ pub(crate) fn edit(
 ) -> Result<Option<u64>> {
     if super::word::is_word(w.pid) {
         return super::word::edit(w, op, active);
+    }
+    if modern::packaged(w.pid) {
+        return modern::change(w, op, active);
     }
     let hwnd = focused(w).ok_or(CHANGED)?;
     op.check(w)?;

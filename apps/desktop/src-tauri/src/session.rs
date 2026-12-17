@@ -441,6 +441,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
             question,
             candidates,
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
+        Plan::MovePair { .. } => "Proposed organizing two files".into(),
         Plan::ReadWindow { .. } => "Proposed reading the selected window".into(),
         Plan::EditDraft { .. } => "Proposed an unsaved text edit".into(),
         Plan::OpenForTask { app } => format!("Proposed opening {app} as a first step"),
@@ -534,7 +535,8 @@ fn build_marks(
                 tracked_region = Some(TrackedRegion);
             }
         }
-        Plan::ReadWindow { .. }
+        Plan::MovePair { .. }
+        | Plan::ReadWindow { .. }
         | Plan::EditDraft { .. }
         | Plan::OpenApp { .. }
         | Plan::FollowLink { .. }
@@ -1244,7 +1246,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
             let prior = snapshot_key(&marks);
             let probe = tauri::async_runtime::spawn_blocking(move || {
                 if let Some(root) = walk {
-                    let Some(current) = native::group::snapshot(&root, id)? else {
+                    let Some(current) = root.snapshot(id)? else {
                         return Ok(None);
                     };
                     let window = &current.window;

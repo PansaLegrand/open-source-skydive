@@ -1121,17 +1121,31 @@ const CF_RANGE: u32 = 4;
 fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::Snapshot)> {
     unsafe extern "C" {
         fn skydive_editor_pid(pages: bool) -> i32;
+        fn skydive_pages_body(
+            pid: i32,
+            window: u64,
+            focused: bool,
+            text: *const u16,
+            len: i32,
+        ) -> u64;
     }
-    if unsafe { skydive_editor_pid(false) } != w.pid as i32 {
+    let pages = unsafe { skydive_editor_pid(true) } == w.pid as i32;
+    if !pages && unsafe { skydive_editor_pid(false) } != w.pid as i32 {
         return None;
     }
     let root = check_scope(w, focus).ok()?;
     // Require explicit evidence of no represented file. AX timeouts are
     // never an unsaved-state signal.
-    if !matches!(
-        unsafe { ax_attr_result(root.as_ptr(), "AXDocument") },
-        Err(-25212)
-    ) || unsafe { ax_attr(root.as_ptr(), "AXURL") }.is_some()
+    let unsaved = match unsafe { ax_attr_result(root.as_ptr(), "AXDocument") } {
+        Err(-25212) => true,
+        Err(-25205) => pages,
+        _ => false,
+    };
+    if !unsaved
+        || !matches!(
+            unsafe { ax_attr_result(root.as_ptr(), "AXURL") },
+            Err(-25212 | -25205)
+        )
     {
         return None;
     }
@@ -1169,10 +1183,22 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
             return None;
         }
         let mut key = DefaultHasher::new();
+        let text: Vec<_> = value.encode_utf16().collect();
+        if pages {
+            if text.len() > 16384 {
+                return None;
+            }
+            let token =
+                skydive_pages_body(w.pid as i32, w.id, focus, text.as_ptr(), text.len() as i32);
+            if token == 0 {
+                return None;
+            }
+            token.hash(&mut key);
+        }
         (w.pid, CFHash(root.as_ptr()), CFHash(p)).hash(&mut key);
         crate::buffer::Snapshot {
             document: key.finish(),
-            text: value.encode_utf16().collect(),
+            text,
             selection: (start, end),
             bounds,
         }

@@ -27,6 +27,7 @@
     "allow-organize-file",
     "allow-private-handoff",
     "allow-preview-source",
+    "allow-review-destination",
     "allow-apply-proposal",
     "allow-preview-text",
     "allow-follow-guide",

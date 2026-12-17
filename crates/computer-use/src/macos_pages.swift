@@ -10,13 +10,23 @@ private func code(_ name: String) -> UInt32 {
     return name.utf8.reduce(0) { ($0 << 8) | UInt32($1) }
 }
 
+private func spec(_ kind: String, _ form: String, _ key: Descriptor, _ parent: Descriptor? = nil) -> Descriptor? {
+    let record = Descriptor.record()
+    record.setDescriptor(Descriptor(typeCode: code(kind)), forKeyword: AEKeyword(keyAEDesiredClass))
+    record.setDescriptor(Descriptor(enumCode: code(form)), forKeyword: AEKeyword(keyAEKeyForm))
+    record.setDescriptor(key, forKeyword: AEKeyword(keyAEKeyData))
+    record.setDescriptor(parent ?? Descriptor.null(), forKeyword: AEKeyword(keyAEContainer))
+    return record.coerce(toDescriptorType: typeObjectSpecifier)
+}
+
 private struct Pages {
     let pid: Int32
     let target: Descriptor
 
-    init?(_ pid: Int32) {
+    init?(_ pid: Int32, foreground: Bool = true) {
         guard pid > 0, pid != getpid(), AXIsProcessTrusted(), CGPreflightListenEventAccess(),
-              let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == pid,
+              let app = NSRunningApplication(processIdentifier: pid),
+              !foreground || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               !app.isTerminated, app.bundleIdentifier == "com.apple.iWork.Pages",
               app.bundleURL?.resolvingSymlinksInPath().path == "/Applications/Pages.app",
               app.executableURL?.resolvingSymlinksInPath().path == "/Applications/Pages.app/Contents/MacOS/Pages",
@@ -40,15 +50,6 @@ private struct Pages {
               (reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value ?? 0) == 0
         else { return nil }
         return reply.paramDescriptor(forKeyword: keyDirectObject)
-    }
-
-    private func spec(_ kind: String, _ form: String, _ key: Descriptor, _ parent: Descriptor? = nil) -> Descriptor? {
-        let record = Descriptor.record()
-        record.setDescriptor(Descriptor(typeCode: code(kind)), forKeyword: AEKeyword(keyAEDesiredClass))
-        record.setDescriptor(Descriptor(enumCode: code(form)), forKeyword: AEKeyword(keyAEKeyForm))
-        record.setDescriptor(key, forKeyword: AEKeyword(keyAEKeyData))
-        record.setDescriptor(parent ?? Descriptor.null(), forKeyword: AEKeyword(keyAEContainer))
-        return record.coerce(toDescriptorType: typeObjectSpecifier)
     }
 
     private func get(_ object: Descriptor) -> Descriptor? {
@@ -126,6 +127,25 @@ private struct Pages {
         return records.sorted { $0[0] < $1[0] }
     }
 
+    // Bind the AX selection to the exact body and window, even with other
+    // documents open. A sidebar, header or represented file fails this proof.
+    func bodyToken(windowID: UInt64, text: UnsafeBufferPointer<UInt16>) -> UInt64? {
+        guard windowID > 0, windowID <= UInt64(Int32.max),
+              let window = spec("cwin", "ID  ", Descriptor(int32: Int32(windowID))),
+              property("ID  ", window)?.int32Value == Int32(windowID),
+              let doc = property("docu",window),
+              let id = property("ID  ",doc)?.stringValue, !id.isEmpty,
+              property("file",doc)?.typeCodeValue == code("msng"),
+              property("pDbo",doc)?.booleanValue == true,
+              let value = property("pTxt",doc)?.stringValue,
+              value.utf16.elementsEqual(text),
+              let again = property("docu", window),
+              property("ID  ", again)?.stringValue == id,
+              property("file",again)?.typeCodeValue == code("msng")
+        else { return nil }
+        return token(id)
+    }
+
     func blankTemplate() -> Descriptor? {
         // Probe stable built-in template identifiers directly, independent
         // of the localized display name or the user's default template.
@@ -161,6 +181,17 @@ private struct Pages {
               Pages(pid) != nil
         else { return nil }
         return token(id)
+    }
+}
+
+@_cdecl("skydive_pages_body")
+public func pagesBody(_ pid: Int32, _ windowID: UInt64, _ foreground: Bool,
+                      _ text: UnsafePointer<UInt16>, _ length: Int32) -> UInt64 {
+    autoreleasepool {
+        guard (0...16384).contains(length), let app = Pages(pid, foreground: foreground),
+              let token = app.bodyToken(windowID: windowID, text: UnsafeBufferPointer(start: text, count: Int(length))),
+              Pages(pid, foreground: foreground) != nil else { return 0 }
+        return token
     }
 }
 
@@ -284,5 +315,79 @@ public func requestPagesAccess() -> Bool {
         let target = Descriptor(processIdentifier: pid)
         guard let address = target.aeDesc else { return false }
         return AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, true) == noErr
+    }
+}
+
+// Only an already-authorized, running system Mail instance. All event codes
+// are fixed by Mail.sdef. No recipient, address, send, save or script API.
+@_cdecl("skydive_mail_pid")
+public func mailPID(_ permission: Int32) -> Int32 {
+    let clients = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.mail")
+    guard clients.count == 1, let client = clients.first, !client.isTerminated,
+          client.bundleURL?.resolvingSymlinksInPath().path == "/System/Applications/Mail.app",
+          client.executableURL?.resolvingSymlinksInPath().path == "/System/Applications/Mail.app/Contents/MacOS/Mail"
+    else { return 0 }
+    if permission == 0 { return client.processIdentifier }
+    let address = Descriptor(processIdentifier: client.processIdentifier)
+    guard let desc = address.aeDesc,
+          AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, permission == 2) == noErr
+    else { return 0 }
+    return client.processIdentifier
+}
+
+@_cdecl("skydive_mail_compose")
+public func mailCompose(_ pid: Int32, _ raw: UnsafePointer<CChar>, _ context: UnsafeRawPointer,
+                        _ active: @convention(c) (UnsafeRawPointer) -> Bool) -> Int32 {
+    autoreleasepool {
+        guard pid > 0, mailPID(1) == pid, let text = String(validatingCString: raw), !text.isEmpty else { return 0 }
+        let address = Descriptor(processIdentifier: pid)
+        func query(_ event: String, _ direct: Descriptor, _ value: Descriptor? = nil) -> Descriptor? {
+            let req = Descriptor(eventClass: code("core"), eventID: code(event), targetDescriptor: address,
+                                 returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            req.setParam(direct, forKeyword: keyDirectObject)
+            if let value = value { req.setParam(value, forKeyword: keyAEData) }
+            guard let reply = try? req.sendEvent(options: [.waitForReply,.neverInteract], timeout: 2),
+                  (reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value ?? 0) == 0 else { return nil }
+            return reply.paramDescriptor(forKeyword: keyDirectObject)
+        }
+        func prop(_ key: String, _ object: Descriptor) -> Descriptor? {
+            spec("prop","prop",Descriptor(typeCode: code(key)), object)
+        }
+        var ordinal = code("all ")
+        guard let all = Descriptor(descriptorType: typeAbsoluteOrdinal, bytes: &ordinal, length: 4),
+              let messages = spec("bcke","indx",all,nil),
+              let before = query("getd",messages), before.descriptorType == typeAEList, before.numberOfItems == 0
+        else { return 0 }
+        let create = Descriptor(eventClass: code("core"), eventID: code("crel"), targetDescriptor: address,
+                                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        let props = Descriptor.record()
+        props.setDescriptor(Descriptor(boolean: true), forKeyword: code("pvis"))
+        props.setDescriptor(Descriptor(string: ""), forKeyword: code("ctnt"))
+        create.setParam(Descriptor(typeCode: code("bcke")), forKeyword: code("kocl"))
+        create.setParam(props, forKeyword: code("prdt"))
+        guard mailPID(1) == pid, active(context) else { return 0 }
+        guard let reply = try? create.sendEvent(options: [.waitForReply,.neverInteract], timeout: 3),
+              (reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value ?? 0) == 0,
+              let message = reply.paramDescriptor(forKeyword: keyDirectObject),
+              message.descriptorType == typeObjectSpecifier,
+              let identity = prop("ID  ",message), let id = query("getd",identity)?.int32Value,
+              let body = prop("ctnt",message), let visible = prop("pvis",message)
+        else { return 1 }
+        func clean(_ expected: String) -> Bool {
+            guard mailPID(1) == pid, let open = query("getd",messages), open.descriptorType == typeAEList,
+                  open.numberOfItems == 1, query("getd",identity)?.int32Value == id,
+                  query("getd",visible)?.booleanValue == true else { return false }
+            for kind in ["trcp","crcp","brcp","atts"] {
+                guard let objects = spec(kind,"indx",all,kind == "atts" ? body : message),
+                      let values = query("getd",objects), values.descriptorType == typeAEList,
+                      values.numberOfItems == 0 else { return false }
+            }
+            guard let rendered = query("getd",body)?.stringValue else { return false }
+            let value = rendered.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n")
+            return value == expected || value == expected + "\n"
+        }
+        guard clean(""), active(context) else { return 1 }
+        _ = query("setd",body,Descriptor(string: text))
+        return clean(text) ? 2 : 1
     }
 }

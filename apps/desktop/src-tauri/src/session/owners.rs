@@ -8,7 +8,7 @@ pub(crate) struct TargetState {
     pub(super) candidate: Option<focus::Candidate>,
     pub(super) suggestion: Option<focus::Suggestion>,
     pub(super) capture: Option<Arc<vision::Capture>>,
-    pub(super) walk_root: Option<WindowInfo>,
+    pub(super) walk_root: Option<Arc<native::group::Walk>>,
     pub(super) region: Option<vision::Region>,
     pub(super) guided: Option<assist::Reference>,
     pub(super) last_observation: Option<WindowObservation>,
@@ -44,6 +44,8 @@ pub(crate) struct VoiceDuplexState {
 
 #[derive(Default)]
 pub(crate) struct ReviewLedger {
+    pub(super) transfer: Option<document::transfer::Pending>,
+    pub(super) pair: Option<organize::Request>,
     pub(super) consent: Option<consent::Pending>,
     pub(super) pending_tool: Option<assist::PendingTool>,
     pub(super) control_review: Option<assist::ControlReview>,
@@ -84,6 +86,8 @@ impl TurnExecution {
 }
 impl ReviewLedger {
     pub(super) fn retire(&mut self) {
+        self.transfer = None;
+        self.pair = None;
         self.consent = None;
         self.pending_tool = None;
         self.control_review = None;

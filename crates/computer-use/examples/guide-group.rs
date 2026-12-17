@@ -24,25 +24,34 @@ fn main() {
         assert!(Instant::now() < deadline, "Guide group trial timed out");
         std::thread::sleep(Duration::from_millis(90))
     };
-    let root = loop {
-        if let Some(w) = find()
-            .into_iter()
+    // Wait for both AppKit windows and a stable, readable root before
+    // starting. Never retry a rejected transition once the walk begins.
+    let walk = loop {
+        let windows = find();
+        if let Some(w) = windows
+            .iter()
             .find(|w| w.title == "Skydive group root" && w.is_focused)
         {
-            if group::snapshot(&w, 1)
-                .ok()
-                .flatten()
-                .is_some_and(|s| s.elements.iter().any(|e| e.label == "Start"))
-            {
-                break w;
+            if windows.iter().any(|w| w.title == "Settings") {
+                if let Ok(candidate) = group::Walk::start(w.clone()) {
+                    if candidate
+                        .snapshot(1)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| v.elements.iter().any(|e| e.label == "Start"))
+                    {
+                        break candidate;
+                    }
+                }
             }
         }
         tick();
     };
+    let root = &walk.owner;
     println!("parent=verified");
     writeln!(commands, "sheet").unwrap();
     loop {
-        if let Ok(Some(s)) = group::snapshot(&root, 2) {
+        if let Ok(Some(s)) = walk.snapshot(2) {
             if s.elements.iter().any(|e| e.label == "Next step") {
                 assert_ne!(s.window.bounds, root.bounds);
                 assert!(!s.elements.iter().any(|e| e.label == "Bystander"));
@@ -59,8 +68,14 @@ fn main() {
     {
         tick();
     }
-    assert!(group::snapshot(&root, 3).is_err());
+    assert!(walk.snapshot(3).is_err());
     println!("same_pid_sibling=rejected");
+    writeln!(commands, "earlier").unwrap();
+    while !find().iter().any(|w| w.title == "Settings" && w.is_focused) {
+        tick();
+    }
+    assert!(walk.snapshot(4).is_err());
+    println!("preexisting_settings=rejected");
     drop(commands);
     assert!(child.wait().unwrap().success());
 }

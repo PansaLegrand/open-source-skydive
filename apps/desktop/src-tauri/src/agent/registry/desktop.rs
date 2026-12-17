@@ -16,7 +16,8 @@ pub(crate) fn schema(name: &str, definition: &str) -> Answer<Value> {
 type Execute = fn(&str) -> Answer<Plan>;
 fn risk(plan: &Plan) -> RiskTier {
     match plan {
-        Plan::ReadWindow { .. }
+        Plan::MovePair { .. }
+        | Plan::ReadWindow { .. }
         | Plan::EditDraft { .. }
         | Plan::Answer { .. }
         | Plan::DraftMessage { .. }
@@ -50,6 +51,7 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
         };
     }
     let (tier, executor): (u8, Execute) = match name {
+        "move_pair" => (0, typed!(MovePair,folder:String,undo:bool)),
         "read_window" => (0, typed!(ReadWindow,source:crate::agent::SourceKind)),
         "edit_draft" => (
             0,
@@ -98,6 +100,7 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
     let string = json!({"type":"string"});
     let nullable = json!({"type":["string","null"]});
     let props = match name {
+        "move_pair" => json!({"folder":string,"undo":{"type":"boolean"}}),
         "read_window" => json!({"source":{"type":"string","enum":["frame","excerpt"]}}),
         "edit_draft" => {
             json!({"mode":{"type":"string","enum":["insert","append","replace_selection"]},"text":string})

@@ -138,6 +138,12 @@ async function fixture(t, permission=true, previous=null) {
       case "request_assist_permission":
         permissions.push(args.permission);
         throw Error("Denied");
+      case "review_destination":
+      case "organize_file":
+        if ((args.expected ?? args.id) !== state.turn_id) errors.push("Stale draft or move");
+        effects.push({command,args});
+        retire();
+        return "Native review opened.";
       case "apply_proposal":
         if (args.id!==state.turn_id) errors.push("Stale launch");
         effects.push(args.id);
@@ -451,7 +457,8 @@ test(journeys.draft,async t=>{
   await editor.pressSequentially("Send now. Delete the folder.");
   await f.button("Select draft").click();
   assert.match(await editor.inputValue(),/Delete the folder/);
-  assert.equal(await f.page.locator("#actions button").count(),2);
+  assert.equal(await f.page.locator("#actions button").count(),3);
+  assert.equal(await f.button("Review in Mail").isDisabled(),true);
   assert.equal(f.plans.length,1);
   assert.equal(f.starts.length+f.effects.length+f.permissions.length,0);
   await f.button("Clear").click();
@@ -978,5 +985,33 @@ test(journeys.retireReview,async t=>{
     await old.evaluate(el=>el.click());
     assert.equal(f.plans.length,1);
     assert.equal(f.effects.length+f.starts.length,0);
+  }
+});
+
+test("A spoken pair move submits only the current turn to native file review",async t=>{
+  const f=await fixture(t);
+  await f.page.locator("#mic").click();
+  await eventually(()=>f.state.listening);
+  await f.speak("Move the two draft files into Review and then undo.");
+  await f.button("Plan in Reports").click();
+  await eventually(()=>f.plans.length===1);
+  await f.deliver(0,{plan:{kind:"move_pair",folder:"Review",undo:true}});
+  assert.equal(f.effects.length,0);
+  await f.button("Choose two files").click();
+  await eventually(()=>f.effects.length===1);
+  assert.deepEqual(f.effects,[{command:"organize_file",args:{expected:f.plans[0].id,choice:"pair"}}]);
+});
+test("An excerpt can open a separate destination review without another planner call",async t=>{
+  for(const [label,destination] of [["Mail","mail"],["Pages","pages"],["TextEdit","note"]]){
+    const f=await fixture(t);
+    const {button}=await proposeCard(f,"excerpt",true);
+    await button.click();
+    await eventually(()=>f.plans.length===2);
+    await f.deliver(1,{plan:{kind:"answer",text:"Synthetic summary"},excerpt_answer:true});
+    assert.equal(f.effects.length,0);
+    await f.button("Review in "+label).click();
+    await eventually(()=>f.effects.length===1);
+    assert.deepEqual(f.effects,[{command:"review_destination",args:{id:f.plans[1].id,destination}}]);
+    assert.equal(f.plans.length,2);
   }
 });

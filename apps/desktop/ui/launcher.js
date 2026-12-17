@@ -1377,6 +1377,7 @@ function showChecks(checks = []) {
 }
 
 function cleanReview() {
+  $("message-draft").oninput = null;
   $("message-draft").value = "";
   $("message-draft").hidden = true;
   showChecks();
@@ -1741,6 +1742,31 @@ async function draftFromAnswer(id, original, excerpt = false) {
   }
 }
 
+async function reviewDestination(id, destination) {
+  if (proposalId !== id || session.turn_id !== id || busy || planning || issuing ||
+      hasVoice() || smokeMode || hiddenComposer || livePhase !== "idle") return;
+  const generation = ++epoch;
+  issuing = true;
+  controls();
+  try {
+    const message = await invoke("review_destination", { id, destination });
+    if (generation === epoch) status(message);
+  } catch (error) {
+    if (generation === epoch) status(typeof error === "string" ? error : "Check the destination.", true);
+  } finally {
+    const next = await invoke("session_status").catch(() => null);
+    if (next && next.turn_id >= session.turn_id) session = next;
+    if (generation === epoch && session.turn_id !== id) {
+      for (const button of $("actions").querySelectorAll("button")) button.disabled = true;
+      choice("Clear", () => stopAll());
+    }
+    issuing = false;
+    renderStatus();
+    controls();
+    resize();
+  }
+}
+
 function reviewScope(id, card, plan) {
   const labels = {
     create: ["Create in " + card.target + "?", "Create document"],
@@ -1799,7 +1825,7 @@ function showProposal(reply) {
       : "Overlay unavailable. Use the instruction above.";
     if (reply.can_follow) {
       details.textContent += " Follow steps shares updated labels, layout, title and cursor with " +
-        session.model + " after pointer or keyboard activation in this window and its owned menus, sheets and dialogs (up to four updates, two minutes).";
+        session.model + " after pointer or keyboard activation in this window, its menus and sheets, and a newly opened same-app Settings window or dialog (up to four updates, two minutes).";
       choice("Follow steps", async () => {
         if (proposalId !== id || session.turn_id !== id || planning || issuing || image) return;
         const generation = ++epoch;
@@ -1862,6 +1888,12 @@ function showProposal(reply) {
       ? "Return to the selected window to see numbered choices."
       : "Pick a numbered option or type a correction.";
     status("Choose a numbered control to clarify the target.");
+  } else if (plan.kind === "move_pair") {
+    heading.textContent = plan.undo ? "Move two files and undo?" : "Move two files?";
+    body.textContent = "Choose both files in the same folder and its existing “" + plan.folder + "” subfolder.";
+    details.textContent = "Review exact paths before moving. No overwrite. Synced folders can publish changes.";
+    choice("Choose two files", () => organize("pair", id), true);
+    status("No files have moved.");
   } else if (plan.kind === "draft_message") {
     const editor = $("message-draft");
     heading.textContent = "Unsent draft";
@@ -1871,6 +1903,13 @@ function showProposal(reply) {
     choice("Select draft", () => {
       if (proposalId === id && session.turn_id === id) editor.select();
     }, true);
+    if (!smokeMode) {
+      const compose = choice("Review in " + (session.capabilities.platform === "macos" ? "Mail" : "Outlook"), () => {
+        if (editor.value === plan.text) return reviewDestination(id, "mail");
+      });
+      editor.oninput = () => { compose.disabled = editor.value !== plan.text; };
+      details.textContent = "Local edits stay here. Only the original text can be reviewed in your mail app. Its drafts may sync.";
+    }
     status("Nothing sent. Sending mail is unavailable in this build.");
   } else if (plan.kind === "write_document") {
     return showDocumentReview({ id, from: "", to: plan.body, title: plan.title });
@@ -1907,7 +1946,13 @@ function showProposal(reply) {
       $("draft-title-row").hidden = false;
       $("draft-title").value = "Report summary";
       choice("Review as Word draft", () => draftFromAnswer(id, original, reply.excerpt_answer));
-      details.textContent = "Check the figures against the source. Only the displayed text goes into the draft. You choose whether to save it.";
+      if (reply.excerpt_answer && !smokeMode) {
+        const mac = session.capabilities.platform === "macos";
+        choice("Review in " + (mac ? "Mail" : "Outlook"), () => reviewDestination(id, "mail"));
+        choice("Review in " + (mac ? "TextEdit" : "Notepad"), () => reviewDestination(id, "note"));
+        if (mac) choice("Review in Pages", () => reviewDestination(id, "pages"));
+      }
+      details.textContent = "Check the answer against the source. Only this text goes into the draft. A mail client may sync drafts.";
     }
     status("Informational reply only.");
   }
@@ -2215,10 +2260,13 @@ $("skill-use").onclick=async()=>{
 };
 presentSkills(loadSkills());
 
-async function organize(choice) {
+async function organize(choice, id) {
   if (busy || planning || issuing || hasVoice() || smokeMode || livePhase!=="idle") return;
-  if (session.selected_window || image) return status("Clear the selected window and image first.",true);
-  if (!(await stopAll(""))) return;
+  if ((session.selected_window && choice !== "pair") || image) return status("Clear the selected window and image first.",true);
+  if (choice === "pair") {
+    if (proposalId !== id || session.turn_id !== id) return;
+    cleanReview();
+  } else if (!(await stopAll(""))) return;
   const generation=++epoch;
   issuing=true;
   controls();

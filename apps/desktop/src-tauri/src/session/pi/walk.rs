@@ -49,9 +49,9 @@ fn transitioned(
         .is_some_and(|id| !after.elements.iter().any(|e| &e.id == id));
     child || (new_control && (retired || pointer.is_none_or(|p| hit(mark.bounds, p))))
 }
-async fn read(owner: &WindowInfo, rev: u64) -> Answer<Option<WindowObservation>> {
+async fn read(owner: &Arc<native::group::Walk>, rev: u64) -> Answer<Option<WindowObservation>> {
     let root = owner.clone();
-    tauri::async_runtime::spawn_blocking(move || native::group::snapshot(&root, rev))
+    tauri::async_runtime::spawn_blocking(move || root.snapshot(rev))
         .await
         .map_err(|_| EXPIRED)?
 }
@@ -62,12 +62,12 @@ async fn transition(
     rt: &Runtime,
     app: &AppHandle,
     id: u64,
-    owner: &WindowInfo,
+    owner: &Arc<native::group::Walk>,
     frame: &WindowObservation,
     mark: &OverlayMark,
     stream: &mut Option<native::Changes>,
 ) -> Answer<WindowObservation> {
-    let scope = Scope::from(owner);
+    let scope = Scope::from(&owner.owner);
     let mut focused = frame.window.is_focused;
     let mut previous: Option<WindowObservation> = None;
     let start = Instant::now();
@@ -79,7 +79,10 @@ async fn transition(
             let s = lock_session(rt);
             if !s.current(id)
                 || s.scope() != Some(scope)
-                || s.target.walk_root.as_ref() != Some(owner)
+                || s.target
+                    .walk_root
+                    .as_ref()
+                    .is_none_or(|w| !Arc::ptr_eq(w, owner))
             {
                 return Err(STALE);
             }
@@ -179,7 +182,7 @@ impl Walk {
             return Err(EXPIRED);
         }
         s.reviews.control_review = None;
-        s.target.walk_root = Some(frame.window.clone());
+
         Ok(Self {
             request,
             frame,
@@ -191,6 +194,18 @@ impl Walk {
         let mut bridge = Bridge::new(&rt, &app, id).scoped(agent::Profile::Guide);
         let owner = self.frame.window.clone();
         let scope = Scope::from(&owner);
+        let owner = Arc::new(
+            tauri::async_runtime::spawn_blocking(move || native::group::Walk::start(owner))
+                .await
+                .map_err(|_| EXPIRED)??,
+        );
+        {
+            let mut s = lock_session(&rt);
+            if !s.current(id) || s.scope() != Some(scope) {
+                return Err(STALE);
+            }
+            s.target.walk_root = Some(owner.clone());
+        }
         let mut stream = if track {
             Some(
                 tauri::async_runtime::spawn_blocking(move || native::Changes::start(scope))

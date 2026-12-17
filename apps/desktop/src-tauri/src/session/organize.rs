@@ -1,7 +1,9 @@
 //! Native, user-selected, no-replace moves. The renderer supplies neither
 //! path nor payload. OS credentials hold one unresolved receipt and Undo.
 use super::*;
+mod pair;
 use crate::vault::Slot;
+pub(super) use pair::Request;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -29,9 +31,13 @@ enum Phase {
     Pending,
     Verified,
     Refused,
+    Partial,
+    Restored,
 }
 #[derive(Serialize, Deserialize)]
 struct Receipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pair: Option<pair::Partner>,
     step: Movement,
     phase: Phase,
     // Last 20 settled operation fingerprints. No old paths or payloads.
@@ -257,7 +263,7 @@ fn dispatch(
         return Some(0);
     }
     let history = match store.read() {
-        Ok(Some(last)) if last.phase != Phase::Pending => {
+        Ok(Some(last)) if !matches!(last.phase, Phase::Partial | Phase::Pending) => {
             let mut entries = last.history;
             entries.push((last.step.target(), last.phase == Phase::Verified));
             if entries.len() > 20 {
@@ -269,6 +275,7 @@ fn dispatch(
         _ => return None,
     };
     let mut receipt = Receipt {
+        pair: None,
         step,
         phase: Phase::Pending,
         history,
@@ -288,7 +295,7 @@ fn dispatch(
     match receipt.phase {
         Phase::Verified => Some(1),
         Phase::Refused => Some(0),
-        Phase::Pending => None,
+        Phase::Pending | Phase::Partial | Phase::Restored => None,
     }
 }
 fn recover(store: &impl Store) -> Answer<Option<Receipt>> {
@@ -296,7 +303,7 @@ fn recover(store: &impl Store) -> Answer<Option<Receipt>> {
         return Ok(None);
     };
     if row.phase == Phase::Pending {
-        row.phase = row.step.phase();
+        row.phase = row.observed();
         if row.phase == Phase::Pending {
             return Err(LOCKED);
         }
@@ -308,6 +315,7 @@ fn recover(store: &impl Store) -> Answer<Option<Receipt>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Choice {
+    Pair,
     Move,
     Undo,
     Check,
@@ -326,19 +334,35 @@ pub async fn organize_file(
         return Err(STALE);
     }
     let rt = Arc::clone(&state);
-    let turn = {
+    let (turn, request) = {
         let mut s = lock_session(&rt);
         if !s.current(expected)
             || s.voice.handsfree.is_some()
             || s.execution.in_flight.is_some()
-            || s.scope().is_some()
+            || (s.scope().is_some() && !matches!(choice, Choice::Pair))
             || s.target.capture.is_some()
         {
             return Err(STALE);
         }
+        let request = if matches!(choice, Choice::Pair) {
+            Some(
+                s.reviews
+                    .pair
+                    .take()
+                    .filter(|r| r.turn == expected && r.until > Instant::now())
+                    .ok_or(STALE)?,
+            )
+        } else {
+            None
+        };
         let id = s.begin_turn()?;
+        if request.is_some() {
+            s.target.selected_window = None;
+            s.target.last_observation = None;
+            s.history.clear();
+        }
         s.execution.issuing = true;
-        id
+        (id, request)
     };
     let guard = IssuingGuard { rt: rt.clone() };
     tauri::async_runtime::spawn_blocking(move || {
@@ -354,8 +378,24 @@ pub async fn organize_file(
         if !matches!(choice,Choice::Check) && (!native::capabilities().global_stop || native::physical_input_age_ms().is_none()){
             return Err("Enable global Stop and input monitoring before moving files.");
         }
+        if previous.as_ref().is_some_and(|row|row.phase==Phase::Partial) && matches!(choice,Choice::Move|Choice::Pair) {
+            return Err("A pair is partially moved. Check both files and use Undo first.");
+        }
+        if matches!(choice,Choice::Pair) || (matches!(choice,Choice::Undo) && previous.as_ref().is_some_and(|row|row.pair.is_some())) {
+            return pair::run(&rt,&window,turn,previous,request);
+        }
         let step = match choice {
+            Choice::Pair=>return Err(STALE),
             Choice::Check => {
+                if let Some(row)=previous.as_ref().filter(|row|row.pair.is_some()){
+                    let status=match row.observed() {
+                        Phase::Verified=>"Both drafts are at their destinations. Undo is available.",
+                        Phase::Partial=>"Only one draft moved. Use Undo to review restoration.",
+                        Phase::Restored|Phase::Refused=>"Both drafts are at their original locations.",
+                        Phase::Pending=>return Err(LOCKED),
+                    };
+                    return Ok(status.into());
+                }
                 let verified=previous.is_some_and(|r| r.phase == Phase::Verified && r.step.phase()==Phase::Verified);
                 return Ok(if verified {
                     "Last move verified. Undo will recheck both locations."
@@ -413,7 +453,7 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     #[derive(Default)]
-    struct Memory(RefCell<Option<Vec<u8>>>);
+    pub(super) struct Memory(RefCell<Option<Vec<u8>>>);
     impl Store for Memory {
         fn read(&self) -> Answer<Option<Receipt>> {
             Ok(self
@@ -427,7 +467,7 @@ mod tests {
             Ok(())
         }
     }
-    fn file() -> (tempfile::TempDir, Movement) {
+    pub(super) fn file() -> (tempfile::TempDir, Movement) {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
         let from = base.join("draft.txt");
@@ -467,6 +507,7 @@ mod tests {
             let store = Memory::default();
             store
                 .write(&Receipt {
+                    pair: None,
                     step: step.clone(),
                     phase: Phase::Pending,
                     history: vec![],
@@ -502,6 +543,7 @@ mod tests {
         assert!(!move_exclusive(&step.from, &step.to));
         store
             .write(&Receipt {
+                pair: None,
                 step: step.clone(),
                 phase: Phase::Pending,
                 history: vec![],

@@ -784,6 +784,7 @@ pub async fn propose(
             &s.ink_color,
         );
 
+        s.reviews.transfer = document::transfer::Pending::from_plan(id, &plan, reading || grounded);
         if has_image || reading || grounded {
             s.remember_image_answer(id, &plan);
         }
@@ -814,6 +815,24 @@ pub async fn propose(
         };
         if let Some(offer) = offered {
             consent_card = Some(consent::stage(&mut s, id, &task, &plan, offer, binding)?);
+        }
+        if let Plan::MovePair { folder, undo } = &plan {
+            if grounded
+                || has_image
+                || reading
+                || advancing
+                || continuing
+                || (voice_only && !voice_task)
+                || s.target.capture.is_some()
+            {
+                return Err("Choose two files in a separate request.");
+            }
+            s.reviews.pair = Some(organize::Request {
+                turn: id,
+                folder: folder.clone(),
+                undo: *undo,
+                until: Instant::now() + Duration::from_secs(120),
+            });
         }
         let saved_candidate = s.target.candidate.take();
         s.target.guided = row;

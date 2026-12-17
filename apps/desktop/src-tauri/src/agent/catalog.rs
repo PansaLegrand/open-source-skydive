@@ -140,6 +140,7 @@ impl Menu {
 impl Plan {
     pub fn decision(&self) -> &'static str {
         match self {
+            Self::MovePair { .. } => "move_pair",
             Self::ReadWindow { .. } => "read_window",
             Self::EditDraft { .. } => "edit_draft",
             Self::Answer { .. } => "answer",

@@ -91,7 +91,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Interrupt or steer the assistant.** Edit a pending request to replace it, or press Escape to stop. If the first change has already been verified, stopping leaves it in place. [Run the interaction tests](benchmarks/interaction/README.md) with `npm run test:interaction`. [Evidence](docs/benchmarks.md#human-interaction-replays)
 
-**Draft a message.** Ask “Write an email to Taylor confirming Wednesday’s meeting.” Edit the result directly and use **Select draft** to copy it before starting another request. Your edits stay local. Sending and folder deletion are unavailable. [Evidence](docs/benchmarks.md#drafting-and-critical-boundaries)
+**Draft a message.** Ask “Write an email to Taylor confirming Wednesday’s meeting.” Edit the result directly and use **Select draft** to copy it before starting another request. Your edits stay local. You can review the original text in an already running Mail or classic Outlook client. The client may sync unsent drafts. Skydive has no send operation. [Evidence](docs/benchmarks.md#drafting-and-critical-boundaries)
 
 **Use the window you came from.** Focus an app and open the symbol. Choose **Use labels from** the named window to select it locally, then submit your request. **Remove window** clears the selection. The shortcut expires after 30 seconds and requires a uniquely identified window and existing access. [Evidence](docs/benchmarks.md#previous-window-selection)
 
@@ -122,7 +122,9 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 **Get visual guidance when labels are missing.** Select a window and type or speak your request. Review the image-sharing card if it appears. A matching semantic control takes priority. The app scales images to a maximum long edge of 1280 pixels. A live estimate checks the marked area again after inference and expires after 20 seconds or sooner if its window or target changes. Uploaded screenshots stay on the preview. [Sharing details](SECURITY.md)
 
-**Try a read-only summary.** Select a window with a disposable web page, type a question, then choose **… → Preview page text**. Review the excerpt before sharing it once. A returned answer can become a Word draft through a separate review. The excerpt may omit content. With a semantic guide, **Follow steps** can refresh the mark after a tap or keyboard activation in a window or its verified child surface. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
+**Organize two drafts.** In a disposable local folder, create two test files and a Review subfolder. Ask “Move the two draft files into Review and then undo.” Choose the files and folder, then confirm the exact paths. The app checks both destinations before restoring the originals. After interruption, check both locations. [Recovery and limits](docs/desktop-preview.md#two-file-review)
+
+**Try a read-only summary.** Select a window with a disposable web page, type a question, then choose **… → Preview page text**. Review the excerpt before sharing it once. Review the answer separately to create a Word draft, open an unsaved note or prepare an unaddressed email. The excerpt may omit content. With a semantic guide, **Follow steps** can refresh the mark after a tap or keyboard activation in a window or its verified child surface. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
 
 ### What runs on each platform?
 
@@ -132,6 +134,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 | Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
 | Change a window | Resize and undo. Select supported Finder and Reports rows. Experimental native tab selection, disclosure triangles and vertical scrolling. The paired Reports app retains its own display controls. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). Native tab and scroll drivers need Windows device testing. |
+| Work in a disposable unsaved editor | TextEdit and compatible Pages body selections. | Word, classic Notepad and supported Windows 11 Notepad tabs. Pending physical tests. |
 | Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | UI Automation labels and attached images. Single-window capture and static document text are experimental and still need device testing. |
 
 **Before sharing anything**, review the destination in **… → Settings**. Typed planning includes the selected context, recent turns, app catalog and any attached image. **Voice & screen sharing** sends microphone audio and selected-window images to the approved service for read-only guidance. No service credentials are included. The [voice model and licenses](docs/whisper-license.txt) accompany voice builds. [Privacy and security](SECURITY.md)

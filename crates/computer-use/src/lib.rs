@@ -8,6 +8,7 @@ pub mod blank;
 pub mod browser;
 pub mod buffer;
 mod changes;
+pub mod compose;
 pub mod document;
 pub use changes::Changes;
 mod driver;

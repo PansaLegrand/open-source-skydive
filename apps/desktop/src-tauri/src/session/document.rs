@@ -1,6 +1,7 @@
 //! B10. Pure transitions over local observations. An adapter must check the
 //! exact permit again immediately before use. No UI, provider or disk calls.
 
+pub(crate) mod transfer;
 use super::{Answer, Session};
 use crate::native::document::{
     verify_blank_document, DocumentAttempt, DocumentId, DocumentSnapshot,

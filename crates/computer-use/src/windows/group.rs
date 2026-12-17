@@ -7,16 +7,18 @@ use ::windows::Win32::{
 use ::windows::{
     core::w,
     Win32::{
-        Foundation::RECT,
+        Foundation::{LPARAM, RECT, WPARAM},
         UI::WindowsAndMessaging::{
-            FindWindowExW, GetGUIThreadInfo, GetWindowRect, IsWindowVisible, GUITHREADINFO,
-            GUI_INMENUMODE, GUI_POPUPMENUMODE,
+            FindWindowExW, GetGUIThreadInfo, GetMenuItemCount, GetMenuState, GetSubMenu,
+            GetWindowRect, IsWindowVisible, SendMessageTimeoutW, GUITHREADINFO, GUI_INMENUMODE,
+            GUI_POPUPMENUMODE, HMENU, MF_BYPOSITION, MF_HILITE, MN_GETHMENU, SMTO_ABORTIFHUNG,
+            SMTO_BLOCK,
         },
     },
 };
 
 // Popup menus generally have no title and don't take Win32 foreground.
-// Bind the single visible menu to the foreground GUI thread's menu owner.
+// Bind the active menu chain to the foreground GUI thread's menu owner.
 // Keep this special handling completely out of ordinary window enumeration.
 fn menu(owner: &WindowInfo, focus: HWND) -> Result<Option<WindowInfo>, &'static str> {
     let mut info = GUITHREADINFO {
@@ -37,10 +39,15 @@ fn menu(owner: &WindowInfo, focus: HWND) -> Result<Option<WindowInfo>, &'static 
             return Err(LOST);
         }
         let mut prior = None;
-        let mut found = None;
+        let mut found = Vec::new();
+        let mut menus = Vec::new();
         for _ in 0..64 {
             let Ok(hwnd) = FindWindowExW(None, prior, w!("#32768"), None) else {
-                return found.map(Some).ok_or(LOST);
+                let leaf = crate::group::deepest(&menus).ok_or(LOST)?;
+                return found
+                    .into_iter()
+                    .find_map(|(id, w)| (id == leaf).then_some(Some(w)))
+                    .ok_or(LOST);
             };
             prior = Some(hwnd);
             if GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) != thread
@@ -49,23 +56,58 @@ fn menu(owner: &WindowInfo, focus: HWND) -> Result<Option<WindowInfo>, &'static 
             {
                 continue;
             }
-            if found.is_some() {
+            let mut key = 0;
+            if menus.len() >= 12
+                || SendMessageTimeoutW(
+                    hwnd,
+                    MN_GETHMENU,
+                    WPARAM(0),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                    60,
+                    Some(&raw mut key),
+                )
+                .0 == 0
+                || key == 0
+            {
                 return Err(LOST);
             }
+            let handle = HMENU(key as *mut _);
+            let count = GetMenuItemCount(Some(handle));
+            if !(1..=256).contains(&count) {
+                return Err(LOST);
+            }
+            let mut child = None;
+            for i in 0..count {
+                let flags = GetMenuState(handle, i as u32, MF_BYPOSITION);
+                if flags == u32::MAX {
+                    return Err(LOST);
+                }
+                if flags & MF_HILITE.0 != 0 {
+                    let sub = GetSubMenu(handle, i);
+                    if !sub.is_invalid() && child.replace(sub.0 as usize).is_some() {
+                        return Err(LOST);
+                    }
+                }
+            }
+            menus.push((key, child));
             let mut rect = RECT::default();
             GetWindowRect(hwnd, &raw mut rect).map_err(|_| LOST)?;
-            found = Some(WindowInfo {
-                id: hwnd.0 as u32 as u64,
-                title: "Active popup menu".into(),
-                bounds: crate::Rect {
-                    x: rect.left.into(),
-                    y: rect.top.into(),
-                    width: f64::from(rect.right) - f64::from(rect.left),
-                    height: f64::from(rect.bottom) - f64::from(rect.top),
+            found.push((
+                key,
+                WindowInfo {
+                    id: hwnd.0 as u32 as u64,
+                    title: "Active popup menu".into(),
+                    bounds: crate::Rect {
+                        x: rect.left.into(),
+                        y: rect.top.into(),
+                        width: f64::from(rect.right) - f64::from(rect.left),
+                        height: f64::from(rect.bottom) - f64::from(rect.top),
+                    },
+                    is_focused: true,
+                    ..owner.clone()
                 },
-                is_focused: true,
-                ..owner.clone()
-            });
+            ));
         }
     }
     Err(LOST)

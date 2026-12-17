@@ -16,9 +16,23 @@ Run `npm run build:preview:mac` with Node 22.19 or newer, Rust, the Apple develo
 
 Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. Type or give a final spoken request and choose the task planning disclosure. Review the editor name and proposed draft before approving creation. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
 
-To change a draft, select an untitled TextEdit, classic Notepad or eligible Windows Word window first. Type or say “Insert Project update at the caret”, “Append the sentence ‘Review on Friday.’” or “Replace the selected words with June forecast”. The host checks the document, text and UTF-16 selection locally and offers an opaque editor ID. Review the proposed text and operation. A changed buffer or selection after review retires the ID. An excerpt or frame proposal has its own read-only review. No editor permission carries over.
+To change a draft, select a supported unsaved TextEdit, Pages, Notepad or Windows Word window first. Type or say “Insert Project update at the caret”, “Append the sentence ‘Review on Friday.’” or “Replace the selected words with June forecast”. The host checks the document, text and UTF-16 selection locally and offers an opaque editor ID. Review the proposed text and operation. A changed buffer or selection after review retires the ID. An excerpt or frame proposal has its own read-only review. No editor permission carries over.
 
-Use **Undo** in the same window within 90 seconds. It applies a checked inverse to the inserted range only while the verified buffer, position and document still match. The implementation checks plain text. It has no rich formatting guarantee. Use plain, disposable drafts. Editing arbitrary existing Pages selections, saved files and modern tabbed Notepad is unsupported. Hardware qualification is still open.
+Use **Undo** in the same window within 90 seconds. It applies a checked inverse to the inserted range only while the verified buffer, position and document still match. The implementation checks plain text. It has no rich formatting guarantee. Use plain, disposable drafts. Pages requires an editable AX text area with a body matching the unsaved script document and window. The packaged Notepad experiment checks the Microsoft package, English Untitled tab, RichEdit control, UI Automation text range and document identity. A redirected cold launch requires a new process with one tab. Unsupported metadata, saved files and ambiguous tabs block editing. Hardware qualification is still open.
+
+## From a reviewed summary to another app
+
+After approving a page excerpt or selected-window image, check the response. Choose **Review in Mail** on Mac or **Review in Outlook** on Windows for a new unsent body. Start the system Mail app or classic Outlook first with a disposable profile, no signatures and no open drafts. Mail may request Automation permission. Confirm the exact body only if the client may sync it. The adapter verifies the body, no recipients and no attachments. Uncertain readback can leave a blank or populated message open. Inspect it before continuing. No automatic retries, recipients or sending are supported. A local message edit disables this handoff.
+
+The same summary can become a new unsaved TextEdit or Notepad note, or a Pages draft on Mac. These choices use the native copy of the displayed response for up to two minutes. Stop, another request or a scope change retires the text. No second provider request is needed to open the draft.
+
+## Two-file review
+
+Ask to move two disposable drafts into an existing subfolder, optionally followed by Undo. Choose both files in one directory and choose its named child folder. Approve the exact paths once. Both files must be regular files on the same volume, at most 32 MiB each. Keep the folder local and unsynced. The native journal stores both identities before either rename. Each rename excludes replacement. The pair can be interrupted between renames. **Check last move** reads both sides without repeating the operation. For a partial move choose **Undo move** to review restoration of the moved file. Altered contents or occupied paths require inspection. Never infer that an interrupted move succeeded.
+
+## Follow steps
+
+A read-only guide can follow newly focused Settings or Preferences windows and non-document dialogs after a menu action or keyboard shortcut on the selected Mac window. Existing siblings are excluded. Windows requires one connected chain of highlighted submenus on the foreground GUI thread. Only the deepest menu is read. Ambiguous menus or unrelated windows invalidate the guide. No child becomes a target for edits.
 
 ## Optional sources and Skills
 

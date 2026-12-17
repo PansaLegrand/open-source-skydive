@@ -306,6 +306,10 @@ impl WindowTool {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Plan {
+    MovePair {
+        folder: String,
+        undo: bool,
+    },
     ReadWindow {
         source: SourceKind,
     },
@@ -579,6 +583,23 @@ pub fn validate_with_context(
         .unwrap_or_default();
 
     let validated = match plan {
+        Plan::MovePair { folder, undo } => {
+            if has_image
+                || folder.is_empty()
+                || folder.len() > 96
+                || folder.trim() != folder
+                || !skydive_office_copies::safe_file_name(&folder)
+                || folder.contains(['/', '\\', ':'])
+                || matches!(folder.as_str(), "." | "..")
+                || !crate::native::editor::valid_text(&folder)
+                || folder.chars().any(char::is_control)
+            {
+                return Err(
+                    "Choose one existing subfolder by name. No paths or image-based moves.",
+                );
+            }
+            Plan::MovePair { folder, undo }
+        }
         Plan::ReadWindow { source } if !has_image && observation.is_some() => {
             Plan::ReadWindow { source }
         }
@@ -1342,6 +1363,95 @@ pub(super) mod tests {
             value[extra] = json!(true);
             assert!(serde_json::from_value::<Plan>(value).is_err());
         }
+    }
+
+    #[test]
+    fn pair_proposals_never_accept_paths_or_an_image_grant() {
+        let pair = |folder: &str| Plan::MovePair {
+            folder: folder.into(),
+            undo: true,
+        };
+        for bad in [
+            "",
+            "..",
+            "/tmp",
+            "a/b",
+            "a\\b",
+            "C:review",
+            "Review\n",
+            "Review\u{202e}",
+        ] {
+            assert!(validate(pair(bad), None, false).is_err());
+        }
+        assert!(validate(pair("Review"), None, true).is_err());
+        assert!(validate(pair("Review"), None, false).is_ok());
+    }
+
+    #[test]
+    #[ignore = "Three Kie synthetic decisions. No file paths, account or OS access."]
+    fn live_core_surfaces() {
+        assert!(std::env::var_os("CI").is_none());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cfg = Settings::from_env();
+        let url = reqwest::Url::parse(&cfg.base).unwrap();
+        assert!(
+            cfg.protocol == Protocol::Responses
+                && url.scheme() == "https"
+                && url
+                    .domain()
+                    .is_some_and(|d| d == "kie.ai" || d.ends_with(".kie.ai"))
+        );
+        let ctx = DesktopContext {
+            platform: "macos",
+            catalog: AppCatalog {
+                apps: vec!["Pages".into(), "Mail".into(), "Finder".into()],
+                default_browser: None,
+            },
+            ..Default::default()
+        };
+        let ask = |text: &str, obs: Option<&WindowObservation>| {
+            runtime
+                .block_on(plan_with_menu(
+                    &cfg,
+                    text,
+                    &[],
+                    &ctx,
+                    obs,
+                    None,
+                    Menu::reference(Profile::Task),
+                    true,
+                    |_| {},
+                ))
+                .unwrap()
+        };
+        let obs = sample_observation();
+        let pair = ask("Move the two draft files into Review and then undo.", None);
+        let mail = ask(
+            "Summarize the visible issues in an unsent email.",
+            Some(&obs),
+        );
+        let edit = ask(
+            "Append a line saying Review on Friday to this unsaved draft.",
+            Some(&obs),
+        );
+        eprintln!(
+            "Kie synthetic proposals: {} {} {}",
+            pair.decision(),
+            mail.decision(),
+            edit.decision()
+        );
+        assert!(matches!(pair,Plan::MovePair{folder,undo:true} if folder=="Review"));
+        assert!(matches!(mail, Plan::ReadWindow { .. }));
+        assert!(matches!(
+            edit,
+            Plan::EditDraft {
+                mode: crate::native::buffer::Mode::Append,
+                ..
+            }
+        ));
     }
 
     #[test]

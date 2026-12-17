@@ -275,6 +275,7 @@ fn main() {
             session::organize::organize_file,
             session::privacy::private_handoff,
             session::sources::preview_source,
+            session::document::transfer::review_destination,
             session::session_status,
             session::pi::pi_exchange,
             session::excerpt::preview_text,

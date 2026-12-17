@@ -47,6 +47,7 @@ fn main() {
         "organize_file",
         "private_handoff",
         "preview_source",
+        "review_destination",
         "session_status",
         "pi_exchange",
         "preview_text",

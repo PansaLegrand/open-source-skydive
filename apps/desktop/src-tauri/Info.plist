@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>NSAppleEventsUsageDescription</key><string>Verify a new unsaved blank document in an empty Pages session during a disposable desktop trial.</string>
+<key>NSAppleEventsUsageDescription</key><string>Verify unsaved Pages documents or create a reviewed Mail draft with no recipients. Skydive cannot send mail.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken commands locally during your selected-window Assist session. No cloud fallback.</string>
 <key>NSMicrophoneUsageDescription</key><string>Use the microphone for local speech, optional reply interruption or a separately approved hosted guide.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture only the window you select for visual guidance.</string>

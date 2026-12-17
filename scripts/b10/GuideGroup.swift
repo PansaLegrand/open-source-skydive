@@ -14,8 +14,11 @@ func sample(_ title: String, _ label: String) -> NSWindow {
 }
 let parent = sample("Skydive group root","Start")
 let other = sample("Skydive group sibling","Bystander")
+let earlier = sample("Settings","Preexisting panel")
+earlier.setFrameOrigin(NSPoint(x:230,y:260))
 let child = sample("Skydive sheet","Next step")
 DispatchQueue.main.async {
+    earlier.orderFront(nil)
     parent.makeKeyAndOrderFront(nil)
     app.activate(ignoringOtherApps:true)
 }
@@ -24,6 +27,7 @@ DispatchQueue.global().async {
         DispatchQueue.main.async {
             switch line {
             case "sheet": parent.beginSheet(child)
+            case "earlier": earlier.makeKeyAndOrderFront(nil)
             case "sibling":
                 parent.endSheet(child)
                 other.makeKeyAndOrderFront(nil)

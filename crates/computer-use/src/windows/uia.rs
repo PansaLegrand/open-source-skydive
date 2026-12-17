@@ -471,7 +471,7 @@ const LOST: &str = "The selected native tab is no longer available.";
 
 // The synchronous Assist worker owns the COM objects until readback.
 // Never put a mutation in the observation worker's job queue.
-fn with_client<T>(
+pub(super) fn with_client<T>(
     f: impl FnOnce(&IUIAutomation2) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
     struct Local;
