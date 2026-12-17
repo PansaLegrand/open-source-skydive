@@ -550,6 +550,8 @@ pub(super) mod tests {
 
     mod editor_recovery;
     mod resumed;
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    mod spoken;
     fn request(id: u64) -> TurnScope {
         TurnScope {
             priority: None,

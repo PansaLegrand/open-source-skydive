@@ -91,6 +91,36 @@ export async function launchReview(t, fixture) {
 export async function searchReview(t, fixture) {
   const task = "search sport in youtube";
   const tool = { operation: "request_search_scope", host: "www.youtube.com", query: "sport" };
+  for (const change of ["grant", "stop", "edit", "changed"]) {
+    const f = await fixture(t, false);
+    await f.page.locator("#mic").click();
+    await f.eventually(() => f.state.listening);
+    await f.speak(task, true);
+    await f.deliver(0, { plan: { kind: "window_action", tool } });
+    assert.match(await f.page.locator("#heading").innerText(), /Input Monitoring.*www.youtube.com/);
+    assert.equal(await f.page.locator("#body").innerText(), "sport");
+    assert.equal(await f.button("Search once").count(), 0);
+    assert.deepEqual(f.permissions, []);
+    await f.button("Review Input Monitoring").click();
+    await f.eventually(() => f.permissions.length === 1);
+    assert.deepEqual(f.permissions, ["input"]);
+    const recheck = await f.button("Recheck access").elementHandle();
+    await recheck.evaluate(b => b.onclick());
+    assert.equal(await f.button("Search once").count(), 0);
+    if (change === "stop") await f.page.locator("#stop").click();
+    if (change === "edit") await f.page.locator("#request").fill("Other search");
+    if (change === "changed") f.state.model = "Another model";
+    f.state.capabilities.global_stop = true;
+    await recheck.evaluate(b => b.onclick());
+    assert.equal(f.plans.length, 1);
+    assert.deepEqual(f.effects, []);
+    if (change === "grant") {
+      await f.button("Search once").click();
+      await f.eventually(() => f.launches.length === 1);
+      assert.deepEqual(f.launches, [{ id: f.plans[0].id, reviewedTask: task }]);
+    } else assert.equal(await f.button("Search once").count(), 0);
+  }
+
   for (const mode of ["cancel", "edit", "accept", "voice"]) {
     const f = await fixture(t);
     if (mode === "voice") {

@@ -28,6 +28,10 @@ The [copy workflow](../apps/desktop/src-tauri/src/session/copies.rs) receives va
 
 The [Office reader](../apps/desktop/src-tauri/office/src/lib.rs) limits input, expanded parts, XML and match counts. It validates relationships and resolves the body or listed slides before projecting the eligible text runs. After replacement it parses the result again, compares logical text and checks package parts. A separate [storage adapter](../apps/desktop/src-tauri/src/session/copies/storage.rs) rechecks the original digest before writing, stages the data in the chosen folder and rechecks cancellation before publishing without replacement. A verified result requires reading the published bytes and checking the input again. A missing readback blocks further work until reconciliation.
 
+### Checking a partial launch before publication
+
+For an initial Mac task without a window or image, [the handoff check](../apps/desktop/src-tauri/src/agent/handoff.rs) can narrow the current Pi menu once if the model proposes opening an app to continue or a blank in an unsupported editor. It reuses the same connection, sends the current words and proposed app, and omits history. It accepts the identical proposal, an answer or a request for search access with a site and terms present in the original request. A different launch or mutation fails closed. Pi and Rust still verify the current turn before publication. Interruption retires the outstanding work. No language parser or additional action permit is involved.
+
 ## Compact desktop entry · 0.7 preview
 
 The [native symbol](../apps/desktop/src-tauri/src/symbol.rs) uses an AppKit nonactivating panel on Mac and a separate Win32 no-activate window on Windows. The main Tauri window starts hidden, expands for editing or consent and can collapse without destroying the session. The host publishes short trusted activity labels. Stop has a dedicated receiver and does not require a provider reply. Idle leaves microphone and capture off and skips Escape polling. Explicit shortcuts use OS registration.

@@ -2,6 +2,19 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.9
+
+**17 December 2026 · macOS · M1 / Core B.** The operator saw “Open Google Chrome only?” after requesting a YouTube search. That screen precedes any site access. The original function choice and exact transcript were not recorded. The earlier dev.7 intent probe used JSON proposals. The new [desktop-function probe](../apps/desktop/src-tauri/src/session/proposal/publish/tests/spoken.rs) uses synthetic final text, 99 synthetic app names, the initial task function menu, native plan validation and proposal publication. It makes no desktop changes and does not check microphone recognition or editor readiness.
+
+| Kie Responses · gpt-6-sol | Outcome | Reported tokens |
+|---|---|---|
+| Before the prompt and handoff change | 9/10 correct routes. All three search variants reached search review. “Open a new document.” timed out at 45 seconds. | 18,108 across nine responses, one unknown |
+| Same ten inputs after the change | 10/10 correct first decisions, including both Pages requests, the generic blank, three public searches, two questions, a negation and a plain launch. | 21,287 |
+| Five injected Chrome handoffs | Both direct searches recovered the reviewed site and terms. A question and a negative request returned answers. A genuine launch followed by a resize kept its handoff. | 4,721 |
+| One authorized [headless search](../apps/desktop/src-tauri/src/session/proposal/publish/tests/resumed.rs) | The synthetic final “search sport in youtube” selected the search in 8.62 seconds. With simulated approval, four further model calls opened a temporary signed-out Chrome window, navigated, filled and submitted. The driver verified YouTube search results for “sport” in 40.84 seconds total. | 3,151 |
+
+All 30 calls are counted. Cost was unavailable. The live search bypassed hardware takeover and did not use anyone’s existing Chrome profile. The initial failure did not recur in the direct searches, so forced handoffs test recovery independently. The [launcher replay](../benchmarks/interaction/launch-review.mjs) covers permission denial, local recheck, an edited request, changed planner, Stop and one explicit website grant. The physical speech, permission and visible-browser trial remains open.
+
 ## Developer preview 0.7.3-dev.8
 
 **17 December 2026 · Mac · M1 / B10.** The running dev.7 preview showed Controls and Global stop unavailable in its own diagnostics. Previously the driver returned no preparation result and the launcher displayed a fixed offer to open the app with a Word suggestion. The [readiness checks](../crates/computer-use/src/editor/readiness.rs) now preserve the reason. The [recovery card](../apps/desktop/ui/editor-recovery.js) keeps the original model proposal separate from the user's permission decisions.

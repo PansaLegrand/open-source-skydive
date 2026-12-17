@@ -21,6 +21,7 @@ pub(crate) mod composition;
 pub(crate) mod registry;
 use registry::desktop as desktop_tools;
 pub(crate) mod functions;
+pub(crate) mod handoff;
 pub use catalog::{Menu, Profile};
 mod chat;
 #[cfg(debug_assertions)]

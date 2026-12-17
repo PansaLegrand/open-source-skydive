@@ -110,6 +110,9 @@ impl Menu {
         Ok(())
     }
 
+    pub(super) fn permits_search_review(&self) -> bool {
+        self.profile == Profile::Task && self.decisions.iter().any(|d| d == "request_search_scope")
+    }
     pub(super) fn is_source(&self) -> bool {
         self.profile == Profile::Source
     }
@@ -193,6 +196,14 @@ impl Menu {
             prompt.push_str(&c.definitions[decision].text);
         }
         prompt
+    }
+    #[cfg(all(test, debug_assertions, target_os = "macos"))]
+    pub(crate) fn unscoped_task() -> Self {
+        let mut menu = Self::reference(Profile::Task);
+        menu.decisions
+            .retain(|name| !matches!(name.as_str(), "inspect_control" | "window_step"));
+        menu.verify(Profile::Task, 0, false, false, false).unwrap();
+        menu
     }
     pub(crate) fn reference(profile: Profile) -> Self {
         Self {

@@ -199,7 +199,12 @@ async fn hosted_search(headless: bool) {
         let mut s = lock_session(&rt);
         let id = s.begin_turn().unwrap();
         s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
-        request(id)
+        TurnScope {
+            voice_only: headless,
+            voice_task: headless,
+            contextual: !headless,
+            ..request(id)
+        }
     };
     let ctx = agent::DesktopContext {
         platform: "macos",
@@ -211,19 +216,27 @@ async fn hosted_search(headless: bool) {
     };
     let task = "search sport in youtube";
     let start = Instant::now();
+    let settings = Settings::from_env();
+    #[cfg(debug_assertions)]
+    let menu = agent::Menu::unscoped_task();
+    #[cfg(not(debug_assertions))]
+    let menu = agent::Menu::reference(agent::Profile::Task);
     let plan = agent::plan_with_menu(
-        &Settings::from_env(),
+        &settings,
         task,
         &[],
         &ctx,
         None,
         None,
-        agent::Menu::reference(agent::Profile::Task),
+        menu.clone(),
         true,
         |_| {},
     )
     .await
     .unwrap();
+    let plan = agent::handoff::resolve(&settings, task, &ctx, &menu, plan)
+        .await
+        .unwrap();
     assert_eq!(
         plan,
         Plan::WindowAction {

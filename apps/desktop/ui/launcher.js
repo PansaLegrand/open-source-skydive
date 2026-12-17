@@ -368,7 +368,7 @@ function renderStatus() {
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
   $("sharing").hidden =
-    ["window", "launch", "continuation", "excerpt", "editor_access"].includes(state.scopeReview) ||
+    ["window", "launch", "continuation", "excerpt", "editor_access", "search"].includes(state.scopeReview) ||
     state.session.private ||
     !state.session.planner_connected ||
     (hasVoice() && !state.planning && !!state.speechReview);

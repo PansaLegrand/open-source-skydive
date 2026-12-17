@@ -1,3 +1,4 @@
+import { showSearchReview } from "./search-review.js";
 import { showEditorRecovery } from "./editor-recovery.js";
 import { alignHint } from "./align.js";
 import { clearSourceEvidence, showAnswer } from "./answer-review.js";
@@ -348,7 +349,7 @@ export function bindConsentCards(
     state.proposalId = id;
     $("sharing").hidden = true;
     $("review").hidden = false;
-    $("heading").textContent = "Open " + app + " only?";
+    $("heading").textContent = compound ? "Open " + app + " to continue?" : "Open " + app + " only?";
     if (compound) {
       $("body").textContent = reviewedTask;
       $("details").textContent =
@@ -756,35 +757,9 @@ export function bindConsentCards(
     } else if (plan.kind === "edit_document_copy") {
       return showDocumentReview({ id, from: plan.from, to: plan.to });
     } else if (plan.kind === "window_action" && plan.tool?.operation === "request_search_scope") {
-      const { host, query } = plan.tool;
-      const draft = $("request").value;
-      const epoch = state.epoch;
-      if (!originalTask || originalTask !== (state.voiceDraft || draft.trim()) ||
-          state.image || hasVoice() || reply.automatic || state.smokeMode ||
-          !host || !query || state.session.capabilities.platform !== "macos")
-        return stopAll("Ask for the search again in a new task.");
-      if (!state.session.capabilities.global_stop) return showPermission("input");
-      $("sharing").hidden = true;
-      state.scopeReview = "search";
-      heading.textContent = "Search " + host + "?";
-      body.textContent = query;
-      details.textContent =
-        "Allow a search on " + host + " in a separate signed-out Chrome window. " + state.session.model + " chooses each step using your request, approved terms and basic control states. Up to eight more model calls. No page text or screenshots.";
-      choice("Search once", () => {
-        if (epoch !== state.epoch || id !== state.proposalId || id !== state.session.turn_id ||
-            state.planning || state.issuing || state.busy || state.image || hasVoice() ||
-            state.hiddenComposer || state.session.private || state.livePhase !== "idle" ||
-            state.scopeReview !== "search" || draft !== $("request").value) return;
-        return applyLaunch(id, { reviewedTask: originalTask, search: true });
-      }, true);
-      choice("Cancel", () => {
-        if (state.scopeReview === "search" && id === state.proposalId && epoch === state.epoch)
-          return stopAll("Cancelled. No search was sent.");
+      return showSearchReview(reply, originalTask, {
+        state, $, invoke, status, controls, resize, hasVoice, stopAll, choice, applyLaunch,
       });
-      status("Check the website and search terms. This choice expires in one minute.");
-      controls();
-      resize();
-      return;
     } else if (plan.kind === "window_action") {
       if (state.session.capabilities.platform === "macos" && !state.session.capabilities.accessibility)
         return showPermission("accessibility");

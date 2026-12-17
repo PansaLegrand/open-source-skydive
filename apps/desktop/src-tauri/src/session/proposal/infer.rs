@@ -417,10 +417,25 @@ pub(super) async fn run(
                         .await?;
                 }
                 recheck_launch().await?;
-                agent::plan_with_menu(
-                    cfg, &query, history, context, snapshot, image, menu, true, preview,
+                let proposal = agent::plan_with_menu(
+                    cfg,
+                    &query,
+                    history,
+                    context,
+                    snapshot,
+                    image,
+                    menu.clone(),
+                    true,
+                    preview,
                 )
-                .await
+                .await?;
+                if snapshot.is_none() && image.is_none() && !continuing && !advancing && !reading {
+                    if !lock_session(rt).current(id) {
+                        return Err("Request superseded.");
+                    }
+                    return agent::handoff::resolve(cfg, &query, context, &menu, proposal).await;
+                }
+                Ok(proposal)
             }
         };
         let mut bridge = pi::Bridge::new(&result_rt, &event_app, id)
