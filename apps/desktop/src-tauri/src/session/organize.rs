@@ -483,6 +483,7 @@ pub async fn organize_file(
         };
         let id = s.begin_turn()?;
         if request.is_some() {
+            s.target.attached_draft = None;
             s.target.selected_window = None;
             s.target.last_observation = None;
             s.history.clear();

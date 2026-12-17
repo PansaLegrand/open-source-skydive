@@ -4,6 +4,7 @@
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
+pub(crate) mod choices;
 mod consent;
 pub(crate) mod continuation;
 pub(crate) mod copies;
@@ -101,6 +102,7 @@ pub struct SessionStatus {
 
 #[derive(Clone, Serialize)]
 pub struct ProposalReply {
+    pub local_choices: bool,
     pub review: Option<consent::Card>,
     pub id: u64,
     pub plan: Plan,
@@ -601,6 +603,7 @@ pub async fn select_window(
         }
         s.stop_all();
         s.reviews.undo = None;
+        s.target.attached_draft = None;
         s.target.selected_window = None;
         s.target.last_observation = None;
         s.target.last_window_bounds = None;
@@ -993,6 +996,7 @@ pub async fn try_sample(
     }
     s.history.clear();
     s.reviews.undo = None;
+    s.target.attached_draft = None;
     s.target.selected_window = Some(Scope::from(&obs.window));
     s.target.last_window_bounds = Some(obs.window.bounds);
     s.target.last_observation = Some(obs);
@@ -1341,6 +1345,7 @@ pub fn spawn_native_loop(app: AppHandle, rt: Runtime) {
                     }
                     s.stop_all();
                     s.reviews.undo = None;
+                    s.target.attached_draft = None;
                     s.target.selected_window = None;
                     s.target.last_observation = None;
                     s.history.clear();

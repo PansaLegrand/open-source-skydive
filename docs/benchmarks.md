@@ -780,3 +780,15 @@ The earlier warm run refused before creation when the title-bar accessory appear
 The paid synthetic routing test passed the 15-file intent, a separate Undo, a page read and a field-edit proposal. `npm run bench:workspace -- --capture --live` verified the isolated report in 41.94 seconds. Adding `--fields` initially exposed an intermittent field Undo readback failure. Three individual repeats with page-side observation passed, followed by a complete run with a 43.66-second four-request report. The workspace cleaned up its temporary files.
 
 Run `npm run bench:workspace -- --warm-pages` separately with two blank disposable documents. It observes a launcher request, never issues New. Use [the live pass](desktop-preview.md#spoken-and-physical-checks) for the remaining microphone and trackpad work.
+
+## Continuing an edit or a guide
+
+M1 step 4 and core A–C share these regressions. They do not add trials to the core D ledger.
+
+| Check | Evidence and limit |
+|---|---|
+| `npm run test:interaction` | The launcher completed 54 Chrome cases with simulated native IPC. New cases cover returning to a verified editor from typed and final speech events, choosing a guide locally and refusing stale options. |
+| `npm run bench:workspace -- --fields` | The Mac accessibility driver edited an isolated Chrome textarea. The page observed a prepended heading containing an emoji, a replacement of that heading, restoration of the earlier heading and restoration of the original text. The adjacent input stayed unchanged. This sequence checks two inverses directly in the driver. The product retains only the latest inverse. |
+| `agent::tests::live_editor_followup` | Kie.ai Responses returned the expected literal heading and newline for both synthetic requests, first with `prepend`, then with `revise_last`. No editor was connected to the model. The offline schema test withholds revision without a native receipt. |
+| Native session tests | A different document in the same window, a modified field, expired consent and Stop invalidate the corresponding proof. Choosing a file can follow a reorder but refuses a same-name replacement. A choice creates only a guide. |
+| Windows File Explorer | Shared tests exercise opaque row IDs, duplicate names, stale geometry and disagreement between the UI and Shell. A Windows-only test exercises file IDs, renames, replacement and hard links in a temporary directory. The driver cross-compiles. A foreground File Explorer selection, on-screen indication and physical interruption still need a Windows desktop trial. |

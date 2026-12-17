@@ -362,14 +362,33 @@ impl Owner {
             }
             Ready::Blank(empty) => empty,
         };
-        if let Some(body) = job.body {
+        let draft = empty.draft();
+        let message = if let Some(body) = job.body {
             let op = empty.bind(body)?;
             let view = op.view(self.revision());
             self.issue(op, view, Insert::type_text)?;
-            Ok("The new unsaved draft matches the requested text.".into())
+            "The new unsaved draft matches the requested text."
         } else {
-            Ok("Your new blank editor is ready.".into())
+            "Your new blank editor is ready."
+        };
+        // A new editor supersedes any source-window grant, including a
+        // browser shared for a summary. Only offer local selection. The
+        // next task still requires a fresh user submission and edit review.
+        let candidate = super::focus::Candidate::created(draft);
+        let active = self.active();
+        let mut s = super::lock_session(&self.rt);
+        if s.current(self.turn) {
+            s.target = Default::default();
+            s.voice.voice_scope = None;
+            s.history.clear();
+            s.history_turn = None;
+            s.reviews.undo = None;
+            s.reviews.file_undo = None;
+            if active {
+                s.target.candidate = candidate;
+            }
         }
+        Ok(message.to_owned())
     }
 }
 

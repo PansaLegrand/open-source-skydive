@@ -93,6 +93,7 @@ pub async fn propose(
         guided,
         rev,
         progress,
+        attached,
         spoken_source,
         launch_worker,
         approved,
@@ -246,6 +247,13 @@ pub async fn propose(
             guided,
             s.execution.revision,
             progress,
+            if continuing {
+                None
+            } else if let Some(source) = &spoken_source {
+                source.draft
+            } else {
+                s.target.attached_draft
+            },
             spoken_source,
             launch_worker,
             approved,
@@ -286,6 +294,17 @@ pub async fn propose(
             };
             if let Some(current) = obs.as_ref() {
                 current.check_disclosure()?;
+                if let Some(draft) = attached {
+                    let w = current.window.clone();
+                    if !tauri::async_runtime::spawn_blocking(move || draft.matches(&w))
+                        .await
+                        .unwrap_or(false)
+                    {
+                        return Err(
+                            "The new draft changed or was saved. Choose the current window again.",
+                        );
+                    }
+                }
                 focus::check_identity(
                     expected_window
                         .as_ref()
@@ -345,6 +364,7 @@ pub async fn propose(
                 && !has_image
                 && !reading
                 && guided.is_none()
+                && attached.is_none()
                 && cfg.ready()
                 && lock_session(&result_rt)
                     .local
@@ -373,6 +393,7 @@ pub async fn propose(
                         false,
                         None,
                         Some(profile),
+                        None,
                     ));
                 }
             }
@@ -529,7 +550,13 @@ pub async fn propose(
                     .await
                     .map_err(|_| "Inspection interrupted.")?
                 };
+                let revisable = snapshot.is_some_and(|obs| {
+                    let s = lock_session(&result_rt);
+                    matches!(s.reviews.undo.as_ref(), Some(assist::Inverse::Text(previous))
+                        if previous.can_revise(&obs.window))
+                });
                 let infer = |query: String, menu: agent::Menu, _| {
+                    let menu = menu.allow_revision(revisable);
                     let query = match &excerpt {
                         Some(p) => p.prompt(&query),
                         None => query,
@@ -631,6 +658,25 @@ pub async fn propose(
             } else {
                 None
             };
+            if matches!(
+                plan,
+                Plan::EditDraft {
+                    mode: native::buffer::Mode::ReviseLast,
+                    ..
+                }
+            ) {
+                let ok = binding
+                    .as_ref()
+                    .zip(obs.as_ref())
+                    .is_some_and(|(field, obs)| {
+                        let s = lock_session(&result_rt);
+                        matches!(s.reviews.undo.as_ref(), Some(assist::Inverse::Text(last))
+                        if last.matches_revision(&obs.window,&field.id))
+                    });
+                if !ok {
+                    return Err("The last edit expired or the field changed. Select the exact text to replace.");
+                }
+            }
             if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
             }
@@ -715,6 +761,7 @@ pub async fn propose(
                 {
                     let reviewed_id = id.clone();
                     let copy = o.clone();
+                    let rows = rows.clone();
                     let proof = tauri::async_runtime::spawn_blocking(move || {
                         assist::Reference::capture(&copy, &reviewed_id, &rows, native::review_row)
                     })
@@ -772,6 +819,28 @@ pub async fn propose(
             } else {
                 None
             };
+            let choices = match &plan {
+                Plan::Clarify { candidates, .. }
+                    if contextual
+                        && !grounded
+                        && !has_image
+                        && !advancing
+                        && !continuing
+                        && !smoke_requested() =>
+                {
+                    let observation = obs
+                        .clone()
+                        .ok_or("Select the window to clarify a control.")?;
+                    let ids = candidates.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        choices::Pending::capture(id, &observation, &ids, &rows, native::review_row)
+                    })
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                }
+                _ => None,
+            };
             let blank = match &plan {
                 Plan::CreateDocument { app, .. }
                     if kind == Some(Kind::Create)
@@ -794,7 +863,7 @@ pub async fn propose(
             };
             Ok((
                 plan, obs, review, row, checks, remaining, paused, blank, region, grounded,
-                binding, None,
+                binding, None, choices,
             ))
         });
         s.execution.in_flight = Some((id, h.abort_handle()));
@@ -816,6 +885,7 @@ pub async fn propose(
         grounded,
         binding,
         local_scope,
+        choices,
     ) = match plan_result {
         Ok(p) => p,
         Err(e) => {
@@ -837,6 +907,7 @@ pub async fn propose(
         }
     };
 
+    let local_choices = choices.is_some();
     let more_steps = remaining.is_some();
     let mut consent_card = None;
     let (marks, assist_hint, target_app, action_label, automatic, can_follow) = {
@@ -856,6 +927,7 @@ pub async fn propose(
         }
         if let Some(obs) = fresh_obs {
             if continuing || speech_previous.is_some() {
+                s.target.attached_draft = attached;
                 s.target.selected_window = Some(Scope::from(&obs.window));
                 s.history.clear();
                 s.reviews.undo = None;
@@ -896,7 +968,10 @@ pub async fn propose(
                 Plan::ReadWindow {
                     source: agent::SourceKind::Frame,
                 } => Some(Kind::Frame),
-                _ if !labels_only && fresh_visual_candidate(&s, contextual, &plan) => {
+                _ if !local_choices
+                    && !labels_only
+                    && fresh_visual_candidate(&s, contextual, &plan) =>
+                {
                     Some(Kind::Frame)
                 }
                 _ => None,
@@ -919,6 +994,9 @@ pub async fn propose(
                     .local_scope = Some(scope);
             }
             consent_card = Some(card);
+        }
+        if consent_card.is_none() {
+            s.reviews.choices = choices;
         }
         let file_intent = match &plan {
             Plan::MoveFiles { folder, count } => Some(organize::Intent::Move {
@@ -949,7 +1027,13 @@ pub async fn propose(
                 until: Instant::now() + Duration::from_secs(120),
             });
         }
-        let saved_candidate = s.target.candidate.take();
+        // Keep an eligible handoff through the review. Losing composer
+        // focus still clears it, and approval never extends its lifetime.
+        let saved_candidate = if offered == Some(Kind::Edit) {
+            None
+        } else {
+            s.target.candidate.take()
+        };
         s.target.guided = row;
         let mut action_label = None;
         let mut target_app = None;
@@ -1108,6 +1192,7 @@ pub async fn propose(
     let overlay_shown = !smoke_requested()
         && (grounded && !marks.is_empty() || marks.iter().any(|m| m.element_id.is_some()));
     Ok(ProposalReply {
+        local_choices: local_choices && consent_card.is_none(),
         review: consent_card,
         id,
         plan,

@@ -9,7 +9,7 @@ For developer testing, use synthetic data and a fresh workspace in the current O
 | `npm run bench:workspace` | Run the native organizer tests in a temporary directory. The tests use real files and an in-memory journal. |
 | `npm run bench:workspace -- --manual` | Print a fresh folder containing two drafts, a Review subfolder, a bystander and two local HTML pages. Close those files and press Return to finish. |
 | `npm run bench:workspace -- --capture` | Also check a separate Chrome profile, selected-window image and change detection. Requires local capture and accessibility access. |
-| `npm run bench:workspace -- --fields` | Run native editing and Undo in an isolated Chrome textarea, including password and verification-code vetoes. This is a real local write to synthetic data. |
+| `npm run bench:workspace -- --fields` | Append, prepend, revise and undo in an isolated Chrome textarea. Also check password and verification-code vetoes. This is a real local write to synthetic data. |
 | `npm run bench:workspace -- --warm-pages` | Observe two existing disposable blank Pages documents, then check the additional document created via the launcher. |
 | `npm run bench:m1:live` | Prepare a temporary Finder folder for the manual spoken checks below. |
 | `npm run bench:workspace -- --live` | Also run the paid Kie.ai Responses demo with synthetic sales data, four requests at most. Independently reopen the generated Word file and check the values. No installed Word app required. |
@@ -32,6 +32,10 @@ Run `npm run build:preview:mac` with Node 22.19 or newer, Rust, the Apple develo
 ## Editor experiment
 
 Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. Type or give a final spoken request and choose the task planning disclosure. Review the editor name and proposed draft before approving creation. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
+
+After a successful creation, **Continue editing in** can appear for up to 30 seconds. It selects the new draft locally when its window and document identity still match. Submit a new request to share the selected context. If the draft was saved or changed windows, select the intended window again.
+
+Try “Add Weekly Review at the beginning, then a newline.” After verification, ask “Replace only the heading you just added with Budget Review. Keep the newline.” The review should specify the last verified edit. This option uses the same 90-second local record as Undo. Moving the caret, changing text or replacing the document can invalidate it. Undo after a revision restores the previous wording. The launcher keeps one inverse.
 
 To edit a focused field, place the caret in a disposable editable control and choose its window in Skydive. The app can autosave or sync the text. Skydive does not press Return or send a message. Type or say “Insert Project update at the caret”, “Append the sentence ‘Review on Friday.’” or “Replace the selected words with June forecast”. The host checks the document, text and UTF-16 selection locally and offers an opaque editor ID. Review the proposed text and operation. A changed buffer or selection after review retires the ID. An excerpt or frame proposal has its own read-only review. No editor permission carries over.
 

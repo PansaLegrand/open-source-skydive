@@ -15,6 +15,8 @@ pub enum Mode {
     Insert,
     ReplaceSelection,
     Append,
+    Prepend,
+    ReviseLast,
 }
 
 #[derive(Clone, PartialEq)]
@@ -115,17 +117,37 @@ impl Edit {
             Mode::Insert if start == end => (start, end),
             Mode::ReplaceSelection if start < end => (start, end),
             Mode::Append => (before.text.len(), before.text.len()),
+            Mode::Prepend => (0, 0),
+            // No free-standing revision. Only an inverse retained after a
+            // verified edit knows which range belongs to the prior change.
+            Mode::ReviseLast => return Err(STALE),
             _ => return Err("Use a caret for insertion or select the exact text to replace."),
         };
-        let replacement = if cfg!(windows) && w.app_name.eq_ignore_ascii_case("winword") {
-            text.replace('\n', "\r")
-        } else if cfg!(windows) && w.app_name.eq_ignore_ascii_case("notepad") {
-            text.replace('\n', "\r\n")
-        } else {
-            text.into()
+        Self::at_range(w, before, range, text)
+    }
+
+    fn at_range(
+        w: &WindowInfo,
+        before: Snapshot,
+        range: (usize, usize),
+        text: &str,
+    ) -> Result<Self, &'static str> {
+        if !valid_text(text) {
+            return Err(STALE);
         }
-        .encode_utf16()
-        .collect();
+        let replacement: Vec<u16> =
+            if cfg!(windows) && w.app_name.eq_ignore_ascii_case("winword") {
+                text.replace('\n', "\r")
+            } else if cfg!(windows) && w.app_name.eq_ignore_ascii_case("notepad") {
+                text.replace('\n', "\r\n")
+            } else {
+                text.into()
+            }
+            .encode_utf16()
+            .collect();
+        if before.text.get(range.0..range.1) == Some(replacement.as_slice()) {
+            return Err("That text already matches. Nothing changed.");
+        }
         let op = Self {
             scope: Scope::from(w),
             before,
@@ -139,6 +161,33 @@ impl Edit {
         } else {
             Err(STALE)
         }
+    }
+    /// Only a previously verified insertion has a revisable range. No
+    /// offsets, prior value or document identity are exposed to the model.
+    pub fn can_revise(&self, w: &WindowInfo) -> bool {
+        self.inverse
+            && self.scope == Scope::from(w)
+            && self.expires > Instant::now()
+            && self.range.0 < self.range.1
+            && self.range.1 <= self.before.text.len()
+    }
+    pub fn matches_revision(&self, w: &WindowInfo, id: &str) -> bool {
+        self.can_revise(w) && self.before.id(w) == id
+    }
+    pub fn revise(&self, w: &WindowInfo, id: &str, text: &str) -> Result<Self, &'static str> {
+        if !self.matches_revision(w, id) {
+            return Err(STALE);
+        }
+        self.check(w)?;
+        self.rebind(w, text)
+    }
+    fn rebind(&self, w: &WindowInfo, text: &str) -> Result<Self, &'static str> {
+        if !self.can_revise(w) || !self.allowed(w) {
+            return Err(STALE);
+        }
+        let mut op = Self::at_range(w, self.before.clone(), self.range, text)?;
+        op.expires = op.expires.min(self.expires);
+        Ok(op)
     }
     pub fn bounds(&self) -> Rect {
         self.before.bounds
@@ -188,6 +237,75 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn draft() -> (WindowInfo, Snapshot) {
+        let bounds = Rect {
+            x: 50.,
+            y: 40.,
+            width: 500.,
+            height: 440.,
+        };
+        let w = WindowInfo {
+            id: 10,
+            pid: 8,
+            app_name: "Editor".into(),
+            title: "Sample".into(),
+            bounds,
+            is_focused: true,
+        };
+        let before = Snapshot {
+            document: 1,
+            text: "Repeated 🪂\nBody".encode_utf16().collect(),
+            selection: (1, 1),
+            bounds,
+        };
+        (w, before)
+    }
+    #[test]
+    fn prepend_leaves_the_body_and_unicode_intact_regardless_of_caret() {
+        let (w, original) = draft();
+        let op = Edit::bind(&w, original.clone(), Mode::Prepend, "Repeated 🪂\n").unwrap();
+        assert_eq!(op.range, (0, 0));
+        assert_eq!(
+            String::from_utf16(&op.expected().text).unwrap(),
+            "Repeated 🪂\nRepeated 🪂\nBody"
+        );
+        assert!(op.inverse().expected().matches(&original));
+    }
+    #[test]
+    fn revision_uses_only_the_last_verified_span_and_can_itself_be_undone() {
+        let (w, original) = draft();
+        assert!(Edit::bind(&w, original.clone(), Mode::ReviseLast, "Bad").is_err());
+        let first = Edit::bind(&w, original, Mode::Prepend, "Repeated 🪂\n").unwrap();
+        assert!(!first.can_revise(&w));
+        let mut receipt = first.inverse();
+        let id = first.expected().id(&w);
+        assert!(receipt.matches_revision(&w, &id));
+        let correction = receipt.rebind(&w, "Renamed\n").unwrap();
+        assert_eq!(
+            String::from_utf16(&correction.expected().text).unwrap(),
+            "Renamed\nRepeated 🪂\nBody"
+        );
+        assert!(correction.inverse().expected().matches(&first.expected()));
+        assert!(receipt.rebind(&w, "Repeated 🪂\n").is_err());
+        for change in 0..3 {
+            let mut edited = first.expected();
+            match change {
+                0 => edited.document += 1,
+                1 => edited.text.push(97),
+                _ => edited.selection = (0, 0),
+            }
+            assert!(!receipt.matches_revision(&w, &edited.id(&w)));
+        }
+        assert!(!receipt.matches_revision(
+            &WindowInfo {
+                pid: 9,
+                ..w.clone()
+            },
+            &id
+        ));
+        receipt.expires = Instant::now();
+        assert!(receipt.rebind(&w, "Other").is_err());
+    }
     #[test]
     fn replace_selection_retains_unicode_and_inverse_refuses_stale_state() {
         let bounds = Rect {
@@ -253,14 +371,28 @@ fn focused_field_trial() {
                 && (w.title == title || w.title == format!("{title} - Google Chrome"))
         })
     };
-    let w = target().expect("Fixture has no foreground window");
+    // Chrome can publish the new page title after the renderer paints.
+    // Wait only before acquiring the first proof. No operation is retried.
+    let until = Instant::now() + Duration::from_secs(3);
+    let w = loop {
+        if let Some(w) = target() {
+            break w;
+        }
+        assert!(Instant::now() < until, "Fixture has no foreground window");
+        std::thread::sleep(Duration::from_millis(40));
+    };
     let operation = std::env::var("SKY_TEST_FIELD_CASE").unwrap();
     if operation == "protected" {
         assert!(element(&w).is_err());
         return;
     }
     let proof = element(&w).expect("No editable field proof");
-    let edit = Edit::prepare(&w, &proof.id, Mode::Append, " · reviewed").unwrap();
+    let (mode, change) = match operation.as_str() {
+        "edit" => (Mode::Append, " · reviewed"),
+        "revise" => (Mode::Prepend, "Header 🪂: "),
+        _ => panic!("Unknown test condition"),
+    };
+    let edit = Edit::prepare(&w, &proof.id, mode, change).unwrap();
     assert_eq!(
         String::from_utf16(&edit.before.text).unwrap(),
         format!("Draft {nonce}")
@@ -303,6 +435,19 @@ fn focused_field_trial() {
     };
     run(1, edit);
     println!("field_change=verified");
-    run(2, inverse);
+    if operation == "revise" {
+        let second = element(&w).unwrap();
+        let op = inverse.revise(&w, &second.id, "New header: ").unwrap();
+        let undo = op.inverse();
+        run(2, op);
+        // An old opaque ID alone cannot authorize a second replacement.
+        assert!(inverse.revise(&w, &second.id, "Stale edit").is_err());
+        run(3, undo);
+        assert!(inverse.matches_revision(&w, &element(&w).unwrap().id));
+        run(4, inverse);
+        println!("field_revision=verified");
+    } else {
+        run(2, inverse);
+    }
     println!("field_restore=verified");
 }

@@ -199,7 +199,11 @@ pub fn review_row(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'stat
     {
         crate::macos::review_row(window, name)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::explorer::target(window, name, false)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (window, name);
         Err("Row selection unavailable.")
@@ -210,7 +214,11 @@ pub fn review_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>, &'static 
     {
         crate::macos::review_rows(window)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::explorer::rows(window, false)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = window;
         Err("Row lookup unavailable.")
@@ -228,7 +236,11 @@ pub fn tracked_row(window: &WindowInfo, name: &str) -> Result<TrackedRow, &'stat
     {
         crate::macos::tracked_row(window, name)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::explorer::tracked(window, name)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (window, name);
         Err("Row tracking unavailable.")
@@ -240,7 +252,11 @@ pub fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'stat
     {
         crate::macos::row_target(window, name)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::explorer::target(window, name, true)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (window, name);
         Err("Row selection unavailable.")
@@ -251,7 +267,11 @@ pub fn visible_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>, &'static
     {
         crate::macos::visible_rows(window)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::explorer::rows(window, true)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = window;
         Err("Row lookup unavailable.")
@@ -329,6 +349,22 @@ pub fn physical_input_age_ms() -> Option<u64> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         None
+    }
+}
+
+/// Prevent a replacement at the same screen location from inheriting the
+/// reference seen by the planner. Only Explorer rows use these opaque IDs.
+pub fn row_binding_matches(_w: &WindowInfo, id: &str, _binding: u64) -> bool {
+    if !id.starts_with("file:") {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        crate::file_rows::matches(_w, id, _binding)
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 

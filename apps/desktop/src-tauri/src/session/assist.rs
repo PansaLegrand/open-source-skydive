@@ -298,12 +298,22 @@ impl Host {
                 mode,
                 text,
             } => {
-                let edit = native::buffer::Edit::prepare(&w, element_id, *mode, text)?;
+                let edit = if *mode == native::buffer::Mode::ReviseLast {
+                    let Some(Inverse::Text(last)) = lock_session(&self.rt).reviews.undo.clone()
+                    else {
+                        return Err(CHANGED);
+                    };
+                    last.revise(&w, element_id, text)?
+                } else {
+                    native::buffer::Edit::prepare(&w, element_id, *mode, text)?
+                };
                 let bounds = edit.bounds();
                 undo_after = Some(Inverse::Text(edit.inverse()));
                 let action = match mode {
                     native::buffer::Mode::Insert => "Insert",
                     native::buffer::Mode::Append => "Append",
+                    native::buffer::Mode::Prepend => "Add at the beginning",
+                    native::buffer::Mode::ReviseLast => "Replace the last edit with",
                     native::buffer::Mode::ReplaceSelection => "Replace selection with",
                 };
                 (
@@ -725,6 +735,7 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -
                     typed,
                     Some(
                         WindowTool::Press { .. }
+                            | WindowTool::SelectRow { .. }
                             | WindowTool::EditText { .. }
                             | WindowTool::SelectTab { .. }
                             | WindowTool::ScrollUp { .. }
@@ -734,7 +745,7 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -
         {
             Ok(())
         }
-        "windows" => Err("Use a verified native tab or resize on Windows."),
+        "windows" => Err("Use a verified file row, tab, editable field or resize on Windows."),
         _ => Err("Local Assist is unavailable on this platform."),
     }
 }
@@ -878,7 +889,7 @@ pub(super) mod tests {
         assert!(s.take_tool(id, None).is_err());
     }
     #[test]
-    fn windows_assist_accepts_only_explicit_resize_with_stop() {
+    fn windows_rows_require_accessibility_and_global_stop() {
         let mut caps = native::CapabilityReport {
             platform: "windows",
             window_listing: true,
@@ -909,7 +920,14 @@ pub(super) mod tests {
             assert!(check_platform(&caps, Some(&intent)).is_err());
         }
         assert!(check_platform(&caps, None).is_err());
+        let row = WindowTool::SelectRow {
+            element_id: "file:opaque".into(),
+        };
+        caps.accessibility = true;
+        assert!(check_platform(&caps, Some(&row)).is_ok());
         caps.global_stop = false;
+        assert!(check_platform(&caps, Some(&row)).is_err());
+        caps.accessibility = false;
         assert!(check_platform(&caps, Some(&WindowTool::Wider)).is_err());
         caps.platform = "macos";
         caps.global_stop = true;

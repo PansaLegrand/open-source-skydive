@@ -565,7 +565,7 @@ function assistView(open) {
     $("assist-effect").textContent = "";
   }
   const reviewing = !!assistDraft;
-  const resizeOnly = session.capabilities.platform === "windows";
+  const resizeOnly = session.capabilities.platform === "windows" && !session.capabilities.accessibility;
   $("assist-entry").readOnly = reviewing;
   $("assist-run").textContent = reviewing ? "Run once" : "Ask model";
   $("assist-effect").hidden = !reviewing;
@@ -573,7 +573,7 @@ function assistView(open) {
   $("assist-actions").hidden = reviewing;
   $("undo-change").hidden = resizeOnly;
   for (const id of ["assist-example", "assist-divider"])
-    $(id).hidden = reviewing || resizeOnly;
+    $(id).hidden = reviewing || session.capabilities.platform === "windows";
   $("assist-panel").hidden = !open;
   if (open) document.body.dataset.assist = "open";
   else delete document.body.dataset.assist;
@@ -598,12 +598,13 @@ async function enterAssist(review = null, sample = false) {
   if (!session.selected_window)
     return status("Pick a test window first, then choose Assist.");
   const c = session.capabilities;
-  const resizeOnly = c.platform === "windows";
-  if (resizeOnly && !c.global_stop)
+  const windows = c.platform === "windows";
+  const resizeOnly = windows && !c.accessibility;
+  if (windows && !c.global_stop)
     return status("Return to an accessible desktop with global Stop available.", true);
-  if (!resizeOnly && c.platform !== "macos")
+  if (!windows && c.platform !== "macos")
     return status("Assist is unavailable on this platform.", true);
-  if (!resizeOnly && (!c.accessibility || !c.global_stop))
+  if (!windows && (!c.accessibility || !c.global_stop))
     return status(
       "Check Accessibility in System Settings first. If global Stop is still unavailable, check Input Monitoring.",
       true,
@@ -611,7 +612,7 @@ async function enterAssist(review = null, sample = false) {
   if (review) {
     // Keep the native Guide turn alive until Run once. Explicit Stop and
     // Discard still retire its one-use review on the native side.
-    if ((resizeOnly && !c.accessibility) || image || review.turn !== proposalId || review.turn !== session.turn_id)
+    if (resizeOnly || image || review.turn !== proposalId || review.turn !== session.turn_id)
       return status("This review has expired. Request a new guide.", true);
     cleanReview();
     assistDraft = review;
@@ -634,6 +635,10 @@ async function enterAssist(review = null, sample = false) {
     assistView(true);
     $("assist-entry").focus();
     return;
+  }
+  if (windows) {
+    $("assist-scope").textContent = "Use a local File Explorer list to find and select a file. The app checks its identity again before selection.";
+    $("assist-entry").placeholder = "Find the second report";
   }
   status("Ask the model for a proposal or use a local window button.");
   assistView(true);
@@ -1116,7 +1121,7 @@ function renderPrevious() {
   button.onclick = null;
   if (!hint || !hint.remaining_ms || session.selected_window) return;
   const turn = session.turn_id;
-  button.textContent = "Use labels from " + windowTitle(hint);
+  button.textContent = (hint.created ? "Continue editing in " : "Use labels from ") + windowTitle(hint);
   button.title = "Select this window locally. Labels are shared only when you submit a task.";
   windowExpiry = setTimeout(() => {
     if (session.previous_window?.token === hint.token) {
@@ -1140,7 +1145,7 @@ function renderPrevious() {
       const next = await invoke("select_window", { previousToken: hint.token, expectedTurn: turn });
       if (generation !== epoch) return;
       session = next;
-      status("Window selected. Submit to share its labels.");
+      status(hint.created ? "Draft verified. Ask for an edit, then review the text." : "Window selected. Submit to share its labels.");
     } catch (error) {
       if (generation !== epoch) return;
       session.previous_window = null;
@@ -1557,6 +1562,11 @@ async function applyLaunch(id, forTask = false, appName = "", blank = false) {
     const next = await invoke("session_status");
     if (generation !== epoch || next.turn_id !== id) return;
     session = next;
+    if (blank && next.previous_window?.created && $("request").value === draft) {
+      $("request").value="";
+      voiceDraft="";
+      typedDraft=false;
+    }
     renderStatus();
     if (!forTask) status(result);
     else if (!showContinuation(id, draft))
@@ -1759,8 +1769,15 @@ async function reviewDestination(id, destination) {
     const next = await invoke("session_status").catch(() => null);
     if (next && next.turn_id >= session.turn_id) session = next;
     if (generation === epoch && session.turn_id !== id) {
-      for (const button of $("actions").querySelectorAll("button")) button.disabled = true;
-      choice("Clear", () => stopAll());
+      if(session.previous_window?.created){
+        cleanReview();
+        $("request").value="";
+        voiceDraft="";
+        typedDraft=false;
+      }else{
+        for (const button of $("actions").querySelectorAll("button")) button.disabled = true;
+        choice("Clear", () => stopAll());
+      }
     }
     issuing = false;
     renderStatus();
@@ -1884,18 +1901,49 @@ function showProposal(reply) {
   } else if (plan.kind === "clarify") {
     heading.textContent = "Which control did you mean?";
     body.textContent = plan.question;
-    marks.forEach((m, idx) => {
-      const n = idx + 1;
-      choice(`${n}. ${m.label || m.element_id}`, () => {
-        // Window labels are untrusted data, never user instructions.
-        $("request").value = `I meant option ${n}.`;
-        submit();
+    if (reply.local_choices && !image) {
+      const original = $("request").value;
+      const issued = epoch;
+      marks.forEach((m, idx) => {
+        const number = idx + 1;
+        choice(number + ". " + m.label, async () => {
+          if (proposalId !== id || session.turn_id !== id || epoch !== issued ||
+              original !== $("request").value || planning || issuing || busy || image || hasVoice()) return;
+          const generation = ++epoch;
+          speaker.cancel();
+          cleanReview();
+          planning = true;
+          controls();
+          status("Checking the chosen target locally…");
+          try {
+            const next = await invoke("resolve_choice", {turn:id, number});
+            const fresh = await invoke("session_status");
+            if (generation !== epoch || fresh.turn_id !== next.id || original !== $("request").value) return;
+            session = fresh;
+            if (next.plan?.kind !== "guide_element" || next.automatic || next.review)
+              throw Error("Invalid guide");
+            await showProposal(next);
+          } catch (e) {
+            const fresh = await invoke("session_status").catch(() => null);
+            if (generation === epoch) {
+              if (fresh && fresh.turn_id >= session.turn_id) session = fresh;
+              status(typeof e === "string" ? e : "The choice is no longer available. Ask again.", true);
+            }
+          } finally {
+            if (generation === epoch) {
+              planning = false;
+              renderStatus();
+              controls();
+              resize();
+            }
+          }
+        });
       });
-    });
-    details.textContent = overlay_shown
-      ? "Return to the selected window to see numbered choices."
-      : "Pick a numbered option or type a correction.";
-    status("Choose a numbered control to clarify the target.");
+      details.textContent = "Pick a number to highlight that item locally. Ask separately to act.";
+    } else {
+      details.textContent = "Describe the target in a new request.";
+    }
+    status("Which item should I point to?");
   } else if (plan.kind === "move_files") {
     heading.textContent = plan.count ? "Move " + plan.count + (plan.count === 1 ? " file?" : " files?") : "Move files?";
     body.textContent = "Choose the files and " + (plan.folder ? "the existing “" + plan.folder + "” folder." : "a destination folder.");

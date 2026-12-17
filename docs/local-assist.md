@@ -26,7 +26,13 @@ This path is experimental. A suggestion expires 30 seconds after invocation. If 
 
 Select a disposable resizable window. Use **Window actions** and type `wider`, `narrower` or `undo resize`, or choose the corresponding button. Return to the selected window within 20 seconds, then hold still. Confirm that the visible width changes by 80 physical pixels. The driver checks both window frames and the selected foreground app. It will refuse a changed window or a new input during the preview.
 
-Use an ordinary per-monitor DPI-aware window with its title bar visible and room on one monitor. Avoid maximized, fullscreen, always-on-top, popup, layered, owned or elevated windows and active drags or menus. After an uncertain result, inspect the actual window before acknowledging it. Never assume an uncertain change failed. Windows Guide is read-only and separate. Windows Assist has no speech or row selection yet.
+Use an ordinary per-monitor DPI-aware window with its title bar visible and room on one monitor. Avoid maximized, fullscreen, always-on-top, popup, layered, owned or elevated windows and active drags or menus. After an uncertain result, inspect the actual window before acknowledging it. Never assume an uncertain change failed. Windows Guide is read-only and separate.
+
+## Windows File Explorer
+
+The experimental driver supports a single identifiable File Explorer view on a local fixed disk. Try a small folder containing only disposable files, such as the Skydive Reports folder from `npm run bench:workspace -- --manual`. Choose the window and ask “Find the second report.” Correct it to “The blue one.” Check that the highlight moves and the file selection stays unchanged. If numbered choices appear, a click resolves the guide locally. Ask “Select it” separately and check the highlighted name in Explorer. The driver uses selection only. Explorer can display a preview.
+
+The driver requires a unique Shell folder view, a visible UI Automation item with matching display name, and verification of the same file on disk. A preview expires if its target moves. The driver checks the resulting selection in both interfaces. Lists over 128 items, ambiguous tabs, multiple selections, visible subdirectories, links, cloud placeholders and unsupported layouts can block the operation. [Hardware acceptance remains open](../ROADMAP.md#remaining-exit-gates).
 
 ## Mac first action
 

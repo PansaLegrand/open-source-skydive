@@ -6,6 +6,9 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 
 | User behavior | What must hold |
 |---|---|
+| Return to a verified new draft | A typed or final speech request offers the reviewed editor and clears the completed request. Choosing it requires no extra model call. |
+| Choose a numbered guide | Only the current turn and index return to the host. No second planner request or action. |
+| Choose an expired or unbound option | Preserve the original request and withhold action. |
 | Select and remove the previous window | Retain the draft with no planner call or dispatch. |
 | Reuse a stale window hint | Reject the changed window without transferring the draft. |
 | Request a window action without access | Explain the relevant grant and allow cancellation without a prompt. |

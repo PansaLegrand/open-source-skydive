@@ -38,6 +38,7 @@ try {
     ["protected", '<input type="password" id="target">'],
     ["protected", '<input aria-label="Verification code" id="target">'],
     ["edit", '<textarea aria-label="Notes" id="target"></textarea>'],
+    ["revise", '<textarea aria-label="Notes" id="target"></textarea>'],
   ]) {
     await page.setContent(
       "<title>Skydive field " +
@@ -54,6 +55,7 @@ try {
         window.edits.push(
           el.value === seed
             ? "original"
+            : el.value === "Header 🪂: " + seed ? "header" : el.value === "New header: " + seed ? "revised"
             : el.value === seed + " · reviewed"
               ? "expected"
               : "mismatch",
@@ -81,12 +83,12 @@ try {
     const seen = await page.evaluate(() => window.edits);
     if (code !== 0) console.error("Fixture DOM observations", seen);
     assert.equal(code, 0);
-    assert.deepEqual(seen, test === "edit" ? ["expected", "original"] : []);
+    assert.deepEqual(seen, test === "edit" ? ["expected", "original"] : test === "revise" ? ["header","revised","header","original"] : []);
     assert.equal(await page.locator("#other").inputValue(), "Unrelated");
     assert.equal(await field.inputValue(), seed);
   }
   console.log(
-    "field_fixture=verified protected=2 changed=1 restored=1 bystander=unchanged",
+    "field_fixture=verified protected=2 changed=1 restored=1 prepend=1 revised=1 bystander=unchanged",
   );
 } finally {
   await browser.close();

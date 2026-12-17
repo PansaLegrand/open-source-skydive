@@ -28,6 +28,7 @@
     "allow-private-handoff",
     "allow-preview-source",
     "allow-review-destination",
+    "allow-resolve-choice",
     "allow-apply-proposal",
     "allow-preview-text",
     "allow-follow-guide",

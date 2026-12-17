@@ -105,7 +105,7 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
         }
         "read_window" => json!({"source":{"type":"string","enum":["frame","excerpt"]}}),
         "edit_draft" => {
-            json!({"mode":{"type":"string","enum":["insert","append","replace_selection"]},"text":string})
+            json!({"mode":{"type":"string","enum":["insert","append","prepend","replace_selection"]},"text":string})
         }
         "answer" | "draft_message" => json!({"text":string}),
         "open_app" | "open_for_task" => json!({"app":string}),
@@ -146,6 +146,7 @@ pub(crate) fn restrict(
     tools: &mut Vec<Value>,
     obs: Option<&WindowObservation>,
     checked: &[String],
+    revise: bool,
 ) {
     use crate::native::{control_kind, has_binary_control_shape, ControlKind};
     let elements = obs
@@ -157,7 +158,13 @@ pub(crate) fn restrict(
         .map(|e| &e.id)
         .collect();
     tools.retain_mut(|schema| match schema["name"].as_str() {
-        Some("read_window"|"edit_draft")=>obs.is_some(),
+        Some("read_window")=>obs.is_some(),
+        Some("edit_draft")=>{
+            if revise {
+                schema["parameters"]["properties"]["mode"]["enum"].as_array_mut().expect("static edit schema").push(json!("revise_last"));
+            }
+            obs.is_some()
+        },
         Some("inspect_control") => {
             schema["parameters"]["properties"]["element_id"]["enum"] = json!(unread);
             !unread.is_empty()
@@ -201,7 +208,7 @@ pub(crate) fn restrict(
             if let Some(buffer)=elements.iter().find(|e|final_step && e.role=="DraftBuffer" && e.enabled){
                 options.push(object(json!({
                     "operation":{"type":"string","enum":["edit_text"]},"element_id":{"type":"string","enum":[buffer.id]},
-                    "mode":{"type":"string","enum":["insert","append","replace_selection"]},"text":{"type":"string"}
+                    "mode":{"type":"string","enum":["insert","append","prepend","replace_selection"]},"text":{"type":"string"}
                 })));
             }
             true
@@ -226,6 +233,32 @@ pub(crate) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
 mod tests {
     use super::*;
     use crate::agent::{Fact, Menu, Profile};
+    #[test]
+    fn revision_is_only_offered_for_a_verified_scope() {
+        let obs = crate::agent::tests::checkbox();
+        for (profile, allowed, observed, expected) in [
+            (Profile::Task, false, true, Some(false)),
+            (Profile::Task, true, true, Some(true)),
+            (Profile::Task, true, false, None),
+            (Profile::Guide, true, true, None),
+        ] {
+            let menu = Menu::reference(profile).allow_revision(allowed);
+            let tools = menu.offered(observed.then_some(&obs)).unwrap();
+            let offered = tools.iter().find(|t| t["name"] == "edit_draft").map(|t| {
+                let modes = t["parameters"]["properties"]["mode"]["enum"]
+                    .as_array()
+                    .unwrap();
+                assert!(modes.contains(&json!("prepend")));
+                modes.contains(&json!("revise_last"))
+            });
+            assert_eq!(offered, expected);
+        }
+        assert!(serde_json::from_value::<Menu>(json!({
+            "profile":"task", "decisions":["edit_draft"], "revise":true
+        }))
+        .is_err());
+    }
+
     #[test]
     fn last_checked_id_and_role_narrow_the_wire_schema() {
         let mut obs = crate::agent::tests::checkbox();

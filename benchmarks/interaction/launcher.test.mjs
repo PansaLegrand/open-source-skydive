@@ -36,7 +36,7 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,screen_capture:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
-  const edits=[];
+  const edits=[],choices=[];
   const pi={calls:[],respond:null};
   const audio={starts:[], denied:false, stopDelay:null};
   function retire(){
@@ -72,7 +72,7 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
         if (args.previousToken != null) {
           if (args.windowId || args.windowPid || args.expectedTurn!==state.turn_id) errors.push("Unbound scope request");
           if (state.previous_window?.token!==args.previousToken) throw Error("Window changed. Choose again.");
-          state.selected_window={...win,title:state.previous_window.title};
+          state.selected_window={...win,app_name:state.previous_window.app_name,title:state.previous_window.title};
         } else {
           state.selected_window=null;
         }
@@ -145,9 +145,21 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
         effects.push({command,args});
         retire();
         return "Native review opened.";
+      case "resolve_choice": {
+        choices.push(args);
+        if (args.turn!==state.turn_id || state.choiceExpired) throw Error("Choose again.");
+        retire();
+        return {id:state.turn_id,plan:{kind:"guide_element",element_id:"fresh",label:"Blue",instruction:"Look here"},marks:[],overlay_shown:true};
+      }
       case "apply_proposal":
         if (args.id!==state.turn_id) errors.push("Stale launch");
         effects.push(args.id);
+        if (plans.find(p=>p.id===args.id)?.answer?.automatic==="blank" && state.nextDraft) {
+          state.previous_window=state.nextDraft;
+          state.selected_window=null;
+          delete state.nextDraft;
+          return "Blank ready.";
+        }
         return "Browser is open.";
       case "start_assist": {
         if (args.expectedTurn!==state.turn_id || state.assisting || !permission){
@@ -227,7 +239,7 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
     else await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,audio,edits,pi,notify,input,button,submit,deliver,request,complete,retire,speak,
+  return {state,page,plans,starts,permissions,effects,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
@@ -1053,4 +1065,54 @@ test("Undo after a file move uses a new host review, not a window shortcut",asyn
   await f.button("Review Undo").click();
   await eventually(()=>f.effects.length===1);
   assert.deepEqual(f.effects[0],{command:"organize_file",args:{expected:f.plans[0].id,choice:"proposed"}});
+});
+
+test(journeys.createdDraft,async t=>{
+  for(const spoken of [false,true]){
+    const f=await fixture(t);
+    const {button}=await proposeCard(f,"create",spoken);
+    await button.click();
+    await eventually(()=>f.plans.length===2);
+    f.state.nextDraft={app_name:"Pages",title:"Untitled 2",token:77,remaining_ms:30000,created:true};
+    await f.deliver(1,{plan:{kind:"create_document",app:"Pages"},automatic:"blank"});
+    const selectDraft=f.button("Continue editing in Pages — Untitled 2");
+    await selectDraft.waitFor();
+    assert.equal(await f.input.inputValue(),"");
+    await selectDraft.click();
+    await eventually(()=>f.state.selected_window?.app_name==="Pages");
+    assert.equal(f.state.selected_window.title,"Untitled 2");
+    assert.equal(f.plans.length,2);
+    assert.equal(f.effects.length,1);
+    assert.equal(f.starts.length,0);
+  }
+});
+const clarify={
+  plan:{kind:"clarify",question:"Which report?",candidates:["old1","old2"]},
+  marks:[{label:"Amber",element_id:"old1"},{label:"Blue",element_id:"old2"}],local_choices:true
+};
+test(journeys.choice,async t=>{
+  const f=await fixture(t);
+  await f.submit("Find the report");
+  await f.deliver(0,clarify);
+  await f.button("2. Blue").click();
+  await f.page.locator("#heading").filter({hasText:"Blue"}).waitFor();
+  assert.deepEqual(f.choices,[{turn:f.plans[0].id,number:2}]);
+  assert.equal(await f.input.inputValue(),"Find the report");
+  assert.equal(f.plans.length,1);
+  assert.equal(f.effects.length+f.starts.length,0);
+});
+test(journeys.staleChoice,async t=>{
+  const f=await fixture(t);
+  await f.submit("Find the report");
+  await f.deliver(0,{...clarify,local_choices:false});
+  assert.equal(await f.button("2. Blue").count(),0);
+  await f.submit("Find another report");
+  await f.deliver(1,clarify);
+  f.state.choiceExpired=true;
+  await f.button("2. Blue").click();
+  await eventually(()=>f.choices.length===1);
+  await f.button("2. Blue").waitFor({state:"detached"});
+  assert.equal(await f.input.inputValue(),"Find another report");
+  assert.equal(f.plans.length,2);
+  assert.equal(f.effects.length+f.starts.length,0);
 });

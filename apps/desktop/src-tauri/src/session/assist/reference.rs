@@ -39,7 +39,10 @@ impl Reference {
             return Err(EXPIRED);
         }
         let (bounds, binding) = lookup(&obs.window, &target.label)?;
-        if bounds != target.bounds || !unique(rows, &target.label, bounds) {
+        if !native::row_binding_matches(&obs.window, id, binding)
+            || bounds != target.bounds
+            || !unique(rows, &target.label, bounds)
+        {
             return Err(EXPIRED);
         }
         Ok(Self {

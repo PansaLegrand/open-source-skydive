@@ -6,6 +6,7 @@ use super::*;
 pub(crate) struct TargetState {
     pub(super) selected_window: Option<Scope>,
     pub(super) candidate: Option<focus::Candidate>,
+    pub(super) attached_draft: Option<native::editor::Draft>,
     pub(super) suggestion: Option<focus::Suggestion>,
     pub(super) capture: Option<Arc<vision::Capture>>,
     pub(super) walk_root: Option<Arc<native::group::Walk>>,
@@ -44,6 +45,7 @@ pub(crate) struct VoiceDuplexState {
 
 #[derive(Default)]
 pub(crate) struct ReviewLedger {
+    pub(super) choices: Option<choices::Pending>,
     pub(super) transfer: Option<document::transfer::Pending>,
     pub(super) files: Option<organize::Request>,
     pub(super) file_undo: Option<u64>,
@@ -87,6 +89,7 @@ impl TurnExecution {
 }
 impl ReviewLedger {
     pub(super) fn retire(&mut self) {
+        self.choices = None;
         self.transfer = None;
         self.files = None;
         self.consent = None;

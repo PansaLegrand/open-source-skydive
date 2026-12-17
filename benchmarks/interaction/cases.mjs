@@ -43,6 +43,9 @@ export const journeys = Object.freeze({
   "spokenNarrow": "text and app list sharing never include the suggested window",
   "speech": "speech correction replaces the original transcript before text-only permission",
   "private": "refusing transcript sharing never submits speech as typed text",
+  "createdDraft": "continue a verified new draft from typing or speech without another model request",
+  "choice": "a numbered choice points locally and preserves the original request",
+  "staleChoice": "stale or unbound choices grant no highlights or dispatch",
   "draft": "edit an unsent draft without prompts, extra disclosure or dispatch",
   "critical": "an unsupported critical action never reaches execution",
   "second": "interruption during the second preview preserves the first verified change"

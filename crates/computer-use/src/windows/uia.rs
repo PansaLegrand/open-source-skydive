@@ -455,6 +455,15 @@ fn inspect(
         {
             return None;
         }
+        // Ordinary list items remain private. Explorer rows are projected only
+        // after the selected shell view and on-disk identities agree.
+        if !excerpt && tabs.is_none() && bar.is_none() && super::explorer::eligible(window) {
+            if let Some(rows) = super::explorer::elements(client, window, expires) {
+                if items.len() + rows.len() <= MAX_CONTROLS {
+                    items.extend(rows);
+                }
+            }
+        }
         Some(items)
     }
 }

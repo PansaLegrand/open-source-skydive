@@ -109,6 +109,8 @@ pub(super) fn stage(
         (Kind::Edit,Plan::EditDraft{mode,text}) if binding.is_some()=>{
             let label=match mode{
                 native::buffer::Mode::Append=>"Append to the draft",
+                native::buffer::Mode::Prepend=>"Add at the beginning",
+                native::buffer::Mode::ReviseLast=>"Replace only Skydive’s last verified edit",
                 native::buffer::Mode::Insert=>"Insert at the caret",
                 native::buffer::Mode::ReplaceSelection=>"Replace the selected text",
             };

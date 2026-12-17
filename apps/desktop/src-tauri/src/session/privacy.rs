@@ -4,6 +4,7 @@ impl Session {
     pub(super) fn enter_private(&mut self) {
         self.stop_all();
         self.private = true;
+        self.target.attached_draft = None;
         self.target.selected_window = None;
         self.target.last_observation = None;
         self.target.last_window_bounds = None;

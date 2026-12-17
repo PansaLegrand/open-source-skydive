@@ -91,6 +91,10 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Try two steps in Reports on Mac.** Select the sample window and ask “Make this window wider, then select the Blue Report row.” After verifying the resize, Skydive checks the updated rows and continues. Press Escape to interrupt. Each window change has a visible preview. [Evidence](docs/benchmarks.md#automatic-routine-actions)
 
+**Correct the target locally.** When Skydive offers numbered controls, choose one to highlight it. Skydive checks the current window again without another model call. A separate request such as “Select it” is required to change the selection. [Tests and limits](docs/benchmarks.md#continuing-an-edit-or-a-guide)
+
+**Revise a heading.** In a disposable plain-text field, ask “Put Weekly Review at the top, followed by a newline.” Review the edit. Then ask “Change just the heading you added to Budget Review. Keep the newline.” Skydive can check its previous insertion locally, even if the same words occur elsewhere. [Editor experiment](docs/desktop-preview.md#editor-experiment)
+
 **Interrupt or steer the assistant.** Edit a pending request to replace it, or press Escape to stop. If the first change has already been verified, stopping leaves it in place. [Run the interaction tests](benchmarks/interaction/README.md) with `npm run test:interaction`. [Evidence](docs/benchmarks.md#human-interaction-replays)
 
 **Draft a message.** Ask “Write an email to Taylor confirming Wednesday’s meeting.” Edit the result directly and use **Select draft** to copy it before starting another request. Your edits stay local. You can review the original text in an already running Mail or classic Outlook client. The client may sync unsent drafts. Skydive has no send operation. [Evidence](docs/benchmarks.md#drafting-and-critical-boundaries)
@@ -137,7 +141,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 | Enter a request | Type or try experimental on-device speech. Hover for the microphone or use ⌘⇧Space when available. | Type or click the microphone with the bundled model. Ctrl+Alt+Space opens the field or stops active work when available. |
 | Work with files | Create a .docx or replace literal text in a new .docx or .pptx copy. Native Mac picker tested. | Same file operations. Native Windows picker needs a device test. |
 | Launch by exact name | Checks the frontmost app bundle and a visible window. | Checks a new or focused window against the process name. Ambiguous results need review. |
-| Change a window | Resize and undo. Select supported Finder and Reports rows. Experimental native tab selection, disclosure triangles and vertical scrolling. The paired Reports app retains its own display controls. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). Native tab and scroll drivers need Windows device testing. |
+| Change a window | Resize and undo. Select supported Finder and Reports rows. Experimental native tab selection, disclosure triangles and vertical scrolling. The paired Reports app retains its own display controls. | Experimental resize and undo on [eligible windows](docs/local-assist.md#windows-resize). Experimental [File Explorer selection](docs/local-assist.md#windows-file-explorer), tab and scroll drivers need Windows device testing. |
 | Review a focused field edit | Compatible AX controls, including a Chrome textarea tested with synthetic content. Pages and TextEdit add document checks. | Compatible UI Automation Edit and Document controls. Word and Notepad add document checks. Windows application coverage needs device testing. |
 | Get guidance | Accessibility controls, attached images and selected-window snapshots on macOS 14+. Experimental Gemini Live guidance. | UI Automation labels and attached images. Single-window capture and static document text are experimental and still need device testing. |
 

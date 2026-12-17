@@ -42,6 +42,37 @@ pub struct Insert {
     text: String,
 }
 
+/// A local continuation may identify a document, but has no text, focus
+/// authority or edit capability. Only a verified Empty can mint one.
+#[derive(Clone, Copy)]
+pub struct Draft {
+    id: DocumentId,
+    editor: Editor,
+}
+impl Draft {
+    pub fn window(self) -> u64 {
+        self.id.window
+    }
+    pub fn matches(self, w: &WindowInfo) -> bool {
+        self.matches_document(w, |editor| {
+            #[cfg(target_os = "macos")]
+            if editor == Editor::Pages {
+                return crate::blank::current_pages_document(w.pid, self.id)
+                    .then_some(self.id.document);
+            }
+            let _ = editor;
+            crate::buffer::read(w, false).map(|s| s.document)
+        })
+    }
+    fn matches_document(self, w: &WindowInfo, observe: impl FnOnce(Editor) -> Option<u64>) -> bool {
+        w.id == self.id.window
+            && w.id != 0
+            && w.pid != 0
+            && self.id.document != 0
+            && observe(self.editor) == Some(self.id.document)
+    }
+}
+
 impl ActionPolicy for Open {
     fn risk_tier(&self) -> RiskTier {
         if self.expected == 0
@@ -369,6 +400,12 @@ impl Empty {
     pub fn id(&self) -> DocumentId {
         self.id
     }
+    pub fn draft(&self) -> Draft {
+        Draft {
+            id: self.id,
+            editor: self.editor,
+        }
+    }
     pub fn bind(self, text: String) -> Result<Insert> {
         if !valid_text(&text) {
             return Err("The draft is empty, too long or contains unsupported controls.");
@@ -503,4 +540,35 @@ fn pre_creation_refusal_leaves_no_unknown_document_receipt() {
         Decision::Mismatch
     );
     assert_eq!(c.state(), ControllerState::Idle);
+}
+
+#[cfg(test)]
+#[test]
+fn draft_continuation_requires_the_same_document_even_in_the_same_window() {
+    let draft = Empty {
+        id: DocumentId {
+            window: 42,
+            document: 7,
+        },
+        editor: Editor::TextEdit,
+    }
+    .draft();
+    let mut w = WindowInfo {
+        id: 42,
+        pid: 21,
+        app_name: "TextEdit".into(),
+        title: "Untitled".into(),
+        is_focused: false,
+        bounds: crate::Rect {
+            x: 10.,
+            y: 10.,
+            width: 400.,
+            height: 500.,
+        },
+    };
+    assert!(draft.matches_document(&w, |editor| (editor == Editor::TextEdit).then_some(7)));
+    assert!(!draft.matches_document(&w, |_| Some(8)));
+    assert!(!draft.matches_document(&w, |_| None));
+    w.id += 1;
+    assert!(!draft.matches_document(&w, |_| unreachable!()));
 }

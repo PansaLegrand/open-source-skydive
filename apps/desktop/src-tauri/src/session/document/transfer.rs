@@ -53,6 +53,7 @@ impl Pending {
             .ok_or(EXPIRED)?;
         let turn = s.begin_turn()?;
         s.target.capture = None;
+        s.target.attached_draft = None;
         s.target.selected_window = None;
         s.target.last_observation = None;
         s.history.clear();

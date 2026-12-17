@@ -48,6 +48,7 @@ fn main() {
         "private_handoff",
         "preview_source",
         "review_destination",
+        "resolve_choice",
         "session_status",
         "pi_exchange",
         "preview_text",

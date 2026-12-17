@@ -29,6 +29,7 @@ pub(crate) struct Candidate {
     own_pid: u32,
     captured: Instant,
     speech: Option<Arc<Tracking>>,
+    pub(super) draft: Option<native::editor::Draft>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,9 +74,19 @@ impl Candidate {
             own_pid,
             captured: now,
             speech: None,
+            draft: None,
         })
     }
 
+    pub(super) fn created(draft: native::editor::Draft) -> Option<Self> {
+        let windows = native::list_windows();
+        let mut c = Self::capture(&windows, std::process::id(), Instant::now())?;
+        if draft.window() != c.original.id || !draft.matches(&c.original) {
+            return None;
+        }
+        c.draft = Some(draft);
+        Some(c)
+    }
     pub(crate) fn window(&self) -> &WindowInfo {
         &self.original
     }
@@ -139,6 +150,7 @@ pub struct WindowHint {
     app_name: String,
     title: String,
     remaining_ms: u64,
+    created: bool,
 }
 
 impl Session {
@@ -178,6 +190,7 @@ impl Session {
         let c = self.available_candidate()?;
         Some(WindowHint {
             token: c.token,
+            created: c.draft.is_some(),
             app_name: c.original.app_name.clone(),
             title: c.original.title.clone(),
             remaining_ms: LIFETIME.saturating_sub(c.captured.elapsed()).as_millis() as u64,
@@ -222,6 +235,7 @@ impl Session {
         self.history.clear();
         self.reviews.undo = None;
         self.execution.revision = obs.revision;
+        self.target.attached_draft = candidate.draft;
         self.target.selected_window = Some(candidate.scope());
         self.target.last_window_bounds = Some(obs.window.bounds);
         self.target.last_observation = Some(obs);
@@ -270,9 +284,13 @@ pub(super) async fn inspect_previous(
         let obs = native::Desktop.snapshot(candidate.scope(), revision)?;
         validate()?;
         check_identity(candidate.window(), &obs.window)?;
-        if candidate.window().bounds != obs.window.bounds {
+        if candidate.window().bounds != obs.window.bounds
+            || candidate.draft.is_some_and(|d| !d.matches(&obs.window))
+        {
             return Err(CHANGED);
         }
+        obs.check_disclosure()?;
+        validate()?;
         Ok(obs)
     })
     .await
@@ -383,7 +401,18 @@ pub(crate) fn remember(rt: &Runtime, turn: u64) {
     let candidate = Candidate::capture(&native::list_windows(), std::process::id(), then);
     let mut s = lock_session(rt);
     if available(&s) {
-        s.target.candidate = candidate.filter(|c| s.matches_selection(c));
+        let mut candidate = candidate.filter(|c| s.matches_selection(c));
+        if let (Some(last), Some(fresh)) = (&s.target.candidate, &mut candidate) {
+            if last.draft.is_some()
+                && last.captured.elapsed() < LIFETIME
+                && last.scope() == fresh.scope()
+                && check_identity(&last.original, &fresh.original).is_ok()
+            {
+                fresh.captured = last.captured;
+                fresh.draft = last.draft;
+            }
+        }
+        s.target.candidate = candidate;
         s.execution.feedback = None;
     }
 }

@@ -47,6 +47,8 @@ pub struct Menu {
     decisions: Vec<String>,
     #[serde(skip)]
     checked_ids: Vec<String>,
+    #[serde(skip)]
+    revise: bool,
 }
 const BAD: &str = "The agent requested an unavailable decision. Nothing ran.";
 impl Menu {
@@ -100,6 +102,10 @@ impl Menu {
         let base = c.base.replace("Return exactly one JSON object matching one available decision.", "Call exactly one offered function. Each call is a proposal. Only native verification counts as a completed action.");
         format!("{base}\n{}\nFinding, locating, pointing out or correcting a reference always means guide_element, never select_row. Keep the application unchanged even when a unique match is obvious. A new explicit request to select the guided object permits selection. For an image use the supplied coordinate system, not pixel dimensions.", profile.instruction)
     }
+    pub(crate) fn allow_revision(mut self, allowed: bool) -> Self {
+        self.revise = allowed && self.profile == Profile::Task;
+        self
+    }
     pub(crate) fn with_checks(mut self, checks: &[super::Fact]) -> Self {
         self.checked_ids = checks.iter().map(|f| f.element_id.clone()).collect();
         self
@@ -109,7 +115,7 @@ impl Menu {
         obs: Option<&crate::native::WindowObservation>,
     ) -> Answer<Vec<serde_json::Value>> {
         let mut tools = self.tools()?;
-        super::desktop_tools::restrict(&mut tools, obs, &self.checked_ids);
+        super::desktop_tools::restrict(&mut tools, obs, &self.checked_ids, self.revise);
         Ok(tools)
     }
     pub(super) fn tools(&self) -> Answer<Vec<serde_json::Value>> {
@@ -133,6 +139,7 @@ impl Menu {
             profile,
             decisions: catalog().profiles[&profile].decisions.clone(),
             checked_ids: vec![],
+            revise: false,
         }
     }
 }

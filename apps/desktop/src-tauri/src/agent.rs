@@ -255,6 +255,8 @@ impl WindowTool {
                     crate::native::buffer::Mode::Insert => "Insert at caret in",
                     crate::native::buffer::Mode::ReplaceSelection => "Replace selection in",
                     crate::native::buffer::Mode::Append => "Append to",
+                    crate::native::buffer::Mode::Prepend => "Add to the beginning of",
+                    crate::native::buffer::Mode::ReviseLast => "Revise last edit in",
                 }
             }
             Self::Wider => return Ok("Widen window by 80".into()),
@@ -1407,6 +1409,71 @@ pub(super) mod tests {
             r#"{"kind":"move_files","folder":"Review","count":3,"undo":true}"#
         )
         .is_err());
+    }
+
+    #[test]
+    #[ignore = "Two Kie synthetic requests. No editor, document or screen access."]
+    fn live_editor_followup() {
+        use crate::native::buffer::Mode;
+        assert!(std::env::var_os("CI").is_none());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cfg = Settings::from_env();
+        let url = reqwest::Url::parse(&cfg.base).unwrap();
+        assert!(
+            cfg.protocol == Protocol::Responses
+                && url.scheme() == "https"
+                && url
+                    .domain()
+                    .is_some_and(|d| d == "kie.ai" || d.ends_with(".kie.ai"))
+        );
+        let ctx = DesktopContext {
+            platform: "macos",
+            ..Default::default()
+        };
+        let obs = sample_observation();
+        let ask = |text: &str, history: &[Turn], can_revise| {
+            runtime
+                .block_on(plan_with_menu(
+                    &cfg,
+                    text,
+                    history,
+                    &ctx,
+                    Some(&obs),
+                    None,
+                    Menu::reference(Profile::Task).allow_revision(can_revise),
+                    true,
+                    |_| {},
+                ))
+                .unwrap()
+        };
+        let request="Add the heading Weekly Review at the beginning of this existing draft, followed by a newline.";
+        let first = ask(request, &[], false);
+        assert!(
+            matches!(first, Plan::EditDraft{mode:Mode::Prepend,ref text} if text=="Weekly Review\n"),
+            "{first:?}"
+        );
+        let history = [
+            Turn {
+                role: "user".into(),
+                content: request.into(),
+            },
+            Turn {
+                role: "assistant".into(),
+                content: "Verified insertion at the beginning of the existing draft.".into(),
+            },
+        ];
+        let next = ask(
+            "Change only the heading you just added to Budget Review. Keep the newline.",
+            &history,
+            true,
+        );
+        assert!(
+            matches!(next,Plan::EditDraft{mode:Mode::ReviseLast,ref text} if text=="Budget Review\n"),
+            "{next:?}"
+        );
     }
 
     #[test]

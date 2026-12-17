@@ -14,6 +14,8 @@ pub use changes::Changes;
 mod driver;
 pub mod editor;
 mod fake;
+#[cfg(any(windows, test))]
+mod file_rows;
 pub mod press;
 pub mod privacy;
 pub use fake::FakeDesktop;

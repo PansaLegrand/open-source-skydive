@@ -3,6 +3,7 @@
 //! are physical virtual-screen pixels, including negative monitor origins.
 pub(crate) mod capture;
 pub(crate) mod editor;
+pub(crate) mod explorer;
 mod group;
 mod resize;
 pub(crate) mod word;

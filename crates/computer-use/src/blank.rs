@@ -120,6 +120,15 @@ fn pages_inventory(pid: u32, foreground: bool) -> Option<Vec<Editor>> {
         })
         .collect()
 }
+/// A visible script document must still be the one created by this
+/// receipt. A different selected tab, saved version or hidden tab fails.
+#[cfg(target_os = "macos")]
+pub(crate) fn current_pages_document(pid: u32, id: DocumentId) -> bool {
+    pages_inventory(pid, false).is_some_and(|docs| {
+        docs.iter()
+            .any(|d| d.id == id && d.unsaved && d.id.window != 0)
+    })
+}
 #[cfg(windows)]
 fn inventory(pid: u32) -> Option<Vec<Editor>> {
     crate::windows::word::inventory(pid)

@@ -257,6 +257,17 @@ pub(crate) fn execute_semantic(
     }
     let approved = permit.view().window;
     let SemanticAction { window, op } = permit.into_operation();
+    if let SemanticOp::SelectRow {
+        ref name,
+        bounds,
+        binding,
+    } = op
+    {
+        if window.id != approved || !window.is_focused {
+            return Err(CHANGED);
+        }
+        return super::explorer::select(&window, name, bounds, binding, current);
+    }
     if let SemanticOp::Edit(ref edit) = op {
         if window.id != approved {
             return Err(CHANGED);
