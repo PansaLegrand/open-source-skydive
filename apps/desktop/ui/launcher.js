@@ -358,7 +358,7 @@ function renderStatus() {
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
   $("sharing").hidden =
-    ["window", "launch", "continuation"].includes(state.scopeReview) ||
+    ["window", "launch", "continuation", "excerpt"].includes(state.scopeReview) ||
     state.session.private ||
     !state.session.planner_connected ||
     (hasVoice() && !state.planning);
@@ -669,7 +669,10 @@ async function requestPlan(
 ) {
   state.planning = true;
   controls();
-  if (review) {
+  if (excerptTurn !== null || review?.kind === "excerpt") {
+    $("sharing").hidden = false;
+    $("sharing").textContent = "Planner input · excerpt, reviewed request and local task date only";
+  } else if (review) {
     $("sharing").hidden = false;
     $("sharing").textContent = review.labelsOnly
       ? review.scope === "guide"
@@ -680,11 +683,7 @@ async function requestPlan(
           edit: "Checking the reviewed selection locally",
           window: "Checking the reviewed window locally",
           frame: "Planner input · request, labels and one marked window image",
-          excerpt: "Planner input · request and visible page text only",
         }[review.kind];
-  } else if (excerptTurn !== null) {
-    $("sharing").hidden = false;
-    $("sharing").textContent = "Planner input · request and reviewed excerpt only";
   } else if (taskTurn !== null) {
     $("sharing").hidden = false;
     $("sharing").textContent =

@@ -24,6 +24,7 @@ pub struct Card {
     pub detail: String,
 }
 pub(super) struct Pending {
+    pub(super) request_date: Option<time::Date>,
     pub(super) destination: Option<native::focus::Focus>,
     pub local_scope: Option<agent::Profile>,
     pub plan: Plan,
@@ -31,7 +32,7 @@ pub(super) struct Pending {
     window: Option<WindowInfo>,
     task: String,
     turn: u64,
-    until: Instant,
+    pub(super) until: Instant,
     planner: std::sync::Weak<Settings>,
     binding: Option<native::UiElement>,
 }
@@ -124,10 +125,11 @@ pub(super) fn stage(
         (Kind::Frame,Plan::ReadWindow{source:agent::SourceKind::Frame}|Plan::Answer{..}|Plan::Clarify{..})=>
             Card{local_scope:None,kind,target,detail:format!("Share one marked image, control labels and your request with {}. Live marks are checked locally for up to 20 seconds.",s.settings.model)},
         (Kind::Excerpt,Plan::ReadWindow{source:agent::SourceKind::Excerpt})=>
-            Card{local_scope:None,kind,target,detail:format!("Share up to 2,600 characters of visible page text and your request with {} for a read-only answer. No image, audio or history.",s.settings.model)},
+            Card{local_scope:None,kind,target,detail:format!("Share up to 2,600 characters of visible page text, your request and the local task date with {} for a read-only answer. No image, audio or history.",s.settings.model)},
         _=>return Err(STALE),
     };
     s.reviews.consent = Some(Pending {
+        request_date: None,
         destination: None,
         local_scope: None,
         turn: id,
@@ -183,6 +185,7 @@ pub(super) fn stage_window(
         until: Instant::now() + Duration::from_secs(30),
         planner: Arc::downgrade(&s.settings),
         binding: None,
+        request_date: None,
         destination: Some(destination),
     });
     Ok(card)

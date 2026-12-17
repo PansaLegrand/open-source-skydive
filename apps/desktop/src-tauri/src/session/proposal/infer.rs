@@ -102,7 +102,8 @@ pub(super) async fn run(
     };
     let excerpt = if kind == Some(Kind::Excerpt) {
         let frame = obs.as_ref().ok_or("No source window.")?;
-        Some(excerpt::approved(frame, &input).await?)
+        let grant = approved.as_ref().ok_or("Missing source review.")?;
+        Some(excerpt::approved(frame, &input, grant, &cfg).await?)
     } else {
         excerpt
     };
@@ -154,6 +155,7 @@ pub(super) async fn run(
             }
 
             return Ok(Outcome {
+                source_evidence: None,
                 destination: None,
                 plan: Plan::ReadWindow {
                     source: agent::SourceKind::Frame,
@@ -242,7 +244,18 @@ pub(super) async fn run(
     let mut progress = progress;
     let mut paused = None;
     let mut evidence = agent::Evidence::default();
-    let mut plan = if let Some(plan) = resumed.filter(|_| !reading) {
+    let mut source_evidence = None;
+    let mut plan = if reading {
+        if !cfg.ready() || has_image || advancing || continuing || contextual {
+            return Err("Review one source with a connected planner.");
+        }
+        let reviewed = excerpt.as_ref().ok_or("Missing source review.")?;
+        let (answer, proof) = reviewed
+            .answer(&result_rt, &event_app, id, &cfg, &input)
+            .await?;
+        source_evidence = Some(proof);
+        answer
+    } else if let Some(plan) = resumed {
         plan
     } else if continuing {
         let frame = obs.as_mut().ok_or("The launched window is unavailable.")?;
@@ -313,6 +326,17 @@ pub(super) async fn run(
             }
         };
         let snapshot = obs.as_ref().filter(|_| !reading);
+        let resume = if let Some(receipt) = task_turn {
+            let waiting = progress
+                .as_mut()
+                .and_then(|task| task.paused.take())
+                .ok_or("The original Pi conversation is unavailable. No step was retried.")?;
+            Some((waiting, receipt))
+        } else {
+            None
+        };
+        let follow_up = progress.as_ref();
+        let runtime = &result_rt;
         let can_inspect = contextual
             && !has_image
             && snapshot.is_some_and(|o| {
@@ -322,6 +346,9 @@ pub(super) async fn run(
             let frame = snapshot
                 .ok_or("Choose a window before inspecting a control.")?
                 .clone();
+            if let Some(run) = follow_up {
+                run.recheck(runtime, id, &frame.window).await?;
+            }
             tauri::async_runtime::spawn_blocking(move || {
                 agent::Inspection::read(&frame, &element_id, native::review_control)
             })
@@ -335,10 +362,6 @@ pub(super) async fn run(
         });
         let infer = |query: String, menu: agent::Menu, _| {
             let menu = menu.allow_revision(revisable);
-            let query = match &excerpt {
-                Some(p) => p.prompt(&query),
-                None => query,
-            };
             let (cfg, history, context, image, rt) = (
                 &cfg,
                 &history,
@@ -356,6 +379,10 @@ pub(super) async fn run(
                 if let Some(token) = speech_previous {
                     lock_session(rt).check_spoken_target(id, token)?;
                 }
+                if let Some(run) = follow_up {
+                    run.recheck(rt, id, &snapshot.ok_or("Missing window.")?.window)
+                        .await?;
+                }
                 agent::plan_with_menu(
                     cfg, &query, history, context, snapshot, image, menu, true, preview,
                 )
@@ -365,11 +392,7 @@ pub(super) async fn run(
         let mut bridge = pi::Bridge::new(&result_rt, &event_app, id)
             .scoped(profile)
             .with_steps(contextual && !has_image && snapshot.is_some());
-        if let Some(receipt) = task_turn {
-            let waiting = progress
-                .as_mut()
-                .and_then(|task| task.paused.take())
-                .ok_or("The original Pi conversation is unavailable. No step was retried.")?;
+        if let Some((waiting, receipt)) = resume {
             bridge = bridge.resume(waiting, receipt);
         }
         let report = |checks: &[String]| {
@@ -474,6 +497,10 @@ pub(super) async fn run(
         run.paused = Some(paused.take().ok_or("Missing Pi follow-up.")?);
         remaining = Some(run);
         plan = Plan::WindowAction { tool };
+    } else if matches!(&plan, Plan::WindowAction { .. }) {
+        // Retain the last verified position and takeover baseline through
+        // the final permit, without resuming Pi after a terminal action.
+        remaining = progress.map(window_task::Task::terminal);
     }
     if !smoke_requested() {
         match &mut plan {
@@ -648,6 +675,7 @@ pub(super) async fn run(
         destination = resize::prepare(&mut plan, obs.as_ref().map(|o| &o.window), &windows)?;
     }
     Ok(Outcome {
+        source_evidence,
         destination,
         plan,
         fresh_obs: obs,

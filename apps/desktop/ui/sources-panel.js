@@ -210,13 +210,14 @@ export function bindSourcesPanel(
       pairing = null;
       cleanReview();
       state.proposalId = preview.id;
+      state.scopeReview = "excerpt";
       $("review").hidden = false;
       $("heading").textContent = "Excerpt · local preview";
       $("body").textContent = preview.text;
       $("details").textContent =
-        "This excerpt may be incomplete. Share only this text and your request with " +
+        "This excerpt may be incomplete. Share only the excerpt, your request and the local task date with " +
         state.session.model +
-        " for a read-only answer?";
+        " for a read-only answer? The date gives context to words like “tomorrow”.";
       choice(
         "Share excerpt once",
         () => {

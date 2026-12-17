@@ -1,6 +1,6 @@
 {
   "name": "open-source-skydive",
-  "version": "0.7.3-dev.1",
+  "version": "0.7.3-dev.2",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -10,7 +10,7 @@
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
     "check:contract": "node scripts/check-contract.mjs",
-    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs benchmarks/boundaries.test.mjs benchmarks/core/gate.test.mjs benchmarks/core/typed/series.test.mjs benchmarks/core/typed/records.test.mjs benchmarks/core/workspace.test.mjs benchmarks/speech-output.test.mjs benchmarks/leaderboard/score.test.mjs",
+    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs benchmarks/boundaries.test.mjs benchmarks/core/gate.test.mjs benchmarks/core/workflows/fixtures.test.mjs benchmarks/core/typed/series.test.mjs benchmarks/core/typed/records.test.mjs benchmarks/core/workspace.test.mjs benchmarks/speech-output.test.mjs benchmarks/leaderboard/score.test.mjs",
     "bench:ocr": "sh scripts/billing-fixture/run.sh --ocr",
     "bench:certificates": "sh scripts/billing-fixture/run.sh",
     "bench:billing": "node --test benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs",
@@ -47,6 +47,8 @@
     "bench:m1:live": "node benchmarks/core/workspace.mjs --m1",
     "bench:workspace": "node benchmarks/core/workspace.mjs",
     "bench:observe": "node benchmarks/core/observe.mjs",
+    "bench:scroll": "node benchmarks/core/scroll.mjs",
+    "bench:workflows": "node benchmarks/core/workflows/run.mjs",
     "bench:core:typed": "node benchmarks/core/typed/run.mjs",
     "bench:core": "node benchmarks/core/gate.mjs",
     "bench:release": "node benchmarks/release/run.mjs",

@@ -50,6 +50,27 @@ pub(super) struct Step {
     pub(super) follow_up: Option<window_task::Task>,
 }
 
+pub(super) struct Readback {
+    result: Answer<Option<u64>>,
+    position: Option<native::Scroll>,
+}
+
+impl Readback {
+    /// Preserve the driver's independent outcome unchanged. The additional
+    /// local observation is solely for deciding whether to allow a repeat.
+    pub(super) fn collect(
+        result: Answer<Option<u64>>,
+        scroll: Option<&native::Scroll>,
+        active: &dyn Fn() -> bool,
+        read: impl FnOnce(&str, bool) -> Answer<native::Scroll>,
+    ) -> Self {
+        let position = scroll
+            .filter(|_| result == Ok(Some(1)) && active())
+            .and_then(|op| read(&op.element.id, op.down).ok());
+        Self { result, position }
+    }
+}
+
 impl Step {
     pub(super) fn dispatch(
         self,
@@ -58,7 +79,11 @@ impl Step {
         guard: &Guard,
         g: u64,
         safe: impl Fn() -> bool,
-        actuate: impl FnOnce(ActionPermit<SemanticAction>, &dyn Fn() -> bool) -> Answer<Option<u64>>,
+        actuate: impl FnOnce(
+            ActionPermit<SemanticAction>,
+            &dyn Fn() -> bool,
+            Option<&native::Scroll>,
+        ) -> Readback,
     ) -> Answer<String> {
         let Self {
             target,
@@ -68,6 +93,19 @@ impl Step {
             undo_after,
             follow_up,
         } = self;
+        if let Some(run) = &follow_up {
+            run.check_dispatch(&intent, &action.window, &action.op)?;
+        }
+        let scroll = match &action.op {
+            SemanticOp::Scroll(op)
+                if follow_up
+                    .as_ref()
+                    .is_some_and(window_task::Task::more_steps) =>
+            {
+                Some((action.window.clone(), op.clone()))
+            }
+            _ => None,
+        };
         let scope = Scope::from(&action.window);
         let editor = matches!(action.op, SemanticOp::Edit(_)).then(|| action.window.clone());
         let (id, view, permit) = {
@@ -103,7 +141,10 @@ impl Step {
         let _issue = IssuingGuard { rt: rt.clone() };
         trace("permitted", token);
         let active = || guard.gate.can_dispatch(g) && safe();
-        let readback = actuate(permit, &active);
+        let Readback {
+            result: readback,
+            position,
+        } = actuate(permit, &active, scroll.as_ref().map(|(_, op)| op));
         let editor_window =
             if let Some(w) = editor.filter(|_| matches!(readback, Ok(Some(1))) && safe()) {
                 Desktop
@@ -145,8 +186,24 @@ impl Step {
                     }
                 }
                 s.reviews.undo = undo_after;
-                let receipt = format!("Verified {caption}.");
-                if let Some(task) = follow_up.filter(|_| safe()) {
+                let receipt = match intent {
+                    WindowTool::ScrollDown { .. } => "Verified downward movement.".to_owned(),
+                    WindowTool::ScrollUp { .. } => "Verified upward movement.".to_owned(),
+                    _ => format!("Verified {caption}."),
+                };
+                // A terminal scroll cannot prove that any larger goal was
+                // reached. The host does not infer another step from the text.
+                if matches!(
+                    intent,
+                    WindowTool::ScrollDown { .. } | WindowTool::ScrollUp { .. }
+                ) && follow_up.as_ref().is_some_and(|run| !run.more_steps())
+                {
+                    return Ok(format!(
+                        "{receipt} I stopped after scrolling. Check the new view."
+                    ));
+                }
+                if let Some(mut task) = follow_up.filter(|task| task.more_steps() && safe()) {
+                    task.remember_scroll(scroll, position);
                     s.advance_verified(token, task, intent, decision, &receipt);
                 }
                 Ok(receipt)

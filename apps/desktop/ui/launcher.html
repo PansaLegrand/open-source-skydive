@@ -339,6 +339,14 @@
         <h2 id="heading"></h2>
         <ol id="checked-controls" aria-label="Verified control states" hidden></ol>
         <div id="body" role="group" aria-labelledby="heading" tabindex="0"></div>
+        <details id="source-evidence" hidden>
+          <summary id="source-summary"></summary>
+          <ol id="source-quotes" aria-label="Quoted source text" tabindex="0"></ol>
+          <div id="source-calculations" hidden>
+            <strong id="source-math-heading">Local calculations</strong>
+            <ol id="source-workings" aria-labelledby="source-math-heading" tabindex="0"></ol>
+          </div>
+        </details>
         <textarea id="message-draft" rows="8" aria-label="Unsent message" spellcheck="false"
           autocomplete="off" autocorrect="off" hidden></textarea>
         <p id="details"></p>

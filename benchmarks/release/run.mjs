@@ -6,7 +6,7 @@ import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile, testBinary } from "./planner.mjs";
-import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview, piTransport, typedDiagnostic } from "./results.mjs";
+import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview, piTransport, typedDiagnostic, sourceWorkflows } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
@@ -90,6 +90,10 @@ if (values.browser) {
   run("interaction", "launcher UI, simulated host", process.execPath,
     ["--test","--test-reporter=tap","benchmarks/interaction/launcher.test.mjs"], interactions, {}, 120_000);
 } else skip("interaction", "launcher UI", "requires --browser");
+if (values.browser) {
+  run("workflows","typed composer, local planner, native Word writer",process.execPath,
+    ["benchmarks/core/workflows/run.mjs"],output=>sourceWorkflows(output,report.commit),{},180_000);
+} else skip("workflows","typed source and verified files","requires --browser");
 if (values.voice) {
   run("speech", "synthetic audio", process.execPath, ["scripts/bench-offline-voice.mjs"], voice);
 } else skip("speech", "synthetic audio", "opt in on Mac");

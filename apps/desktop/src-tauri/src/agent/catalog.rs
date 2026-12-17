@@ -12,6 +12,7 @@ use std::{
 pub enum Profile {
     Task,
     Text,
+    Source,
     Guide,
     Vision,
     Launch,
@@ -109,6 +110,9 @@ impl Menu {
         Ok(())
     }
 
+    pub(super) fn is_source(&self) -> bool {
+        self.profile == Profile::Source
+    }
     pub fn contains(&self, plan: &Plan) -> bool {
         self.decisions.iter().any(|d| d == plan.decision())
             && match plan {
@@ -126,6 +130,9 @@ impl Menu {
         let c = catalog();
         let profile = &c.profiles[&self.profile];
         let base = c.base.replace("Return exactly one JSON object matching one available decision.", "Call exactly one offered function. Each call is a proposal. Only native verification counts as a completed action.");
+        if self.is_source() {
+            return format!("{base}\n{}", profile.instruction);
+        }
         format!("{base}\n{}\nFinding, locating, pointing out or correcting a reference always means guide_element, never select_row. Keep the application unchanged even when a unique match is obvious. A new explicit request to select the guided object permits selection. For an image use the supplied coordinate system, not pixel dimensions.", profile.instruction)
     }
     pub(crate) fn allow_revision(mut self, allowed: bool) -> Self {
@@ -247,6 +254,7 @@ mod tests {
     fn pi_can_narrow_the_offered_decisions_but_cannot_expand_the_grant() {
         for (profile, allowed) in [
             (Profile::Text, &["answer"][..]),
+            (Profile::Source, &["answer"]),
             (Profile::Guide, &["answer", "guide_element"]),
             (Profile::Launch, &["answer", "guide_element", "clarify"]),
             (

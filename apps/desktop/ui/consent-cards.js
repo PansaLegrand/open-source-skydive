@@ -1,4 +1,5 @@
 import { alignHint } from "./align.js";
+import { clearSourceEvidence, showAnswer } from "./answer-review.js";
 import { currentSpeechCard } from "./voice-ui.js";
 import { windowTitle } from "./sources-panel.js";
 
@@ -19,6 +20,7 @@ export function createReview({ state, $ }, clearPreview) {
     $("message-draft").oninput = null;
     $("message-draft").value = "";
     $("message-draft").hidden = true;
+    clearSourceEvidence($);
     showChecks();
     $("draft-title-row").hidden = true;
     $("draft-title").value = "";
@@ -442,6 +444,7 @@ export function bindConsentCards(
           state.voiceDraft = "";
           state.typedDraft = false;
         } else {
+          clearSourceEvidence($);
           for (const button of $("actions").querySelectorAll("button")) button.disabled = true;
           choice("Clear", () => stopAll());
         }
@@ -472,7 +475,11 @@ export function bindConsentCards(
         "This change runs locally. No image or control labels from this window are sent. Future window requests use this selection and may share its labels with your planner.",
       ],
       frame: ["Use an image of " + card.target + "?", "Share one image", readOnly],
-      excerpt: ["Read " + card.target + "?", "Share page text once", readOnly],
+      excerpt: [
+        "Read " + card.target + "?",
+        "Share page text once",
+        "The local task date gives context to words like “tomorrow”. No images or microphone audio are shared.",
+      ],
     };
     const labelsForCard = labels[card.kind];
     if (!Array.isArray(labelsForCard) || !card.target || !card.detail) return stopAll("Invalid review.");
@@ -486,7 +493,7 @@ export function bindConsentCards(
       card.kind === "frame" && plan.kind === "answer" ? plan.text + "\n\n" + card.detail : card.detail;
     $("details").textContent = details;
     state.scopeReview = card.kind;
-    if (card.kind === "window") $("sharing").hidden = true;
+    if (card.kind === "window" || card.kind === "excerpt") $("sharing").hidden = true;
     const proceed = (labelsOnly) => {
       if (
         state.planning ||
@@ -768,22 +775,7 @@ export function bindConsentCards(
       heading.textContent = "Launch unavailable";
       status("No app was opened.", true);
     } else {
-      heading.textContent = "Planner reply";
-      body.textContent = plan.text;
-      if ((state.image || reply.excerpt_answer) && plan.kind === "answer") {
-        const original = $("request").value;
-        $("draft-title-row").hidden = false;
-        $("draft-title").value = "Report summary";
-        choice("Review as Word draft", () => draftFromAnswer(id, original, reply.excerpt_answer));
-        if (reply.excerpt_answer && !state.smokeMode) {
-          const mac = state.session.capabilities.platform === "macos";
-          choice("Review in " + (mac ? "Mail" : "Outlook"), () => reviewDestination(id, "mail"));
-          choice("Review in " + (mac ? "TextEdit" : "Notepad"), () => reviewDestination(id, "note"));
-          if (mac) choice("Review in Pages", () => reviewDestination(id, "pages"));
-        }
-        details.textContent =
-          "Check the answer against the source. Only this text goes into the draft. A mail client may sync drafts.";
-      }
+      showAnswer(reply, { $, state, choice, draftFromAnswer, reviewDestination });
       status("Informational reply only.");
     }
 

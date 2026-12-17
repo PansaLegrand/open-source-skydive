@@ -6,6 +6,7 @@ import { journeys } from "./cases.mjs";
 import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typed-desktop.mjs";
 import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
 import { launchReview } from "./launch-review.mjs";
+import { excerptEvidence, excerptMissing, excerptRetired, sourceDisclosure } from "./excerpt-evidence.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
@@ -16,6 +17,7 @@ const assets = new Set([
   "/launcher.html", "/launcher.css", "/launcher.js", "/align.js", "/speech-output.js",
   "/pi-bridge.js", "/pi-worker.js", "/assist-panel.js", "/live-panel.js",
   "/voice-ui.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
+  "/answer-review.js",
 ]);
 let browser;
 const goal = "Make the window wider, then select Blue Report.";
@@ -120,6 +122,14 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
       case "preview_text":
         if (args.expectedTurn!==state.turn_id || !args.task) throw Error("Stale excerpt");
         return {id:++state.turn_id,text:"Public units 314"};
+      case "preview_source": {
+        if (!desktop?.preview || args.expected!==state.turn_id || state.selected_window || !args.task) {
+          errors.push("Invalid external preview");
+          throw Error("Invalid preview");
+        }
+        const id=++state.turn_id;
+        return {id,text:await desktop.preview(args.request)};
+      }
       case "follow_guide":
         if (args.id!==state.turn_id) throw Error("Stale guide");
         return new Promise(resolve=>{pi.finishWalk=resolve;});
@@ -927,6 +937,10 @@ test(journeys.voiceChange,async t=>{
   }
 });
 
+test(journeys.excerptEvidence,t=>excerptEvidence(t,fixture));
+test(journeys.excerptMissing,t=>excerptMissing(t,fixture));
+test(journeys.excerptRetired,t=>excerptRetired(t,fixture));
+test(journeys.sourceDisclosure,t=>sourceDisclosure(t,fixture));
 test(journeys.excerpt, async t=>{
   const f=await fixture(t);
   const task="Draft a short summary.";
@@ -937,9 +951,12 @@ test(journeys.excerpt, async t=>{
   const id=f.state.turn_id;
   assert.equal(f.plans.length,0);
   assert.equal(await f.page.locator("#body").textContent(),"Public units 314");
+  assert.match(await f.page.locator("#details").innerText(), /excerpt, your request and the local task date/);
+  assert.equal(await f.page.locator("#sharing").isVisible(),false);
   await f.button("Share excerpt once").click();
   await eventually(()=>f.plans.length===1);
   assert.equal(f.plans[0].args.excerptTurn,id);
+  assert.match(await f.page.locator("#sharing").innerText(), /excerpt, reviewed request and local task date only/);
   assert.equal(f.plans[0].args.task,task);
   assert.equal(f.plans[0].args.image,null);
   await f.deliver(0,{plan:{kind:"answer",text:"314 units."},excerpt_answer:true});

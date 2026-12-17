@@ -39,7 +39,7 @@ impl Session {
         };
     }
 
-    fn draft_image_answer(&mut self, id: u64, title: String) -> Answer<Draft> {
+    pub(super) fn draft_image_answer(&mut self, id: u64, title: String) -> Answer<Draft> {
         if !self.current(id)
             || self.execution.issuing
             || self.execution.in_flight.is_some()

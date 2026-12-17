@@ -164,6 +164,7 @@ test("unknown steps, denial and Stop never trigger another Pi request", async ()
 test("Pi scopes answers, visual guidance and launch follow-ups independently of phrasing", async () => {
   for (const [scope, names] of [
     ["text", ["answer"]],
+    ["source", ["answer"]],
     ["guide", ["answer", "guide_element"]],
     ["vision", ["answer", "guide_element", "guide_region", "clarify"]],
     ["launch", ["answer", "guide_element", "clarify"]],

@@ -25,6 +25,9 @@ pub(crate) struct Task {
     date: Option<time::Date>,
     last_effect: Option<Instant>,
     verified: Vec<(WindowTool, String)>,
+    // Native evidence only. A model never supplies a scroll position.
+    scroll: Option<Box<(WindowInfo, native::Scroll)>>,
+    terminal: bool,
     pub(super) paused: Option<pi::Paused>,
 }
 
@@ -56,6 +59,8 @@ impl Task {
             date,
             last_effect: None,
             verified: vec![],
+            scroll: None,
+            terminal: false,
             paused: None,
         })
     }
@@ -114,6 +119,16 @@ impl Task {
     pub(super) fn date(&self) -> Option<time::Date> {
         self.date
     }
+    pub(super) fn last_effect(&self) -> Option<Instant> {
+        self.last_effect
+    }
+    pub(super) fn terminal(mut self) -> Self {
+        self.terminal = true;
+        self
+    }
+    pub(super) fn more_steps(&self) -> bool {
+        !self.terminal
+    }
     pub(super) fn check_takeover(&self, age: Option<u64>) -> Answer<()> {
         if self
             .last_effect
@@ -126,7 +141,8 @@ impl Task {
 
     pub(super) fn check_window(&self, w: &WindowInfo, caps: &CapabilityReport) -> Answer<()> {
         focus::check_identity(&self.window, w)?;
-        if !caps.global_stop
+        if !w.is_focused
+            || !caps.global_stop
             || !caps.window_listing
             || !caps.overlay
             || (caps.platform == "macos" && !caps.accessibility)
@@ -135,13 +151,36 @@ impl Task {
         }
         Ok(())
     }
+    // A new view can wait on row discovery, a Pi exchange or a previous
+    // inspection. Recheck immediately before passing it to another reader.
+    pub(super) async fn recheck(&self, rt: &Runtime, id: u64, expected: &WindowInfo) -> Answer<()> {
+        let scope = Scope::from(expected);
+        let (fresh, caps) = tauri::async_runtime::spawn_blocking(move || {
+            let caps = native::capabilities();
+            Desktop.resolve_window(scope).map(|w| (w, caps))
+        })
+        .await
+        .map_err(|_| STALE)??;
+        let s = lock_session(rt);
+        if !s.current(id) || s.scope() != Some(scope) || expected != &fresh {
+            return Err(STALE);
+        }
+        self.check_window(&fresh, &caps)?;
+        self.check_takeover(native::physical_input_age_ms())
+    }
     pub(super) fn prompt(&self) -> String {
         let results: Vec<_> = self
             .verified
             .iter()
             .map(|(tool, message)| json!({"tool":tool,"verified":message}))
             .collect();
-        format!("VERIFIED_STEPS {}\nOriginal request: {}\nChoose only the next remaining step from the fresh window. Never repeat completed work.",json!(results),self.goal)
+        let instruction = if self.scroll.is_some() {
+            "The last scroll advanced. If the target is still out of view, continue on the same bar in the same direction only while needed. Use window_step for each intermediate scroll so you can inspect the new view. Once the target appears, stop scrolling and carry out any remaining requested operation."
+        } else {
+            "Never repeat a completed operation."
+        };
+        let remaining = LIMIT.saturating_sub(self.verified.len());
+        format!("VERIFIED_STEPS {}\nOriginal request: {}\nChoose only the next remaining step from the fresh window. {instruction} The window_action decision ends the task immediately. Use it only for the final requested change. Remaining action budget: {remaining}. If the goal cannot be reached, explain what remains undone.",json!(results),self.goal)
     }
     pub(crate) fn allow(&self, proposal: &Plan) -> Answer<()> {
         let (tool, more) = match proposal {
@@ -150,16 +189,82 @@ impl Task {
             Plan::WindowAction { tool } => (tool, false),
             _ => return Err(BLOCKED),
         };
+        self.allow_tool(tool, more)
+    }
+
+    fn allow_tool(&self, tool: &WindowTool, more: bool) -> Answer<()> {
         if self.verified.len() + 1 + usize::from(more) > LIMIT
             || tool.width_app().is_some()
             || matches!(tool, WindowTool::Undo | WindowTool::UndoResize)
-            || self.verified.iter().any(|(old, _)| {
-                old == tool || (old.element_id().is_some() && old.element_id() == tool.element_id())
-            })
         {
             return Err(BLOCKED);
         }
+        // A continuation must be adjacent. Switching bars or direction
+        // without an intervening operation is not forward progress.
+        if scroll_tool(tool).is_some() {
+            if let Some((last, _)) = self
+                .verified
+                .last()
+                .filter(|(t, _)| scroll_tool(t).is_some())
+            {
+                return (tool == last && self.scroll.is_some())
+                    .then_some(())
+                    .ok_or(BLOCKED);
+            }
+        }
+        if self.verified.iter().any(|(old, _)| {
+            old == tool || (old.element_id().is_some() && old.element_id() == tool.element_id())
+        }) {
+            return Err(BLOCKED);
+        }
         Ok(())
+    }
+
+    // Recheck both the approved proposal and the newly resolved native
+    // operation before minting its permit, including the final WindowAction.
+    pub(super) fn check_dispatch(
+        &self,
+        tool: &WindowTool,
+        window: &WindowInfo,
+        operation: &native::SemanticOp,
+    ) -> Answer<()> {
+        self.allow_tool(tool, self.more_steps())?;
+        focus::check_identity(&self.window, window)?;
+        match (scroll_tool(tool), operation) {
+            (Some((id, down)), native::SemanticOp::Scroll(op))
+                if op.element.id == id && op.down == down =>
+            {
+                if let Some(previous) = self.scroll.as_deref() {
+                    if &previous.0 != window || &previous.1 != op {
+                        return Err(STALE);
+                    }
+                }
+                Ok(())
+            }
+            (Some(_), _) | (_, native::SemanticOp::Scroll(_)) => Err(STALE),
+            _ => Ok(()),
+        }
+    }
+
+    /// Only called after a successful controller receipt. An unavailable
+    /// follow-up reading (including an endpoint) disables repeated scroll.
+    pub(super) fn remember_scroll(
+        &mut self,
+        before: Option<(WindowInfo, native::Scroll)>,
+        after: Option<native::Scroll>,
+    ) {
+        self.scroll = before.zip(after).and_then(|((window, op), fresh)| {
+            op.can_continue_at(&fresh)
+                .then(|| Box::new((window, fresh)))
+        });
+    }
+}
+
+fn scroll_tool(tool: &WindowTool) -> Option<(&str, bool)> {
+    match tool {
+        WindowTool::ScrollDown { element_id } => Some((element_id, true)),
+        WindowTool::ScrollUp { element_id } => Some((element_id, false)),
+        _ => None,
     }
 }
 
@@ -198,7 +303,8 @@ impl Session {
         decision: Decision,
         message: &str,
     ) {
-        if decision == Decision::Verified
+        if task.more_steps()
+            && decision == Decision::Verified
             && self.current(turn)
             && self.scope() == Some(Scope::from(&task.window))
             && self.controller.state() == ControllerState::Idle
@@ -414,6 +520,15 @@ mod tests {
             input_post_allowed: false,
         };
         assert!(next.check_window(&w, &caps).is_ok());
+        assert!(next
+            .check_window(
+                &WindowInfo {
+                    is_focused: false,
+                    ..w.clone()
+                },
+                &caps
+            )
+            .is_err());
         assert!(next
             .check_window(
                 &WindowInfo {

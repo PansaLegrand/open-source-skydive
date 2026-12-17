@@ -2,6 +2,7 @@
 //! and planning transport are synthetic. Session decisions and receipts are real.
 use super::*;
 use native::FakeDesktop;
+mod scroll;
 
 fn observation(id: u64, app: &str, title: &str) -> WindowObservation {
     WindowObservation {
@@ -24,6 +25,7 @@ fn observation(id: u64, app: &str, title: &str) -> WindowObservation {
 fn rows(obs: &WindowObservation) -> Vec<(String, Rect)> {
     obs.elements
         .iter()
+        .filter(|el| el.role == "AXRow")
         .map(|el| (el.label.clone(), el.bounds))
         .collect()
 }
@@ -138,6 +140,15 @@ impl Trial {
     }
 
     fn request(&mut self, text: &str, plan: Plan) -> Answer<ProposalReply> {
+        self.propose(text, plan, None)
+    }
+
+    fn propose(
+        &mut self,
+        text: &str,
+        plan: Plan,
+        progress: Option<window_task::Task>,
+    ) -> Answer<ProposalReply> {
         let (scope, rev) = {
             let mut s = lock_session(&self.rt);
             let turn = s.execution.active_id;
@@ -149,7 +160,7 @@ impl Trial {
         };
         let mut obs = self.desktop.snapshot(scope, rev)?;
         obs.revision = rev;
-        proposal::publish_typed(&self.rt, text, plan, obs, bind_row)
+        proposal::publish_typed(&self.rt, text, plan, obs, progress, bind_row)
     }
 
     fn guide(&mut self, text: &str, id: &str) -> OverlayMark {
@@ -178,7 +189,7 @@ impl Trial {
 
     fn perform(&mut self, reply: ProposalReply, interrupt: InterruptAt) -> Answer<String> {
         assert_eq!(reply.automatic, Some(routine::Automatic::Window));
-        let (intent, token, scope, activation, guard) = {
+        let (intent, token, scope, activation, guard, follow_up) = {
             let mut s = lock_session(&self.rt);
             let pending = s.reviews.pending_tool.as_ref();
             let guard = Guard::new(pending);
@@ -186,12 +197,17 @@ impl Trial {
             let intent = s.take_tool(reply.id, None)?;
             assert!(s.take_tool(reply.id, None).is_err());
             let scope = s.scope().unwrap();
+            let follow_up = if s.execution.window_task.is_some() {
+                Some(s.take_step(reply.id, &intent, &self.desktop.resolve_window(scope)?)?)
+            } else {
+                None
+            };
             let token = s.begin_assist_turn(reply.id)?;
             s.execution.assist = Some(Run {
                 guard: guard.clone(),
                 token,
             });
-            (intent, token, scope, activation, guard)
+            (intent, token, scope, activation, guard, follow_up)
         };
         let generation = guard.gate.generation();
         if let Some((proof, priority)) = activation {
@@ -227,6 +243,11 @@ impl Trial {
             let window = self.desktop.resolve_window(scope)?;
             let mut undo_after = None;
             let (op, _, caption) = match &intent {
+                WindowTool::ScrollDown { element_id } | WindowTool::ScrollUp { element_id } => {
+                    let down = matches!(intent, WindowTool::ScrollDown { .. });
+                    let op = self.desktop.read_scroll(&window, element_id, down)?;
+                    scroll_preview(op)
+                }
                 WindowTool::SelectRow { element_id } => {
                     let obs = self.desktop.snapshot(scope, 0)?;
                     prepare_row(
@@ -253,7 +274,7 @@ impl Trial {
                 action: SemanticAction { window, op },
                 caption,
                 undo_after,
-                follow_up: None,
+                follow_up,
             }
         };
         if interrupt == InterruptAt::Preview {
@@ -276,8 +297,9 @@ impl Trial {
             &guard,
             generation,
             || guard.valid(generation),
-            |permit, active| {
+            |permit, active, scroll| {
                 assert!(active());
+                let window = permit.operation().window.clone();
                 let receipt = self.desktop.execute(permit);
                 if interrupt == InterruptAt::ScopeLostAfterWrite {
                     let mut s = lock_session(&self.rt);
@@ -294,7 +316,9 @@ impl Trial {
                     assert_eq!(s.controller_status(), ("issuing", None));
                     assert!(s.begin_turn().is_err());
                 }
-                receipt
+                dispatch::Readback::collect(receipt, scroll, active, |id, down| {
+                    self.desktop.read_scroll(&window, id, down)
+                })
             },
         );
         let mut s = lock_session(&self.rt);

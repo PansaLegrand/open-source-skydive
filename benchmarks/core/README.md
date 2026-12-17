@@ -78,3 +78,20 @@ Use `npm run test:interaction` to exercise the production composer in Chrome wit
 Every private run starts with an incomplete `report.json` and appends a flushed start and outcome to `attempts.jsonl` in a fresh folder under `local-results/typed`. Interrupted or unmatched starts are retained. A missing token count is unknown. No text, generated content, endpoint or credential belongs in the reports. Only completed runs can pass the offline release check.
 
 Matching checks the proposed operation and selected arguments, including target IDs, app names, exact heading text and requested newlines. An answer check only establishes that the model returned nonempty text. Output quality, later steps, visible results and user intervention require separate evidence. Times cover the Pi call through native validation and exclude desktop observation and display.
+
+## Typed workflows
+
+Use Node 24, installed npm dependencies, Google Chrome, Rust and Python 3 (`python3` on Mac or `python` on Windows).
+
+| Command | Input and observation |
+|---|---|
+| `npm run bench:workflows` | Type 24 requests through the launcher in isolated Chrome. Use synthetic window controls, a scripted loopback planner and the native Word writer. |
+| `npm run bench:workflows -- --surface` | Local Mac only with existing Accessibility permission. Read the actual static text of a second, visible, offline Chrome instance using the native driver. A bystander and populated fields must stay out of every read. This option cannot use a hosted model. |
+| `npm run bench:workflows -- --live` | Opt in to Kie Responses with synthetic text and labels only. Two workers, one routing call and at most one approved source request per task. The test never retries. |
+| `npm run bench:scroll -- --live` | Opt in to Kie Responses for three changing synthetic lists. Pi must use the last verified receipt to see the next set of rows. The simulated desktop checks the exact selection, scroll count and stopping condition. |
+
+The [cases](workflows/fixtures.mjs) include deadlines that have changed, conflicting bookings, rate conversion, order costs, missing information, embedded instructions, French and Chinese. They use 17 December 2026 as the local task date. The desktop test harness substitutes the window selection, IPC bridge and folder picker. The optional surface must match the Chrome PID and unique title, and every byte read must equal the synthetic source. No user profile, screenshot or microphone is needed.
+
+The [runner](workflows/run.mjs) checks content against independent fixture rules before simulating the user's decision to save. It verifies the visible citations and equations, title and plain-text draft, saves a new file and checks that a duplicate save fails. A [Python reader](workflows/verify.py) reopens each DOCX, validates the package, title and body and must explicitly reject changed text. Missing-input cases must explain the missing fact without a draft choice. The score tracks full reference coverage separately from content. Matching numbers alone cannot prove a sound explanation. The offline release suite separately requires all expected quotes and operation counts. No Microsoft Word GUI is involved.
+
+Private run directories under `local-results/workflows` and `local-results/scroll` contain an attempt journal and a completed summary when available. Successful document trials also retain the synthetic DOCX files locally. Treat unmatched starts as unresolved. Report missing usage as unknown. Keep failures in the denominator. No result from either suite can enter the physical trial ledger.

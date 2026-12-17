@@ -105,3 +105,65 @@ test("typed checks require all controls on this revision and never grant live cr
     assert.equal(typedDiagnostic(line({...receipt,...change}),head).ok,false);
   assert.equal(typedDiagnostic(line(receipt)+line(receipt),head).ok,false);
 });
+
+test("workflow evidence requires exact checked files and honest abstentions", async () => {
+  const { fixtures } = await import("../core/workflows/fixtures.mjs");
+  const { sourceWorkflows } = await import("./results.mjs");
+  const head = "a".repeat(40);
+  const summary = {
+    head, live:false, synthetic:true, complete:true, model:"loopback", tokens:null, metered:0,
+    requested:24, requests:48, attempts:24, passed:24, documents:21, withheld:3, fullyCited:21, calculated:11,
+  };
+  const operations = {
+    "supply-total":3, "order-unit-cost":2, "category-share":1, "revised-invoice":2,
+    "approved-expenses":1, "shipment-growth":2, "queue-decline":2, "stock-reconciliation":3,
+    "settlement-gap":2, "room-conflict":1, "corrected-region":1,
+  };
+  const receipts = fixtures.map(f => `${f.id} complete ${f.quotes.length} ${operations[f.id] ?? 0}`);
+  const score = (patch = {}, rows = receipts) => sourceWorkflows(
+    [...rows, JSON.stringify({...summary, ...patch})].join("\r\n") + "\r\n", head,
+  );
+  assert(score().ok);
+  assert(score({}, ["Workflow diagnostic · local-results/workflows/probe-demo", ...receipts.toReversed()]).ok);
+  for (const bad of [
+    receipts.slice(1),
+    [...receipts.slice(1), receipts[1]],
+    [...receipts, "shipment-growth readback 2 2"],
+    [...receipts, JSON.stringify(summary)],
+    receipts.map(line => line + " incomplete"),
+    receipts.map(line => line.replace(/ 0$/, " 00")),
+    receipts.map(line => line.replace(/shipment-growth complete 2 2/, "shipment-growth complete 2 1")),
+    receipts.map(line => line.replace(/shipment-growth complete 2 2/, "shipment-growth complete 1 2")),
+    receipts.map(line => line.replace(/missing-currency complete 0 0/, "missing-currency complete 0 1")),
+    receipts.map(line => line.replace(/revised-invoice complete 3 2/, "revised-invoice complete 3 1")),
+  ]) assert(!score({}, bad).ok);
+  // Even a self-consistent summary cannot move the calculations to different tasks.
+  assert(!score({calculated:0}, receipts.map(line => line.replace(/ \d+$/, " 0"))).ok);
+  const reassigned = receipts.map(line => line
+    .replace("shipment-growth complete 2 2", "shipment-growth complete 2 0")
+    .replace("tomorrow-agenda complete 3 0", "tomorrow-agenda complete 3 2"));
+  assert(!score({}, reassigned).ok);
+  for (const patch of [{documents:20}, {head:"b".repeat(40)}, {live:true}, {complete:false}, {passed:23},
+    {withheld:2}, {model:"test"}, {fullyCited:20}, {attempts:0}, {requests:49}, {tokens:200}, {calculated:0}])
+    assert(!score(patch).ok);
+});
+
+test("DOCX verification requires an explicit result for either outcome", async () => {
+  const { documentReceipt } = await import("./results.mjs");
+  const mismatch = {status:2, stdout:"text-mismatch\r\n"};
+  assert.equal(documentReceipt({status:0, stdout:"verified\n"}), "verified");
+  assert.equal(documentReceipt(mismatch), "text-mismatch");
+  for (const patch of [
+    {status:null}, {status:0}, {status:1}, {stdout:""}, {stdout:"verified\n"},
+    {stdout:"text-mismatch\ntext-mismatch\n"}, {error:{code:"ETIMEDOUT"}}, {signal:"SIGKILL"},
+  ]) assert.equal(documentReceipt({...mismatch, ...patch}), null);
+});
+
+test("workflow transport preserves multilingual text across arbitrary byte boundaries", async () => {
+  const { readRequest } = await import("../core/workflows/transport.mjs");
+  const text = JSON.stringify({ task: "请确认地址。 L’heure de retrait est confirmée." });
+  const pieces = [...Buffer.from(text)].map(byte => Buffer.from([byte]));
+  assert.equal(await readRequest(pieces), text);
+  await assert.rejects(readRequest([Buffer.from([0xe4, 0xb8])]));
+  await assert.rejects(readRequest([Buffer.alloc(90000), Buffer.alloc(10000)]));
+});

@@ -102,6 +102,9 @@ jobs:
       - name: Exercise typed desktop requests with an offline provider
         if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
         run: npm run bench:core:typed -- --suite combined
+      - name: Verify typed source-to-document workflows with an offline planner
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
+        run: npm run bench:workflows
       - name: Reconcile interrupted synthetic requests using generated PDF evidence
         if: runner.os == 'macOS'
         run: npm run bench:billing:mac

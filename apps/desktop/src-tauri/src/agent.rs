@@ -27,6 +27,7 @@ pub use reasoning::reason;
 pub use reasoning::{Evidence, Fact, Inspection};
 mod prompt;
 mod responses;
+pub(crate) mod source;
 mod tool_stream;
 mod validate;
 pub(crate) use validate::unique_element;
@@ -496,33 +497,16 @@ impl<'a> Image<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn plan_with_menu(
+fn request_body(
     s: &Settings,
-    task: &str,
     history: &[Turn],
-    context: &DesktopContext,
-    observation: Option<&WindowObservation>,
-    visual: Option<Image<'_>>,
-    menu: Menu,
-    native_tools: bool,
-    mut on_preview: impl FnMut(&Plan) + Send,
-) -> Answer<Plan> {
-    if task.trim().is_empty() || task.chars().count() > 4096 {
-        return Err("Enter a shorter, specific task.");
-    }
-    let url = s.protocol.endpoint(&s.base)?;
-    let image = visual.map(Image::data);
-
-    let prompt_text = prompt::build(task, history, context, observation, visual, &menu)?;
-    let system = if native_tools {
-        menu.tool_instructions()
-    } else {
-        menu.instructions()
-    };
-    let body = match s.protocol {
+    prompt_text: &str,
+    image: Option<&str>,
+    system: &str,
+) -> serde_json::Value {
+    match s.protocol {
         Protocol::Responses => {
-            responses::request(s.model.trim(), history, &prompt_text, image, &system)
+            responses::request(s.model.trim(), history, prompt_text, image, system)
         }
         Protocol::Chat => {
             let user_content = if let Some(data) = image {
@@ -546,7 +530,37 @@ pub async fn plan_with_menu(
                 "messages": messages
             })
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn plan_with_menu(
+    s: &Settings,
+    task: &str,
+    history: &[Turn],
+    context: &DesktopContext,
+    observation: Option<&WindowObservation>,
+    visual: Option<Image<'_>>,
+    menu: Menu,
+    native_tools: bool,
+    mut on_preview: impl FnMut(&Plan) + Send,
+) -> Answer<Plan> {
+    if menu.is_source() {
+        return Err("Use the reviewed source reader.");
+    }
+    if task.trim().is_empty() || task.chars().count() > 4096 {
+        return Err("Enter a shorter, specific task.");
+    }
+    let url = s.protocol.endpoint(&s.base)?;
+    let image = visual.map(Image::data);
+
+    let prompt_text = prompt::build(task, history, context, observation, visual, &menu)?;
+    let system = if native_tools {
+        menu.tool_instructions()
+    } else {
+        menu.instructions()
     };
+    let body = request_body(s, history, &prompt_text, image, &system);
 
     if native_tools {
         let schemas = menu.offered(observation)?;
@@ -625,4 +639,4 @@ fn uploaded_jpegs_never_inherit_observation_badges() {
 }
 
 #[cfg(all(test, debug_assertions))]
-mod typed;
+pub(crate) mod typed;

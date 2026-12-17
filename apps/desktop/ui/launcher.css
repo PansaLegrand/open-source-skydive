@@ -37,7 +37,7 @@ button:hover:not(:disabled), summary:hover, #more[aria-expanded="true"] {
   background: var(--wash);
 }
 button:disabled { opacity: .53; cursor: default; }
-:is(button, input, select, summary, #body):focus-visible {
+:is(button, input, select, summary, #body, #source-quotes, #source-workings):focus-visible {
   outline: 2px solid #167960;
   outline-offset: 2px;
 }
@@ -267,6 +267,36 @@ section.warn { border-color: #d68d6f; background: #fff8f3; }
   overflow: auto;
 }
 #body:empty { display: none; }
+#source-evidence {
+  margin-top: 10px;
+  border-radius: 10px;
+  background: var(--wash);
+  font-size: 13px;
+}
+#source-summary {
+  cursor: pointer;
+  padding: 8px 10px;
+  color: var(--accent);
+  font-weight: 600;
+  scroll-margin-top: 98px;
+}
+#source-quotes, #source-workings {
+  margin: 0;
+  padding: 0 12px 10px 32px;
+  overflow: auto;
+  max-height: clamp(80px, 100vh - 116px, 164px);
+  scroll-margin-block: 98px 8px;
+  user-select: text;
+  white-space: pre-wrap;
+}
+#source-evidence li + li { margin-top: 8px; }
+#source-calculations { border-top: 1px solid var(--line); }
+#source-math-heading { display: block; padding: 6px 10px; }
+#source-workings {
+  font: 13px/1.4 ui-monospace, monospace;
+  max-height: 78px;
+}
+#source-evidence:has(#source-calculations:not([hidden])) #source-quotes { max-height: 88px; }
 #checked-controls {
   list-style: none;
   padding: 9px 12px;

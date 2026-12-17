@@ -149,7 +149,7 @@ async fn mcp(port: u16, uri: &str) -> Answer<String> {
             let [entry]=reply["result"]["contents"].as_array().ok_or(STOPPED)?.as_slice() else{return Err(STOPPED)};
             let text=entry["text"].as_str().ok_or(STOPPED)?;
             if entry["uri"]!=uri || !entry["blob"].is_null() || !native::editor::valid_text(text) {return Err(STOPPED);}
-            return Ok(text.chars().take(2600).collect());
+            return agent::source::bounded(text);
         }
     }
     Err(STOPPED)
@@ -165,6 +165,7 @@ pub async fn preview_source(
     request: Source,
 ) -> Answer<excerpt::Reply> {
     check_main(&window)?;
+    let date = time::OffsetDateTime::now_local().ok().map(|d| d.date());
     let (turn, job) = {
         let mut s = lock_session(&state);
         if !s.current(expected)
@@ -205,7 +206,7 @@ pub async fn preview_source(
         return Err(STOPPED);
     }
     s.execution.in_flight = None;
-    excerpt::external(&mut s, turn, task, result?)
+    excerpt::external(&mut s, turn, task, result?, date)
 }
 
 #[cfg(test)]

@@ -880,3 +880,37 @@ The [typed diagnostic](../benchmarks/core/README.md#typed-diagnostics) ran five 
 The final batch passed all 16 correction cases and 45/50 core decisions. Two attempts produced no HTTP response, one produced an unusable result after HTTP 200, and two produced an answer instead of a request to read the source. The quickest result across all batches took 3.968 s. No tested profile met the interactive target. The batches use differing fixtures or instructions and cannot rank the models conclusively. Keep the default unchanged.
 
 Across 264 requested samples, 208 supplied token counts totaling 387,139 reported tokens. Missing usage and total cost are unknown. The v4 runner writes a private start record before each sample and an outcome afterward. In an interrupted loopback run, 11 starts produced 10 results and one unresolved attempt. The report stayed incomplete.
+
+## Developer preview 0.7.3-dev.2
+
+**17 December 2026 · Apple Silicon · work based on `5a727ff`.** The [typed workflows](../benchmarks/core/README.md#typed-workflows) follow requests from the launcher through a separate sharing decision and a source answer. For a supported answer the test checks facts, displays quotes and any equations, enters a draft title, chooses Save and reopens the resulting Word file. An unsupported answer must name the missing information and withhold all draft choices. Failures stay in the results.
+
+**What the checks establish.** The launcher runs in isolated Chrome. Pi handles the turn and Rust checks the plan, source references and explicit calculations. The benchmark simulates the IPC boundary, selected-window metadata, user choices and folder picker. The file writer, one-use review and independent DOCX readback are real. The scorer checks task-specific facts, quantities, associations, units and some contradictions. A model can still cite a true but irrelevant fact or omit evidence. The production host checks the arithmetic it receives and the source of each quote. It cannot independently establish every claim or decide that a source is complete.
+
+**Separate Mac source trial.** `npm run bench:workflows -- --surface` passed 24/24 using a scripted local planner. The Mac accessibility driver read all 24 pages in a new visible Chrome profile. Every source matched its expected text byte for byte. No bystander text or protected input values entered the excerpt. The trial produced 21 checked DOCX files, including 11 calculation tasks, and three explanations with no draft. It does not measure hosted model quality or Microsoft Word interaction.
+
+### Following a moving file list
+
+In two [scroll probes](../benchmarks/core/README.md#typed-workflows), Kie Responses with `gpt-6-sol` chose one action at a time against a simulated list with new row IDs and similar filenames after each scroll. Every change required a separate permit. In the first run two of three tasks passed. The more distant search ended after two movements. After clarifying the difference between an intermediate observation and a final action, all three passed. The near and far searches selected the exact file after two and five scrolls respectively. The absent case scrolled three times to the end, returned an answer and left the selection empty. The check covers the type of answer, not its wording. Across both runs there were 22 responses and 33,674 reported tokens. No wrong row was selected.
+
+The offline tests also cover upward search, ten steps, changes of bar or direction, missing readback and interrupted dispatch. Real Finder and File Explorer scroll behavior and physical interruption remain open.
+
+### Hosted document tasks
+
+All live runs used Kie Responses, `gpt-6-sol` with low reasoning effort, typed requests and synthetic page text. Each task permits one routing call and one approved read, with no retries. Each row is a separate development run. Workloads and checks changed between rows.
+
+| Trial | Complete | DOCX | No draft as required | Full reference coverage among saved files | Metered calls | Reported tokens |
+|---|---:|---:|---:|---:|---:|---:|
+| Initial | 12/16 | 11 | 1 | 10/11 | 32/32 | 47,542 |
+| Date and duration changes | 14/16 | 12 | 2 | 12/12 | 32/32 | 49,938 |
+| French, Chinese, expenses and missing rate added | 18/20 | 16 | 2 | 14/16 | 39/40 | 61,873 |
+| Missing-input clarification | 19/20 | 17 | 2 | 17/17 | 39/40 | 63,359 |
+| Unit prices, ratios, currency and stricter content checks | 22/24 | 20 | 2 | 20/20 | 48/48 | 80,216 |
+
+**Latest run.** The checked documents included a 15% increase on 120 additional shipments, a 15-minute overlap between confirmed bookings, 28 cartons after a correction from West to East, USD 379.95 of approved expenses, an unsent delivery message, a French pickup and a Chinese handover. All four added tasks passed. Confirmed supplies cost USD 177.75, shipping worked out to USD 10.75 per box, billing was 25% of resolved requests and the corrected invoice came to USD 362.50. The last calculation used the supplied USD-per-EUR rate. Without a rate the model correctly explained the gap. It also withheld a draft for the missing delivery date.
+
+Two tasks failed the independent content check. The inventory answer had the expected digits and three local calculations. The missing-backlog reply withheld drafting and gave no figures. Neither met the full wording and content rules. The runner discards rejected answers, so the precise failure in either case is unknown. The test stopped before saving these files. A failed content check in a benchmark is **not** a product safeguard.
+
+**Earlier misses.** The first two runs had content mismatches on the inventory, deadline and unsent message, plus two unusable reads. The first 20-task run had an unusable region correction and offered a result as sufficiently supported despite a missing exchange rate. The revised instructions define sufficiency against the original requested outcome. The second 20-task run missed the opening backlog after a response with no usable result. Reviewing the files revealed a signed amount described as “-3 lamps lower”. The final scorer rejects double negatives. Applying this stricter rule to earlier saved files also rejects an earlier queue answer that combined a decrease with a parenthesized negative percentage. The table preserves the scores recorded at the time.
+
+Across the five document runs, 190 of 192 calls supplied 302,928 reported tokens. Including the scroll probes gives 214 requests and 336,602 reported tokens. Missing usage and total cost are unknown. None of these diagnostics supplies a [physical trial](../ROADMAP.md#core-milestones-ad).

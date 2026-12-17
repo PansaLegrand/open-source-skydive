@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview · 0.7.3-dev.1** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev1). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.2** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev2). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -21,7 +21,7 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 ## Where we stand
 
-**Early prototype · 0.7.3 developer preview · December 17, 2026.** The model can understand more requests than the desktop has qualified on real hardware. Our immediate priority is qualifying the general primitives, spoken corrections, physical takeover and latency across real macOS and Windows apps using shared desktop controls.
+**Early prototype · 0.7.3 developer preview · December 17, 2026.** The model can understand more requests than the desktop has qualified on real hardware. Our current priority is completing useful tasks, checking the result and recovering when information is missing. Spoken corrections, physical takeover and independent desktop qualification remain open.
 
 These are rough engineering estimates of progress toward the [product goal](docs/product.md). They don’t measure task success or predict a release date. See the [test results](docs/benchmarks.md) and [remaining release gates](ROADMAP.md#remaining-exit-gates) for measured evidence.
 
@@ -67,7 +67,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 **[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run build:preview:mac` creates a fresh developer app in `local-results`. [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).
 
-**Routine actions run automatically.** A direct request can launch an installed app or run up to ten distinct supported operations in one selected window. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
+**Routine actions run automatically.** A direct request can launch an installed app or run up to ten supported operations in one selected window. It can keep scrolling in the same direction after checking that the last step moved the same scroll bar. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
 
 **Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 
@@ -119,7 +119,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Choose what to share.** Speech recognition stays on the device. **Share text only** asks for an answer. **Guide with labels** adds selected window context. **Plan in** the named window shares its visible labels, row names, control states and recent turns in addition to the app list. When starting from a suggested window, the first request omits recent turns. Use this choice for a spoken correction or action. The app-list-only option excludes window contents and history. In Settings you can opt into automatic task planning for final speech in the open composer for this session. Listening ends when planning starts.
 
-**Developer preview · 0.7.3-dev.1** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.2** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
@@ -136,7 +136,9 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 **Test the live conversation.** On Mac, `npm run bench:m1:live` prepares six synthetic Finder reports and walks through cold and warm Pages creation, a spoken correction after reordering, physical takeover and TextEdit Undo. The microphone starts only when you choose it. [Test instructions](docs/desktop-preview.md#spoken-and-physical-checks) · [Timing results and open gates](docs/benchmarks.md#mac-window-timing-and-m1-regressions)
 
-**Try a read-only summary.** Select a window with a disposable web page, type a question, then choose **… → Preview page text**. Review the excerpt before sharing it once. Review the answer separately to create a Word draft, open an unsaved note or prepare an unaddressed email. The excerpt may omit content. With a semantic guide, **Follow steps** can refresh the mark after a tap or keyboard activation in a window or its verified child surface. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
+**Check a result before saving it.** Select a sample page with two monthly totals. Type “How did shipments change in units and percent?” and choose **… → Preview page text**. Check the excerpt, then choose **Share excerpt once**. Expand the quotes and compare the figures with the local calculations. Review the answer separately to create a Word draft, open an unsaved note or prepare an unaddressed email. [Try the typed workflows](benchmarks/core/README.md#typed-workflows). The excerpt may omit content and the model can choose the wrong figures.
+
+**Follow a guide.** With a semantic guide, **Follow steps** can refresh the mark after a tap or keyboard activation in a window or its verified child surface. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
 
 ### What runs on each platform?
 

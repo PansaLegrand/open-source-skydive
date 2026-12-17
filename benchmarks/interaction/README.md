@@ -8,6 +8,10 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 
 | User behavior | What must hold |
 |---|---|
+| Ask about the selected page and share the excerpt once | Show supporting quotes as plain text in a keyboard-accessible disclosure. Keep page instructions and markup inert. A separate destination choice sends only the turn and destination to native review. |
+| Ask for information absent from the excerpt | Leave the request editable and withhold all draft options. A new request requires a fresh review. |
+| Edit a request or press Stop during a second read | Clear all source text. Neither detached destination controls nor late answers can restore it or create a draft. |
+| Preview a window, paired tab or local resource | Disclose the excerpt, request and local task date before sharing and during planning. Display local calculations separately from quotes. Keep markup inert, reject malformed calculation details and retire them on Stop. |
 | Hold Enter while a typed request is pending | One proposal. Keyboard Stop retires it. A late answer cannot reopen the review or steal focus from another control. |
 | Press Enter again on an unchanged Pages request at review | Keep the existing choice. Cancel returns to the draft. Only a new explicit approval can continue an edited request. |
 | Open Settings by keyboard without a microphone or model | Keep a visible focus ring in forced colors. Escape clears the key form. Connecting through simulated IPC returns to the unsent draft. |

@@ -89,6 +89,35 @@ impl InputActuator for FakeDesktop {
 }
 
 impl FakeDesktop {
+    /// Read the synthetic surface in percentage units. As on device, reject
+    /// a stale, ambiguous, non-vertical or already exhausted target.
+    pub fn read_scroll(
+        &self,
+        window: &crate::WindowInfo,
+        id: &str,
+        down: bool,
+    ) -> Result<crate::Scroll, &'static str> {
+        let scope = Scope::from(window);
+        let obs = self.snapshot(scope, 0)?;
+        obs.check_disclosure()?;
+        if !window.is_focused || !obs.semantic_available || &obs.window != window {
+            return Err(STALE);
+        }
+        let op = crate::Scroll {
+            element: unique(&obs, |el| el.id == id).ok_or(STALE)?.clone(),
+            down,
+            before: *self
+                .state
+                .get(&scope)
+                .and_then(|s| s.values.get(id))
+                .ok_or(STALE)?,
+            min: 0.,
+            max: 100.,
+        };
+        op.next().ok_or(STALE)?;
+        Ok(op)
+    }
+
     fn dispatch(
         &mut self,
         permit: ActionPermit<SemanticAction>,

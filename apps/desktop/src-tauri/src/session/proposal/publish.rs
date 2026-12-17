@@ -35,6 +35,7 @@ pub(super) fn finish(
     }
     s.execution.in_flight = None;
     let Outcome {
+        source_evidence,
         mut destination,
         plan,
         fresh_obs,
@@ -62,8 +63,19 @@ pub(super) fn finish(
         }
     };
 
+    if reading != source_evidence.is_some()
+        || (reading
+            && (!matches!(plan, Plan::Answer { .. }) || contextual || grounded || has_image))
+    {
+        return Err("A source response must remain read-only.");
+    }
+    let supported_read = source_evidence
+        .as_ref()
+        .is_some_and(|proof| !proof.quotes.is_empty());
     let local_choices = choices.is_some();
-    let more_steps = remaining.is_some();
+    let more_steps = remaining
+        .as_ref()
+        .is_some_and(window_task::Task::more_steps);
     let mut consent_card = None;
     let (marks, assist_hint, target_app, action_label, automatic, can_follow) = {
         if !s.current(id) || s.execution.issuing {
@@ -121,8 +133,9 @@ pub(super) fn finish(
             &s.ink_color,
         );
 
-        s.reviews.transfer = document::transfer::Pending::from_plan(id, &plan, reading || grounded);
-        if has_image || reading || grounded {
+        s.reviews.transfer =
+            document::transfer::Pending::from_plan(id, &plan, supported_read || grounded);
+        if has_image || supported_read || grounded {
             s.remember_image_answer(id, &plan);
         }
         let offered = if local_scope.is_some() {
@@ -171,6 +184,13 @@ pub(super) fn finish(
             )?);
         } else if let Some(offer) = offered {
             let mut card = consent::stage(&mut s, id, &task, &plan, offer, binding)?;
+            if offer == Kind::Excerpt {
+                s.reviews
+                    .consent
+                    .as_mut()
+                    .ok_or("Missing source review.")?
+                    .request_date = request_date;
+            }
             if let Some(scope) = local_scope {
                 card.local_scope = Some(scope);
                 card.detail = format!(
@@ -401,6 +421,7 @@ pub(super) fn finish(
     let overlay_shown = !smoke_requested()
         && (grounded && !marks.is_empty() || marks.iter().any(|m| m.element_id.is_some()));
     Ok(ProposalReply {
+        source_evidence,
         launch_review: matches!(plan, Plan::OpenForTask { .. }),
         local_choices: local_choices && consent_card.is_none(),
         review: consent_card,
@@ -431,6 +452,8 @@ fn fresh_visual_candidate(s: &Session, contextual: bool, plan: &Plan) -> bool {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    #[cfg(debug_assertions)]
+    mod workflows;
 
     fn request(id: u64) -> TurnScope {
         TurnScope {
@@ -454,6 +477,7 @@ pub(super) mod tests {
 
     fn completed(plan: Plan) -> Outcome {
         Outcome {
+            source_evidence: None,
             destination: None,
             plan,
             fresh_obs: None,
@@ -524,6 +548,7 @@ pub(super) mod tests {
         task: &str,
         plan: Plan,
         fresh: WindowObservation,
+        progress: Option<window_task::Task>,
         bind_row: impl FnOnce(
             &Plan,
             &WindowObservation,
@@ -546,17 +571,89 @@ pub(super) mod tests {
             s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
             (id, prior)
         };
+        let mut scope = request(id);
+        scope.advancing = progress.is_some();
         let result = (|| {
             fresh.check_disclosure()?;
             let plan = agent::validate_with_context(plan, Some(&fresh), None, false)?;
+            if let Some(run) = &progress {
+                run.allow(&plan)?;
+            }
+            let (plan, remaining) = match plan {
+                Plan::WindowStep { tool } => {
+                    let run = match progress {
+                        Some(run) => run,
+                        None => window_task::Task::new(task, &fresh.window, None)?,
+                    };
+                    (Plan::WindowAction { tool }, Some(run))
+                }
+                Plan::WindowAction { .. } => (plan, progress.map(window_task::Task::terminal)),
+                _ => (plan, None),
+            };
             let row = bind_row(&plan, &fresh, prior.as_ref())?;
             Ok(Outcome {
                 fresh_obs: Some(fresh),
                 row,
+                remaining,
                 ..completed(plan)
             })
         })();
-        finish(rt, request(id), task.into(), result)
+        finish(rt, scope, task.into(), result)
+    }
+
+    #[tokio::test]
+    async fn reviewed_sources_cannot_arm_writes_after_stop_or_when_evidence_is_missing() {
+        for mode in [
+            "supported",
+            "insufficient",
+            "late",
+            "missing",
+            "mixed",
+            "upgrade",
+            "other",
+        ] {
+            let rt = build_runtime();
+            let mut scope = {
+                let mut s = lock_session(&rt);
+                let id = s.begin_turn().unwrap();
+                s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
+                request(id)
+            };
+            scope.reading = mode != "other";
+            scope.contextual = mode == "mixed";
+            let (mut plan, evidence) = agent::source::test_answer(mode != "insufficient");
+            if mode == "upgrade" {
+                plan = Plan::OpenApp {
+                    app: "Example".into(),
+                };
+            }
+            let outcome = Outcome {
+                source_evidence: (mode != "missing").then_some(evidence),
+                ..completed(plan)
+            };
+            if mode == "late" {
+                lock_session(&rt).stop_all();
+            }
+            let result = finish(&rt, scope, "Review".into(), Ok(outcome));
+            assert_eq!(
+                result.is_ok(),
+                matches!(mode, "supported" | "insufficient"),
+                "{mode}"
+            );
+            if let Ok(reply) = result {
+                assert!(reply.excerpt_answer && reply.automatic.is_none());
+            }
+            let mut s = lock_session(&rt);
+            assert!(s.history.is_empty() && s.reviews.pending_action.is_none());
+            assert!(s.reviews.copy.is_none());
+            assert_eq!(s.reviews.transfer.is_some(), mode == "supported");
+            assert_eq!(s.reviews.image_answer.is_some(), mode == "supported");
+            if mode == "supported" {
+                s.stop_all();
+                assert!(s.reviews.transfer.is_none());
+            }
+            assert!(s.draft_image_answer(scope.id, "Review".into()).is_err());
+        }
     }
 
     #[tokio::test]

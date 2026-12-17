@@ -52,6 +52,7 @@ struct Inputs {
 
 /// Only local evidence may accompany the validated proposal. No permits.
 struct Outcome {
+    source_evidence: Option<agent::source::Evidence>,
     destination: Option<native::focus::Focus>,
     plan: Plan,
     fresh_obs: Option<WindowObservation>,
@@ -208,7 +209,7 @@ pub async fn propose(
             None
         };
         if kind == Some(Kind::Excerpt) {
-            request_date = None;
+            request_date = approved.as_ref().and_then(|p| p.request_date);
         }
         let excerpt = excerpt_turn
             .map(|turn| excerpt::take(&mut s, turn, &task))

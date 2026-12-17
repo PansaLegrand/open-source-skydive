@@ -115,9 +115,7 @@ impl Input {
     }
 }
 
-#[tokio::test]
-#[ignore = "Run via npm run bench:core:typed with disposable observations"]
-async fn first_decisions() {
+pub(crate) fn test_profile() -> Settings {
     use crate::session::pi::trial;
     assert!(std::env::var_os("SKY_LLM_BASE").is_some());
     let settings = Settings::from_env();
@@ -144,6 +142,14 @@ async fn first_decisions() {
     }
     assert!(settings.ready());
     trial::typed_start(effort.as_deref()).unwrap();
+    settings
+}
+
+#[tokio::test]
+#[ignore = "Run via npm run bench:core:typed with disposable observations"]
+async fn first_decisions() {
+    use crate::session::pi::trial;
+    let settings = test_profile();
     for line in io::stdin().lock().lines() {
         let raw = line.unwrap();
         assert!(raw.len() < 16384);

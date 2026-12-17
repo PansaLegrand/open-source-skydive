@@ -1,10 +1,12 @@
 // Evidence is parsed only from fixed test programs. Never archive their output.
 import { cases as coreTasks, corrections } from "../core/typed/cases.mjs";
+import { fixtures as workflows } from "../core/workflows/fixtures.mjs";
 import { journeys } from "../interaction/cases.mjs";
 
 export const schema = 1;
 export const required = {
   core: [
+    "scroll::tests::a_small_wrong_way_move_or_out_of_range_sample_never_verifies_at_an_edge",
     "focus::tests::only_stable_foreground_evidence_settles_and_focus_never_resizes",
     "focus::tests::cancellation_stale_scope_and_takeover_never_reach_activation",
     "focus::tests::input_during_lookup_cannot_be_waited_out",
@@ -21,6 +23,14 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::proposal::publish::tests::reviewed_sources_cannot_arm_writes_after_stop_or_when_evidence_is_missing",
+    "agent::source::tests::read_only_answer_uses_exact_source_lines_and_rejects_foreign_fields",
+    "agent::source::tests::source_authority_and_missing_evidence_are_distinct_from_ordinary_text",
+    "agent::source::math::tests::chained_operations_bind_only_the_reviewed_quoted_amounts",
+    "session::assist::typed_replay::scroll::ten_steps_require_ten_distinct_single_use_receipts_and_a_terminal_action",
+    "session::assist::typed_replay::scroll::four_upward_steps_reveal_a_new_row_for_a_separate_selection",
+    "session::assist::typed_replay::scroll::edge_interrupt_missing_receipt_and_late_stop_cannot_resume_the_scroll",
+    "session::assist::typed_replay::scroll::stale_position_or_changed_object_blocks_the_next_and_final_scroll",
     "session::continuation::tests::a_question_misclassified_as_a_compound_launch_cannot_arm_by_itself",
     "session::assist::typed_replay::losing_selected_scope_is_not_an_invocation_only_grant",
     "session::assist::typed_replay::a_retired_receipt_cannot_publish_a_success_or_an_inverse",
@@ -129,6 +139,60 @@ export function typedDiagnostic(output, commit) {
       Object.keys(report.checks??{}).length!==modes.length ||
       !modes.every(mode=>report.checks[mode]===perMode)) return {ok:false};
   return {ok:true,passed:expected, cases:modes};
+}
+
+// Independent of the loopback response generator. A literal answer cannot
+// replace any of the checked calculations in the offline workload.
+const expectedOperations = new Map([
+  ["supply-total", 3],
+  ["order-unit-cost", 2],
+  ["category-share", 1],
+  ["revised-invoice", 2],
+  ["approved-expenses", 1],
+  ["shipment-growth", 2],
+  ["queue-decline", 2],
+  ["stock-reconciliation", 3],
+  ["settlement-gap", 2],
+  ["room-conflict", 1],
+  ["corrected-region", 1],
+]);
+
+export function offlineCalculations(id) {
+  return expectedOperations.get(id) ?? 0;
+}
+
+export function documentReceipt({ status, stdout, signal, error }) {
+  if (error || signal || typeof stdout !== "string") return null;
+  if (status === 0 && stdout.trim() === "verified") return "verified";
+  if (status === 2 && stdout.trim() === "text-mismatch") return "text-mismatch";
+  return null;
+}
+
+// A first proposal cannot stand in for a document. Require an independent
+// readback for every supported fixture and zero writes for missing inputs.
+export function sourceWorkflows(output, commit) {
+  const lines = output.split(/\r?\n/).filter(Boolean);
+  if (lines[0]?.startsWith("Workflow diagnostic · ")) lines.shift();
+  let report;
+  try {
+    report = JSON.parse(lines.pop());
+  } catch {
+    return { ok: false };
+  }
+  const count = workflows.length;
+  const documents = workflows.filter(f => !f.missing).length;
+  const invalid = workflows.filter(f => {
+    const expected = `${f.id} complete ${f.quotes.length} ${offlineCalculations(f.id)}`;
+    return lines.filter(line => line === expected).length !== 1;
+  });
+  if (report?.head !== commit || report.synthetic !== true || report.live !== false ||
+      report.model !== "loopback" || report.complete !== true || report.metered !== 0 ||
+      report.tokens !== null || report.requests !== 2 * count || report.requested !== count ||
+      report.attempts !== count || report.passed !== count || report.documents !== documents ||
+      report.fullyCited !== documents || report.withheld !== count - documents ||
+      report.calculated !== expectedOperations.size || lines.length !== count || invalid.length)
+    return { ok: false, missing: invalid.map(f => f.id) };
+  return { ok: true, passed: count, documents, withheld: count - documents, cases: workflows.map(f => f.id) };
 }
 
 export function piTransport(output) {

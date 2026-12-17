@@ -102,6 +102,8 @@ pub struct SessionStatus {
 
 #[derive(Clone, Serialize)]
 pub struct ProposalReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_evidence: Option<agent::source::Evidence>,
     pub launch_review: bool,
     pub local_choices: bool,
     pub review: Option<consent::Card>,

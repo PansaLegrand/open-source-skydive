@@ -212,13 +212,13 @@ fn chat_item(reply: &Value) -> Answer<Value> {
     )
 }
 
-pub(super) async fn desktop(
+pub(super) async fn desktop<Op>(
     cfg: &Settings,
     body: Value,
     offered: &[Value],
-    bind: impl FnOnce(&str, &str) -> BindResult<Plan>,
+    bind: impl FnOnce(&str, &str) -> BindResult<Op>,
     mut preview: impl FnMut(&str, &str) + Send,
-) -> Answer<Plan> {
+) -> Answer<Op> {
     if offered.is_empty() {
         return Err(BAD);
     }

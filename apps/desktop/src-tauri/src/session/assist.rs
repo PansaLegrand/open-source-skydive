@@ -234,6 +234,16 @@ fn prepare_row(
     ))
 }
 
+fn scroll_preview(scroll: native::Scroll) -> (SemanticOp, Rect, String) {
+    let direction = if scroll.down { "down" } else { "up" };
+    let bounds = scroll.element.bounds;
+    (
+        SemanticOp::Scroll(scroll),
+        bounds,
+        format!("Scroll {direction} by up to 10%"),
+    )
+}
+
 #[derive(Clone)]
 struct Guard {
     alive: Arc<AtomicBool>,
@@ -366,9 +376,17 @@ impl Host {
             }
             s.target.guided.take()
         };
-        let w = self.wait_focus(g)?;
-        let start = Instant::now();
         let follow_up = self.follow_up.take();
+        if let Some(run) = &follow_up {
+            run.check_takeover(native::physical_input_age_ms())?;
+        }
+        let w = self.wait_focus(g)?;
+        // Waiting for the next model response or for focus must not reset
+        // a task's takeover interval.
+        let start = follow_up
+            .as_ref()
+            .and_then(window_task::Task::last_effect)
+            .unwrap_or_else(Instant::now);
         let safe = || {
             self.guard.valid(g)
                 && self.review.as_ref().is_none_or(|r| r.fresh(Instant::now()))
@@ -417,13 +435,7 @@ impl Host {
             WindowTool::ScrollDown { element_id } | WindowTool::ScrollUp { element_id } => {
                 let down = matches!(intent, WindowTool::ScrollDown { .. });
                 let scroll = native::Scroll::read(&w, element_id, down)?;
-                let bounds = scroll.element.bounds;
-                let caption = if down {
-                    "Scroll down 10%"
-                } else {
-                    "Scroll up 10%"
-                };
-                (SemanticOp::Scroll(scroll), bounds, caption.to_owned())
+                scroll_preview(scroll)
             }
             WindowTool::SelectRow { element_id } => prepare_row(
                 &w,
@@ -553,6 +565,9 @@ impl Host {
         if !safe() {
             return Err(STOPPED);
         }
+        if let Some(run) = &follow_up {
+            run.check_dispatch(&intent, &w, &op)?;
+        }
         let mark = OverlayMark {
             revision: self.token,
             window_id: w.id,
@@ -643,7 +658,12 @@ impl Host {
                 &self.guard,
                 g,
                 safe,
-                |permit, active| SemanticDriver(active).execute(permit),
+                |permit, active, scroll| {
+                    let result = SemanticDriver(active).execute(permit);
+                    dispatch::Readback::collect(result, scroll, active, |id, down| {
+                        native::Scroll::read(&w, id, down)
+                    })
+                },
             )
         })();
         overlay::hide(&self.app);
