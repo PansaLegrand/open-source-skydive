@@ -31,6 +31,8 @@ npm run test:desktop
 
 Use npm.cmd on Windows if PowerShell blocks the wrapper. The native smoke test needs a graphical session. It checks simulated launches, cross-window command rejection, the unconfigured Live setup, scripted guidance, Stop and the practice sequence. It checks for an explicit success receipt and fails on timeout. It does not require real provider credentials, a microphone grant or an actual desktop edit.
 
+Run `node scripts/check-contract.mjs --staged` after staging. It checks the source limits against the index, including partially staged files. CI runs the same source checks on the committed revision with `--head`. The default `npm test` check also covers new, unignored source files before staging. To enable the local check on a fresh clone, add `node scripts/check-contract.mjs --staged` to your existing Git pre-commit hook or create an executable hook with that command. Keep the [full verification list](AGENT.md#4-verify-before-committing) for every commit.
+
 ### Focused checks
 
 Run `npm run test:vad` and `npm run test:asr` independently. Neither requires weights or microphone access. The [synthetic voice replay](docs/offline-voice.md) runs separately after model setup. Never commit weights or recordings.

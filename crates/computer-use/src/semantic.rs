@@ -57,6 +57,21 @@ pub struct SemanticAction {
     pub window: WindowInfo,
     pub op: SemanticOp,
 }
+
+// Match the host's native width contract. AX allows a small inverse in
+// points. Windows operates on 80-pixel steps within a supported work area.
+pub(crate) fn allowed_size(before: Rect, width: u32) -> bool {
+    if !before.is_valid() || !(320..=4096).contains(&width) {
+        return false;
+    }
+    let delta = (f64::from(width) - before.width).abs();
+    if cfg!(target_os = "macos") {
+        (1.0..=256.0).contains(&delta)
+    } else {
+        (320.0..=4096.0).contains(&before.width) && delta == 80.0
+    }
+}
+
 // Narrow the *effect* first. The text veto is defense in depth, never
 // authority to invoke an arbitrary button, link, menu item or form field.
 pub(crate) fn navigation(role: &str, label: &str) -> bool {
@@ -142,6 +157,20 @@ pub(crate) fn safe_control_label(label: &str) -> bool {
         .any(|word| key.contains(word))
 }
 
+// Only the packaged sample exposes a reversible checkbox. The AX driver
+// also verifies the signed process and exact control identity at dispatch.
+fn sample_setting(window: &WindowInfo, role: &str, label: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::actions::sample_setting(window, role, label)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, role, label);
+        false
+    }
+}
+
 impl skydive_controller::ActionPolicy for SemanticAction {
     fn risk_tier(&self) -> skydive_controller::RiskTier {
         match &self.op {
@@ -160,8 +189,7 @@ impl skydive_controller::ActionPolicy for SemanticAction {
                 element_id,
                 bounds,
                 before_state,
-            } if !(navigation(role, label)
-                || (role == "AXCheckBox" && label == "Show details"))
+            } if !(navigation(role, label) || sample_setting(&self.window, role, label))
                 || element_id.is_empty()
                 || !bounds.is_valid()
                 || !matches!(before_state, 0 | 1) =>
@@ -399,6 +427,36 @@ mod tests {
     }
 
     #[test]
+    fn resize_bounds_follow_the_local_driver_in_both_directions() {
+        let before = Rect {
+            x: -400.,
+            y: 0.,
+            width: 400.,
+            height: 300.,
+        };
+        assert!(allowed_size(before, 320));
+        assert!(allowed_size(before, 480));
+        assert_eq!(allowed_size(before, 401), cfg!(target_os = "macos"));
+        assert_eq!(allowed_size(before, 656), cfg!(target_os = "macos"));
+        for width in [319, 400, 657, u32::MAX] {
+            assert!(!allowed_size(before, width));
+        }
+        assert!(!allowed_size(
+            Rect {
+                height: f64::NAN,
+                ..before
+            },
+            480
+        ));
+        let upper = Rect {
+            width: 4016.,
+            ..before
+        };
+        assert!(allowed_size(upper, 4096));
+        assert!(!allowed_size(upper, 4097));
+    }
+
+    #[test]
     fn an_unverified_file_id_cannot_be_used_as_a_regular_accessibility_row() {
         let w = WindowInfo {
             id: 12,
@@ -426,6 +484,7 @@ mod tests {
             ("AXTab", "Password"),
             ("TabItem", "Sign in"),
             ("AXCheckBox", "Allow"),
+            ("AXCheckBox", "Show details"),
         ] {
             let bounds = sample(role, true).bounds;
             let action = SemanticAction {

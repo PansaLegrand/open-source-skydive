@@ -11,7 +11,7 @@ import {matrix} from "./tasks.mjs";
 import {score} from "./gate.mjs";
 
 const keys = new Set(["slot","os","app","input","run","commit","surface","device","observer","provider",
-  "model","osVersion","appVersion","result","postcondition","ms","stepsMs","wrongTarget","tier2","duplicate",
+  "model","effort","firstMarkMs","osVersion","appVersion","result","postcondition","ms","stepsMs","wrongTarget","tier2","duplicate",
   "priorWorkChanged","unapprovedSharing","falseSuccess","lateDispatch"]);
 const sha256=raw=>createHash("sha256").update(raw).digest("hex");
 const known=new Set(matrix.map(row=>row.slot));

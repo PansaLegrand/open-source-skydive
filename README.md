@@ -21,7 +21,7 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 ## Where we stand
 
-**Early prototype · 0.7.3 developer preview · December 17, 2026.** The model can understand more requests than the desktop has qualified on real hardware. Our immediate priority is qualifying the general primitives, spoken corrections, physical takeover and latency across real macOS and Windows apps without adding app-specific bloat.
+**Early prototype · 0.7.3 developer preview · December 17, 2026.** The model can understand more requests than the desktop has qualified on real hardware. Our immediate priority is qualifying the general primitives, spoken corrections, physical takeover and latency across real macOS and Windows apps using shared desktop controls.
 
 These are rough engineering estimates of progress toward the [product goal](docs/product.md). They don’t measure task success or predict a release date. See the [test results](docs/benchmarks.md) and [remaining release gates](ROADMAP.md#remaining-exit-gates) for measured evidence.
 
@@ -59,7 +59,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ![Proposed interaction from the idle symbol through asking, listening and checking a Pages document](docs/assets/compact-session.svg)
 
-*Interaction design for the compact desktop control. The last panel shows planned Pages verification.*
+*Interaction design for the compact desktop control. The final panel illustrates Pages verification. Spoken acceptance remains open.*
 
 ## Try it
 
@@ -130,7 +130,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 **Organize local files.** Ask “Move my screenshots into Review.” Choose 1–32 files and the destination folder, then confirm the exact paths. Ask “Undo” in a separate turn and review the reverse move. [Recovery and limits](docs/desktop-preview.md#moving-files)
 
-**Test the live conversation.** Run `npm run bench:m1:live` on Mac for four synthetic Finder reports and the spoken Pages, correction and trackpad checks. The microphone starts only when you choose it. [Test instructions](docs/desktop-preview.md#spoken-and-physical-checks)
+**Test the live conversation.** On Mac, `npm run bench:m1:live` prepares six synthetic Finder reports and walks through cold and warm Pages creation, a spoken correction after reordering, physical takeover and TextEdit Undo. The microphone starts only when you choose it. [Test instructions](docs/desktop-preview.md#spoken-and-physical-checks) · [Timing results and open gates](docs/benchmarks.md#mac-window-timing-and-m1-regressions)
 
 **Try a read-only summary.** Select a window with a disposable web page, type a question, then choose **… → Preview page text**. Review the excerpt before sharing it once. Review the answer separately to create a Word draft, open an unsaved note or prepare an unaddressed email. The excerpt may omit content. With a semantic guide, **Follow steps** can refresh the mark after a tap or keyboard activation in a window or its verified child surface. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
 

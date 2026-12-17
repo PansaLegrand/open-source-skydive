@@ -1,5 +1,6 @@
 // Cheap review gates, not a replacement for real app / hardware evidence.
 import assert from "node:assert/strict";
+import { checkSources } from "./source-contract.mjs";
 import { checkWorkspaces } from "./boundaries.mjs";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -65,45 +66,7 @@ assert(
   read("AGENT.md").includes("Anti-drift and scale rules"),
   "Keep anti-drift and scale rules in AGENT.md",
 );
-const plan = read(rust + "/agent.rs").replaceAll("\r\n", "\n");
-assert.doesNotMatch(plan, /reqwest::blocking/);
-assert.doesNotMatch(read(rust + "/session.rs"), /reqwest::blocking|notion::/);
-assert.doesNotMatch(plan, /notion::|\bPage\s*\{|\bMovePair\b/);
-const planBody = plan.split("pub enum Plan {\n")[1]?.split("\n}\n")[0];
-assert(planBody, "Could not locate pub enum Plan in agent.rs");
-const planVariants = [...planBody.matchAll(/^ {4}([A-Z][A-Za-z0-9]*)\b/gm)].map(
-  (m) => m[1],
-);
-assert(
-  planVariants.length >= 10 && planVariants.length <= 17,
-  `Top-level Plan has ${planVariants.length} variants (max 17). Extend WindowTool or existing primitives instead of adding Plan variants (AGENT.md §3).`,
-);
-const legacyLineCaps = new Map([
-  ["apps/desktop/ui/launcher.js", 3212],
-  ["apps/desktop/src-tauri/src/agent.rs", 2532],
-  ["crates/computer-use/src/macos/actions.rs", 1733],
-  ["apps/desktop/src-tauri/src/session.rs", 1628],
-  ["apps/desktop/src-tauri/src/session/proposal.rs", 1230],
-  ["apps/desktop/src-tauri/src/session/focus.rs", 1145],
-  ["apps/desktop/src-tauri/src/session/assist.rs", 1100],
-  ["apps/desktop/src-tauri/src/session/handsfree.rs", 1016],
-]);
-const trackedSources = execFileSync(
-  "git",
-  ["ls-files", "-z", "--", "apps", "crates"],
-  { encoding: "utf8" },
-)
-  .split("\0")
-  .filter((f) => /\.(?:rs|swift|m?js)$/.test(f) && existsSync(f));
-assert(trackedSources.length > 50, "Expected tracked source files");
-for (const file of trackedSources) {
-  const cap = legacyLineCaps.get(file) ?? 1000;
-  const lines = read(file).trimEnd().split(/\r?\n/).length;
-  assert(
-    lines <= cap,
-    `${file} has ${lines} lines (cap ${cap}). Split into focused sub-modules instead of growing monoliths (AGENT.md §3).`,
-  );
-}
+checkSources(process.argv.includes("--staged") ? "staged" : process.argv.includes("--head") ? "head" : null);
 assert.match(read(rust + "/session.rs"), /\.authorize\(/);
 assert(
   !read(rust + "/live.rs").includes("launcher::"),
@@ -189,5 +152,5 @@ if (process.argv.includes("--staged") || process.argv.includes("--head")) {
   }
 }
 console.log(
-  "Verified roadmap, local links, versions, controller boundary and per-window command permissions.",
+  "Verified roadmap, local links, versions, source limits, Plan variants, controller boundary and per-window command permissions.",
 );

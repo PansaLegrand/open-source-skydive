@@ -57,11 +57,14 @@ For a separate reversal, say or type “Undo” and review the original location
 
 Start the preview with a verified local voice model and Kie.ai profile. `npm run bench:m1:live` checks the profile locally, opens an isolated Finder folder and prints the test sequence. No microphone starts automatically.
 
-1. With Pages closed and no selected window, use the microphone to say “open a new doc in pages”. Approve the final transcript for planning and the single blank document. Independently check the editable body and close just the test document.
-2. In the generated Finder folder use List view and sort by name ascending. Select that window in Skydive and use **Plan in Finder** for “Find the second report”. Expect Beige. Say “Wait, the blue one”. Expect Blue. Neither guide should change selection.
-3. Say “Select it” and move the trackpad during the preview. Check that nothing is selected. Repeat from a fresh guide without interrupting and verify the exact file. Mute and stop. Close the test window and press Return in the terminal to clean up.
+Use disposable documents and keep one resizable TextEdit test window with room to grow. An independent observer records all attempts, timings, failures and interventions.
 
-Record human input and timing independently. This helper supplies no voice, movement, score or automatic acceptance.
+1. With Pages closed and no selected window, say “open a new doc in pages”. Approve the transcript for task planning and one blank. Verify exactly one new editable unsaved blank and close only the test document.
+2. With two disposable blank Pages documents open, run `npm run bench:workspace -- --warm-pages` in another terminal. After `warm_baseline=2`, repeat the spoken request. Require `warm_after=3`, unchanged originals and one new focused editable blank. See the full [B10 matrix](first-task.md#acceptance-matrix).
+3. In Finder, show all six reports in List view, ungrouped and sorted by name ascending. Start with no selection. Choose **Plan in Finder** for “Find the second report”. Expect Beige. Reverse the sort and say “Wait, the blue one”. Expect Blue in row four. Neither guide should select a file.
+4. Say “Select it” and move the trackpad during the preview. Verify cancellation and no selection. Only after a confirmed cancellation, repeat step 3 and the selection in a fresh attempt without interrupting. Check that only Blue Report.txt is selected.
+5. In the same session say “Make the TextEdit window wider”. Stop if the preview targets another app. Verify the 80-point change and unchanged position, height and text. Say “Undo” and check exact restoration. Count any manual app handoff as an intervention. Leave an uncertain result locked.
+6. Mute and stop. Close the disposable windows and press Return in the terminal. The helper can verify its temporary files and clean up. It does not score voice, takeover or editor outcomes.
 
 ## Follow steps
 

@@ -646,7 +646,7 @@ The native test checks the next speech onset, Stop, mute, changed process and ti
 
 The controller builds with `#![no_std]` and `#![forbid(unsafe_code)]`. The [dependency checks](../benchmarks/boundaries.test.mjs) reject unauthorized direct packages, including aliases, build dependencies and inactive target entries. A media replay can consume the fake desktop as a development dependency. A runtime dependency on it is rejected.
 
-The shared driver test type-checks the native and fake surfaces and confirms that duplicate window identities cannot select a row. It does not require desktop input or establish full fake coverage. See the [audit table](architecture.md#five-module-boundaries) for the remaining manual checks.
+The [shared driver test](../crates/computer-use/src/driver.rs) type-checks the native and fake surfaces and confirms that duplicate window identities cannot select a row. The [semantic operation tests](#mac-window-timing-and-m1-regressions) extend this coverage with scoped readback checks. See the [audit table](architecture.md#five-module-boundaries) for the remaining manual checks.
 
 ## Typed permit policy
 
@@ -800,3 +800,27 @@ M1 step 4 and core A–C share these regressions. They do not add trials to the 
 During the combined Mac checks the disposable editor and Reports intermittently lost accessibility evidence. Instrumented reads returned `AXError.cannotComplete` for `AXWindows` and `AXSize` after 42–45 ms. The driver now allows one more copy of the same structural attribute on the same element if the first attempt fails with that error in under 60 ms. The existing per-call timeout stays in place. The retry never repeats input or reads editor text, titles or permission state a second time.
 
 The `macos::structure` tests cover recovery, a second failure, expiry, unsupported attributes, revoked access and protected data. Run `npm run bench:release -- --browser --voice --editor --tracking` for the combined check. Three native Reports runs matched both positions and the numbered choice with zero selection changes after this fix. A real user interruption during a stalled accessibility read remains a hardware check.
+
+## Mac window timing and M1 regressions
+
+**17 December 2026 · Apple Silicon · Kie.ai Responses.** Neither profile met the two-second target. A temporary instrumented debug build of `5bdd4cc` ran the same three read-only requests on two disposable AppKit windows. One exposed six native buttons. The other painted those controls on a canvas with no accessible elements. Each request asked for one of History, Margins and Compare, in that order. No personal windows, speech or credentials were included in the fixture. No operation was dispatched.
+
+Timing starts before the first scoped desktop snapshot. The turn ends after the Pi response, fresh observation and target geometry check. The canvas path also captured and rechecked the scoped frame. The overlay time ends on the second WebView animation callback for a visible, nonempty SVG with the matching sequence. This is a render signal. An independent observer still needs to measure actual visible ink, including input and invocation time.
+
+| Profile | Window | Correct | Turn p50 / p95 (ms) | Overlay p50 / p95 (ms) |
+|---|---|---|---|---|
+| gpt-6-2-astra minimal | Native controls | 3/3 | 6,990 / 10,930 | 7,059 / 11,061 |
+| gpt-6-2-astra minimal | Canvas | 2/3 | 5,292 / 5,381 | 5,415 / 5,454 |
+| gpt-6-sol low | Native controls | 3/3 | 5,744 / 6,613 | 5,886 / 6,679 |
+| gpt-6-sol low | Canvas | 3/3 | 14,111 / 36,993 | 14,286 / 37,207 |
+
+Nearest ranks use correct completed guides only. With two or three measurements p95 is simply the maximum. The third Astra canvas attempt failed after 8,602 ms despite HTTP 200. It contributes a failure and no mark. Keep Sol low as configured. No profile is qualified by these samples.
+
+**Development checks after the split**
+
+- All eight former size exceptions are gone. The launcher, planner and Mac dispatcher went from 3,212, 2,532 and 1,733 lines to 866, 619 and 284. The [source contract](../scripts/source-contract.mjs) checks extracted modules and the staged version of partially staged sources. A negative test submits 18 inline variants.
+- `npm run test:interaction` passed all 54 launcher scenarios. A detached spoken approval cannot revive a retired Pages request after Settings. The B10 submission replay, seven Pi smoke comparisons and both six-case local tool transports passed. Rust tests reject ambiguous IDs, unbound scoped images and late or duplicate results.
+- `npm run bench:b10:observe` distinguished six AppKit states. Unknown enablement still prevents the blank candidate from proving an editable Pages document. `npm run bench:m1:tracking` matched both reordered frames with zero selections. The guide test accepted the owned sheet and rejected two unrelated surfaces. Isolated Chrome verified capture, two protected fields, changed and restored text, revision and an unchanged bystander.
+- `npm run bench:offline-voice` produced 6/6 handoffs or local Stop and 5/6 normalized transcripts. The short Pages phrase differed. Four synthetic language checks passed. A vocabulary comparison initially aborted when a noise sample hit the decoder length limit. It now counts that refusal separately and still fails on command errors or other decoder errors. Automatic detection produced 5/6 matches, no captions on five noise inputs and one length refusal. Both test prompts produced 6/6 and no captions or refusals in this run. Earlier false captions and the small sample leave both prompts experimental.
+- The [semantic driver tests](../crates/computer-use/src/fake/tests.rs) cover editing, expansion, binary controls, scrolling, selection, resize and independent readback after interruption. They check same-ID bystanders, replaced draft identities, separate Undo and scoped JPEG invalidation. Computer-use passed Windows GNU cross-target Clippy on the Mac. No Windows application ran.
+- `npm run bench:m1:live` prepared and cleaned up six synthetic reports. Human speech, physical Stop, TextEdit Undo and cold and warm spoken B10 are pending. The [paired ledger](../benchmarks/core/README.md) remains at **0/250**. No fixture, renderer signal or cross-build supplies an independent physical observation.

@@ -5,7 +5,7 @@ import { testBinary } from "../release/planner.mjs";
 
 test("the portable recording matches the tested request and all three branches", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-  const source = readFileSync(new URL("../../apps/desktop/src-tauri/src/agent.rs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../../apps/desktop/src-tauri/src/agent/tests.rs", import.meta.url), "utf8");
   const data = JSON.parse(html.split('id="recording">')[1].split("</script>")[0]);
   assert.ok(source.includes(JSON.stringify(data.request)));
   assert.deepEqual(data.runs.map(r => [r.comfortable, r.details, r.checks.length]), [

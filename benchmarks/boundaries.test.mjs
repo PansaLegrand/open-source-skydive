@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkSource } from "../scripts/source-contract.mjs";
 import { checkBoundaries } from "../scripts/boundaries.mjs";
 
 function fixture() {
@@ -26,4 +27,28 @@ test("media replays may use the fake driver only as a test dependency", () => {
   checkBoundaries(packages);
   assert.throws(() => checkBoundaries(packages.slice(1)), /skydive-controller/);
   assert.throws(() => checkBoundaries([...packages, packages[0]]), /skydive-controller/);
+});
+
+test("every module shares the same source limit, including the former exceptions", () => {
+  for (const file of ["apps/desktop/ui/launcher.js", "apps/desktop/ui/new.js",
+    "crates/computer-use/src/macos/actions.rs", "crates/computer-use/src/macos/actions/other.rs"]) {
+    checkSource(file, "// line\r\n".repeat(1000));
+    assert.throws(() => checkSource(file, "// line\n".repeat(1001)), /cap 1000/);
+  }
+  for (const file of ["agent/validate.rs", "session/proposal/infer.rs"]) {
+    const path = "apps/desktop/src-tauri/src/" + file;
+    for (const blocked of ["MovePair", "reqwest::blocking", "notion::"]) {
+      assert.throws(() => checkSource(path, blocked));
+    }
+  }
+});
+
+test("inline Plan variants count once each, nested fields do not", () => {
+  const variant = (n) => `pub enum Plan { ${Array.from({length:n}, (_, i) =>
+    `Action${i} { field: Option<(u32, u32)> }`).join(",")} }`;
+  const check = (text) => checkSource("apps/desktop/src-tauri/src/agent.rs", text);
+  check(variant(17));
+  check(variant(2));
+  assert.throws(() => check(variant(18)), /18 variants/);
+  assert.throws(() => check("pub enum Other { X }"), /locate/);
 });

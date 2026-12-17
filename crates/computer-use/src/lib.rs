@@ -18,7 +18,7 @@ mod fake;
 mod file_rows;
 pub mod press;
 pub mod privacy;
-pub use fake::FakeDesktop;
+pub use fake::{FakeDesktop, FakeWindow};
 pub mod grounding;
 pub mod group;
 mod scroll;

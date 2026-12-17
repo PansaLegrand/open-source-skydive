@@ -77,7 +77,7 @@ fn decode<Op>(
         let text = chat::output_text(reply)?;
         let data = serde_json::from_str::<Summary>(text).map_err(|_| BAD)?;
         return Ok(Outcome::Answer(
-            normalize_multiline(&data.summary, 4000).ok_or(BAD)?,
+            validate::normalize_multiline(&data.summary, 4000).ok_or(BAD)?,
         ));
     }
     let mut outputs = reply["output"]

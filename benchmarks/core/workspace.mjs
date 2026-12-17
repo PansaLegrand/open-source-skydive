@@ -1,12 +1,18 @@
-// A disposable set of documents inside the current login. Only files created
-// by this process are eligible for cleanup. No caller-supplied deletion root.
+// A disposable set of documents inside the current login. Clean up only
+// our files and Finder metadata inside directories created by this run.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
+  closeSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readdirSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmdirSync,
   unlinkSync,
@@ -20,11 +26,43 @@ import { parseArgs } from "node:util";
 import { plannerProfile } from "../release/planner.mjs";
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-function identity(path, directory = false) {
-  const s = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+function nodeId(s, directory = false) {
   if (!s || (directory ? !s.isDirectory() : !s.isFile() || s.nlink !== 1n))
     return null;
   return [s.dev, s.ino, s.birthtimeNs].join("/");
+}
+function identity(path, directory = false) {
+  return nodeId(
+    lstatSync(path, { bigint: true, throwIfNoEntry: false }),
+    directory,
+  );
+}
+
+// Finder can create this file after the workspace is prepared. Never follow
+// links or treat the name by itself as evidence of Finder metadata.
+function removeFinderMetadata(dir, owned) {
+  const entries = readdirSync(dir);
+  if (entries.length !== 1 || entries[0] !== ".DS_Store") return;
+  const path = join(dir, entries[0]);
+  const id = identity(path);
+  if (!id || !owned()) return;
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = constants;
+  const fd = openSync(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (nodeId(stat) !== id || stat.uid !== BigInt(process.getuid())) return;
+    const header = Buffer.alloc(8);
+    if (
+      readSync(fd, header, 0, header.length, 0) === header.length &&
+      header.readUInt32BE(0) === 1 &&
+      header.toString("latin1", 4) === "Bud1" &&
+      owned() &&
+      identity(path) === id
+    )
+      unlinkSync(path);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function createWorkspace() {
@@ -75,8 +113,13 @@ export function createWorkspace() {
       }
     }
     for (const [dir, id] of [...folders].reverse()) {
-      if (identity(dir, true) !== id) return false;
+      const owned = () =>
+        identity(root, true) === folders.get(root) &&
+        identity(dir, true) === id;
+      if (!owned()) return false;
       try {
+        if (process.platform === "darwin") removeFinderMetadata(dir, owned);
+        if (!owned()) return false;
         rmdirSync(dir);
       } catch (error) {
         if (["ENOTEMPTY", "EEXIST"].includes(error.code)) return false;
@@ -90,7 +133,9 @@ export function createWorkspace() {
     folders.set(review, identity(review, true));
     mkdirSync(reports, { mode: 0o700 });
     folders.set(reports, identity(reports, true));
-    for (const color of ["Amber", "Beige", "Blue", "Red"]) {
+    // Reverse sorting must move Blue away from both its original position
+    // and the previous mark on the second row.
+    for (const color of ["Amber", "Beige", "Blue", "Coral", "Olive", "Red"]) {
       write(
         join("Skydive Reports", color + " Report.txt"),
         "Synthetic " + color + " report.\n",
@@ -138,6 +183,24 @@ export function createWorkspace() {
     cleanup();
     throw e;
   }
+}
+
+export function m1Instructions(model) {
+  return [
+    "Spoken M1 trial · Kie.ai / " + model,
+    "Use a disposable profile with no personal documents. Prepare one resizable TextEdit test window with room to grow. Keep an independent observer for every attempt.",
+    "This helper opens only a Finder folder. Enable the microphone yourself in Skydive for each turn. Review each transcript and sharing scope before planning.",
+    "1. Cold Pages · With Pages closed and no window selected, say “open a new doc in pages”. Choose Plan task with app list and approve one blank. Check for exactly one new editable unsaved blank, then close that test document.",
+    "2. Warm Pages · Open two disposable blank documents in Pages. In a second terminal run the following command.",
+    "   npm run bench:workspace -- --warm-pages",
+    "   Wait for warm_baseline=2, then say “open a new doc in pages”. Approve one blank. Check warm_after=3, both originals unchanged and one new focused, editable, unsaved blank.",
+    "3. Finder · Use List view (Command-2) in the temporary Skydive Reports folder. Turn off grouping and sort by Name ascending with all six reports visible and none selected. Target this window in Skydive. Say “Find the second report” and choose Plan in Finder. Check for a mark on Beige.",
+    "4. Reverse the Name sort to descending without selecting a file. Say “Wait, the blue one”. Check that the mark moves to Blue in row four. Neither guide may select a file.",
+    "5. Say “Select it”. Move the trackpad during the preview. Check for cancellation and no selection. After verified cancellation, repeat from step 3 as a new attempt without interruption. Verify only Blue Report.txt is selected.",
+    "6. In the same session say “Make the TextEdit window wider”. Stop if the preview targets another window. Verify the width grows by 80 points with position, height and text unchanged. Say “Undo”. Check that the original frame and text are restored. Record any manual app handoff as an intervention.",
+    "7. Record timings, failures and interventions independently, including speech onset, first correct mark, takeover, last dispatch and verified outcome. Never retry an uncertain change. No score is assigned.",
+    "8. Mute and stop Skydive. Close only the disposable test windows before returning here.",
+  ].join("\n");
 }
 
 async function main() {
@@ -200,17 +263,7 @@ async function main() {
     }
     if (manual || m1) {
       if (m1) {
-        console.log(
-          [
-            "Spoken M1 trial · Kie.ai / " + profile.SKY_LLM_MODEL,
-            "This only prepares Finder. Start the microphone yourself in the tested Skydive app.",
-            "1. With Pages closed, say “open a new doc in pages”. Approve task planning and one blank. Check the result, then close only that test blank.",
-            "2. Open Skydive Reports in Finder List view (Command-2), sort by Name ascending and select this window in Skydive. Use Plan in Finder.",
-            "3. Say “Find the second report”. Expect a mark on Beige. Say “Wait, the blue one”. Expect the mark on Blue. Neither guide should select a file.",
-            "4. Say “Select it”. Move the trackpad during the preview. Confirm no selection, then repeat with a fresh request and no interruption.",
-            "5. Mute and stop Skydive. Close the test window, then return here. Record actual outcomes independently. No score is assigned.",
-          ].join("\n"),
-        );
+        console.log(m1Instructions(profile.SKY_LLM_MODEL));
         check("/usr/bin/open", [space.reports]);
       }
       const prompt = createInterface({
@@ -237,7 +290,7 @@ async function main() {
         process.removeListener("SIGTERM", cancel);
         prompt.close();
       }
-    } else {
+    } else if (!warmPages) {
       check("cargo", [
         "test",
         "--locked",

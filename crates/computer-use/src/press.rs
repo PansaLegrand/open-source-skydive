@@ -23,6 +23,14 @@ pub fn eligible(element: &UiElement) -> bool {
 }
 pub fn read(w: &WindowInfo, id: &str) -> Result<UiElement, &'static str> {
     let snapshot = Desktop.snapshot(Scope::from(w), 0)?;
+    review(&snapshot, w, id)
+}
+
+pub(crate) fn review(
+    snapshot: &crate::WindowObservation,
+    w: &WindowInfo,
+    id: &str,
+) -> Result<UiElement, &'static str> {
     snapshot.check_disclosure()?;
     if !snapshot.window.is_focused || &snapshot.window != w || !snapshot.semantic_available {
         return Err(CHANGED);

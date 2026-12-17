@@ -449,18 +449,28 @@ mod tests {
             if !prompt.is_empty() {
                 params.set_initial_prompt(prompt);
             }
-            let mut recognize = |pcm: &[i16]| b.decode(pcm, || true, params.clone()).unwrap();
+            let mut recognize = |pcm: &[i16]| b.decode(pcm, || true, params.clone());
             let start = Instant::now();
             let mut exact = 0;
             for (pcm, expected) in &inputs {
-                let text = recognize(pcm).unwrap_or_default();
+                let text = recognize(pcm).expect("Command decoding failed").unwrap_or_default();
                 let words = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
                     .map(str::to_ascii_lowercase).collect::<Vec<_>>().join(" ");
                 exact += usize::from(words == *expected);
             }
             let elapsed = start.elapsed();
-            let false_text = noise.iter().filter(|pcm| recognize(pcm).is_some()).count();
-            println!("{name}: {exact}/6 normalized matches in {elapsed:?}, {false_text}/5 false captions");
+            // Repetitive noise can exhaust the decoder budget. Surface the
+            // refusal separately from clean silence and emitted captions.
+            let (mut false_text, mut refused) = (0, 0);
+            for pcm in &noise {
+                match recognize(pcm) {
+                    Ok(None) => {}
+                    Ok(Some(_)) => false_text += 1,
+                    Err(LONG) => refused += 1,
+                    Err(error) => panic!("Noise decoding failed: {error}"),
+                }
+            }
+            println!("{name}: {exact}/6 normalized matches in {elapsed:?}, {false_text}/5 false captions, {refused}/5 length refusals");
             if prompt.is_empty() {
                 assert_eq!(false_text, 0);
             }

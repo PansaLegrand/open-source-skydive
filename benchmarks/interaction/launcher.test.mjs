@@ -7,6 +7,13 @@ import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 
+// Production entry and its static module graph only. Loading smoke fixtures
+// during an ordinary launch would cross the native smoke-mode boundary.
+const assets = new Set([
+  "/launcher.html", "/launcher.css", "/launcher.js", "/align.js", "/speech-output.js",
+  "/pi-bridge.js", "/pi-worker.js", "/assist-panel.js", "/live-panel.js",
+  "/voice-ui.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
+]);
 let browser;
 const goal = "Make the window wider, then select Blue Report.";
 const revised = "Wait, select Green Report instead.";
@@ -54,7 +61,8 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*", route=>{
     const {origin,pathname}=new URL(route.request().url());
-    if (origin!=="https://launcher.invalid" || !["/launcher.html","/launcher.css","/launcher.js","/align.js","/speech-output.js","/pi-bridge.js","/pi-worker.js"].includes(pathname))
+    if (pathname === "/launcher-smoke.js") errors.push("Smoke fixtures loaded outside smoke mode");
+    if (origin!=="https://launcher.invalid" || !assets.has(pathname))
       return route.abort();
     const body=readFileSync(new URL("../../apps/desktop/ui"+pathname,import.meta.url));
     const contentType=pathname.endsWith(".js")?"text/javascript":pathname.endsWith(".css")?"text/css":"text/html";
@@ -999,6 +1007,22 @@ test(journeys.retireReview,async t=>{
     assert.equal(f.plans.length,1);
     assert.equal(f.effects.length+f.starts.length,0);
   }
+
+  // A spoken card and Settings use different panels. Opening Settings must
+  // still retire the original consent before it can reach native dispatch.
+  const f=await fixture(t);
+  const {button,task}=await proposeCard(f,"create",true);
+  const approve=await button.elementHandle();
+  await f.button("More options").click();
+  await f.page.locator("#settings").click();
+  await f.stopped();
+  await f.page.locator("#key").fill("synthetic");
+  await f.page.locator("#close").click();
+  assert.equal(await f.page.locator("#key").inputValue(),"");
+  await approve.evaluate(el=>el.click());
+  assert.equal(await f.page.getByRole("textbox",{name:/Voice transcript/}).inputValue(),task);
+  assert.equal(f.plans.length,1);
+  assert.equal(f.effects.length+f.starts.length,0);
 });
 
 test(journeys.spokenMove,async t=>{

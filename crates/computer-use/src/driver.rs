@@ -2,7 +2,7 @@
 use super::{CapturedFrame, OverlayMark, Point, Rect, UiElement, WindowInfo, WindowObservation};
 use skydive_controller::ActionPermit;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Scope {
     pub id: u64,
     pub pid: u32,

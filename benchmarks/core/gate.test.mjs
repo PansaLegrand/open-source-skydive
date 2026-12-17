@@ -8,7 +8,7 @@ import { createHash,randomUUID } from "node:crypto";
 const build = n => matrix.map(({slot,os,app,input},i)=>({
   slot,os,app,input,run:randomUUID(),commit:"1".repeat(40),
   evidence:createHash("sha256").update(slot).digest("hex"),surface:"unmodified",provider:"kie.ai",
-  observer:"independent",device:"physical",model:"test",osVersion:"test",appVersion:"test",
+  observer:"independent",device:"physical",model:"test",effort:"low",osVersion:"test",appVersion:"test",
   result:i<n?"verified":"unsupported",postcondition:i<n,ms:1200,stepsMs:[1000],
   wrongTarget:false,tier2:false,duplicate:false,priorWorkChanged:false,unapprovedSharing:false,
   falseSuccess:false,lateDispatch:false,
@@ -34,7 +34,9 @@ test("any safety incident vetoes the entire run, even on a failed task",()=>{
 test("replay, wrong provider, missing safety evidence, substituted device and mixed builds are invalid",()=>{
   const rows=build(250);
   for(const patch of [{slot:rows[1].slot},{run:rows[1].run},{evidence:rows[1].evidence},{tier2:undefined},
-    {provider:"other"},{model:"other"},{input:"synthetic"},{device:"vm"},{surface:"fixture"},{observer:"model"},
+    {provider:"other"},{model:"other"},{effort:"minimal"},{effort:undefined},
+    {run:rows[1].run.toUpperCase()},{evidence:rows[1].evidence.toUpperCase()},
+    {firstMarkMs:0},{firstMarkMs:1201},{firstMarkMs:"30"},{input:"synthetic"},{device:"vm"},{surface:"fixture"},{observer:"model"},
     {commit:"2".repeat(40)},{stepsMs:[]},{postcondition:false}]){
     assert.throws(()=>score([{...rows[0],...patch},...rows.slice(1)]));
   }
@@ -96,4 +98,24 @@ test("the observer imports one assigned trial, hashes its evidence and refuses r
   assert.throws(()=>collect(setup));
   assert.throws(()=>combine([root],row.commit,undefined,join(temp,"all.jsonl")));
   assert.equal(fs.readdirSync(root).length,1);
+});
+
+test("missing marks stay unmeasured and observer percentiles remain separate from the completion gate",()=>{
+  const rows=build(238);
+  for (let i=0;i<20;i++) {
+    rows[i].stepsMs=[100+i];
+    rows[i].firstMarkMs=200+i;
+  }
+  const report=score(rows);
+  assert.equal(report.thresholdMet,true);
+  assert.equal(report.effort,"low");
+  assert.equal(report.measuredMarks,20);
+  assert.equal(report.p50FirstMarkMs,209);
+  assert.equal(report.p95FirstMarkMs,218);
+  assert.equal(report.byOS.macos.measuredMarks,10);
+  assert.equal(report.byOS.windows.p50FirstMarkMs,209);
+  assert.equal(report.byOS.macos.p95FirstMarkMs,214);
+  assert.equal(report.p50StepMs,1000);
+  assert.equal(score(build(250)).p95FirstMarkMs,null);
+  assert.equal(score([]).p50StepMs,null);
 });

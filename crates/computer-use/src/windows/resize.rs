@@ -138,13 +138,10 @@ impl Frame {
         .all(|d| (0.0..=64.0).contains(&d))
     }
     fn with_width(&self, width: u32) -> Option<Self> {
-        if !self.supported() || !(320..=4096).contains(&width) {
+        if !self.supported() || !crate::semantic::allowed_size(self.visible, width) {
             return None;
         }
         let delta = width as i32 - self.visible.width as i32;
-        if !matches!(delta, -80 | 80) {
-            return None;
-        }
         let mut next = self.clone();
         next.visible.width = f64::from(width);
         next.outer.right = next.outer.right.checked_add(delta)?;

@@ -1,0 +1,45 @@
+// Source checks cover every layer after a split, including new modules.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).split("\0").filter(Boolean);
+const roots = ["--", "apps", "crates"];
+const planner = "apps/desktop/src-tauri/src/agent.rs";
+
+export function checkSource(file, source) {
+  const lines = source.trimEnd().split(/\r?\n/).length;
+  assert(lines <= 1000, `${file} has ${lines} lines (cap 1000). Split by responsibility (AGENT.md §3).`);
+  if (!file.endsWith(".rs")) return;
+  assert.doesNotMatch(source, /\b(?:MovePair|move_pair)\b/, file);
+  // Include child modules so moving code does not erase an existing boundary.
+  if (/^apps\/desktop\/src-tauri\/src\/(agent|session)(?:\.rs$|\/)/.test(file)) {
+    assert.doesNotMatch(source, /reqwest::blocking|notion::/, file);
+    if (file.includes("/agent")) assert.doesNotMatch(source, /\bPage\s*\{/, file);
+  }
+  if (file !== planner) return;
+  // Count declarations at enum depth, even when submitted on one line.
+  const formatted = execFileSync("rustfmt", ["--edition", "2021", "--emit", "stdout",
+    "--config", "skip_children=true,hard_tabs=false,tab_spaces=4"], { input: source, encoding: "utf8" });
+  const body = /^pub enum Plan \{\r?\n([\s\S]*?)^\}/m.exec(formatted)?.[1];
+  assert(body, "Could not locate pub enum Plan in agent.rs");
+  const count = body.match(/^ {4}(?:r#)?[\p{ID_Start}_]/gmu)?.length ?? 0;
+  assert(count > 0 && count <= 17,
+    `Top-level Plan has ${count} variants (max 17). Extend existing primitives (AGENT.md §3).`);
+}
+
+export function checkSources(mode) {
+  const files = mode === "head" ? git("ls-tree", "-rz", "--name-only", "HEAD", ...roots)
+    : git("ls-files", "-z", ...(mode === "staged" ? [] : ["--others", "--cached", "--exclude-standard"]), ...roots);
+  // A smaller unstaged edit must never hide an oversized staged blob.
+  const changed = new Set(mode ? git("diff", "-z", "--no-renames", "--name-only",
+    ...(mode === "head" ? ["HEAD"] : []), ...roots) : []);
+  assert(files.includes(planner), "Missing planner");
+  for (const file of files) {
+    if (!/\.(?:rs|swift|[cm]?[jt]s|[jt]sx)$/.test(file)) continue;
+    const source = changed.has(file)
+      ? execFileSync("git", ["show", (mode === "head" ? "HEAD:" : ":") + file], { encoding: "utf8" })
+      : readFileSync(file, "utf8");
+    checkSource(file, source);
+  }
+}
