@@ -72,7 +72,7 @@ impl Feedback {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(crate) async fn replay(
     cfg: &super::Settings,
     task: &str,
