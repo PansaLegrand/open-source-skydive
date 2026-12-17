@@ -119,13 +119,51 @@ pub(super) fn local_offer(obs: &WindowObservation, scope: agent::Profile) -> boo
     // Keep directly actionable lists and an already bound edit semantic.
     // Ordinary browser text controls (including the address bar) do not
     // establish that the requested content is accessible.
-    if scope == agent::Profile::Task
-        && obs
+    if scope == agent::Profile::Task {
+        if obs
             .elements
             .iter()
             .any(|e| e.enabled && matches!(e.role.as_str(), "AXRow" | "DraftBuffer"))
-    {
-        return false;
+        {
+            return false;
+        }
+        // Rich web or app surfaces with at least five distinct labeled
+        // interactive controls in the main content area (e.g. search results
+        // with links and buttons) should proceed directly to semantic planning
+        // rather than forcing a read-only screenshot prompt because of repeated
+        // action buttons elsewhere on the page.
+        let content_top = obs.window.bounds.y + obs.window.bounds.height * 0.15;
+        let distinct_body: std::collections::HashSet<String> = obs
+            .elements
+            .iter()
+            .filter(|e| {
+                e.enabled
+                    && e.bounds.is_valid()
+                    && e.bounds.y >= content_top
+                    && obs.window.bounds.intersects(e.bounds)
+                    && matches!(
+                        e.role.as_str(),
+                        "AXLink"
+                            | "Hyperlink"
+                            | "AXButton"
+                            | "Button"
+                            | "AXCheckBox"
+                            | "CheckBox"
+                            | "AXRadioButton"
+                            | "RadioButton"
+                            | "AXTab"
+                            | "AXTabButton"
+                            | "TabItem"
+                            | "AXMenuItem"
+                            | "AXToolbarButton"
+                    )
+            })
+            .map(|e| e.label.trim().to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if distinct_body.len() >= 5 {
+            return false;
+        }
     }
     native::grounding::needed(obs)
 }
@@ -239,6 +277,41 @@ mod tests {
         assert!(local_offer(&field, agent::Profile::Guide));
         field.elements[0].label = "Password".into();
         assert!(!local_offer(&field, agent::Profile::Guide));
+
+        // Rich web page with >= 5 distinct labeled links plus repeated action
+        // buttons must NOT be forced into a read-only screenshot prompt.
+        let mut rich_web = obs.clone();
+        for i in 0..6 {
+            rich_web.elements.push(native::UiElement {
+                id: format!("ax:link-{i}"),
+                role: "AXLink".into(),
+                label: format!("Sports Highlight Video {i}"),
+                value: None,
+                bounds: Rect {
+                    x: w.bounds.x + 40.,
+                    y: w.bounds.y + w.bounds.height * 0.25 + (i as f64) * 32.,
+                    width: 240.,
+                    height: 24.,
+                },
+                enabled: true,
+            });
+        }
+        for i in 0..2 {
+            rich_web.elements.push(native::UiElement {
+                id: format!("ax:menu-{i}"),
+                role: "AXButton".into(),
+                label: "Action menu".into(),
+                value: None,
+                bounds: Rect {
+                    x: w.bounds.x + 300.,
+                    y: w.bounds.y + w.bounds.height * 0.25 + (i as f64) * 32.,
+                    width: 24.,
+                    height: 24.,
+                },
+                enabled: true,
+            });
+        }
+        assert!(!local_offer(&rich_web, agent::Profile::Task));
         let read = Plan::Answer {
             text: "unresolved".into(),
         };

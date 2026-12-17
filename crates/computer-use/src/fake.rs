@@ -134,7 +134,8 @@ impl FakeDesktop {
             || !window.is_focused
             || obs.window != window
             || self.issued.contains(&id)
-            || (!obs.semantic_available && !matches!(op, SemanticOp::Resize { .. }))
+            || (!obs.semantic_available
+                && !matches!(op, SemanticOp::Resize { .. } | SemanticOp::PressKey(_)))
         {
             return Err(STALE);
         }
@@ -173,6 +174,13 @@ impl FakeDesktop {
                     return Err(STALE);
                 }
                 state.values.insert(el.id.clone(), 1.);
+            }
+            SemanticOp::PressKey(chord) => {
+                let parsed = crate::keys::KeyPress::parse(&chord.key, &chord.modifiers)
+                    .map_err(|_| STALE)?;
+                state
+                    .values
+                    .insert(format!("key:{}", parsed.display_chord()), 1.);
             }
             SemanticOp::InvokeElement {
                 element_id,
@@ -283,6 +291,10 @@ impl FakeDesktop {
                 == *el
                 && value(&el.id)? == 1.)
                 .then_some(1),
+            SemanticOp::PressKey(chord) => {
+                let parsed = crate::keys::KeyPress::parse(&chord.key, &chord.modifiers).ok()?;
+                (value(&format!("key:{}", parsed.display_chord()))? == 1.).then_some(1)
+            }
             SemanticOp::SelectRow {
                 name,
                 bounds,

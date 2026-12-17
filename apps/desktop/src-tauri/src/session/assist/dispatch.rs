@@ -107,8 +107,11 @@ impl Step {
             _ => None,
         };
         let scope = Scope::from(&action.window);
-        let refresh_after = matches!(action.op, SemanticOp::Edit(_) | SemanticOp::Press(_))
-            .then(|| action.window.clone());
+        let refresh_after = matches!(
+            action.op,
+            SemanticOp::Edit(_) | SemanticOp::Press(_) | SemanticOp::PressKey(_)
+        )
+        .then(|| action.window.clone());
         let (id, view, permit) = {
             let mut s = lock_session(rt);
             if !action.window.is_focused
@@ -208,7 +211,10 @@ impl Step {
                     ));
                 }
                 if let Some(mut task) = follow_up.filter(|task| task.more_steps() && safe()) {
-                    if matches!(intent, WindowTool::Press { .. }) {
+                    if matches!(
+                        intent,
+                        WindowTool::Press { .. } | WindowTool::PressKey { .. }
+                    ) {
                         if let Some(fresh) = refreshed_window {
                             task.update_window(fresh);
                         }

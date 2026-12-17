@@ -200,4 +200,6 @@ pub(super) async fn execute(
 }
 
 #[cfg(test)]
+mod follow_up_tests;
+#[cfg(test)]
 pub(super) mod tests;

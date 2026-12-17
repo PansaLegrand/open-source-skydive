@@ -217,6 +217,11 @@ pub enum WindowTool {
     Press {
         element_id: String,
     },
+    PressKey {
+        key: String,
+        #[serde(default)]
+        modifiers: Vec<String>,
+    },
     EditText {
         element_id: String,
         mode: crate::native::buffer::Mode,

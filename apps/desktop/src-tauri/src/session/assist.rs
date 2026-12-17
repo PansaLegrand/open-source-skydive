@@ -417,6 +417,18 @@ impl Host {
                 let bounds = el.bounds;
                 (SemanticOp::Press(el), bounds, caption)
             }),
+            WindowTool::PressKey { key, modifiers } => {
+                native::keys::KeyPress::parse(key, modifiers).map(|chord| {
+                    let caption = format!("Press {}", chord.display_chord());
+                    let bounds = Rect {
+                        x: w.bounds.x + w.bounds.width / 2. - 48.,
+                        y: w.bounds.y + 36.,
+                        width: 96.,
+                        height: 36.,
+                    };
+                    (SemanticOp::PressKey(chord), bounds, caption)
+                })
+            }
             WindowTool::EditText {
                 element_id,
                 mode,
@@ -677,7 +689,7 @@ impl Host {
                         return Err("Control changed. Repeat the command.");
                     }
                 }
-                SemanticOp::Resize { .. } => {}
+                SemanticOp::Resize { .. } | SemanticOp::PressKey(_) => {}
             }
             dispatch::Step {
                 target: self.target.clone(),
@@ -797,6 +809,7 @@ pub async fn start_assist(
         let supported = match typed {
             WindowTool::Wider { .. } | WindowTool::Narrower { .. } => true,
             WindowTool::Press { .. }
+            | WindowTool::PressKey { .. }
             | WindowTool::ScrollDown { .. }
             | WindowTool::ScrollUp { .. }
             | WindowTool::Toggle { .. }

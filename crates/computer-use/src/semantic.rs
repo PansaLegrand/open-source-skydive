@@ -35,6 +35,7 @@ pub fn has_binary_control_shape(el: &UiElement) -> bool {
 pub enum SemanticOp {
     Edit(crate::buffer::Edit),
     Press(UiElement),
+    PressKey(crate::keys::KeyPress),
     Scroll(crate::Scroll),
     SelectRow {
         name: String,
@@ -201,6 +202,11 @@ impl skydive_controller::ActionPolicy for SemanticAction {
                 skydive_controller::RiskTier::Consequential
             }
             SemanticOp::Press(el) if !crate::press::eligible(el) => {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::PressKey(chord)
+                if crate::keys::KeyPress::parse(&chord.key, &chord.modifiers).is_err() =>
+            {
                 skydive_controller::RiskTier::Consequential
             }
             SemanticOp::Scroll(op) if op.next().is_none() => {

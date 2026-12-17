@@ -238,13 +238,17 @@ pub(super) fn invoke_element(
     }))
 }
 
-fn press_node(w: &WindowInfo, expected: &UiElement) -> Result<(CfOwned, CfOwned, Option<bool>)> {
+fn press_node(
+    w: &WindowInfo,
+    expected: &UiElement,
+) -> Result<(CfOwned, CfOwned, Option<bool>, bool)> {
     let root = check_scope(w, true)?;
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
     let mut id_hits = 0usize;
     let mut label_hits = 0usize;
     let is_link = expected.role == "AXLink";
+    let is_web_clickable = matches!(expected.role.as_str(), "AXLink" | "AXButton");
     walk_rich_elements(w, start, |node, item| {
         if item
             .label
@@ -261,19 +265,20 @@ fn press_node(w: &WindowInfo, expected: &UiElement) -> Result<(CfOwned, CfOwned,
         }
     });
     let node = found.ok_or(CHANGED)?;
+    let has_ax_press = supports_action(&node, "AXPress");
     if id_hits != 1
         || (!is_link && label_hits != 1)
         || !identity(&node, w.pid)
         || !inside(w.bounds, expected.bounds)
         || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|p| same_node(&p, &root))
-        || !supports_action(&node, "AXPress")
+        || (!has_ax_press && !is_web_clickable)
         || !same_node(&root, &check_scope(w, true)?)
     {
         return Err(CHANGED);
     }
     let expanded =
         unsafe { ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr())) };
-    Ok((root, node, expanded))
+    Ok((root, node, expanded, has_ax_press))
 }
 
 pub(super) fn press_element(
@@ -284,7 +289,7 @@ pub(super) fn press_element(
     if !crate::press::eligible(el) {
         return Err(BLOCKED);
     }
-    let (root, node, expanded) = press_node(w, el)?;
+    let (root, node, expanded, has_ax_press) = press_node(w, el)?;
     if unsafe { ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
         != Some(true)
         || unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds)
@@ -293,6 +298,9 @@ pub(super) fn press_element(
     }
     let press = cf_str("AXPress").ok_or(BLOCKED)?;
     if let Some(was_expanded) = expanded {
+        if !has_ax_press {
+            return Err(BLOCKED);
+        }
         let target_state = i64::from(!was_expanded);
         guard(active)?;
         // Exactly one native press. No coordinate fallback, even on a lost reply.
@@ -303,15 +311,16 @@ pub(super) fn press_element(
             target_state,
             Instant::now() + Duration::from_millis(450),
             || {
-                let (_, now, open) = press_node(w, el).ok()?;
+                let (_, now, open, _) = press_node(w, el).ok()?;
                 (same_node(&now, &node) && active()).then_some(i64::from(open?))
             },
         ));
     }
 
     // General AXButton / AXLink / AXMenuItem / AXToolbarButton activation:
-    // verify an independent OS state transition (URL, window title, focus,
-    // window count, or target detachment/movement).
+    // prefer semantic AXPress, falling back to a single permit-checked center
+    // click only when AXPress is unsupported on an on-screen web/Electron link
+    // or button, then verify an independent OS state transition.
     let before_title = text(&root, "AXTitle");
     let before_url = traverse::active_web_url(&root);
     let before_focus = traverse::focused_element_hash(w.pid);
@@ -321,10 +330,19 @@ pub(super) fn press_element(
         .count();
     let _ = unsafe { AXUIElementSetMessagingTimeout(node.as_ptr(), 0.5) };
     guard(active)?;
-    let response = unsafe { AXUIElementPerformAction(node.as_ptr(), press.as_ptr()) };
     const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
-    if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {
-        return Ok(None);
+    const AX_ERROR_ACTION_UNSUPPORTED: i32 = -25206;
+    if has_ax_press {
+        let response = unsafe { AXUIElementPerformAction(node.as_ptr(), press.as_ptr()) };
+        if response == AX_ERROR_ACTION_UNSUPPORTED
+            && matches!(el.role.as_str(), "AXLink" | "AXButton")
+        {
+            keyboard::click_center(w, el.bounds, active)?;
+        } else if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {
+            return Ok(None);
+        }
+    } else {
+        keyboard::click_center(w, el.bounds, active)?;
     }
 
     let deadline = Instant::now() + Duration::from_millis(1200);

@@ -246,6 +246,24 @@ pub(super) fn walk_with_budget(
                         let id =
                             element_id(window, &path, &role, &label, identifier.as_deref(), native);
                         let enabled = element_enabled(&node, &role);
+                        let value = if budget.prioritize_web
+                            && matches!(
+                                role.as_str(),
+                                "AXTextField"
+                                    | "AXSearchField"
+                                    | "AXComboBox"
+                                    | "AXPopUpButton"
+                                    | "AXSlider"
+                            )
+                            && !crate::privacy::sensitive(&label)
+                        {
+                            unsafe { ax_string(node.as_ptr(), "AXValue") }
+                                .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+                                .filter(|v| !v.is_empty() && !crate::privacy::sensitive(v))
+                                .map(|v| v.chars().take(120).collect())
+                        } else {
+                            None
+                        };
                         emitted += 1;
                         if inside_web {
                             web_elements += 1;
@@ -256,7 +274,7 @@ pub(super) fn walk_with_budget(
                                 id,
                                 role: role.clone(),
                                 label: label.chars().take(120).collect(),
-                                value: None,
+                                value,
                                 bounds,
                                 enabled,
                             },

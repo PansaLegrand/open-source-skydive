@@ -9,6 +9,7 @@ mod buffer;
 mod controls;
 mod finder;
 mod fixture;
+mod keyboard;
 mod resize;
 mod scroll;
 
@@ -264,6 +265,7 @@ pub(crate) fn execute_semantic(
     match action.op {
         SemanticOp::Edit(op) => buffer::edit(&action.window, &op, &still_current),
         SemanticOp::Press(el) => controls::press_element(&action.window, &el, &still_current),
+        SemanticOp::PressKey(chord) => keyboard::press_key(&action.window, &chord, &still_current),
         SemanticOp::Scroll(op) => scroll::step(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,

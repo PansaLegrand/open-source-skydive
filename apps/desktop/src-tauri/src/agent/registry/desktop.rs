@@ -303,6 +303,17 @@ pub(crate) fn restrict(
                 options.truncate(1);
             }
             options.extend(scoped.iter().cloned());
+            if obs.is_some() && cfg!(target_os = "macos") {
+                options.push(object(json!({
+                    "operation": {"type": "string", "enum": ["press_key"]},
+                    "key": {"type": "string", "enum": crate::native::keys::ALLOWED_KEYS},
+                    "modifiers": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["cmd", "shift", "alt", "ctrl"]},
+                        "maxItems": 2
+                    }
+                })));
+            }
             true
         }
         _ => true,
@@ -433,6 +444,23 @@ mod tests {
             r#"{"tool":{"operation":"wider"},"tier":1}"#,
         ] {
             assert!(bind("window_step", raw).is_err());
+        }
+        let obs = crate::agent::tests::checkbox();
+        for raw in [
+            r#"{"tool":{"operation":"press_key","key":"space","modifiers":[]}}"#,
+            r#"{"tool":{"operation":"press_key","key":"[","modifiers":["cmd"]}}"#,
+            r#"{"tool":{"operation":"press_key","key":"page_down","modifiers":[]}}"#,
+        ] {
+            let (_, plan) = bind("window_action", raw).unwrap();
+            assert!(crate::agent::validate(plan, Some(&obs), false).is_ok());
+        }
+        for raw in [
+            r#"{"tool":{"operation":"press_key","key":"q","modifiers":["cmd"]}}"#,
+            r#"{"tool":{"operation":"press_key","key":"w","modifiers":["cmd"]}}"#,
+            r#"{"tool":{"operation":"press_key","key":"return","modifiers":["cmd"]}}"#,
+        ] {
+            let (_, plan) = bind("window_action", raw).unwrap();
+            assert!(crate::agent::validate(plan, Some(&obs), false).is_err());
         }
     }
 }

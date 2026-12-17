@@ -89,6 +89,7 @@ impl Session {
                         self.scope().is_some() || self.target.suggestion.is_some()
                     }
                     WindowTool::Press { .. }
+                    | WindowTool::PressKey { .. }
                     | WindowTool::EditText { .. }
                     | WindowTool::ScrollDown { .. }
                     | WindowTool::ScrollUp { .. } => self.scope().is_some(),

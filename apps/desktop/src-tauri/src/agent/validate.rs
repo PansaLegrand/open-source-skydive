@@ -41,6 +41,13 @@ impl WindowTool {
         let verb = match self {
             Self::RequestSearchScope { .. } => return Err("Review a public search separately."),
             Self::Press { .. } => "Click",
+            Self::PressKey { key, modifiers } => {
+                if obs.is_none() {
+                    return Err("Select a window before sending a keyboard shortcut.");
+                }
+                let parsed = crate::native::keys::KeyPress::parse(key, modifiers)?;
+                return Ok(format!("Press {}", parsed.display_chord()));
+            }
             Self::EditText { mode, text, .. } => {
                 if !crate::native::editor::valid_text(text) {
                     return Err("Invalid draft text.");
