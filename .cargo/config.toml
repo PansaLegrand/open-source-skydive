@@ -2,3 +2,9 @@
 [env]
 # Generate target-specific C bindings. Pre-generated Linux layouts fail on Windows.
 GGML_NATIVE = "OFF"
+
+# Intel Rust binaries can link Swift via @rpath even when the static
+# bridge was built with a newer deployment target. Include the system
+# runtime for every consumer, including standalone tests and examples.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-Wl,-rpath,/usr/lib/swift"]

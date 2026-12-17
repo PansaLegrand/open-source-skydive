@@ -73,8 +73,14 @@ pub fn compile() {
     println!("cargo:rustc-link-search=native={}", runtime.display());
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-lib=static=skydive_mic");
-    // Swift actor isolation uses @rpath/libswift_Concurrency.dylib.
-    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    // Keep the desktop self-contained if Cargo is invoked outside the
+    // checkout, without adding the workspace's Intel run path twice.
+    let swift_path = "link-arg=-Wl,-rpath,/usr/lib/swift";
+    if !env::var("CARGO_ENCODED_RUSTFLAGS")
+        .is_ok_and(|flags| flags.split('\x1f').any(|flag| flag == swift_path))
+    {
+        println!("cargo:rustc-{swift_path}");
+    }
     for framework in [
         "Foundation",
         "AVFoundation",
