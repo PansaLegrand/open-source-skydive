@@ -21,6 +21,9 @@ fn blocked(rt: &Runtime, spoken: bool, reviewed: bool, reason: Blocker) -> Propo
         body: None,
     });
     proposal.blank = Some(Err(reason));
+    let mut worker = pi::test_pause().0;
+    worker.note = Some("Synthetic explanation".into());
+    proposal.launch_waiter = Some(worker);
     drop(s);
     finish(rt, scope, TASK.into(), Ok(proposal)).unwrap()
 }
@@ -49,6 +52,7 @@ async fn denial_keeps_the_model_goal_without_launching_or_arming_a_write() {
             assert_eq!(card.kind, Kind::Create);
             assert_eq!(card.blocker, Some(reason));
             assert_eq!(card.target, "Pages");
+            assert_eq!(card.explanation.as_deref(), Some("Synthetic explanation"));
             let mut s = lock_session(&rt);
             assert!(s.reviews.pending_action.is_none() && s.reviews.blank.is_none());
             assert_eq!(s.controller.state(), ControllerState::Idle);

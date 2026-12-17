@@ -13,7 +13,7 @@ export function currentSpeechCard(snapshot) {
     !card.route
   )
     return null;
-  if (["offer", "target", "document"].includes(card.route.kind) && card.route.id !== card.turn) return null;
+  if (!["ask", "input_error"].includes(card.route.kind)) return null;
   return card;
 }
 
@@ -126,7 +126,7 @@ export function bindVoiceUI(
   { speaker, shell, hasLocalDraft, retireAssist, review, cards },
 ) {
   const { choice, cleanReview } = review;
-  const { showOpenOnly, showPermission, showDocumentReview, showProposal } = cards;
+  const { showProposal } = cards;
   let speechGuideEpoch = -1;
   let speechTaskEpoch = -1;
   let lastVoiceFinal = -1;
@@ -237,7 +237,7 @@ export function bindVoiceUI(
     sound: "Sound detected. Speak now.",
     speech: "Speech detected. Pause when you finish.",
     transcribing: "Transcribing on this device…",
-    unclear: "I couldn’t make out a request. Please speak again.",
+    unclear: "Incomplete speech · speak again",
     review: "Speech recognized…",
   };
   let quietTimer;
@@ -352,11 +352,11 @@ export function bindVoiceUI(
   function micDisclosure() {
     const s = state.session;
     if (!s.planner_connected) return "Voice stays on this device until you connect a model.";
-    if (approvedVoiceWindow(s)) return s.model + " receives your words, app list and approved window context.";
+    if (approvedVoiceWindow(s)) return s.model + " receives your words, app list, approved window context and tool results.";
     if (reviewFirst()) return "Review your words before sharing with " + s.model + ". Audio stays local.";
     return (
       s.model + " receives final words, local date, platform, installed app names and default browser. " +
-      "Routine tasks run automatically. Audio stays local."
+      "The model receives action results, capability and control states for follow-up steps. Routine tasks run automatically. Audio stays local."
     );
   }
 
@@ -405,16 +405,7 @@ export function bindVoiceUI(
     state.voiceDraft = text;
     $("request").value = text;
     switch (route.kind) {
-      case "document":
-        showDocumentReview(route);
-        break;
-      case "offer":
-        showOpenOnly(turn, route.app);
-        break;
-      case "permission":
-        showPermission(route.permission);
-        break;
-      case "reply":
+      case "input_error":
         status(route.message);
         break;
       case "ask": {
@@ -453,7 +444,7 @@ export function bindVoiceUI(
           : "Run a task or get an answer from " + review.model + "?";
         $("body").textContent = "“" + text + "”";
         $("details").textContent =
-          "Plan task with app list sends the transcript, local date, platform, installed app names and default browser. Supported actions can run automatically. " +
+          "Plan task with app list sends the transcript, local date, platform, installed app names and default browser. The model receives verified steps and control states. Supported actions can run automatically. " +
           "Share text only sends just your words for an answer and cannot run actions. " +
           "Both stop listening. Audio, screen images and history stay private for these choices.";
         if (target && !target.token)
@@ -602,19 +593,13 @@ export function bindVoiceUI(
         voiceScope = { id: reply.id, model, protocol: next.protocol, target };
       }
       await showProposal(reply, text);
-    } catch {
+    } catch (error) {
       const next = await invoke("session_status").catch(() => null);
       if (generation !== state.epoch) return;
       if (next && next.turn_id >= state.session.turn_id) state.session = next;
       voiceScope = null;
-      status(
-        target?.token
-          ? "I couldn’t verify the window task. Nothing was run. Select the window or try again."
-          : target
-            ? "I couldn’t verify guidance for this window. Nothing was run."
-            : "I couldn’t process this request. Your words are still here.",
-        true,
-      );
+      // Native errors are static diagnostics. Never stringify IPC exceptions.
+      status(typeof error === "string" ? error : "Request interrupted. Transcript retained.", true);
     } finally {
       if (generation === state.epoch) {
         state.planning = false;

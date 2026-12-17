@@ -10,7 +10,7 @@ use skydive_controller::RiskTier;
 use std::collections::HashSet;
 
 mod math;
-const INVALID: &str = "I couldn’t verify the answer against this excerpt. Check the source or ask a narrower question.";
+const INVALID: &str = "Source evidence missing or inconsistent. Check the excerpt.";
 const INCOMPLETE: &str = "The reviewed text is empty or too long. Choose a shorter passage.";
 const MAX_QUOTE: usize = 240;
 const MAX_SOURCES: usize = 6;

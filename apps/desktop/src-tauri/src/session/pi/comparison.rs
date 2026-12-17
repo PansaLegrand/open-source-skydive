@@ -177,6 +177,7 @@ pub(in crate::session) async fn once(rt: &Runtime, app: &AppHandle, id: u64) -> 
         warm_time.as_micros()
     );
     resume_trial(rt, app, id).await?;
+    scoped_trial(rt, app, id).await?;
     super::trial::run(rt, app, id).await?;
     println!("pi_resume=verified");
     println!(
@@ -249,5 +250,114 @@ async fn resume_trial(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
     if result != answer || wait.is_some() {
         return Err(FAILED);
     }
+    Ok(())
+}
+
+// Use the production desktop worker and native bridge across an approval.
+// Synthetic tools here have no actuator, app catalog or provider.
+async fn scoped_trial(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
+    use agent::{
+        functions::Function,
+        toolbox::{Choice, Snapshot, Verb, View as ModelView},
+    };
+    use serde_json::json;
+    struct Sample(bool);
+    impl tools::Device for Sample {
+        fn current(&self) -> bool {
+            true
+        }
+        fn snapshot(&self) -> Snapshot {
+            if self.0 {
+                Snapshot::verified(json!({"observed":true}))
+            } else {
+                Snapshot::working(json!({"available":true}), vec![Verb::Observe])
+            }
+        }
+        async fn perform(&mut self, v: Verb) -> Answer<()> {
+            if self.0 || v != Verb::Observe {
+                return Err(FAILED);
+            }
+            self.0 = true;
+            Ok(())
+        }
+    }
+    struct Script;
+    impl tools::Planner for Script {
+        async fn decide(&self, view: ModelView<'_>) -> Answer<Function<Choice>> {
+            view.synthetic(
+                if view.receipts.is_empty() {
+                    "observe"
+                } else {
+                    "answer"
+                },
+                view.receipts.len(),
+            )
+        }
+    }
+    let mut first = Bridge::new(rt, app, id);
+    first.desktop = true;
+    let proposal = Plan::WindowAction {
+        tool: WindowTool::RequestSearchScope {
+            host: "example.org".into(),
+            query: "sample".into(),
+        },
+    };
+    let (_, _, paused) = first
+        .run(
+            "Check sample",
+            false,
+            |_, _, _| ready(Ok(proposal.clone())),
+            no_read,
+            |_| {},
+        )
+        .await?;
+    let ticket = paused.as_ref().ok_or(FAILED)?.ticket;
+    lock_session(rt).execution.agent = paused;
+    let mut bridge = Bridge::for_task(rt, app, id)?;
+    if bridge.ticket != ticket {
+        return Err(FAILED);
+    }
+    let mut sample = Sample(false);
+    let report = tools::drive("Check sample", json!({}), &mut sample, &mut bridge, &Script).await?;
+    if !sample.0 || !report.verified || !report.more {
+        return Err(FAILED);
+    }
+    let pending = {
+        let mut s = lock_session(rt);
+        let cfg = s.settings.clone();
+        s.execution.goal.resume(id, "Check sample", &cfg)?
+    };
+    let parent = Bridge::new(rt, app, id).restart(pending);
+    if parent.ticket != ticket {
+        return Err(FAILED);
+    }
+    let result = parent
+        .run(
+            "Check sample",
+            false,
+            |query, menu, _| {
+                ready(
+                    if query.contains("verified_tool_results")
+                        && !menu.contains(&Plan::OpenApp {
+                            app: "Other".into(),
+                        })
+                    {
+                        Ok(Plan::Answer {
+                            text: "Sample result".into(),
+                        })
+                    } else {
+                        Err(FAILED)
+                    },
+                )
+            },
+            no_read,
+            |_| {},
+        )
+        .await;
+    lock_session(rt).execution.goal = Default::default();
+    if !matches!(result, Ok((Plan::Answer { .. }, _, None))) {
+        return Err(FAILED);
+    }
+    println!("pi_scope=verified");
     Ok(())
 }

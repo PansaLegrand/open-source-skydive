@@ -43,6 +43,8 @@ Apply those questions to each B10 case or spoken correction. Record the user-vis
 - Keep the intended window distinct from permission to observe, share or change it. Recheck focus after the composer closes and immediately before dispatch. Test a bystander window, a correction during planning and a last-moment Stop.
 - Shrink the native hit area with the launcher. Preserve keyboard access, Stop, a truthful sharing indicator, target identity and the ability to resolve uncertain outcomes.
 
+A tool describes a capability and its preconditions. Return verified evidence to Pi so the model can decide whether the original goal is complete. Keep examples and fixed sequences in test fixtures. Do not generate assistant replies in a router, device driver or renderer. Local permission explanations, status labels, errors and uncertainty warnings must remain truthful even if inference fails. See the [execution audit](docs/agent-loop.md).
+
 ### Protect the release order
 
 | Gate | Evidence required |

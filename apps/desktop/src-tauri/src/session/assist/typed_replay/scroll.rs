@@ -106,7 +106,7 @@ async fn ten_steps_require_ten_distinct_single_use_receipts_and_a_terminal_actio
         }
         let receipt = scroll(&mut trial, prior, step == 10, InterruptAt::None).unwrap();
         assert!(receipt.starts_with("Verified downward movement."));
-        assert_eq!(receipt.contains("I stopped after scrolling"), step == 10);
+        assert_eq!(receipt.contains("Scroll limit reached"), step == 10);
         assert_eq!(value(&trial), step as f64 * 10.);
         assert_eq!(trial.desktop.issued.len(), step);
         assert!(trial.desktop.issued.windows(2).all(|ids| ids[0] < ids[1]));

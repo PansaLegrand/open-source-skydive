@@ -13,15 +13,14 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
-#[cfg(any(test, target_os = "macos"))]
-pub(crate) mod browser;
 mod catalog;
 #[cfg(all(test, debug_assertions))]
 pub(crate) mod composition;
 pub(crate) mod registry;
+pub(crate) mod toolbox;
 use registry::desktop as desktop_tools;
+pub(crate) mod feedback;
 pub(crate) mod functions;
-pub(crate) mod handoff;
 pub use catalog::{Menu, Profile};
 mod chat;
 #[cfg(debug_assertions)]

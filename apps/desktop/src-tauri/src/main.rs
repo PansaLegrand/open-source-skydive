@@ -190,6 +190,21 @@ fn complete_smoke(
 }
 
 fn main() {
+    // The installed app must report its own effective rights. A Terminal
+    // process or a different bundle can have a completely different grant.
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    if std::env::args().skip(1).eq(["--check-preview-access"]) {
+        let caps = native::capabilities();
+        println!(
+            "{}",
+            serde_json::json!({
+                "controls": caps.accessibility,
+                "globalStop": caps.global_stop,
+                "takeover": caps.global_stop && native::physical_input_age_ms().is_some()
+            })
+        );
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--verify-voice-model") {
         match voice::verify_bundled_model() {
             Ok(()) => println!("Verified local Whisper Base. No microphone opened."),

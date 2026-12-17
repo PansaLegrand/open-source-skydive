@@ -5,7 +5,7 @@ resolver = "2"
 
 [package]
 name = "open-source-skydive"
-version = "0.7.3-dev.11"
+version = "0.7.3-dev.12"
 edition = "2021"
 license = "Apache-2.0"
 publish = false

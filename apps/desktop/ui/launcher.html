@@ -76,6 +76,10 @@
       <p id="heard" hidden><strong>Heard</strong> <span id="transcript"></span></p>
       <p role="status" id="result"></p>
       <p id="preview" hidden></p>
+      <details id="activity" hidden>
+        <summary id="activity-heading">Activity</summary>
+        <ol id="activity-steps" aria-label="Actions proposed by the agent"></ol>
+      </details>
 
       <section id="options" hidden aria-label="More options">
         <label for="window-select" class="caption">Change target</label>
@@ -121,8 +125,8 @@
           </div>
           <details id="file-help">
             <summary>New Word files and saved copies</summary>
-            <p>Try “Create a blank Word document”.</p>
-            <p>To edit a saved copy, type <em>Replace "Draft" with "Final" in my presentation</em>. Unsaved changes in an open window stay out of the copy.</p>
+            <p>Describe the document and choose where to save a new file.</p>
+            <p>For a saved copy, describe the change and select the source file. Unsaved changes in an open window stay out of the copy.</p>
           </details>
         </details>
         <details id="diagnostics">
@@ -203,17 +207,14 @@
       <section id="assist-panel" hidden aria-label="Local Assist">
         <h2 id="assist-target"></h2>
         <p id="assist-scope">
-          Resize this window or select rows in Finder List view or Skydive Reports.
-          Finder checks the matched file’s local identity without reading its contents.
-          In Skydive Reports, try “Toggle Show details” or “Switch to Compact”.
-          Other controls are guide-only.
+          Actions depend on the selected window’s visible controls. Each change requires verification. Move the pointer during preview to take over.
         </p>
         <p id="assist-effect" hidden></p>
         <form id="assist-form">
           <input
             id="assist-entry"
             aria-label="Request for the configured model"
-            placeholder="Select Blue Report or toggle Show details"
+            placeholder="Describe your goal for this window"
             maxlength="160"
             spellcheck="false"
             autocomplete="off"
@@ -229,7 +230,7 @@
         <p>
           After Run once, switch to the target. A mark appears before the
           change. Move the mouse during the mark to cancel.
-          <span id="assist-example">Try “Find the second report”, “Wait, the blue one”, then “Select it”.</span>
+          <span id="assist-example">Describe a target or change. You can interrupt or correct the request.</span>
         </p>
         <hr id="assist-divider" />
         <div class="row">

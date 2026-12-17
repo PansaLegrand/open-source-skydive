@@ -2,11 +2,39 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.12
+
+**17 December 2026 · Mac · M1 permission identity.** After a grant and restart, dev.11 still displayed Controls and Global stop off. The running bundle passed signature verification. macOS privacy diagnostics were matching a previous executable hash and rejected the app with OSStatus −67050. The managed preview now has a dedicated bundle identifier ending in `.preview` and the display name **Skydive Preview**. The old ad-hoc packaging identifier stays separate. Two different executables using the new identifier passed the same certificate requirement after a restart. macOS listed the new entry separately, using the same app filename as the older entry. The first access probe reported controls and global Stop off while the new entry was disabled. No privacy database or trust settings were edited.
+
 ## Developer preview 0.7.3-dev.11
 
 **17 December 2026 · Mac · M1 permission continuity.** Two successive development installations used the same user Applications folder and the same pinned local certificate. After the second build the executable CDHash changed and its designated requirement was identical. Both pairs passed strict verification with the expected bundle identifiers and certificate. Repeating signing setup reused the existing identity. The managed updater refuses a changed signer or extra files before quitting a running preview.
 
 The [access test](../scripts/mac-preview/access-test.swift) used synthetic permission and tap results for direct access, an Accessibility fallback, denial, expiry and revocation. The [signing tests](../benchmarks/mac-signing.test.mjs) reject an invalid, ambiguous, expired or missing pin. All 74 launcher journeys passed, including refresh after returning from Settings without transmission or dispatch, Accessibility before a separate input grant and the original document review after interruption. These checks leave real macOS authorization persistence, physical interruption and the signed distribution gate open.
+
+## Developer preview 0.7.3-dev.10
+
+**17 December 2026 · Apple Silicon Mac · M1 and Core B/C.** The [agent audit](agent-loop.md) describes the production boundaries. The native smoke now requires `pi_scope=verified`. A synthetic model and an effects-disabled device exercise pause, a tool invocation, receipt checking and return to the model on the same worker ticket. The [Pi tests](../benchmarks/pi.test.mjs) also replay a change of scope, wrong grant, lost receipt and Stop. This is transport and routing evidence only.
+
+### Live model decisions
+
+Kie Responses received synthetic tasks and observations. All batches include first attempts. The [intent suite](../apps/desktop/src-tauri/src/session/proposal/publish/tests/spoken.rs) includes ten regular inputs and five deliberately injected partial proposals. The [decision suite](../apps/desktop/src-tauri/src/session/pi/tools_tests.rs) varies the available editor actions, evidence and remaining goal. It has no desktop authority.
+
+| Batch | Correct | Observed failure or change | Reported tokens |
+|---|---:|---|---:|
+| Initial intent | 14/15 | Unspecified blank selected Pages instead of the expected simple text editor | 24,241 |
+| General default guidance | 11/15 | Same default miss. One injected handoff timed out, one question proposed a search review and one valid handoff got an answer | 23,310 plus one unknown |
+| Registered editor capabilities and format guidance | 15/15 | The model selected the simple text editor for the unspecified blank and honored named editors | 25,299 |
+| Initial adaptive decisions | 4/5 | A binary continuation choice hid the remaining message-draft capability | 2,785 |
+| Return to the eligible desktop menu | 5/5 | The model proposed New when needed, answered for an existing verified blank, explained missing access, drafted the outstanding message and answered a how-to question | 4,085 |
+
+The final adaptive batch took 6.10–13.24 seconds per decision. These are individual development probes and the batches used evolving code. The final two scores are not an independent success rate. A model-generated answer can still be inaccurate. Verify it against native evidence. No model decision in these batches launched an app, changed a document or submitted a query.
+
+### Isolated public search
+
+Two separate runs of `public_search_headless` used the original “search sport in youtube” request, a synthetic inventory, simulated approval, the Pi tool runtime over stdin and real signed-out headless Chrome. Both produced verified query and visible-link evidence. The first took 47.77 seconds with 3,145 tokens measured across five calls and one unmetered final answer. The second included model-generated activity labels and took 50.20 seconds with 4,377 tokens across six calls. The standalone adapter completed with a read-only answer. The packaged return to the desktop menu was tested separately with synthetic tools. No original-profile tabs, physical input, microphone or permission decisions were exercised. Provider charges are unknown.
+
+Real Pages creation under the new loop, Windows hardware, a human interrupting a second tool, a real multi-resource conversation and the 250-trial ledger remain open. No release score was awarded.
 
 ## Developer preview 0.7.3-dev.9
 
@@ -39,7 +67,7 @@ Physical microphone, browser, Pages, interruption and Windows trials remain pend
 
 ## Developer preview 0.7.3-dev.6
 
-**17 December 2026 · Mac · Core B/C.** The [scoped browser agent](../apps/desktop/pi/browser.json) chooses one operation per model request. For `search sport in youtube`, the live Kie planner proposed a review, then chose `open_window`, `navigate`, `fill_field` and `submit_form`. It omitted a separate focus action. The native browser checked the visible results. The test used a synthetic app inventory, simulated the review click and ran the production Pi loop over stdin in place of the launcher bridge.
+**17 December 2026 · Mac · Core B/C.** The [scoped browser agent](../apps/desktop/pi/tools.json) chooses one operation per model request. For `search sport in youtube`, the live Kie planner proposed a review, then chose `open_window`, `navigate`, `fill_field` and `submit_form`. It omitted a separate focus action. The native browser checked the visible results. The test used a synthetic app inventory, simulated the review click and ran the production Pi loop over stdin in place of the launcher bridge.
 
 | Attempt | Evidence |
 |---|---|

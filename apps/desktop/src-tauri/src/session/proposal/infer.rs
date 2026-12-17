@@ -27,6 +27,7 @@ pub(super) async fn run(
         has_image,
     } = scope;
     let Inputs {
+        resume_worker,
         input,
         preview_id,
         task_turn,
@@ -417,30 +418,22 @@ pub(super) async fn run(
                         .await?;
                 }
                 recheck_launch().await?;
-                let proposal = agent::plan_with_menu(
-                    cfg,
-                    &query,
-                    history,
-                    context,
-                    snapshot,
-                    image,
-                    menu.clone(),
-                    true,
-                    preview,
+                agent::plan_with_menu(
+                    cfg, &query, history, context, snapshot, image, menu, true, preview,
                 )
-                .await?;
-                if snapshot.is_none() && image.is_none() && !continuing && !advancing && !reading {
-                    if !lock_session(rt).current(id) {
-                        return Err("Request superseded.");
-                    }
-                    return agent::handoff::resolve(cfg, &query, context, &menu, proposal).await;
-                }
-                Ok(proposal)
+                .await
             }
         };
         let mut bridge = pi::Bridge::new(&result_rt, &event_app, id)
             .scoped(profile)
+            .desktop_feedback(
+                labels_only,
+                progress.as_ref().is_none_or(|task| task.has_room()),
+            )
             .with_steps(contextual && !has_image && snapshot.is_some());
+        if let Some(waiting) = resume_worker {
+            bridge = bridge.restart(waiting);
+        }
         if let Some((waiting, receipt)) = resume {
             bridge = bridge.resume(waiting, receipt);
         }
@@ -472,18 +465,6 @@ pub(super) async fn run(
     };
     if resumed_guide && !matches!(plan, Plan::Answer { .. } | Plan::GuideElement { .. }) {
         return Err("Read-only guide exceeded the approved scope.");
-    }
-    if labels_only
-        && matches!(
-            plan,
-            Plan::ReadWindow {
-                source: agent::SourceKind::Frame
-            }
-        )
-    {
-        plan = Plan::Answer {
-            text: "The labels were insufficient. No image was shared.".into(),
-        };
     }
     let mut region = None;
     let mut grounded = false;
@@ -560,31 +541,6 @@ pub(super) async fn run(
         // Retain the last verified position and takeover baseline through
         // the final permit, without resuming Pi after a terminal action.
         remaining = progress.map(window_task::Task::terminal);
-    }
-    if !smoke_requested() {
-        match &mut plan {
-            Plan::OpenApp { app }
-            | Plan::OpenForTask { app }
-            | Plan::CreateDocument { app, .. } => {
-                let query = app.clone();
-                let resolved = tauri::async_runtime::spawn_blocking(move || {
-                    launcher::resolve_installed(&query, false)
-                })
-                .await
-                .map_err(|_| "App lookup interrupted.")?;
-                match resolved {
-                    Ok(canonical) => *app = canonical,
-                    Err(_) => {
-                        plan = Plan::Answer {
-                            text: format!(
-                                "I couldn’t find an installed app matching “{app}” on this device."
-                            ),
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
     }
     if let (Some(grant), Plan::GuideElement { element_id, .. }) =
         (speech_window.as_ref().filter(|_| !voice_task), &plan)
@@ -727,6 +683,16 @@ pub(super) async fn run(
         }
         _ => None,
     };
+    if let (Some(Err(issue)), Some(worker)) = (&blank, paused.as_mut()) {
+        // Preflight is evidence for the waiting tool. It can produce only a
+        // user-facing explanation, never an alternative grant or an effect.
+        if !lock_session(&result_rt).current(id) {
+            return Err("Task stopped.");
+        }
+        let facts = serde_json::json!({"missing_requirements":issue,"issued":false,"local_review_available":true,
+            "creation_blocked":true,"launch_only_is_a_different_goal":true});
+        worker.note = Some(pi::tools::explain(&cfg, &input, plan.decision(), facts).await?);
+    }
     if matches!(&plan,Plan::WindowAction{tool} if tool.width_app().is_some()) {
         if kind.is_some()
             || grounded

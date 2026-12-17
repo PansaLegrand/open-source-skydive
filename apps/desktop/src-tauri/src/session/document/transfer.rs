@@ -64,6 +64,7 @@ impl Pending {
 
 #[tauri::command]
 pub async fn review_destination(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, Runtime>,
     id: u64,
@@ -79,7 +80,12 @@ pub async fn review_destination(
     let rt = Arc::clone(&state);
     let (turn, body) = Pending::consume(&mut lock_session(&rt), id, destination)?;
     let guard = IssuingGuard { rt: rt.clone() };
-    tauri::async_runtime::spawn_blocking(move ||{
+    enum Accepted {
+        Mail(String),
+        Editor(super::Job, IssuingGuard),
+    }
+    let state_rt = rt.clone();
+    let accepted=tauri::async_runtime::spawn_blocking(move ||{
         let _guard=guard;
         let current=||lock_session(&rt).current(turn);
         let until=Instant::now()+Duration::from_secs(60);
@@ -97,7 +103,7 @@ pub async fn review_destination(
                 let view=op.view(owner.revision());
                 owner.issue(op,view,native::compose::Draft::create)
                     .map_err(|_|"Draft status uncertain. Inspect the client before retrying. No send operation is available.")?;
-                Ok("Verified the unsent body, zero recipients and zero attachments.".into())
+                Ok(Accepted::Mail("Verified unsent draft · no recipients or attachments".into()))
             }
             Destination::Pages|Destination::Note=>{
                 let name=match destination{
@@ -106,13 +112,27 @@ pub async fn review_destination(
                     Destination::Note=>"TextEdit",
                     _=>return Err(EXPIRED)
                 };
-                if !approve(name,"Create one unsaved document with this text. No file will be saved.",&body){return Err(STALE);}
-                let runner=owner();
+                if !approve(name,"Create one unsaved document. The model receives the destination and operation states for each step. This review sends no draft text. No file will be saved.",&body){return Err(STALE);}
                 let open=native::editor::Open::prepare(name).ok_or(STALE)?;
-                runner.finish(runner.open(open)?,Some(body))
+                Ok(Accepted::Editor(super::Job{turn,request:String::new(),app:name.into(),body:Some(body),open,until},_guard))
             }
         }
-    }).await.map_err(|_|"Check the destination application before continuing.")?
+    }).await.map_err(|_|"Check the destination application before continuing.")??;
+    match accepted {
+        Accepted::Mail(text) => Ok(text),
+        Accepted::Editor(job, guard) => {
+            let result =
+                tokio::spawn(
+                    async move { super::device::execute(&app, &state_rt, job, guard).await },
+                )
+                .await
+                .map_err(|_| STALE)??;
+            match result {
+                super::Applied::Agent(r) if r.verified => Ok(r.text),
+                _ => Err(STALE),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -58,7 +58,7 @@ These dimensions are starting points to test in logical points on Mac and device
 
 | Current control | Proposed behavior |
 |---|---|
-| Local launcher, Run, Assist and Live | One request field and a voice gesture. The native session chooses a supported route. A microphone gesture never implicitly selects a cloud service. |
+| Local launcher, Run, Assist and Live | One request field and a voice gesture. Pi asks the configured model to choose from supported capabilities. Native checks constrain each operation. A microphone gesture never implicitly selects a cloud service. |
 | Target window and refresh | Use an explicitly named app or the previously active surface as a candidate. Show the target when acting or sharing. Ask only when unclear. Keep “Change target” available on demand. |
 | Try sample and Practice | Optional **Help → Try a task** and **Help → Practice**. Label the external sample and internal simulation distinctly. Neither is required on first launch. |
 | Controls, Capture and Esc×2 badges | Move capability checks into Settings → Diagnostics. Show a short actionable message at the point of failure. Keep an accessible Stop control while active. |

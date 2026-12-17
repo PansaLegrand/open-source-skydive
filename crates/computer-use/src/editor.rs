@@ -134,8 +134,7 @@ fn unique(pid: u32) -> Option<WindowInfo> {
 
 impl Open {
     pub fn supports(app: &str) -> bool {
-        (cfg!(target_os = "macos") && matches!(app, "Pages" | "TextEdit"))
-            || (cfg!(windows) && matches!(app, "Notepad" | "Word" | "Microsoft Word"))
+        Self::capability(app).is_some()
     }
     pub fn view(&self, revision: u64) -> View {
         View {

@@ -51,6 +51,7 @@ impl TurnScope {
 }
 
 struct Inputs {
+    resume_worker: Option<pi::Paused>,
     input: String,
     preview_id: Option<u64>,
     task_turn: Option<u64>,
@@ -106,6 +107,7 @@ pub async fn propose(
     speech_sharing: Option<SpeechSharing>,
     continue_turn: Option<u64>,
     continue_actions: Option<bool>,
+    resume_goal: Option<u64>,
     task_turn: Option<u64>,
     excerpt_turn: Option<u64>,
     review_turn: Option<u64>,
@@ -175,6 +177,20 @@ pub async fn propose(
             || speech_plan.is_some())
     {
         return Err("Share this text separately.");
+    }
+    if resume_goal.is_some()
+        && (resume_goal != Some(expected_turn)
+            || voice_only
+            || speech_window.is_some()
+            || speech_plan.is_some()
+            || review_turn.is_some()
+            || continuing
+            || advancing
+            || image.is_some()
+            || reading
+            || smoke_requested())
+    {
+        return Err("Invalid continuation.");
     }
     let contextual = (!voice_only || scoped_task) && !reading;
     let (scope, inputs) = {
@@ -282,7 +298,12 @@ pub async fn propose(
                 );
             }
         }
-        let prior_candidate = if kind != Some(Kind::Window)
+        let prior_candidate = if (resume_goal.is_none()
+            || s.target
+                .candidate
+                .as_ref()
+                .is_some_and(|c| c.draft.is_some()))
+            && kind != Some(Kind::Window)
             && !continuing
             && (!voice_only || voice_task)
             && image.is_none()
@@ -294,12 +315,40 @@ pub async fn propose(
         };
         // Carry the verified reference through exactly one planning turn.
         // Selection still requires fresh identity and list checks at dispatch.
-        let guided = if !continuing && image.is_none() && contextual && spoken_source.is_none() {
+        let guided = if resume_goal.is_none()
+            && !continuing
+            && image.is_none()
+            && contextual
+            && spoken_source.is_none()
+        {
             s.target.guided.take()
         } else {
             None
         };
+        // A local review binds the exact original task, planner and grant.
+        // Carry only that worker across the turn change. Stop drops it.
+        let parked = if kind == Some(Kind::Create) {
+            s.execution.agent.take()
+        } else {
+            None
+        };
+        let (goal, resume_worker) = if let Some(turn) = resume_goal {
+            let (goal, worker) = s.take_goal(turn, &task)?;
+            (goal, Some(worker))
+        } else if kind == Some(Kind::Create) {
+            (std::mem::take(&mut s.execution.goal), None)
+        } else {
+            (Default::default(), None)
+        };
         let id = s.begin_turn()?;
+        if resume_goal.is_some() {
+            // A receipt is not an observation grant. Discard any unrelated
+            // selection, capture or suggestions before a cross-scope replan.
+            s.target = Default::default();
+            s.reviews.undo = None;
+        }
+        s.execution.goal = goal;
+        s.execution.agent = parked;
         // Explicit, in-memory choice for this exact connection and window.
         // An ordinary later request never inherits additional disclosure.
         if let (Some(SpeechSharing::Begin {}), Some(target)) = (&speech_sharing, &speech_window) {
@@ -314,7 +363,8 @@ pub async fn propose(
         // Keep this revocable on focus loss while inference is pending.
         s.target.candidate = prior_candidate;
         s.execution.revision += 1;
-        let history = if approved.is_some()
+        let history = if resume_goal.is_some()
+            || approved.is_some()
             || advancing
             || continuing
             || !contextual
@@ -324,7 +374,9 @@ pub async fn propose(
         } else {
             s.history.clone()
         };
-        let selected_window = if let Some(w) = resumed.as_ref() {
+        let selected_window = if resume_goal.is_some() {
+            None
+        } else if let Some(w) = resumed.as_ref() {
             Some(Scope::from(w))
         } else if (voice_only && speech_window.is_none()) || kind == Some(Kind::Create) {
             None
@@ -368,6 +420,7 @@ pub async fn propose(
             has_image,
         };
         let inputs = Inputs {
+            resume_worker,
             input: task.clone(),
             preview_id,
             task_turn,

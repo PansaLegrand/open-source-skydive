@@ -174,13 +174,16 @@ impl Task {
             .iter()
             .map(|(tool, message)| json!({"tool":tool,"verified":message}))
             .collect();
-        let instruction = if self.scroll.is_some() {
-            "The last scroll advanced. If the target is still out of view, continue on the same bar in the same direction only while needed. Use window_step for each intermediate scroll so you can inspect the new view. Once the target appears, stop scrolling and carry out any remaining requested operation."
+        let constraint = if self.scroll.is_some() {
+            "Verified scroll movement. Repetition is permitted only on the same bar in the same direction."
         } else {
-            "Never repeat a completed operation."
+            ""
         };
         let remaining = LIMIT.saturating_sub(self.verified.len());
-        format!("VERIFIED_STEPS {}\nOriginal request: {}\nChoose only the next remaining step from the fresh window. {instruction} The window_action decision ends the task immediately. Use it only for the final requested change. Remaining action budget: {remaining}. If the goal cannot be reached, explain what remains undone.",json!(results),self.goal)
+        format!("VERIFIED_STEPS {}\nOriginal request: {}\nRemaining action budget: {remaining}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.",json!(results),self.goal)
+    }
+    pub(super) fn has_room(&self) -> bool {
+        self.verified.len() + 1 < LIMIT
     }
     pub(crate) fn allow(&self, proposal: &Plan) -> Answer<()> {
         let (tool, more) = match proposal {

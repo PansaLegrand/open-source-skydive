@@ -43,7 +43,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
-<key>CFBundleVersion</key><string>24</string>
+<key>CFBundleVersion</key><string>25</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken requests on this Mac while you are listening hands-free or using Window actions.</string>
 <key>NSAppleEventsUsageDescription</key><string>Verify unsaved Pages documents or create a reviewed Mail draft with no recipients. Skydive cannot send mail.</string>
 <key>NSMicrophoneUsageDescription</key><string>Listen for requests or interrupt spoken replies when you enable the local microphone. Only the separate voice and screen sharing feature sends audio to a service you approve.</string>
@@ -51,6 +51,12 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+if [ "${1:-}" = --stage-preview ]; then
+  # Never match the ad-hoc CI bundle's privacy entry.
+  plutil -replace CFBundleIdentifier -string io.github.pansalegrand.opensourceskydive.preview "$app/Contents/Info.plist"
+  plutil -replace CFBundleName -string "Skydive Preview" "$app/Contents/Info.plist"
+  plutil -insert CFBundleDisplayName -string "Skydive Preview" "$app/Contents/Info.plist"
+fi
 version=$(node -p 'require("./package.json").version')
 plutil -insert CFBundleShortVersionString -string "${version%%-*}" "$app/Contents/Info.plist"
 plutil -insert SkydivePreviewVersion -string "$version" "$app/Contents/Info.plist"

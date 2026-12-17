@@ -8,6 +8,10 @@ See [AGENT.md](../AGENT.md) for the hard anti-drift rules governing this archite
 
 [The managed preview](../scripts/mac-preview/manage.mjs) checks the certificate, bundle identifiers and both designated requirements before swapping the verified application pair. A changed signer stops installation. A local identity cannot establish public distribution trust.
 
+## Shared agent execution
+
+The [execution audit](agent-loop.md) maps the request, native checks, Pi tool-result protocol, supported continuations and remaining specialist contracts. The [desktop menu](../apps/desktop/pi/catalog.json) and [operation registry](../apps/desktop/pi/tools.json) describe available choices. The host retains actual targets and permits.
+
 ## Voice and screen · 0.7.3 preview
 
 [Whisper](../apps/desktop/src-tauri/asr/src/whisper.rs) verifies and loads one immutable set of weights per process on first use. A cancelled or failed load does not populate the cache. Native access is serialized with cancellation checks. Each call creates an isolated state, detects the spoken language automatically and omits prompt history. Static vocabulary bias is restricted to a [negative-control experiment](benchmarks.md#voice-and-screen-review).
@@ -36,7 +40,7 @@ The [Office reader](../apps/desktop/src-tauri/office/src/lib.rs) limits input, e
 
 ### Checking a partial launch before publication
 
-For an initial Mac task without a window or image, [the handoff check](../apps/desktop/src-tauri/src/agent/handoff.rs) can narrow the current Pi menu once if the model proposes opening an app to continue or a blank in an unsupported editor. It reuses the same connection, sends the current words and proposed app, and omits history. It accepts the identical proposal, an answer or a request for search access with a site and terms present in the original request. A different launch or mutation fails closed. Pi and Rust still verify the current turn before publication. Interruption retires the outstanding work. No language parser or additional action permit is involved.
+[Proposal feedback](../apps/desktop/src-tauri/src/agent/feedback.rs) reports a partial or unavailable capability to Pi. One re-evaluation may retain the same eligible proposal or choose from read-only alternatives in the original scope. An unavailable app, declined image or unsupported editor cannot induce a new automatic mutation. A failed model call never runs a local substitute.
 
 ## Compact desktop entry · 0.7 preview
 
@@ -124,7 +128,7 @@ A direct `open_app` proposal can run after the normal native checks. For an app-
 
 **Run window steps** consumes the same one-use launch review with an explicit action grant. Only that choice resumes Pi with the progress menu. The native host rechecks the window, control identity, physical input and focus before the next effect. Focus has its own permit. The same-window loop offers a final focused edit for a separate review and refuses direct edits, further launches and unrelated operations.
 
-A direct public search begins with a read-only `request_search_scope` proposal. The [native review](../apps/desktop/src-tauri/src/session/search.rs) checks the host and literal terms against the request. The reviewed [Pi worker](../apps/desktop/pi/functions.mjs) schedules individual model calls and tool executions. The [browser instructions and tool schemas](../apps/desktop/pi/browser.json) describe capabilities. Each model call receives the goal, verified tool names, current control state and scoped token. The model can inspect again, stop, focus an empty field or fill it directly where eligible. The [host](../apps/desktop/src-tauri/src/session/search/conversation.rs) checks the ordered receipt history and requires an exact match to the latest completed function call. A lost or invalid decision stops the task.
+A direct public search begins with a read-only `request_search_scope` proposal. The [native review](../apps/desktop/src-tauri/src/session/search.rs) checks the host and literal terms. The [browser adapter](../apps/desktop/src-tauri/src/session/search/conversation.rs) exposes each new observation to the same [tool loop](../apps/desktop/src-tauri/src/session/pi/tools.rs) as editor and launch work. Only the requested operation on the current target can be performed. A lost or invalid decision stops the task.
 
 The [Mac driver](../crates/computer-use/src/browser/search/chrome.rs) can operate one fresh signed-out Chrome profile. The host checks each action against the observed tab, document and field immediately before dispatch. Submission uses the observed same-origin GET path and a single encoded query parameter. Only fixed code runs in the isolated main-frame world. The model cannot supply code, keys, selectors, a URL or a profile. Results require a new document on the same tab, the expected origin and query, the populated field and visible named links in main content. This checks page state without assessing relevance or completeness. The result ends the approved scope.
 
@@ -201,7 +205,7 @@ The [focus driver](../crates/computer-use/src/focus.rs) requires one eligible de
 
 **Decision.** Embed [Pi Agent Core](https://github.com/earendil-works/pi/tree/main/packages/agent) for general model turns, tool scheduling and tool-result follow-ups. Keep one native Rust owner of the human request, sharing grants, provider settings, OS observations, effect authorization and verified receipts. Maintain the existing Kie Responses profile and Chat Completions adapter. Pi AI supplies the local message and validation utilities. A provider change requires separate evidence.
 
-The first [worker](../apps/desktop/pi/loop.mjs) runs a disposable Pi loop inside the launcher. Its sequential tools are `inspect_control`, `reobserve_window` and `await_verified_step`. A request can use only the subset allowed by its scope. The [bundle](../scripts/build-pi.mjs) excludes provider SDKs. It requires Node at build time only. No key, endpoint, file handle, shell, raw image or OS permission enters the worker. Pi can request inference, return the results of a typed read and finish a turn. The native host must match each observation to its own record. It retains the final proposal and all effect arguments. A worker failure stops the request.
+The [worker](../apps/desktop/pi/loop.mjs) retains Pi’s conversation across a typed decision, reviewed capabilities and a return to the outstanding goal. The [scope protocol](../apps/desktop/src-tauri/src/session/pi/goal.rs) binds the next turn to the worker ticket, original words, settings and verified results. The [tool runtime](../apps/desktop/pi/functions.mjs) carries ordered receipt IDs. Neither credentials nor action permits enter Pi.
 
 **Interruption.** In the [two-tool experiment](benchmarks.md#b01--sequential-interruption), Pi steering alone allowed the second tool in all 25 runs. Both an abort and a separate generation check suppressed it in all 25 runs. On Stop, revoke the native turn immediately, abort inference and terminate that worker. Treat any later tool result as stale. The controller reconciles dispatched operations independently.
 

@@ -219,6 +219,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         launches.push(args);
         effects.push(args.id);
         const step=plans.find(p=>p.id===args.id);
+        if (state.agentReply) return state.agentReply;
         if (step?.answer?.review?.blocker) {
           assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});
           return "Pages is open.";
@@ -964,6 +965,21 @@ test(journeys.piStop,{timeout:10000},async t=>{
 });
 
 test(journeys.piResume,{timeout:10000},async t=>{
+  const chained=await fixture(t);
+  const original="Open a blank in my editor and draft a handover note.";
+  await chained.submit(original);
+  chained.state.agentReply={verified:true,more:true,text:""};
+  await chained.deliver(0,{plan:{kind:"create_document",app:"Pages"},automatic:"blank"});
+  await eventually(()=>chained.plans.length===2);
+  const follow=chained.plans[1].args;
+  assert.equal(follow.task,original);
+  assert.equal(follow.resumeGoal,chained.plans[0].id);
+  assert.equal(follow.image,null);
+  assert.equal(follow.speechTurn,undefined);
+  await chained.deliver(1,{plan:{kind:"draft_message",text:"Handover note"}});
+  assert.equal(await chained.page.locator("#message-draft").inputValue(),"Handover note");
+  assert.equal(chained.launches.length,1);
+
   const f=await fixture(t);
   const waiting=Promise.withResolvers(), done=Promise.withResolvers();
   f.pi.respond=async ({seq,call})=>{
@@ -998,12 +1014,12 @@ test(journeys.piResume,{timeout:10000},async t=>{
     }
     if (call.op === "perform") return {kind:"tool_result",id:call.id,revision:1};
     if (call.results.length) return {kind:"summary"};
-    return {kind:"function",id:"inspect-first",name:"observe",args:{target:"control-1"}};
+    return {kind:"function",id:"inspect-first",name:"observe",args:{target:"control-1",activity:"Inspecting"}};
   };
   await f.notify("pi:start",{task:"Reviewed scope",turn:6,ticket:8,functions:"browser"});
   await finished.promise;
   assert.deepEqual(calls.map(c=>c.op),["model","perform","model","finish"]);
-  assert.deepEqual(calls[1],{op:"perform",id:"inspect-first",name:"observe",args:{target:"control-1"}});
+  assert.deepEqual(calls[1],{op:"perform",id:"inspect-first",name:"observe",args:{target:"control-1",activity:"Inspecting"}});
   assert.deepEqual(calls[2].results,[{id:"inspect-first",revision:1}]);
 });
 

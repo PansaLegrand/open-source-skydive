@@ -5,7 +5,7 @@ use super::*;
 pub enum Route {
     Ask,
     Stop,
-    Reply { message: String },
+    InputError { message: String },
 }
 
 pub(crate) fn display_name(name: &str) -> String {

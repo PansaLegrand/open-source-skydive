@@ -96,7 +96,7 @@ async fn live_desktop_intent() {
         let stage = if inject { "forced" } else { "regular" };
         let initial = pi::trial::typed_receipt();
         let result = match result {
-            Ok(plan) => agent::handoff::resolve(&cfg, task, &ctx, &menu, plan).await,
+            Ok(plan) => agent::feedback::replay(&cfg, task, &ctx, &menu, plan).await,
             Err(message) => Err(message),
         };
         let reply = finish(

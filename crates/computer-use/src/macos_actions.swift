@@ -22,7 +22,8 @@ public func requestAssistPermission(_ accessibility: Bool) {
 // Recheck the running process, not just a bundle name from the AX tree.
 private func reportsBundle() -> URL? {
         let host = Bundle.main
-        guard host.bundleIdentifier == "io.github.pansalegrand.opensourceskydive",
+        guard let owner = host.bundleIdentifier,
+              ["io.github.pansalegrand.opensourceskydive", "io.github.pansalegrand.opensourceskydive.preview"].contains(owner),
               let pin = host.object(forInfoDictionaryKey: "SkydiveReportsSHA256") as? String,
               pin.utf8.count == 64 else { return nil }
 

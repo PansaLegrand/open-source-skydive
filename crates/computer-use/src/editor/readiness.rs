@@ -40,17 +40,28 @@ impl Blocker {
 }
 
 impl Open {
-    pub fn prepare(app: &str) -> Option<Self> {
-        Self::prepare_checked(app).ok()
-    }
-    pub fn prepare_checked(app: &str) -> Result<Self, Blocker> {
-        let editor = match app {
+    fn adapter(app: &str) -> Option<Editor> {
+        Some(match app {
             "TextEdit" if cfg!(target_os = "macos") => Editor::TextEdit,
             "Pages" if cfg!(target_os = "macos") => Editor::Pages,
             "Notepad" if cfg!(windows) => Editor::Notepad,
             "Word" | "Microsoft Word" if cfg!(windows) => Editor::Word,
-            _ => return Err(Blocker::Unsupported),
-        };
+            _ => return None,
+        })
+    }
+    // Describe a registered adapter without opening an app or inspecting files.
+    pub fn capability(app: &str) -> Option<&'static str> {
+        Some(match Self::adapter(app)? {
+            Editor::TextEdit | Editor::Notepad => "simple text editor",
+            Editor::Pages | Editor::Word => "formatted document editor",
+        })
+    }
+
+    pub fn prepare(app: &str) -> Option<Self> {
+        Self::prepare_checked(app).ok()
+    }
+    pub fn prepare_checked(app: &str) -> Result<Self, Blocker> {
+        let editor = Self::adapter(app).ok_or(Blocker::Unsupported)?;
         if let Some(issue) = Blocker::access() {
             return Err(issue);
         }

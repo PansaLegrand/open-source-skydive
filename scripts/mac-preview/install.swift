@@ -12,7 +12,8 @@ let binaries = ["Open Source Skydive.app", "Skydive Reports.app"].map {
 }
 let apps = NSWorkspace.shared.runningApplications
 if restart && apps.contains(where: {
-    $0.bundleIdentifier == "io.github.pansalegrand.opensourceskydive" &&
+    ["io.github.pansalegrand.opensourceskydive", "io.github.pansalegrand.opensourceskydive.preview"]
+        .contains($0.bundleIdentifier ?? "") &&
     $0.bundleURL?.standardizedFileURL.path != binaries[0] && !$0.isTerminated
 }) {
     fputs("Quit any other Skydive preview first. It was left running.\n", stderr)

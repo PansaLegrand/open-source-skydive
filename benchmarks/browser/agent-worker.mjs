@@ -1,9 +1,9 @@
 // Test transport for the production, scoped Pi loop. No page or model access.
 import { createInterface } from "node:readline";
-import { runBrowser } from "../../apps/desktop/pi/functions.mjs";
+import { runTools } from "../../apps/desktop/pi/functions.mjs";
 const lines = createInterface({input:process.stdin})[Symbol.asyncIterator]();
 try {
-  await runBrowser("Operate the reviewed browser scope", async request => {
+  await runTools("Continue the approved goal", async request => {
     process.stdout.write(JSON.stringify(request) + "\n");
     const reply = await lines.next();
     if (reply.done) throw Error("Missing host reply");

@@ -113,6 +113,21 @@ pub(super) fn format_context(ctx: &DesktopContext) -> Option<String> {
             "Installed applications (exact launchable names): {}",
             ctx.catalog.apps.join(", ")
         ));
+        if ctx.platform == std::env::consts::OS {
+            let editors = ctx
+                .catalog
+                .apps
+                .iter()
+                .filter_map(|app| {
+                    crate::native::editor::Open::capability(app)
+                        .map(|kind| json!({"app":app,"capability":kind}))
+                })
+                .collect::<Vec<_>>();
+            lines.push(format!(
+                "Registered unsaved editor adapters (local access checks still required): {}",
+                json!(editors)
+            ));
+        }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }

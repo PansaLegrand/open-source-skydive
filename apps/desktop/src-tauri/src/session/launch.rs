@@ -36,14 +36,65 @@ pub(super) async fn execute_launch(
     state: &Runtime,
     id: u64,
     reviewed_task: Option<String>,
-) -> Answer<String> {
+) -> Answer<document::Applied> {
     overlay::hide(app);
     let rt = Arc::clone(state);
-    // The worker owns the guard and the receipt. Losing the IPC caller must not
-    // lose reconciliation or release authority while the action is in progress.
-    tauri::async_runtime::spawn_blocking(move || dispatch_launch(&rt, id, reviewed_task.as_deref()))
+    let handle = app.clone();
+    let task = {
+        let mut s = lock_session(state);
+        if !s.current(id) {
+            return Err("Launch expired.");
+        }
+        if reviewed_task.is_none() {
+            s.execution.agent.as_ref().map(|w| w.task.clone())
+        } else {
+            s.execution.agent = None;
+            None
+        }
+    };
+    tokio::spawn(async move {
+        let dispatch = rt.clone();
+        let receipt = tokio::task::spawn_blocking(move || {
+            dispatch_launch(&dispatch, id, reviewed_task.as_deref())
+        })
         .await
-        .map_err(|_| "Launch interrupted. Check its outcome before retrying.")?
+        .map_err(|_| "Launch interrupted. Check its outcome before retrying.")?;
+        let Some(task) = task else {
+            return receipt.map(|app| {
+                document::Applied::Done(format!("{} · window verified", goal::display_name(&app)))
+            });
+        };
+        let cfg = {
+            let s = lock_session(&rt);
+            if !s.current(id) || s.controller.state() != ControllerState::Idle {
+                return receipt.map(|app| {
+                    document::Applied::Done(format!(
+                        "{} · window verified",
+                        goal::display_name(&app)
+                    ))
+                });
+            }
+            s.settings.clone()
+        };
+        let mut bridge = pi::Bridge::for_task(&rt, &handle, id)?;
+        let mut observation = pi::tools::Receipt::new(&rt, id, &receipt);
+        let result = pi::tools::drive(
+            &task,
+            serde_json::json!({"operation":"open_app","application":receipt.as_ref().ok()}),
+            &mut observation,
+            &mut bridge,
+            &*cfg,
+        )
+        .await;
+        let mut s = lock_session(&rt);
+        if !s.current(id) {
+            return Err("Task stopped.");
+        }
+        s.execution.pi = None;
+        result.map(document::Applied::Agent)
+    })
+    .await
+    .map_err(|_| "Launch interrupted. Inspect the application.")?
 }
 
 fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer<String> {
@@ -95,11 +146,17 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
     if !s.current(id) {
         return Err("Launch interrupted. Check whether the application opened.");
     }
-    let result=match requested {
-            Err(reason)=>Err(reason),
-            Ok(_) if outcome==Decision::Verified=> Ok(format!("{} is open.",goal::display_name(&name))),
-            Ok(_)=>Err("I couldn’t verify the app window. Check whether it opened before continuing. I won’t launch it again."),
-        };
-    s.record_tool_result(id, &result);
+    let result = match requested {
+        Err(reason) => Err(reason),
+        Ok(_) if outcome == Decision::Verified => Ok(name),
+        Ok(_) => Err("Launch outcome unknown. Check the app before continuing."),
+    };
+    s.record_tool_result(
+        id,
+        &result
+            .as_ref()
+            .map(|name| format!("Window verified · {name}"))
+            .map_err(|e| *e),
+    );
     result
 }

@@ -4,17 +4,21 @@ use super::*;
 use tokio::sync::oneshot;
 #[cfg(debug_assertions)]
 mod comparison;
+pub(super) mod goal;
 #[cfg(debug_assertions)]
 mod registry;
 #[cfg(debug_assertions)]
 mod report;
+pub(super) mod tools;
+#[cfg(test)]
+mod tools_tests;
 #[cfg(debug_assertions)]
 pub(crate) mod trial;
 pub(crate) mod walk;
 #[cfg(debug_assertions)]
 pub(super) use comparison::once as compare_smoke;
 
-const STALE: &str = "The planning request expired or changed. No action was issued.";
+const STALE: &str = "Planning expired or changed. No further action.";
 const LOST: &str = "The Pi worker did not complete the request. Check the build and try again.";
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -41,6 +45,11 @@ pub enum Call {
         args: serde_json::Value,
     },
     AwaitStep {},
+    AwaitTools {},
+    AwaitGoal {
+        id: String,
+    },
+    Review {},
     Observe {},
     Inspect {
         element_id: String,
@@ -55,6 +64,17 @@ pub enum Call {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
     NextGuide,
+    Reconsider,
+    ReturnTask {
+        id: String,
+    },
+    Reviewed,
+    AwaitTools {
+        decision: &'static str,
+    },
+    Granted {
+        turn: u64,
+    },
     InspectControl {
         element_id: String,
     },
@@ -134,7 +154,10 @@ pub async fn pi_exchange(
     call: Call,
 ) -> Answer<Reply> {
     check_main(&window)?;
-    let step = matches!(call, Call::AwaitStep {});
+    let step = matches!(
+        call,
+        Call::AwaitStep {} | Call::AwaitTools {} | Call::AwaitGoal { .. }
+    );
     let reply = lock_session(&state).receive_pi(turn, ticket, seq, call)?;
     // Bound the lifetime of a worker if the desktop never resumes a step.
     if step {
@@ -151,6 +174,8 @@ pub async fn pi_exchange(
 // through the existing preview, controller, readback and continuation gates.
 // Cancelling the task drops the sender and terminates the queued tool.
 pub(super) struct Paused {
+    pub(super) task: String,
+    pub(super) note: Option<String>,
     ticket: u64,
     seq: u32,
     reply: oneshot::Sender<Reply>,
@@ -161,6 +186,8 @@ pub(super) fn test_pause() -> (Paused, oneshot::Receiver<Reply>) {
     let (reply, rx) = oneshot::channel();
     (
         Paused {
+            task: String::new(),
+            note: None,
             ticket: 1,
             seq: 2,
             reply,
@@ -183,6 +210,10 @@ pub(super) struct Bridge<'a> {
     launched: Option<&'a mut WindowObservation>,
     parked: bool,
     functions: Option<&'static str>,
+    desktop: bool,
+    nested: bool,
+    labels_only: bool,
+    room: bool,
 }
 impl<'a> Bridge<'a> {
     pub(super) fn new(rt: &'a Runtime, app: &'a AppHandle, turn: u64) -> Self {
@@ -201,7 +232,43 @@ impl<'a> Bridge<'a> {
             launched: None,
             parked: false,
             functions: None,
+            desktop: false,
+            nested: false,
+            labels_only: false,
+            room: true,
         }
+    }
+
+    pub(in crate::session) fn for_task(
+        rt: &'a Runtime,
+        app: &'a AppHandle,
+        turn: u64,
+    ) -> Answer<Self> {
+        let mut bridge = Self::new(rt, app, turn);
+        let mut s = lock_session(rt);
+        if !s.current(turn) {
+            return Err(STALE);
+        }
+        if let Some(paused) = s.execution.agent.take() {
+            bridge.nested = true;
+            bridge.ticket = paused.ticket;
+            bridge.seq = paused.seq;
+            bridge.reply = Some(paused.reply);
+        }
+        Ok(bridge)
+    }
+
+    pub(super) fn restart(mut self, paused: Paused) -> Self {
+        self.ticket = paused.ticket;
+        self.seq = paused.seq;
+        self.reply = Some(paused.reply);
+        self
+    }
+    pub(super) fn desktop_feedback(mut self, labels_only: bool, room: bool) -> Self {
+        self.desktop = !smoke_requested();
+        self.labels_only = labels_only;
+        self.room = room;
+        self
     }
 
     pub(super) fn scoped(mut self, profile: agent::Profile) -> Self {
@@ -269,13 +336,33 @@ impl<'a> Bridge<'a> {
         Ok(call)
     }
 }
-#[cfg(any(test, target_os = "macos"))]
-impl search::Channel for Bridge<'_> {
+impl tools::Channel for Bridge<'_> {
+    fn completed(&self) -> Vec<serde_json::Value> {
+        self.prior()
+    }
+    fn may_continue(&self) -> bool {
+        self.can_return()
+    }
+    async fn resume_goal(
+        &mut self,
+        task: &str,
+        scope: serde_json::Value,
+        evidence: serde_json::Value,
+        id: String,
+    ) -> Answer<()> {
+        self.suspend(task, scope, evidence, id).await
+    }
+
     async fn request(&mut self, reply: Option<Reply>) -> Answer<Call> {
-        self.functions = Some("browser");
+        if reply.is_none() && self.reply.is_some() {
+            return self
+                .exchange(None, Some(Reply::Granted { turn: self.turn }))
+                .await;
+        }
+        self.functions = Some("tools");
         let start = reply
             .is_none()
-            .then_some(("Operate the reviewed browser scope", false));
+            .then_some(("Continue the approved goal", false));
         self.exchange(start, reply).await
     }
     fn close(&mut self) -> Answer<()> {
@@ -318,7 +405,16 @@ impl Bridge<'_> {
         let mut gate = Gate::default();
         let mut refreshed = false;
         let mut stable = false;
+        let mut awaiting_tools = false;
+        let mut feedback: Option<agent::feedback::Feedback> = None;
+        let mut reviewing = false;
+        let mut reconsidered = false;
+        let prior = self.prior();
         let mut call = match self.after {
+            None if self.reply.is_some() => {
+                self.exchange(None, Some(Reply::Granted { turn: self.turn }))
+                    .await?
+            }
             None => self.exchange(Some((task, can_inspect)), None).await?,
             Some(receipt) => {
                 self.exchange(
@@ -356,13 +452,56 @@ impl Bridge<'_> {
                         can_inspect,
                         self.can_step,
                     )?;
-                    let proposal = infer(
-                        query,
-                        menu.clone().with_checks(&checks),
-                        self.launched.as_deref().cloned(),
-                    )
-                    .await?;
-                    if !menu.contains(&proposal) {
+                    if reviewing {
+                        return Err(STALE);
+                    }
+                    let mut offered = menu.clone().with_checks(&checks);
+                    let query = if !prior.is_empty() && self.after.is_none() {
+                        offered = lock_session(rt).execution.goal.narrow(offered);
+                        goal::prompt(task, &prior)
+                    } else {
+                        query
+                    };
+                    if self.desktop || !self.room {
+                        offered = offered.restrict_to(|n| n != "window_step");
+                    }
+                    let query = if let Some(f) = &feedback {
+                        offered = f.menu(&offered);
+                        f.query(&query)
+                    } else {
+                        query
+                    };
+                    let mut proposal =
+                        infer(query, offered.clone(), self.launched.as_deref().cloned()).await?;
+                    if !current() || !offered.contains(&proposal) {
+                        return Err(STALE);
+                    }
+                    if let Some(f) = feedback.take() {
+                        proposal = f.accept(task, proposal)?;
+                    }
+                    if self.desktop
+                        && self.profile == agent::Profile::Task
+                        && self.after.is_none()
+                        && checks.is_empty()
+                    {
+                        if let Some(check) =
+                            tools::assess(&mut proposal, self.labels_only, !reconsidered).await?
+                        {
+                            if reconsidered || !current() {
+                                return Err(STALE);
+                            }
+                            feedback = Some(check);
+                            reviewing = true;
+                            call = self.exchange(None, Some(Reply::Reconsider)).await?;
+                            continue;
+                        }
+                    }
+                    if self.desktop && self.can_step && self.room && menu.local_steps() {
+                        proposal = tools::return_result(proposal);
+                    }
+                    if !menu.contains(&proposal)
+                        || !lock_session(rt).execution.goal.accepts(&proposal)
+                    {
                         return Err(STALE);
                     }
                     if !current() {
@@ -372,7 +511,27 @@ impl Bridge<'_> {
                     if matches!(proposal, Plan::WindowStep { .. }) && !self.can_step {
                         return Err(STALE);
                     }
-                    gate.stage(proposal, can_inspect)?
+                    awaiting_tools = self.profile == agent::Profile::Task
+                        && self.after.is_none()
+                        && checks.is_empty()
+                        && self.desktop
+                        && tools::accepts(&proposal);
+                    let staged = gate.stage(proposal, can_inspect)?;
+                    if awaiting_tools {
+                        Reply::AwaitTools {
+                            decision: gate.pending.as_ref().ok_or(STALE)?.decision(),
+                        }
+                    } else {
+                        staged
+                    }
+                }
+                Call::Review {} => {
+                    if !reviewing || feedback.is_none() || reconsidered {
+                        return Err(STALE);
+                    }
+                    reviewing = false;
+                    reconsidered = true;
+                    Reply::Reviewed
                 }
                 Call::Inspect { element_id } => {
                     gate.allow_read(&element_id)?;
@@ -409,13 +568,25 @@ impl Bridge<'_> {
                     *before = after;
                     Reply::Observed { stable }
                 }
-                Call::AwaitStep {} => {
+                Call::AwaitTools {} if !awaiting_tools => return Err(STALE),
+                Call::AwaitTools {} | Call::AwaitStep {} => {
+                    if awaiting_tools != matches!(call, Call::AwaitTools {}) {
+                        return Err(STALE);
+                    }
                     let plan = gate
                         .pending
                         .take()
-                        .filter(|p| matches!(p, Plan::WindowStep { .. } | Plan::OpenForTask { .. }))
+                        .filter(|p| {
+                            if awaiting_tools {
+                                tools::accepts(p)
+                            } else {
+                                matches!(p, Plan::WindowStep { .. } | Plan::OpenForTask { .. })
+                            }
+                        })
                         .ok_or(STALE)?;
                     let paused = Paused {
+                        task: task.to_owned(),
+                        note: None,
                         ticket: self.ticket,
                         seq: self.seq,
                         reply: self.reply.take().ok_or(LOST)?,
@@ -424,7 +595,7 @@ impl Bridge<'_> {
                     return Ok((plan, gate.facts, Some(paused)));
                 }
                 Call::Finish { decision } => {
-                    if self.profile == agent::Profile::Launch && !stable {
+                    if awaiting_tools || (self.profile == agent::Profile::Launch && !stable) {
                         return Err(STALE);
                     }
                     let outcome = gate.finish()?;
@@ -438,7 +609,9 @@ impl Bridge<'_> {
                         .map_err(|_| LOST)?;
                     return Ok((outcome.0, outcome.1, None));
                 }
-                Call::Model { .. } | Call::Perform { .. } => return Err(STALE),
+                Call::AwaitGoal { .. } | Call::Model { .. } | Call::Perform { .. } => {
+                    return Err(STALE)
+                }
                 Call::Abort {} => return Err(LOST),
             };
             call = self.exchange(None, Some(reply)).await?;
@@ -604,6 +777,8 @@ mod tests {
             let mut task = window_task::Task::new("resize then check", &w, None).unwrap();
             let (reply, receiver) = oneshot::channel();
             task.paused = Some(Paused {
+                task: String::new(),
+                note: None,
                 ticket: 17,
                 seq: 2,
                 reply,

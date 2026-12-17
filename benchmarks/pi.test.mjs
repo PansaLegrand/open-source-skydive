@@ -429,3 +429,55 @@ test("a public search can be proposed without a selected window and never schedu
   assert.deepEqual(calls.map(c => c.op), ["infer","finish"]);
   assert.equal(calls.at(-1).decision,"request_search_scope");
 });
+
+test("one Pi conversation reconsiders a partial proposal, executes, verifies and returns to the whole goal", async () => {
+  const trace = [];
+  const replies = [
+    {kind:"reconsider"},
+    {kind:"reviewed"},
+    {kind:"await_tools", decision:"create_document"},
+    {kind:"granted", turn:11},
+    {kind:"function", name:"open_window", id:"open-1", args:{target:"control-1",activity:"Inspecting"}},
+    {kind:"tool_result", id:"open-1", revision:1},
+    {kind:"function", name:"new_document", id:"new-2", args:{target:"control-2",activity:"Inspecting"}},
+    {kind:"tool_result", id:"new-2", revision:2},
+    {kind:"return_task",id:"follow-3"},
+    {kind:"granted",turn:12},
+    {kind:"await_tools",decision:"request_search_scope"},
+    {kind:"granted",turn:13},
+    {kind:"function",name:"observe",id:"check-4",args:{target:"control-1",activity:"Inspecting"}},
+    {kind:"tool_result",id:"check-4",revision:1},
+    {kind:"summary"},
+    {kind:"closed"},
+  ];
+  await runDesktopTurn({task:"Make a working draft, then look up a phrase."}, async call => {
+    trace.push(call);
+    return replies.shift();
+  }, new AbortController().signal);
+  assert.equal(replies.length,0);
+  assert.deepEqual(trace.map(c=>c.op),["infer","review","infer","await_tools","model","perform",
+    "model","perform","model","await_goal","infer","await_tools","model","perform","model","finish"]);
+  assert.deepEqual(trace[8].results,[{id:"open-1",revision:1},{id:"new-2",revision:2}]);
+  assert.deepEqual(trace[9],{op:"await_goal",id:"follow-3"});
+  assert.deepEqual(trace[12].results,[]);
+  assert.deepEqual(trace.at(-1),{op:"finish",decision:"answer"});
+});
+
+test("Stop, an invalid grant or a missing receipt cannot cause a fallback action",async()=>{
+  for(const mode of ["abort","lost","bad-grant","repeat-check"]){
+    const controller=new AbortController();
+    const calls=[];
+    await assert.rejects(runDesktopTurn({task:"An unrelated goal"},async call=>{
+      calls.push(call.op);
+      if(mode==="repeat-check") return call.op==="review"?{kind:"reviewed"}:{kind:"reconsider"};
+      if(call.op==="infer") return {kind:"await_tools",decision:"create_document"};
+      if(call.op==="await_tools"){
+        if(mode==="abort") controller.abort();
+        return {kind:"granted",turn:mode==="bad-grant"?0:1};
+      }
+      if(call.op==="model")return {kind:"function",name:"open_window",id:"x",args:{target:"control-1",activity:"Inspecting"}};
+      return {kind:"tool_result",id:"other",revision:1};
+    },controller.signal));
+    assert.equal(calls.filter(op=>op==="perform").length,mode==="lost"?1:0);
+  }
+});
