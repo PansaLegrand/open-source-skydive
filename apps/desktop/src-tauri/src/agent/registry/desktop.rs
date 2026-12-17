@@ -13,10 +13,7 @@ type Execute = fn(&str) -> Answer<Plan>;
 pub(in crate::agent) type Tool = Registration<Execute>;
 fn risk(plan: &Plan) -> RiskTier {
     match plan {
-        Plan::WindowAction {
-            tool: WindowTool::RequestSearchScope { .. },
-        }
-        | Plan::ReadWindow { .. }
+        Plan::ReadWindow { .. }
         | Plan::EditDraft { .. }
         | Plan::Answer { .. }
         | Plan::DraftMessage { .. }
@@ -69,7 +66,7 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
         ),
         "clarify" => (0, typed!(Clarify,question:String,candidates:Vec<String>)),
         "inspect_control" => (0, typed!(InspectControl,element_id:String)),
-        "request_search_scope" => (0, |raw| {
+        "request_search_scope" => (1, |raw| {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct Args {

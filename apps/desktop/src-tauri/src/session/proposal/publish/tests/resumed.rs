@@ -67,7 +67,7 @@ async fn only_a_reviewed_launch_binds_the_new_target_to_a_window_step() {
 }
 
 #[tokio::test]
-async fn search_review_is_never_automatic_or_an_image_effect() {
+async fn only_direct_search_is_automatic_and_never_an_image_effect() {
     for mode in [
         "typed",
         "voice",
@@ -89,6 +89,7 @@ async fn search_review_is_never_automatic_or_an_image_effect() {
         scope.advancing = mode == "progress";
         scope.voice_only = mode == "voice" || mode == "voice_question";
         scope.voice_task = mode == "voice";
+        scope.contextual = !scope.voice_only;
         if mode == "late" {
             lock_session(&rt).stop_all();
         }
@@ -109,7 +110,7 @@ async fn search_review_is_never_automatic_or_an_image_effect() {
         assert_eq!(result.is_ok(), supported);
         assert_eq!(s.reviews.search.is_some(), supported);
         assert!(s.reviews.pending_tool.is_none() && s.reviews.pending_action.is_none());
-        assert!(result.is_err() || result.unwrap().automatic.is_none());
+        assert!(result.is_err() || result.unwrap().automatic == Some(routine::Automatic::Search));
     }
 }
 
@@ -237,17 +238,20 @@ async fn hosted_search(headless: bool) {
     let plan = agent::feedback::replay(&settings, task, &ctx, &menu, plan)
         .await
         .unwrap();
-    assert_eq!(
-        plan,
-        Plan::WindowAction {
-            tool: agent::WindowTool::RequestSearchScope {
-                host: "www.youtube.com".into(),
-                query: "sport".into()
-            }
-        }
+    let Plan::WindowAction {
+        tool: agent::WindowTool::RequestSearchScope { host, query },
+    } = &plan
+    else {
+        panic!("Expected a direct public search")
+    };
+    assert_eq!(query, "sport");
+    assert!(
+        native::browser::search::Goal::for_request(host, query, task)
+            .unwrap()
+            .permits_home("www.youtube.com")
     );
     let reply = finish(&rt, scope, task.into(), Ok(completed(plan))).unwrap();
-    assert!(reply.automatic.is_none());
+    assert_eq!(reply.automatic, Some(routine::Automatic::Search));
     eprintln!("search proposal {}ms", start.elapsed().as_millis());
     #[cfg(debug_assertions)]
     eprintln!("meter {}", pi::trial::typed_receipt());
@@ -262,18 +266,16 @@ async fn hosted_search(headless: bool) {
             unreachable!()
         }
     } else {
-        search::execute(&rt, reply.id, Some(task.into()), &mut worker).await
+        search::execute(&rt, reply.id, None, &mut worker).await
     };
     eprintln!(
         "search result {result:?} total {}ms",
         start.elapsed().as_millis()
     );
     assert!(result.as_ref().is_ok_and(|r| r.verified));
-    assert!(
-        search::execute(&rt, reply.id, Some(task.into()), &mut worker)
-            .await
-            .is_err()
-    );
+    assert!(search::execute(&rt, reply.id, None, &mut worker)
+        .await
+        .is_err());
     let s = lock_session(&rt);
     assert!(!s.execution.issuing);
     assert_eq!(s.controller.state(), ControllerState::Idle);

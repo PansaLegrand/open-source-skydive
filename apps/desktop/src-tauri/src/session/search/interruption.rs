@@ -1,5 +1,5 @@
 //! Preserve the first reason a live operation stopped. This state is local
-//! to one review. It holds no text, raw input, key codes or window data.
+//! to one request. It holds no text, raw input, key codes or window data.
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
@@ -7,17 +7,7 @@ use std::{
 
 pub(super) const ACCESS: &str =
     "Global stop unavailable. Recheck access in Ink & diagnostics. No search was sent.";
-const EARLY: &str =
-    "Input detected during confirmation. No search was sent. Keep the pointer still after approving.";
 const LIMIT: Duration = Duration::from_secs(180);
-
-pub(super) fn ready(settled: Option<bool>) -> Result<(), &'static str> {
-    match settled {
-        Some(true) => Ok(()),
-        Some(false) => Err(EARLY),
-        None => Err(ACCESS),
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Cause {
@@ -72,10 +62,7 @@ impl Watch {
 mod tests {
     use super::*;
     #[test]
-    fn only_completed_approval_proceeds_and_input_never_rearms() {
-        assert_eq!(ready(None), Err(ACCESS));
-        assert_eq!(ready(Some(false)), Err(EARLY));
-        assert_eq!(ready(Some(true)), Ok(()));
+    fn takeover_is_latched_and_cannot_rearm() {
         let watch = Watch::default();
         assert!(watch.clear(Duration::ZERO, || Some(true)));
         assert_eq!(

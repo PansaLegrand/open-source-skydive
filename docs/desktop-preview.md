@@ -45,7 +45,7 @@ These builds are for local development. A self-signed identity provides continui
 
 ## Editor experiment
 
-Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. A spoken request for one blank can proceed directly through local preflight. Typed creation and proposed document text retain a review. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
+Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. Typing or speaking a direct request for one unsaved blank or a new document containing the exact non-sensitive text supplied can proceed through local preflight. Generated content still requires review. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
 
 After a successful creation, **Continue editing in** can appear for up to 30 seconds. It selects the new draft locally when its window and document identity still match. Submit a new request to share the selected context. If the draft was saved or changed windows, select the intended window again.
 

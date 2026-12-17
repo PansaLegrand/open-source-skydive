@@ -32,13 +32,10 @@ struct TurnScope {
 }
 
 impl TurnScope {
-    // A direct, app-list-only speech task already authorizes the routine
-    // creation of one unsaved blank. Never inherit this for generated text,
-    // other data sources, a continuation, or an unverified editor.
-    fn direct_blank(self, plan: &Plan) -> bool {
-        self.voice_only
-            && self.voice_task
-            && !self.contextual
+    // An initial typed or spoken task can create one new unsaved document.
+    // Only literal, non-sensitive text from this request can be inserted.
+    fn direct_document(self, plan: &Plan, task: &str) -> bool {
+        (!self.voice_only || (self.voice_task && !self.contextual))
             && self.speech_previous.is_none()
             && self.kind.is_none()
             && !self.reading
@@ -46,7 +43,9 @@ impl TurnScope {
             && !self.advancing
             && !self.continuing
             && !self.resumed_guide
-            && matches!(plan, Plan::CreateDocument { app, body: None } if native::editor::Open::supports(app))
+            && !native::privacy::sensitive(task)
+            && matches!(plan, Plan::CreateDocument { app, body } if native::editor::Open::supports(app)
+                && body.as_deref().is_none_or(|text| native::editor::valid_text(text) && task.contains(text)))
     }
 }
 

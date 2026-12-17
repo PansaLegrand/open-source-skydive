@@ -10,6 +10,8 @@ pub enum Automatic {
     FileReview,
     Blank,
     Launch,
+    Search,
+    Handoff,
     Window,
 }
 
@@ -59,6 +61,18 @@ impl Session {
                     }) =>
             {
                 Some(Automatic::Launch)
+            }
+            Plan::OpenForTask { app } if self.launch_matches(id, app) => Some(Automatic::Handoff),
+            Plan::WindowAction {
+                tool: WindowTool::RequestSearchScope { host, query },
+            } if self
+                .reviews
+                .search
+                .as_ref()
+                .is_some_and(|pending| pending.matches(self, id, host, query))
+                && self.execution.goal.initial() =>
+            {
+                Some(Automatic::Search)
             }
             Plan::WindowAction { tool }
                 if tool.width_app().is_none()

@@ -504,7 +504,7 @@ private func hotKeyHandler(
     more.isHidden = !idle || !expanded
     mic.glyph = listening ? .mute : .microphone
     let voiceHint = listening ? "Mute microphone" :
-      "Speak to Skydive. The configured model can receive final words, date, platform, app names and default browser and run routine tasks. Audio stays local."
+      "Speak to Skydive. The configured model can receive final words, date, platform, app names and default browser and run routine tasks. Requested public searches send terms to the named site. Audio stays local."
     mic.setAccessibilityLabel(voiceHint)
     mic.toolTip = voiceHint
       + (registration == nil ? "" : " (⌘⇧Space)")

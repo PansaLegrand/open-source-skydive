@@ -5,6 +5,10 @@ use skydive_controller::{ActionPermit, ActionPolicy, RiskTier};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
+mod gesture;
+#[cfg(target_os = "macos")]
+pub use gesture::Gesture;
+#[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
 mod win;

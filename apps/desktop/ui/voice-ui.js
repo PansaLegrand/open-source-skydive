@@ -349,14 +349,19 @@ export function bindVoiceUI(
   let spokenRequest = null;
   const reviewFirst = () => $("review-speech").checked;
 
+  function searchDisclosure() {
+    return state.session.capabilities.platform === "macos"
+      ? " Requested public searches send your terms to the named site." : "";
+  }
+
   function micDisclosure() {
     const s = state.session;
     if (!s.planner_connected) return "Voice stays on this device until you connect a model.";
-    if (approvedVoiceWindow(s)) return s.model + " receives your words, app list, approved window context and tool results.";
+    if (approvedVoiceWindow(s)) return s.model + " receives your words, app list, approved window context and tool results." + searchDisclosure();
     if (reviewFirst()) return "Review your words before sharing with " + s.model + ". Audio stays local.";
     return (
       s.model + " receives final words, local date, platform, installed app names and default browser. " +
-      "The model receives action results, capability and control states for follow-up steps. Routine tasks run automatically. Audio stays local."
+      "The model receives action results, capability and control states for follow-up steps. Routine tasks run automatically. Audio stays local." + searchDisclosure()
     );
   }
 
@@ -444,7 +449,7 @@ export function bindVoiceUI(
           : "Run a task or get an answer from " + review.model + "?";
         $("body").textContent = "“" + text + "”";
         $("details").textContent =
-          "Plan task with app list sends the transcript, local date, platform, installed app names and default browser. The model receives verified steps and control states. Supported actions can run automatically. " +
+          "Plan task with app list sends the transcript, local date, platform, installed app names and default browser. The model receives verified steps and control states. Supported actions can run automatically." + searchDisclosure() + " " +
           "Share text only sends just your words for an answer and cannot run actions. " +
           "Both stop listening. Audio, screen images and history stay private for these choices.";
         if (target && !target.token)
@@ -899,6 +904,7 @@ export function bindVoiceUI(
     renderVoiceScope,
     speechDisclosure,
     micDisclosure,
+    searchDisclosure,
     clearInterim,
     showInterim,
     revoke,

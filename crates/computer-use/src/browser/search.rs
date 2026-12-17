@@ -16,6 +16,7 @@ pub const UNKNOWN: &str = "Results unverified. Check the browser before trying a
 pub struct Goal {
     host: String,
     query: String,
+    allow_www: bool,
 }
 
 impl Goal {
@@ -36,6 +37,7 @@ impl Goal {
         Ok(Self {
             host,
             query: query.into(),
+            allow_www: false,
         })
     }
     // Argument provenance only. No local inference or choice of a website.
@@ -43,14 +45,57 @@ impl Goal {
         let domain = self.host.strip_prefix("www.").unwrap_or(&self.host);
         let short = domain.strip_suffix(".com");
         let text = request.to_lowercase();
-        let named = text
-            .split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
-            .map(|s| s.trim_end_matches('.'))
-            .any(|s| s == self.host || s == domain || Some(s) == short);
-        (named && text.contains(&self.query.to_lowercase()))
-            .then_some(())
-            .ok_or(INVALID)
+        if crate::privacy::sensitive(request) {
+            return Err(INVALID);
+        }
+        // Both the site and complete terms must occur in this request.
+        // A fragment of a longer word or the site's own name is insufficient.
+        let query = self.query.to_lowercase();
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let has_site = |part: &str| {
+            part.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
+                .map(|s| s.trim_end_matches('.'))
+                .any(|s| s == self.host || s == domain || Some(s) == short)
+        };
+        if !has_site(&text) {
+            return Err(INVALID);
+        }
+        let exact = text.match_indices(&query).any(|(index, matched)| {
+            let before = &text[..index];
+            let after = &text[index + matched.len()..];
+            !before.ends_with(word)
+                && !after.starts_with(word)
+                && (has_site(before) || has_site(after))
+        });
+        exact.then_some(()).ok_or(INVALID)
     }
+    // A bare service name can land on the standard www home page when
+    // Chrome follows the initial HTTPS redirect. Explicit hostnames stay
+    // exact. No other subdomain or later origin switch is eligible.
+    pub fn for_request(host: &str, query: &str, request: &str) -> Result<Self> {
+        let mut goal = Self::new(host, query)?;
+        goal.check_request(request)?;
+        let domain = goal.host.strip_prefix("www.").unwrap_or(&goal.host);
+        let full = format!("www.{domain}");
+        let text = request.to_lowercase();
+        let mut explicit = false;
+        for name in text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_'))) {
+            let name = name.trim_end_matches('.');
+            if name == full || name == domain {
+                if name != goal.host {
+                    return Err(INVALID);
+                }
+                explicit = true;
+            }
+        }
+        goal.allow_www = !explicit && goal.host == domain && domain.ends_with(".com");
+        Ok(goal)
+    }
+    pub fn permits_home(&self, candidate: &str) -> bool {
+        candidate == self.host
+            || (self.allow_www && candidate.strip_prefix("www.") == Some(self.host.as_str()))
+    }
+
     pub fn host(&self) -> &str {
         &self.host
     }
@@ -182,6 +227,29 @@ pub trait Driver {
 mod tests {
     use super::*;
     #[test]
+    fn service_names_only_allow_the_exact_initial_www_redirect() {
+        let site = Goal::for_request("example.com", "sport", "Find sport on Example.").unwrap();
+        assert!(site.permits_home("example.com"));
+        assert!(site.permits_home("www.example.com"));
+        for other in [
+            "other.org",
+            "example.com.example.org",
+            "example.com:443",
+            "account.example.com",
+            "www.www.example.com",
+            "user@example.com",
+        ] {
+            assert!(!site.permits_home(other));
+        }
+        let explicit =
+            Goal::for_request("example.com", "sport", "Find sport on example.com.").unwrap();
+        assert!(!explicit.permits_home("www.example.com"));
+        assert!(
+            Goal::for_request("www.example.com", "sport", "Find sport on example.com").is_err()
+        );
+    }
+
+    #[test]
     fn only_public_sites_and_current_request_words() {
         for bad in [
             "localhost",
@@ -196,6 +264,24 @@ mod tests {
         ] {
             assert!(Goal::new(bad, "sample").is_err());
         }
+        let sport = Goal::new("www.youtube.com", "sport").unwrap();
+        sport.check_request("Search SPORT on YouTube.").unwrap();
+        sport
+            .check_request("On youtube.com, find “sport”.")
+            .unwrap();
+        for invalid in [
+            "youtube sports",
+            "youtube passport",
+            "sport on notyoutube",
+            "sport on youtube.evil",
+            "password sport youtube",
+        ] {
+            assert!(sport.check_request(invalid).is_err());
+        }
+        assert!(Goal::new("www.youtube.com", "youtube")
+            .unwrap()
+            .check_request("Search youtube")
+            .is_err());
         let g = Goal::new("www.example.com", "山 & Sea").unwrap();
         g.check_request("find 山 & Sea on Example").unwrap();
         for bad in [

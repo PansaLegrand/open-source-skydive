@@ -1,0 +1,105 @@
+//! Point-in-time local input evidence. The all-events clock can reset when
+//! the active window changes even with no new keyboard or mouse event.
+use crate::Point;
+use std::time::{Duration, Instant};
+
+unsafe extern "C" {
+    fn skydive_motion_count() -> u32;
+    fn skydive_motion_age() -> f64;
+    fn skydive_discrete_age() -> f64;
+}
+
+#[derive(Clone)]
+pub struct Gesture {
+    start: Instant,
+    moves: u32,
+    pointer: Point,
+}
+
+pub struct InputChange {
+    pub discrete: bool,
+    pub movements: u32,
+    pub distance: f64,
+    pub last_move: Option<Duration>,
+}
+
+impl Gesture {
+    pub fn capture() -> Option<Self> {
+        let start = Instant::now();
+        // SAFETY: Quartz exposes an aggregate motion count, never key data.
+        let moves = unsafe { skydive_motion_count() };
+        let pointer = crate::cursor_position()?;
+        Some(Self {
+            start,
+            moves,
+            pointer,
+        })
+    }
+
+    pub fn change(&self) -> Option<InputChange> {
+        if !crate::macos::event_access() {
+            return None;
+        }
+        let after = crate::cursor_position()?;
+        let distance = (self.pointer.x - after.x).hypot(self.pointer.y - after.y);
+        if !distance.is_finite() {
+            return None;
+        }
+        // SAFETY: the bridge reads only event counts and elapsed seconds.
+        // Count catches movement away and back between two observations.
+        let movements = unsafe { skydive_motion_count() }.wrapping_sub(self.moves);
+        let last_move = if movements == 0 {
+            None
+        } else {
+            let age = Duration::try_from_secs_f64(unsafe { skydive_motion_age() }).ok()?;
+            Some(self.start.elapsed().saturating_sub(age))
+        };
+        let elapsed = self.start.elapsed().as_secs_f64();
+        let age = unsafe { skydive_discrete_age() };
+        if !age.is_finite() || age < 0. {
+            return None;
+        }
+        Some(InputChange {
+            discrete: age < elapsed,
+            movements,
+            distance,
+            last_move,
+        })
+    }
+
+    // Any actual movement or discrete input interrupts ongoing work.
+    pub fn check_input(&self) -> Option<bool> {
+        let input = self.change()?;
+        Some(input.quiet())
+    }
+}
+
+impl InputChange {
+    fn quiet(&self) -> bool {
+        !self.discrete && self.movements == 0 && self.distance == 0. && self.last_move.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_stationary_input_is_quiet_during_dispatch() {
+        let change = |discrete, movements, distance| InputChange {
+            discrete,
+            movements,
+            distance,
+            last_move: (movements > 0).then_some(Duration::ZERO),
+        };
+        assert!(change(false, 0, 0.).quiet());
+        for input in [
+            change(true, 0, 0.),
+            change(false, 1, 0.),
+            change(false, 2, 0.),
+            change(false, 0, 0.1),
+            change(false, 0, f64::NAN),
+        ] {
+            assert!(!input.quiet());
+        }
+    }
+}

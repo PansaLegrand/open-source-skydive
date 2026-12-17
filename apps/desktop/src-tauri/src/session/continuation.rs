@@ -41,8 +41,22 @@ impl LaunchTask {
 }
 
 impl Session {
-    // An app-first proposal can complete only the launch. Keep the Pi worker
-    // paused and leave the controller idle until this smaller goal is chosen.
+    // Only the explicit launch is routine. Preserve this task and check the
+    // exact worker, application and planner before resuming after launch.
+    pub(super) fn launch_matches(&self, id: u64, app: &str) -> bool {
+        self.execution.launch_task.as_ref().is_some_and(|task| {
+            task.turn == id
+                && !native::privacy::sensitive(&task.request)
+                && !native::privacy::sensitive(app)
+                && task.worker.task == task.request
+                && task.review.as_ref().is_some_and(|r| {
+                    r.app == app
+                        && r.expires > Instant::now()
+                        && r.scope == self.scope()
+                        && r.planner.ptr_eq(&Arc::downgrade(&self.settings))
+                })
+        })
+    }
     pub(super) fn offer_launch(
         &mut self,
         id: u64,

@@ -225,7 +225,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
           return "Pages is open.";
         }
         if (step?.answer?.plan.tool?.operation==="request_search_scope") {
-          assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});
+          assert.deepEqual(args, {id:step.id});
           return "Search results are open.";
         }
         if (step?.answer?.plan.kind!=="open_for_task" && Object.keys(args).join()!=="id")

@@ -373,7 +373,7 @@ function renderStatus() {
   else
     $("sharing").textContent =
       model + " receives your request, local date, platform, installed app names and default browser. " +
-      "Typing also shares " + ["recent turns", ...typed].join(", ") + ". The model receives action results, capability and control states. Routine actions run automatically.";
+      "Typing also shares " + ["recent turns", ...typed].join(", ") + ". The model receives action results, capability and control states. Routine actions run automatically." + voice.searchDisclosure();
 
   const reconId = state.session.pending_reconciliation_id;
   $("reconcile").hidden = reconId == null;

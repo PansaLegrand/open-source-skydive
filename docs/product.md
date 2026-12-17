@@ -10,6 +10,8 @@ You keep working in your app. A small symbol at the top of the screen gives you 
 
 **Design for the request “open a new doc in pages”.** The 0.6 panel asks someone to understand application launching, a window picker, several ways to interact, permissions and provider configuration before they know what will happen. In the target experience, the only thing they need to supply is the goal.
 
+**Direct searches.** “Search sport on YouTube” starts one signed-out search for those words. “How do I search on YouTube?” asks for guidance. Make the destination visible, let the user interrupt and ask only for missing information or sensitive access.
+
 **One voice request.** With a configured planner, starting the mic is the submit gesture for the next complete utterance. Show what the planner receives before speaking. “How do I open the browser?” gets an answer. “Open the browser.” requests one verified launch. Keep speech review available in Settings for narrower disclosure or a particular window. Never submit a hidden or restored transcript.
 
 ## Scope of the current preview

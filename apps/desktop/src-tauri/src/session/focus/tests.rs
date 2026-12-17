@@ -92,27 +92,28 @@ fn direct_tracking_latches_bystanders_title_motion_input_and_sample_loss() {
 }
 
 #[test]
-fn approval_release_can_share_a_clock_tick_but_real_takeover_survives_settling() {
-    let end = Duration::from_millis(115);
-    let ms = Duration::from_millis;
-    assert!(settled(end, ms(115), 0, 0., true));
-    let same_tick = end + Duration::from_micros(890);
-    assert!(settled(same_tick, ms(115), 0, 0., true));
-    assert!(!settled(same_tick, ms(115), 0, 0., false));
-    assert!(settled(end, ms(116), 0, 0., true));
-    assert!(settled(end, ms(5), 1, 1., true));
-    // A second or late movement, a cursor jump, or any discrete input fails.
-    for (age, count, distance, motion) in [
-        (110, 2, 0., true),
-        (110, 1, 1.1, true),
-        (4, 1, 0.5, true),
-        (110, 1, 0.5, false),
-        (115, 0, 0., false),
-        (120, 0, 2., true),
-        (112, 0, 0., true),
-        (120, 0, f64::NAN, true),
+fn idle_click_accepts_a_window_refresh_but_rejects_real_input() {
+    // Regression: the overall clock had reset while the cursor, mouse
+    // counter and every discrete input category remained unchanged.
+    assert!(settled(0, 0., false, None));
+    assert!(settled(1, 1., false, Some(Duration::from_millis(110))));
+    for (count, distance, discrete, when) in [
+        (2, 0., false, Some(80)),
+        (1, 1.1, false, Some(40)),
+        (1, 0.5, false, Some(111)),
+        (1, 0.5, true, Some(30)),
+        (0, 0., true, None),
+        (0, 2., false, None),
+        (1, 0., false, None),
+        (0, f64::NAN, false, None),
+        (0, 0., false, Some(1)),
     ] {
-        assert!(!settled(end, ms(age), count, distance, motion));
+        assert!(!settled(
+            count,
+            distance,
+            discrete,
+            when.map(Duration::from_millis)
+        ));
     }
 }
 

@@ -667,7 +667,9 @@ pub(super) async fn run(
                 && (!voice_only || voice_task) =>
         {
             let name = app.clone();
-            let prepare = ((kind == Some(Kind::Create) && contextual) || scope.direct_blank(&plan))
+            let initial_task = lock_session(&result_rt).execution.goal.initial();
+            let prepare = ((kind == Some(Kind::Create) && contextual)
+                || (initial_task && scope.direct_document(&plan, &input)))
                 && selected_window.is_none();
             tauri::async_runtime::spawn_blocking(move || {
                 if prepare {

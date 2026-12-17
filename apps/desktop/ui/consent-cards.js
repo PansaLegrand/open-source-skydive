@@ -1,4 +1,4 @@
-import { showSearchReview } from "./search-review.js";
+import { runSiteSearch } from "./search-review.js";
 import { showEditorRecovery } from "./editor-recovery.js";
 import { alignHint } from "./align.js";
 import { clearSourceEvidence, showAnswer } from "./answer-review.js";
@@ -107,7 +107,7 @@ export function bindConsentCards(
     return true;
   }
 
-  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = false, launchOnly = false } = {}) {
+  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = null, launchOnly = false } = {}) {
     if (state.issuing || state.busy || id !== state.proposalId) return;
     const draft = $("request").value;
     const generation = state.epoch;
@@ -117,7 +117,7 @@ export function bindConsentCards(
     cleanReview();
     status(
       search
-        ? "Searching in a separate Chrome window… Move the pointer or press Stop to interrupt."
+        ? "Searching " + search.host + " for “" + search.query + "” in signed-out Chrome… Move the pointer or press Stop to interrupt."
         : blank
           ? "Creating and checking the new document…"
           : appName
@@ -761,7 +761,7 @@ export function bindConsentCards(
     } else if (plan.kind === "edit_document_copy") {
       return showDocumentReview({ id, from: plan.from, to: plan.to });
     } else if (plan.kind === "window_action" && plan.tool?.operation === "request_search_scope") {
-      return showSearchReview(reply, originalTask, {
+      return runSiteSearch(reply, originalTask, {
         state, $, invoke, status, controls, resize, hasVoice, stopAll, choice, applyLaunch,
       });
     } else if (plan.kind === "window_action") {
@@ -793,6 +793,10 @@ export function bindConsentCards(
       if (!state.image && !hasVoice() && state.session.turn_id === id) {
         if (plan.kind === "open_app" && reply.automatic === "launch" && !reply.launch_review)
           return applyLaunch(id, { appName: plan.app });
+        if (plan.kind === "open_for_task" && reply.automatic === "handoff" &&
+            !reply.launch_review && originalTask && originalTask === (state.voiceDraft || $("request").value.trim()) &&
+            !state.hiddenComposer && !document.hidden && !state.session.private)
+          return applyLaunch(id, { appName: plan.app, reviewedTask: originalTask });
         if (
           plan.kind === "open_for_task" &&
           reply.launch_review === true &&

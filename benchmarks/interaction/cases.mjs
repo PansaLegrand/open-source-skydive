@@ -42,7 +42,7 @@ export const journeys = Object.freeze({
   "single": "one ordinary window action runs without a prompt or follow-up",
   "sequence": "two actions run without prompts and only after verified readback",
   "launch": "an exact app launch runs once without confirmation",
-  "launchReview": "a compound launch needs one original-task review before a separate window disclosure",
+  "launchReview": "routine searches and bound launches run once while new window disclosure stays separate",
   "guide": "pointing is read-only even when the target is actionable",
   "unbound": "a proposal without native dispatch eligibility cannot run",
   "doubleClick": "double click never schedules a duplicate and Stop wins",

@@ -27,6 +27,9 @@ impl Goal {
     pub(super) fn history(&self) -> Vec<Value> {
         self.completed.clone()
     }
+    pub(in crate::session) fn initial(&self) -> bool {
+        self.completed.is_empty() && self.pending.is_none()
+    }
     pub(super) fn room(&self) -> bool {
         self.completed.len() + 1 < MAX_SCOPES && self.pending.is_none()
     }
@@ -41,7 +44,6 @@ impl Goal {
                 name,
                 "answer"
                     | "draft_message"
-                    | "request_search_scope"
                     | "create_document"
                     | "open_for_task"
                     | "write_document"

@@ -2,6 +2,20 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.14
+
+**18 December 2026 · macOS · M1 / Core B.** A local WebView replay of the old search approval button returned a timestamp-only interruption on a real click. The system activity clock changed even though the motion count and pointer position stayed unchanged and no discrete input was detected. The [new guard](../crates/computer-use/src/focus/gesture.rs) checks specific device events during the search. The initial spoken or typed request now starts the supported public search directly. An unavailable OS capability still prevents dispatch.
+
+The [launcher replay](../benchmarks/interaction/launch-review.mjs) exercises speech and typing, no intermediate search choice, one native turn ID, stale and wrong action markers, editing, Stop, permission denial, rechecking and app handoff. The [native checks](../apps/desktop/src-tauri/src/session/search/tests.rs) check the query and site, single use, changed settings, interruption, verification and the unknown-result lock.
+
+| Kie Responses · gpt-6-sol · synthetic text only | Result | Reported tokens |
+|---|---|---:|
+| Initial desktop intent suite | 10/15 matched. The five search cases failed the original exact-host test. | 26,608 |
+| Five focused repeats | All five returned the correct terms and automatic search marker with youtube.com. The previous driver required www.youtube.com for the redirected home page. | 8,659 |
+| Full repeat after adding guarded initial www handling | 15/15 matched. All five search cases used the bare domain and were eligible for the expected www home page. Questions and negation returned answers. | 26,553 |
+
+These 35 paid calls checked decisions and publication. Cost was unavailable. No new website search, microphone recording or physical takeover trial was performed. The prior visible browser trial used a simulated approval. The full hands-free browser path remains a manual gate.
+
 ## Developer preview 0.7.3-dev.13
 
 **18 December 2026 · Mac · Core B/C.** The operator reported an interruption immediately after clicking **Search once**. The previous search timer started before a 220 ms pause. A click release in the same millisecond or a slight pointer movement could stop the search. The original event was not recorded. The old error path sampled input again after a failure and could obscure an unrelated error.

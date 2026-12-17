@@ -31,6 +31,7 @@ async fn live_desktop_intent() {
         ..Default::default()
     };
     let mut misses = Vec::new();
+    let searches_only = std::env::var_os("SKY_INTENT_SEARCH_ONLY").is_some();
     let cases = [
         ("open a new doc in pages", "pages"),
         ("Search sport in YouTube.", "search"),
@@ -60,6 +61,9 @@ async fn live_desktop_intent() {
         )
         .enumerate()
     {
+        if searches_only && expected != "search" {
+            continue;
+        }
         let rt = build_runtime();
         let scope = {
             let mut s = lock_session(&rt);
@@ -106,26 +110,50 @@ async fn live_desktop_intent() {
             result.map(|plan| {
                 let mut outcome = completed(plan);
                 if matches!(outcome.plan, Plan::OpenForTask { .. }) {
-                    outcome.launch_waiter = Some(pi::test_pause().0);
+                    let mut paused = pi::test_pause().0;
+                    paused.task = task.into();
+                    outcome.launch_waiter = Some(paused);
                 }
                 outcome
             }),
         );
         let s = lock_session(&rt);
+        if let Ok(r) = &reply {
+            if let Plan::WindowAction {
+                tool: agent::WindowTool::RequestSearchScope { host, query },
+            } = &r.plan
+            {
+                let name = match host.as_str() {
+                    "www.youtube.com" => "www",
+                    "youtube.com" => "apex",
+                    _ => "other",
+                };
+                println!(
+                    "intent_trial {i} host={name} terms={} staged={} auto={:?}",
+                    query.eq_ignore_ascii_case("sport"),
+                    s.reviews.search.is_some(),
+                    r.automatic
+                );
+            }
+        }
         let actual = match reply.as_ref().map(|r| &r.plan) {
             Ok(Plan::CreateDocument { app, body: None }) if app == "Pages" => "pages",
             Ok(Plan::CreateDocument { app, body: None }) if app == "TextEdit" => "textedit",
             Ok(Plan::OpenApp { app }) if app == "Google Chrome" => "launch",
             Ok(Plan::WindowAction {
                 tool: agent::WindowTool::RequestSearchScope { host, query },
-            }) if host == "www.youtube.com"
+            }) if native::browser::search::Goal::for_request(host, query, task)
+                .is_ok_and(|g| g.permits_home("www.youtube.com"))
                 && query.eq_ignore_ascii_case("sport")
-                && s.reviews.search.is_some() =>
+                && s.reviews.search.is_some()
+                && matches!(&reply,Ok(r) if r.automatic==Some(routine::Automatic::Search)) =>
             {
                 "search"
             }
             Ok(Plan::OpenForTask { app })
-                if app == "Google Chrome" && s.execution.launch_task.is_some() =>
+                if app == "Google Chrome"
+                    && s.execution.launch_task.is_some()
+                    && matches!(&reply,Ok(r) if r.automatic==Some(routine::Automatic::Handoff)) =>
             {
                 "handoff"
             }

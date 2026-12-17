@@ -1,11 +1,11 @@
-//! The WebView can accept exactly one native review. It cannot send a URL,
+//! The WebView echoes one current turn ID. It cannot send a URL,
 //! choose a browser profile or replace the operation or query at dispatch.
 use super::*;
 use native::browser::search::Goal;
 #[cfg(any(test, target_os = "macos"))]
 use native::browser::search::{Driver, Observation, Phase, CHANGED, UNKNOWN};
 
-const STALE: &str = "This search expired or changed. Review the request again.";
+const STALE: &str = "This search expired or changed. Ask again.";
 const UNAVAILABLE: &str =
     "A separate search window needs Google Chrome installed in Applications on a Mac.";
 pub(super) struct Pending {
@@ -17,14 +17,27 @@ pub(super) struct Pending {
     scope: Option<Scope>,
 }
 
+impl Pending {
+    fn current(&self, session: &Session, id: u64) -> bool {
+        self.turn == id
+            && self.expires > Instant::now()
+            && self.scope == session.scope()
+            && self.settings.ptr_eq(&Arc::downgrade(&session.settings))
+    }
+
+    pub(super) fn matches(&self, session: &Session, id: u64, host: &str, query: &str) -> bool {
+        self.current(session, id) && self.goal.host() == host && self.goal.query() == query
+    }
+}
+
 pub(super) fn stage(s: &mut Session, turn: u64, task: &str, host: &str, query: &str) -> Answer<()> {
-    let goal = Goal::new(host, query)?;
-    goal.check_request(task)?;
+    let goal = Goal::for_request(host, query, task)?;
     if !s.current(turn)
         || s.execution.issuing
         || s.target.capture.is_some()
         || s.controller.state() != ControllerState::Idle
         || s.reviews.search.is_some()
+        || !s.execution.goal.initial()
     {
         return Err(STALE);
     }
@@ -39,7 +52,7 @@ pub(super) fn stage(s: &mut Session, turn: u64, task: &str, host: &str, query: &
     Ok(())
 }
 
-fn take(s: &mut Session, id: u64, task: Option<&str>) -> Answer<Goal> {
+fn take(s: &mut Session, id: u64, supplied: Option<&str>) -> Answer<(Goal, String)> {
     if !s.current(id)
         || s.execution.issuing
         || s.execution.in_flight.is_some()
@@ -51,16 +64,11 @@ fn take(s: &mut Session, id: u64, task: Option<&str>) -> Answer<Goal> {
     {
         return Err(STALE);
     }
-    let review = s.reviews.search.take().ok_or(STALE)?;
-    if review.turn != id
-        || Some(review.request.as_str()) != task
-        || review.expires <= Instant::now()
-        || s.scope() != review.scope
-        || !review.settings.ptr_eq(&Arc::downgrade(&s.settings))
-    {
+    let pending = s.reviews.search.take().ok_or(STALE)?;
+    if supplied.is_some() || !pending.current(s, id) || !s.execution.goal.initial() {
         return Err(STALE);
     }
-    Ok(review.goal)
+    Ok((pending.goal, pending.request))
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -101,27 +109,19 @@ pub(super) async fn execute(
     task: Option<String>,
     worker: &mut impl Channel,
 ) -> Answer<pi::tools::Report> {
-    let (goal, cfg) = {
+    let (goal, task, cfg) = {
         let mut s = lock_session(rt);
-        let goal = take(&mut s, id, task.as_deref())?;
+        let (goal, task) = take(&mut s, id, task.as_deref())?;
         s.execution.issuing = true;
-        (goal, s.settings.clone())
+        (goal, task, s.settings.clone())
     };
     let _guard = IssuingGuard { rt: rt.clone() };
     if !native::browser::search::Chrome::installed() {
         return Err(UNAVAILABLE);
     }
-    // Finish the click before the first browser-planning call. Start
-    // strict observation *before* closing the gesture check so even input
-    // at the boundary invalidates the task. Never reset it during a search.
-    let gesture = focus::Confirmation::start().ok_or(interruption::ACCESS)?;
-    tokio::time::sleep(focus::Confirmation::INTERVAL).await;
-    let priority = native::focus::Priority::capture().map_err(|_| interruption::ACCESS)?;
-    let settled = gesture.finished();
-    if !lock_session(rt).current(id) {
-        return Err(CHANGED);
-    }
-    interruption::ready(settled)?;
+    // There is no approval click to wait for. Monitor actual input from
+    // the start of the operation, including every wait for the planner.
+    let priority = native::focus::Gesture::capture().ok_or(interruption::ACCESS)?;
     let start = Instant::now();
     let stop = interruption::Watch::default();
     let guard = stop.clone();
@@ -130,7 +130,7 @@ pub(super) async fn execute(
         rt: rt.clone(),
         turn: id,
         goal,
-        task: task.ok_or(STALE)?,
+        task,
         uninterrupted: move || guard.clear(start.elapsed(), || priority.check_input()),
     };
     let mut result = session.run(driver.clone(), worker, &*cfg).await;

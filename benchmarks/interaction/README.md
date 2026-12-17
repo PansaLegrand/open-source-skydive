@@ -38,7 +38,7 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Ask for two changes | Automatic second start only after verified readback. |
 | Double-click submit | No duplicate request and no action after Stop. |
 | Ask to open an app | One launch and no confirmation dialog. |
-| A question or compound task yields a proposed launch | Require the host’s review flag and a single **Open** choice bound to the unchanged request. Reject automatic, stale and repeated clicks. Sharing the opened window requires a separate decision. |
+| Submit a routine search or a bound launch | Dispatch a single turn automatically. Reject a stale call, wrong effect type, changed request or missing host authorization. Check the separate grant before disclosing new window contents. |
 | Ask for guidance | No execution request. |
 | Missing native dispatch eligibility | No action even with a valid-looking proposal. |
 | Stop before the first action settles | A stale completion cannot continue. |

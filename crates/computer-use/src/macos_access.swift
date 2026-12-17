@@ -54,13 +54,22 @@ public func skydiveMotionCount() -> UInt32 {
   CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
 }
 
-@_cdecl("skydive_only_motion")
-public func skydiveOnlyMotion(_ seconds: Double) -> Bool {
+@_cdecl("skydive_motion_age")
+public func skydiveMotionAge() -> Double {
+  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved)
+}
+
+@_cdecl("skydive_discrete_age")
+public func skydiveDiscreteAge() -> Double {
   let discrete: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel,
     .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
     .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
     .tabletPointer, .tabletProximity]
-  return skydiveEventAccess() && discrete.allSatisfy {
-    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) >= seconds
+  var earliest = Double.greatestFiniteMagnitude
+  for event in discrete {
+    let age = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: event)
+    guard age.isFinite, age >= 0 else { return -1 }
+    earliest = min(earliest, age)
   }
+  return earliest
 }

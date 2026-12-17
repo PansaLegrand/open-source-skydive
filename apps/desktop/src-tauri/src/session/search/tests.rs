@@ -49,7 +49,9 @@ fn live_search_menu() {
                         .and_then(|g| g.check_request(task))
                         .is_ok()
                     && if task == TASK {
-                        host == "www.youtube.com" && query == "sport"
+                        Goal::for_request(&host, &query, task)
+                            .is_ok_and(|g| g.permits_home("www.youtube.com"))
+                            && query == "sport"
                     } else {
                         host == "www.example.org" && query == "red kites"
                     }
@@ -63,7 +65,7 @@ fn live_search_menu() {
 }
 
 #[test]
-fn only_the_original_review_can_start_and_only_once() {
+fn only_the_bound_search_can_start_and_only_once() {
     for mode in 0..7 {
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
@@ -75,14 +77,14 @@ fn only_the_original_review_can_start_and_only_once() {
             0 => s.stop_all(),
             1 => s.reviews.search.as_mut().unwrap().expires = Instant::now(),
             2 => s.settings = Arc::new(Settings::default()),
-            3 => assert!(take(&mut s, id, None).is_err()),
+            3 => assert!(take(&mut s, id, Some(TASK)).is_err()),
             4 => assert!(take(&mut s, id, Some("edit")).is_err()),
             5 => {
                 s.begin_turn().unwrap();
             }
-            _ => assert_eq!(take(&mut s, id, Some(TASK)).unwrap().query(), "sport"),
+            _ => assert_eq!(take(&mut s, id, None).unwrap().0.query(), "sport"),
         }
-        assert!(take(&mut s, id, Some(TASK)).is_err());
+        assert!(take(&mut s, id, None).is_err());
     }
 }
 
@@ -400,8 +402,10 @@ pub(in crate::session) async fn headless(
     assert_eq!(task, TASK);
     let (goal, cfg) = {
         let mut s = lock_session(rt);
-        let goal = take(&mut s, id, Some(task))?;
-        assert_eq!(goal, Goal::new("www.youtube.com", "sport")?);
+        let (goal, request) = take(&mut s, id, None)?;
+        assert_eq!(request, task);
+        assert!(goal.permits_home("www.youtube.com"));
+        assert_eq!(goal.query(), "sport");
         s.execution.issuing = true;
         (goal, s.settings.clone())
     };

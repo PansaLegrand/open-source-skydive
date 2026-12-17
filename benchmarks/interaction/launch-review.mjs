@@ -91,12 +91,35 @@ export async function launchReview(t, fixture) {
 export async function searchReview(t, fixture) {
   const task = "search sport in youtube";
   const tool = { operation: "request_search_scope", host: "www.youtube.com", query: "sport" };
+  const result = { plan: { kind: "window_action", tool }, automatic: "search" };
+
+  for (const mode of ["typed", "voice", "late", "edit", "unbound", "wrong"]) {
+    const f = await fixture(t);
+    if (mode === "voice") {
+      await f.page.locator("#mic").click();
+      await f.eventually(() => f.state.listening);
+      await f.speak(task, true);
+    } else await f.submit(task);
+    if (mode === "late") await f.page.locator("#stop").click();
+    if (mode === "edit") await f.page.locator("#request").fill("Actually, leave it.");
+    await f.deliver(0, { ...result, automatic:
+      mode === "unbound" ? null : mode === "wrong" ? "launch" : "search" });
+    assert.equal(await f.button("Search once").count(), 0);
+    assert.equal(await f.page.locator("#review").isVisible(), false);
+    assert.deepEqual(f.permissions, []);
+    if (mode === "typed" || mode === "voice") {
+      await f.eventually(() => f.launches.length === 1);
+      assert.deepEqual(f.launches, [{ id: f.plans[0].id }]);
+      assert.equal(await f.page.locator("#result").innerText(), "Search results are open.");
+    } else assert.deepEqual(f.effects, []);
+  }
+
   for (const change of ["grant", "stop", "edit", "changed"]) {
     const f = await fixture(t, false);
     await f.page.locator("#mic").click();
     await f.eventually(() => f.state.listening);
     await f.speak(task, true);
-    await f.deliver(0, { plan: { kind: "window_action", tool } });
+    await f.deliver(0, result);
     assert.match(await f.page.locator("#heading").innerText(), /Global stop.*www.youtube.com/);
     assert.equal(await f.page.locator("#body").innerText(), "sport");
     assert.equal(await f.button("Search once").count(), 0);
@@ -104,74 +127,38 @@ export async function searchReview(t, fixture) {
     await f.button("Review Input Monitoring").click();
     await f.eventually(() => f.permissions.length === 1);
     assert.deepEqual(f.permissions, ["input"]);
-    const recheck = await f.button("Recheck access").elementHandle();
+    const recheck = await f.button("Recheck and search").elementHandle();
     await recheck.evaluate(b => b.onclick());
-    assert.equal(await f.button("Search once").count(), 0);
+    assert.deepEqual(f.effects, []);
     if (change === "stop") await f.page.locator("#stop").click();
     if (change === "edit") await f.page.locator("#request").fill("Other search");
     if (change === "changed") f.state.model = "Another model";
     f.state.capabilities.global_stop = true;
-    await recheck.evaluate(b => b.onclick());
+    await recheck.evaluate(b => Promise.all([b.onclick(), b.onclick()]));
     assert.equal(f.plans.length, 1);
-    assert.deepEqual(f.effects, []);
     if (change === "grant") {
-      await f.button("Search once").click();
       await f.eventually(() => f.launches.length === 1);
-      assert.deepEqual(f.launches, [{ id: f.plans[0].id, reviewedTask: task }]);
-    } else assert.equal(await f.button("Search once").count(), 0);
-  }
-
-  for (const mode of ["enter", "space", "blur", "stop"]) {
-    const f = await fixture(t);
-    await f.submit(task);
-    await f.deliver(0, { plan: { kind: "window_action", tool } });
-    const submit = f.button("Search once");
-    await submit.focus();
-    assert.match(await f.page.locator("#result").innerText(), /pointer still/);
-    const key = mode === "space" ? "Space" : "Enter";
-    await f.page.keyboard.down(key);
-    if (key === "Enter") await f.page.keyboard.down(key);
-    assert.equal(f.launches.length, 0);
-    if (mode === "blur") {
-      await f.button("Cancel").focus();
-      await submit.focus();
-    }
-    if (mode === "stop") await f.page.keyboard.press("Escape");
-    await f.page.keyboard.up(key);
-    if (mode === "enter" || mode === "space") {
-      await f.eventually(() => f.launches.length === 1);
-      assert.deepEqual(f.launches, [{ id: f.plans[0].id, reviewedTask: task }]);
-    } else assert.equal(f.effects.length, 0);
-  }
-
-  for (const mode of ["cancel", "edit", "accept", "voice"]) {
-    const f = await fixture(t);
-    if (mode === "voice") {
-      await f.page.locator("#mic").click();
-      await f.eventually(() => f.state.listening);
-      await f.speak(task, true);
-      await f.eventually(() => f.plans.length === 1);
-    } else await f.submit(task);
-    await f.deliver(0, { plan: { kind: "window_action", tool } });
-    const submit = await f.button("Search once").elementHandle();
-    assert.equal(await f.page.locator("#heading").textContent(), "Search www.youtube.com?");
-    assert.equal(await f.page.locator("#body").textContent(), "sport");
-    assert.match(await f.page.locator("#details").textContent(), /chooses each step/);
-    assert.deepEqual(f.effects, []);
-    if (mode === "cancel" || mode === "edit") {
-      if (mode === "edit") await f.input.fill("wait, change that");
-      else await f.button("Cancel").click();
-      await f.stopped();
-      await submit.evaluate(b => b.click());
-      assert.deepEqual(f.effects, []);
-    } else {
-      await submit.evaluate(b => Promise.all([b.onclick(), b.onclick()]));
-      assert.deepEqual(f.launches, [{id:f.plans[0].id, reviewedTask:task}]);
-    }
+      assert.deepEqual(f.launches, [{ id: f.plans[0].id }]);
+    } else assert.deepEqual(f.effects, []);
   }
 }
 
 export async function launchActions(t, fixture) {
+  for (const voice of [false, true]) {
+    const f = await fixture(t);
+    const task = "Open Pages and show me how to use its toolbar.";
+    if (voice) {
+      await f.page.locator("#mic").click();
+      await f.eventually(() => f.state.listening);
+      await f.speak(task, true);
+    } else await f.submit(task);
+    f.state.continuation_window = { id: 88, pid: 52, app_name: "Pages", title: "Untitled" };
+    await f.deliver(0, {plan: proposal.plan, automatic:"handoff", launch_review:false});
+    assert.deepEqual(f.launches, [{id:f.plans[0].id, reviewedTask:task}]);
+    assert.equal(await f.button("Open Pages").count(), 0);
+    assert.equal(f.plans.length, 1);
+    assert.equal(await f.button("Continue with labels").isVisible(), true);
+  }
   const f = await fixture(t);
   const task = "Open Pages and widen its window.";
   const { open } = await ask(f, task);

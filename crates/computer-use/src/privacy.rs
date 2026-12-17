@@ -13,7 +13,7 @@ pub(crate) fn marker(w: &WindowInfo) -> UiElement {
         value: None,
     }
 }
-pub(crate) fn sensitive(name: &str) -> bool {
+pub fn sensitive(name: &str) -> bool {
     let key = name
         .to_lowercase()
         .chars()

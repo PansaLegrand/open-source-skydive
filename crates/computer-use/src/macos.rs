@@ -227,7 +227,7 @@ unsafe fn dict_val(dict: *const c_void, key: &str) -> *const c_void {
 // Every action and input-age check still needs fresh effective access.
 static STOP_LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn event_access() -> bool {
+pub(crate) fn event_access() -> bool {
     // SAFETY: the native preflight takes no arguments and schedules no event delivery.
     let available = unsafe { skydive_event_access() };
     STOP_LISTENING.store(available, std::sync::atomic::Ordering::Release);

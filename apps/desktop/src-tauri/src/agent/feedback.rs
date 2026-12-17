@@ -38,6 +38,11 @@ impl Feedback {
         if name == self.original.decision() {
             return self.preserve;
         }
+        // Only a partial launch can recover the same explicitly requested
+        // public search. A refused permission cannot expose another site.
+        if name == "request_search_scope" {
+            return self.preserve && matches!(self.original, Plan::OpenForTask { .. });
+        }
         name != "inspect_control"
             && registration(name).is_ok_and(|tool| tool.allows(RiskTier::ReadOnly))
     }
@@ -105,7 +110,7 @@ mod tests {
     use crate::agent::Profile;
 
     #[test]
-    fn only_the_original_handoff_or_a_read_only_decision_survives() {
+    fn handoff_recovery_cannot_change_apps_or_invent_a_site_or_query() {
         let original = Plan::OpenForTask {
             app: "Browser".into(),
         };
@@ -157,6 +162,7 @@ mod tests {
         let check = Feedback::unavailable(&rejected, "scope denied");
         let menu = check.menu(&Menu::reference(Profile::Task));
         assert!(!menu.contains(&rejected));
+        assert!(!check.allowed("request_search_scope"));
         assert!(!menu.contains(&Plan::OpenApp {
             app: "other".into()
         }));

@@ -208,7 +208,10 @@ pub(super) fn finish(
             match &plan {
                 Plan::WindowAction { tool } if tool.width_app().is_some() => Some(Kind::Window),
                 Plan::CreateDocument { app, .. }
-                    if native::editor::Open::supports(app) && !scope.direct_blank(&plan) =>
+                    if native::editor::Open::supports(app)
+                        && !(scope.direct_document(&plan, &task)
+                            && s.execution.goal.initial()
+                            && (!contextual || s.scope().is_none())) =>
                 {
                     Some(Kind::Create)
                 }
@@ -521,7 +524,7 @@ pub(super) fn finish(
         && (grounded && !marks.is_empty() || marks.iter().any(|m| m.element_id.is_some()));
     Ok(ProposalReply {
         source_evidence,
-        launch_review: matches!(plan, Plan::OpenForTask { .. }),
+        launch_review: matches!(plan, Plan::OpenForTask { .. }) && automatic.is_none(),
         local_choices: local_choices && consent_card.is_none(),
         review: consent_card,
         id,
@@ -589,11 +592,11 @@ pub(super) mod tests {
         let mut voice = request(1);
         voice.voice_only = true;
         voice.contextual = false;
-        assert!(!voice.direct_blank(&blank));
+        assert!(!voice.direct_document(&blank, "new document"));
         voice.voice_task = true;
-        assert!(voice.direct_blank(&blank));
+        assert!(voice.direct_document(&blank, "new document"));
+        assert!(request(1).direct_document(&blank, "new document"));
         for other in [
-            request(1),
             TurnScope {
                 contextual: true,
                 ..voice
@@ -615,16 +618,25 @@ pub(super) mod tests {
                 ..voice
             },
         ] {
-            assert!(!other.direct_blank(&blank));
+            assert!(!other.direct_document(&blank, "new document"));
         }
-        assert!(!voice.direct_blank(&Plan::CreateDocument {
+        let draft = Plan::CreateDocument {
             app: app.into(),
-            body: Some("draft".into())
-        }));
-        assert!(!voice.direct_blank(&Plan::CreateDocument {
-            app: "Unknown".into(),
-            body: None
-        }));
+            body: Some("Hello".into()),
+        };
+        for mode in [voice, request(1)] {
+            assert!(mode.direct_document(&draft, "Write Hello in a new document"));
+            assert!(!mode.direct_document(&draft, "Write an introduction"));
+            assert!(!mode.direct_document(&draft, "Write my password Hello"));
+            assert!(!mode.direct_document(&blank, "New document for banking credentials"));
+        }
+        assert!(!voice.direct_document(
+            &Plan::CreateDocument {
+                app: "Unknown".into(),
+                body: None
+            },
+            "new document"
+        ));
 
         // Simulate a failed preflight, a question and a routine launch.
         // No actual editor, network access or action dispatch.
