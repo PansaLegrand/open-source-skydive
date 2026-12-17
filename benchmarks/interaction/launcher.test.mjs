@@ -7,7 +7,7 @@ import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typ
 import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
 import { searchForm } from "./search-form.mjs";
 import { launchReview, searchReview, launchActions } from "./launch-review.mjs";
-import { micActivity, micRestore } from "./voice-activity.mjs";
+import { micActivity, micRestore, micDefault, micRetire } from "./voice-activity.mjs";
 import { excerptEvidence, excerptMissing, excerptRetired, sourceDisclosure } from "./excerpt-evidence.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
@@ -297,6 +297,10 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
     }
     await notify("assist:update",{token,phase,message:phase==="done"?"Verified.":"Unverified."});
   }
+  // Opt in only for journeys testing the optional sharing controls.
+  async function reviewSpeech() {
+    await page.locator("#review-speech").evaluate(box=>{ box.checked=true; });
+  }
   async function speak(text,auto=false) {
     const prior=plans.length;
     const turn=++state.turn_id;
@@ -314,7 +318,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
     else await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,launches,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,eventually,
+  return {state,page,plans,starts,permissions,effects,launches,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,reviewSpeech,eventually,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
@@ -323,6 +327,8 @@ test(journeys.keyboardReview,t=>keyboardReview(t,fixture));
 test(journeys.keyboardStop,t=>keyboardStop(t,fixture));
 test(journeys.keyboardSetup,t=>keyboardSetup(t,fixture));
 test(journeys.keyboardPayload,t=>keyboardPayload(t,fixture));
+test(journeys.micDefault,t=>micDefault(t,fixture));
+test(journeys.micRetire,t=>micRetire(t,fixture));
 test(journeys.micActivity,t=>micActivity(t,fixture));
 test(journeys.micRestore,t=>micRestore(t,fixture));
 test(journeys.typedColdPages,t=>typedBlank(t,desktopFixture,false));
@@ -508,6 +514,7 @@ test(journeys.unknown,async t=>{
 
 test(journeys.speech,async t=>{
   const f=await fixture(t);
+  await f.reviewSpeech();
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
   const stale=await f.speak("Select the Blue Report");
@@ -526,6 +533,11 @@ test(journeys.speech,async t=>{
 
 test(journeys.private,async t=>{
   const f=await fixture(t);
+  await f.button("More options").click();
+  await f.page.locator("#settings").click();
+  await f.stopped();
+  await f.page.locator("#review-speech").check();
+  await f.page.keyboard.press("Escape");
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
   await f.speak("Select the Blue Report");
@@ -630,6 +642,7 @@ test(journeys.contextAccess,async t=>{
 
 test(journeys.micInterrupt,async t=>{
   const f=await fixture(t);
+  await f.reviewSpeech();
   await f.submit(goal);
   const interrupted=f.state.turn_id;
   await f.page.getByRole("button",{name:/Stop planning and speak/}).click();
@@ -653,6 +666,7 @@ test(journeys.micInterrupt,async t=>{
 
 test(journeys.micRestart,async t=>{
   const f=await fixture(t);
+  await f.reviewSpeech();
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
   await f.speak(goal);
@@ -702,6 +716,7 @@ test(journeys.micDenied,async t=>{
 
 test(journeys.micTerminal,async t=>{
   const f=await fixture(t,true,null,true);
+  await f.reviewSpeech();
   const mic=f.page.locator("#mic"), result=f.page.locator("#result");
   await mic.click();
   await f.page.locator("#voice-activity").waitFor();
@@ -813,6 +828,7 @@ test(journeys.micEdit,async t=>{
 
 async function speakWithHint(t) {
   const f=await fixture(t,true,{...hint});
+  await f.reviewSpeech();
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
   await f.speak("Select the Green Report.");
@@ -866,6 +882,7 @@ test(journeys.spokenNarrow,async t=>{
 
 test(journeys.rowConversation,async t=>{
   const f=await fixture(t);
+  await f.reviewSpeech();
   const phrases=["Find the second report.","Wait, the blue one."];
   for (const [index,name] of ["Green","Blue"].entries()) {
     await f.page.locator("#mic").click();
@@ -990,6 +1007,7 @@ test(journeys.piLaunch,{timeout:10000},async t=>{
 
 async function grantWindow(t) {
   const f=await fixture(t);
+  await f.reviewSpeech();
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
   await f.speak("Find the second report");
@@ -1105,10 +1123,11 @@ test(journeys.privacy,async t=>{
 async function proposeCard(f,kind,spoken){
   const task=kind==="create"?"open a new doc in pages":"Work on the selected window";
   if(spoken){
+    if (kind!=="create") await f.reviewSpeech();
     await f.page.locator("#mic").click();
     await eventually(()=>f.state.listening);
-    await f.speak(task);
-    await f.button(kind==="create"?"Plan task with app list":"Plan in Reports").click();
+    await f.speak(task,kind==="create");
+    if (kind!=="create") await f.button("Plan in Reports").click();
     await eventually(()=>f.plans.length===1);
   }else await f.submit(task);
   const id=f.plans[0].id;
@@ -1194,6 +1213,7 @@ test(journeys.retireReview,async t=>{
 
 test(journeys.spokenMove,async t=>{
   const f=await fixture(t);
+  await f.reviewSpeech();
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
   await f.speak("Move the fifteen screenshots into Review.");

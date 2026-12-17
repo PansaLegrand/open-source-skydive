@@ -213,7 +213,7 @@ export function bindVoiceUI(
     ++state.epoch;
     retireAssist();
     state.planning = false;
-    const keepText = onset && state.speechReview;
+    const keepText = onset && !!state.voiceDraft;
     cleanReview();
     // A false start still retires consent. Leave the prior wording editable,
     // never eligible for Enter, while we wait for a replacement.
@@ -238,7 +238,7 @@ export function bindVoiceUI(
     speech: "Speech detected. Pause when you finish.",
     transcribing: "Transcribing on this device…",
     unclear: "I couldn’t make out a request. Please speak again.",
-    review: "Speech recognized. Preparing your review…",
+    review: "Speech recognized…",
   };
   let quietTimer;
   let quietTurn = null;
@@ -344,6 +344,42 @@ export function bindVoiceUI(
     );
   }
 
+  // One explicit microphone start authorizes one fresh final for the
+  // displayed planner. A restored snapshot, partial or error cannot arm it.
+  let spokenRequest = null;
+  const reviewFirst = () => $("review-speech").checked;
+
+  function micDisclosure() {
+    const s = state.session;
+    if (!s.planner_connected) return "Voice stays on this device until you connect a model.";
+    if (approvedVoiceWindow(s)) return s.model + " receives your words, app list and approved window context.";
+    if (reviewFirst()) return "Review your words before sharing with " + s.model + ". Audio stays local.";
+    return (
+      s.model + " receives final words, local date, platform, installed app names and default browser. " +
+      "Routine tasks run automatically. Audio stays local."
+    );
+  }
+
+  function matchesPlanner(grant, snapshot) {
+    return (
+      !!grant &&
+      !snapshot.private &&
+      snapshot.planner_connected &&
+      grant.model === snapshot.model &&
+      grant.protocol === snapshot.protocol
+    );
+  }
+
+  async function startMic(session) {
+    const grant = session.planner_connected && !session.private && !reviewFirst()
+      ? { model: session.model, protocol: session.protocol }
+      : null;
+    spokenRequest = grant;
+    const started = await shell("voice", session.turn_id);
+    if (!started && spokenRequest === grant) spokenRequest = null;
+    return started;
+  }
+
   function renderSpeechCard(newFinal = false) {
     const card = currentSpeechCard(state.session);
     if (!card && state.speechReview) {
@@ -391,6 +427,25 @@ export function bindVoiceUI(
         state.proposalId = turn;
         const target = speechWindowOf(state.session) ?? spokenHint(state.session);
         const review = { card, model: state.session.model, target };
+        if (liveFinal && approvedVoiceWindow(state.session)) {
+          state.speechReview = review;
+          void shareSpeech(review, true, true, { kind: "continue", id: voiceScope.id });
+          break;
+        }
+        if (!reviewFirst()) {
+          const grant = spokenRequest;
+          if (!liveFinal || !matchesPlanner(grant, state.session)) {
+            state.proposalId = null;
+            status("Kept on this device. Speak again or edit the text.");
+            break;
+          }
+          // Never infer permission to share a window from a selected target
+          // or foreground hint. The native host consumes the exact final.
+          spokenRequest = null;
+          state.speechReview = review;
+          void shareSpeech(review, false, true, null, grant);
+          break;
+        }
         state.speechReview = review;
         $("review").hidden = false;
         $("heading").textContent = target
@@ -433,9 +488,6 @@ export function bindVoiceUI(
         }
         choice("Cancel", () => stopAll("Nothing was sent."));
         status("Nothing sent yet. Cancel keeps this request on your device.");
-        if (liveFinal && approvedVoiceWindow(state.session))
-          void shareSpeech(review, true, true, { kind: "continue", id: voiceScope.id });
-        else if (liveFinal && $("voice-plan").checked) void shareSpeech(review, false, true, null, true);
         break;
       }
       default:
@@ -449,7 +501,7 @@ export function bindVoiceUI(
     withLabels = false,
     planTask = false,
     sharing = null,
-    automatic = false,
+    automatic = null,
   ) {
     const { card, model } = review;
     const { turn, text } = card;
@@ -491,7 +543,7 @@ export function bindVoiceUI(
         state.hiddenComposer ||
         hasLocalDraft() ||
         ((sharing || automatic) && document.hidden) ||
-        (automatic && !$("voice-plan").checked) ||
+        (automatic && (reviewFirst() || !matchesPlanner(automatic, fresh))) ||
         (sharing?.kind === "continue" && !approvedVoiceWindow(fresh)) ||
         current?.turn !== turn ||
         current.text !== text ||
@@ -512,12 +564,13 @@ export function bindVoiceUI(
       }
       status(
         planTask
-          ? "Planning with transcript and app list…"
+          ? "Thinking…"
           : target
             ? "Stopping listening and asking for guidance…"
             : "Stopping listening and asking for a text reply…",
       );
       renderStatus();
+      controls();
       // Only explicit label consent carries a window. The host checks the
       // identity again. An invocation hint starts with no previous turns.
       const reply = await invoke("propose", {
@@ -547,7 +600,6 @@ export function bindVoiceUI(
         Number.isSafeInteger(reply.id)
       ) {
         voiceScope = { id: reply.id, model, protocol: next.protocol, target };
-        $("voice-plan").checked = false;
       }
       await showProposal(reply, text);
     } catch {
@@ -560,7 +612,7 @@ export function bindVoiceUI(
           ? "I couldn’t verify the window task. Nothing was run. Select the window or try again."
           : target
             ? "I couldn’t verify guidance for this window. Nothing was run."
-            : "I couldn’t get a text reply. Nothing was run.",
+            : "I couldn’t process this request. Your words are still here.",
         true,
       );
     } finally {
@@ -577,6 +629,7 @@ export function bindVoiceUI(
     if (payload?.phase === "onset") speaker.cancel();
     if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
     const { phase, turn, text } = payload;
+    if (phase === "resolved" && turn <= lastPresented) return;
     const visible = !state.hiddenComposer && !state.openingComposer && !document.hidden;
     const incoming = ["onset", "partial", "transcribing", "final"].includes(phase);
     if (phase !== "partial" || turn !== state.session.turn_id) clearInterim();
@@ -593,6 +646,7 @@ export function bindVoiceUI(
       (incoming && !next.listening)
     )
       return;
+    if (phase === "error" || phase === "muted") spokenRequest = null;
     if (phase === "partial" && (!text || next.speech_partial !== text || next.speech_card)) return;
     if (phase === "transcribing" && (hasLocalDraft() || state.planning || state.busy || state.issuing))
       return;
@@ -696,7 +750,7 @@ export function bindVoiceUI(
         return;
       if (!voiceEngine()) return voiceError(noVoice());
       status("Starting microphone…");
-      if (!(await shell("voice", state.session.turn_id))) return;
+      if (!(await startMic(state.session))) return;
       const fresh = await invoke("session_status").catch(() => null);
       if (generation !== state.epoch || revision !== state.speechRevision) return;
       if (
@@ -730,6 +784,8 @@ export function bindVoiceUI(
     if (state.planning) return interruptForVoice();
     const muting = !!hasVoice();
     if (!muting && !voiceEngine()) return voiceError(noVoice());
+    const displayed = state.session;
+    if (muting) spokenRequest = null;
     const revision = ++state.speechRevision;
     // Assist may already own a newer turn. Never toggle a stopped microphone
     // back on just because the renderer held an old listening snapshot.
@@ -755,7 +811,19 @@ export function bindVoiceUI(
       status("Send or clear your draft before starting voice.");
       return;
     }
-    if (await shell(muting ? "mute" : "voice", current.turn_id)) {
+    if (
+      !muting &&
+      (state.hiddenComposer ||
+        document.hidden ||
+        current.private ||
+        current.turn_id !== displayed.turn_id ||
+        (!reviewFirst() && !matchesPlanner(displayed, current) && current.planner_connected))
+    ) {
+      renderStatus();
+      controls();
+      return status("The session changed. Start the microphone again.");
+    }
+    if (await (muting ? shell("mute", current.turn_id) : startMic(current))) {
       const fresh = await invoke("session_status").catch(() => null);
       if (!fresh || fresh.turn_id < state.session.turn_id) return;
       state.session = fresh;
@@ -781,7 +849,7 @@ export function bindVoiceUI(
       : speechTaskEpoch === state.epoch && speechGuideEpoch === state.epoch
         ? "Planner input · transcript, local date, installed apps, default browser, recent turns, selected window labels, row names and control states"
         : speechTaskEpoch === state.epoch
-          ? "Planner input · transcript, local date, installed apps and default browser"
+          ? state.session.model + " · final words, local date, platform, installed app names and default browser"
           : speechGuideEpoch === state.epoch
             ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
             : "Planner input · current transcript only";
@@ -815,6 +883,7 @@ export function bindVoiceUI(
   }
 
   function revoke() {
+    spokenRequest = null;
     voiceScope = null;
     stoppedThrough = Math.max(stoppedThrough, state.session.turn_id);
     ++state.speechRevision;
@@ -844,6 +913,7 @@ export function bindVoiceUI(
     renderTranscript,
     renderVoiceScope,
     speechDisclosure,
+    micDisclosure,
     clearInterim,
     showInterim,
     revoke,

@@ -22,7 +22,6 @@ export function bindSettingsPanel(
   $("close").onclick = () => toggleSettings(false);
 
   async function connect(disconnect) {
-    $("voice-plan").checked = false;
     if (state.busy || state.issuing) return;
     const config = {
       protocol: $("protocol").value,
@@ -122,7 +121,6 @@ export function bindSettingsPanel(
           }
         : { action };
     $("credentials").reset();
-    $("voice-plan").checked = false;
     if (state.session.selected_window && !(await changeScope(null))) return;
     const generation = ++state.epoch;
     state.busy = true;

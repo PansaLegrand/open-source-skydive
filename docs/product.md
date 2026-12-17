@@ -10,6 +10,8 @@ You keep working in your app. A small symbol at the top of the screen gives you 
 
 **Design for the request “open a new doc in pages”.** The 0.6 panel asks someone to understand application launching, a window picker, several ways to interact, permissions and provider configuration before they know what will happen. In the target experience, the only thing they need to supply is the goal.
 
+**One voice request.** With a configured planner, starting the mic is the submit gesture for the next complete utterance. Show what the planner receives before speaking. “How do I open the browser?” gets an answer. “Open the browser.” requests one verified launch. Keep speech review available in Settings for narrower disclosure or a particular window. Never submit a hidden or restored transcript.
+
 ## Scope of the current preview
 
 Live assistance is the primary path. Offer local hints as speech develops. Only a stable final command can request a permit. A read-only model guide can use approved labels from one selected window. Saved document copies are a separate opt-in utility. A successful copy never substitutes for an unsaved edit in the working app. The [screen and voice benchmark](benchmarks.md#voice-and-screen-review) records which parts remain simulated.
@@ -93,4 +95,4 @@ The [Pages trial](first-task.md) and the [spoken correction trial](../ROADMAP.md
 
 Use the compact placement and interruptibility described in [OpenAI's Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) as design references. The symbol and interaction design here are independent. Do not assume access to another product's models, permissions or accounts. Compare other implementations on matched tasks, hardware and setup.
 
-The first release excludes unattended purchases, automatic sharing, broad always-on recording, arbitrary shell execution, agent-controlled permission changes and physical robotics. Long-running supervised work remains a [future acceptance case](company-billing.md).
+The first release excludes unattended purchases, background sharing without a request, broad always-on recording, arbitrary shell execution, agent-controlled permission changes and physical robotics. Long-running supervised work remains a [future acceptance case](company-billing.md).

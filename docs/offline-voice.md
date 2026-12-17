@@ -4,19 +4,21 @@ The development build uses automatic language detection for each Whisper utteran
 
 ## Try a useful request
 
+Check the configured model first. Each mic start permits a fresh request with your final words, local date, platform, installed app names and default browser. Model calls can incur charges. Microphone audio stays local.
+
 1. Open Open Source Skydive. Click the symbol and the microphone. On Mac you can also hover over the symbol or press Command Shift Space when registered. On Windows keep the model file beside the executable.
 2. Allow microphone access if you want to speak. Speak as soon as **Listening** appears. There is no five-second wait. Start in a quiet room. Use **Stop** on screen whenever possible if a spoken command is missed.
-3. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly so Skydive can transcribe the whole request.
-4. Review the final words and choose **Plan task with app list**. If you started from the compact symbol on Mac, click **Heard · Click to review** to open the request first. This stops listening and shares the final transcript and app inventory with the configured model. Check the proposed title and words before saving a new file.
+3. Say “How do I open the browser?” Pause briefly. Skydive should show a text answer and leave the browser alone.
+4. Start the mic again and say “Open the browser.” The agent should request the default browser once and report the result. Neither example requires a sharing choice.
 5. Try “Replace Draft with Final in my presentation.” Check the capitalization of both words before choosing a file. [Replacement is case-sensitive](document-copies.md). The app never overwrites a source.
 
 Say “Wait” to pause and continue. Saying “Stop” ends this session if recognized. Moving the pointer during a preview interrupts a pending window operation. A new speech onset revokes old work even before the next words are available. A change already sent to an app can still require inspection. Recognition can mishear background speech. It does not authenticate the speaker.
 
 ## When you see words but nothing opens
 
-Clicking the microphone in an open composer keeps it visible. The input cue distinguishes quiet, low input, sound, detected speech, decoding and unclear speech. A level is only feedback. A preview can change or disappear during decoding. After a complete request, look for **Mic on · Review your request**. The compact symbol also shows a shortened final for review. A fresh sound can invalidate that review immediately. If the app asks you to repeat, speak the entire request again.
+The compact mic opens the same request field as the main mic. Check the input cue for quiet, low input, sound detection, decoding or unclear speech. Provisional words may change. After a complete request the microphone stops and the agent responds. If the app asks you to repeat, speak the whole request again.
 
-By default **Plan task with app list** sends the reviewed words and app context to the configured planner. Use **Share text only** for a question. Neither simply speaking nor reopening an old review approves a request. The session option in Settings applies only to a fresh final while the composer is visible. The native review expires after 30 seconds. Stop and Mute retire it.
+A request heard while the composer was hidden stays on this device when reopened. A changed connection, Stop, Mute or a new utterance can invalidate the request. Without a planner, connect one in Settings and speak again. For control over individual disclosures, enable **Review speech before sending** in Settings. The native review expires after 30 seconds.
 
 ## When listening ends early
 
@@ -34,9 +36,9 @@ Sessions last up to 90 seconds. The microphone is off at launch. The recognizer 
 
 Whisper can show provisional words during a longer utterance. The first preview becomes eligible after one second. Later snapshots use the latest six seconds at most every 700 ms. When the utterance ends, a separate pass transcribes the complete command. This is incremental local decoding. Short commands may go straight to the final result.
 
-Interim words never choose a target. For a contextual task, **Plan in** the named window adds visible labels, row names, control states and recent turns. Review every proposed effect.
+Interim words never choose a target. With optional speech review enabled, **Plan in** the named window adds visible labels, row names, control states and recent turns. Review every proposed effect.
 
-For an unresolved final question, **Share text only** sends only the reviewed transcript to your configured planner. If you explicitly selected an identifiable window, **Guide with labels** can include its title, app, geometry, cursor and accessible control metadata after separate approval. Both choices stop listening. Neither includes audio, images or prior turns. The hosted voice and screen guide is a separate opt-in. There is no automatic cloud fallback or spoken reply.
+With optional speech review enabled, **Share text only** sends only the reviewed transcript to your configured planner. If you explicitly selected an identifiable window, **Guide with labels** can include its title, app, geometry, cursor and accessible control metadata after separate approval. Both choices stop listening. Neither includes audio, images or prior turns. The hosted voice and screen guide is a separate opt-in. There is no automatic cloud fallback or spoken reply.
 
 A Mac build without bundled weights uses Apple Speech when a supported offline English locale is available. That path also needs Speech Recognition permission. Windows without the local model supports typing. If a bundled file fails verification, restore the verified build. No failure silently starts a hosted recognition service.
 

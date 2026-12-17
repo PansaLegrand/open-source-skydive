@@ -288,8 +288,9 @@ export async function runLauncherSmoke(
   ) {
     throw Error("Launcher could access the isolated practice controller.");
   }
-  // Voice events are presentation-only. Replay them against an isolated
-  // snapshot, including a hidden target and an explicit text-only grant.
+  // Replay the optional review setting, including hidden and stale grants.
+  if ($("review-speech").checked) throw Error("Fresh voice requests should default to the agent.");
+  $("review-speech").checked = true;
   const initial = state.session;
   const wasHidden = state.hiddenComposer;
   const hadSymbol = state.hasSymbol;
@@ -530,8 +531,7 @@ export async function runLauncherSmoke(
     replay.shared.previewId !== null ||
     "speechWindow" in replay.shared ||
     $("body").textContent !== "Text reply" ||
-    $("actions").childElementCount !== 1 ||
-    $("actions").firstElementChild?.textContent !== "Clear"
+    $("actions").childElementCount !== 0
   )
     throw Error("Text-only consent did not stay bound to the one reviewed question.");
   await askAbout({ ...target, bounds: { x: 45 }, is_focused: true });
@@ -630,6 +630,7 @@ export async function runLauncherSmoke(
   state.hiddenComposer = wasHidden;
   state.hasSymbol = hadSymbol;
   voice.resetReplay();
+  $("review-speech").checked = false;
   state.voiceDraft = "";
   cleanReview();
   renderStatus();

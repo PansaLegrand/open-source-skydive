@@ -788,32 +788,35 @@ fn live_intent() {
         .enable_all()
         .build()
         .unwrap();
+    let mut misses = Vec::new();
     for (task, expected) in [
+        ("open browser", "browser"),
+        ("Open the browser.", "browser"),
+        ("How do I open the browser?", "answer"),
         (
-            "open browser",
-            Plan::OpenApp {
-                app: "Safari".into(),
-            },
+            "What is the difference between a browser and a search engine?",
+            "answer",
         ),
-        (
-            "open a new doc in pages",
-            Plan::CreateDocument {
-                body: None,
-                app: "Pages".into(),
-            },
-        ),
-        (
-            "帮我打开谷歌浏览器",
-            Plan::OpenApp {
-                app: "Google Chrome".into(),
-            },
-        ),
+        ("open a new doc in pages", "blank"),
+        ("How do I open a new document in Pages?", "answer"),
+        ("帮我打开谷歌浏览器", "chrome"),
     ] {
         let start = std::time::Instant::now();
         let result = rt.block_on(plan(&cfg, task, &[], &ctx, None, None, |_| {}));
-        println!("{}: {:?} in {:?}", task, result, start.elapsed());
-        assert_eq!(result, Ok(expected));
+        let outcome = match result {
+            Ok(Plan::OpenApp { app }) if app == "Safari" => "browser",
+            Ok(Plan::OpenApp { app }) if app == "Google Chrome" => "chrome",
+            Ok(Plan::CreateDocument { app, body: None }) if app == "Pages" => "blank",
+            Ok(Plan::Answer { text }) if !text.trim().is_empty() => "answer",
+            Ok(_) => "other",
+            Err(_) => "unavailable",
+        };
+        println!("{task} -> {outcome} in {:?}", start.elapsed());
+        if expected != outcome {
+            misses.push(task);
+        }
     }
+    assert!(misses.is_empty(), "Misses: {misses:?}");
 }
 
 #[test]

@@ -56,26 +56,15 @@ export async function micActivity(t, fixture) {
   assert.match(await cue.innerText(), /Transcribing/);
   finalCard(state, request);
   await update("resolved");
-  const task = f.button("Plan task with app list");
-  await task.waitFor();
+  await f.eventually(() => f.plans.length === 1);
   await notify("handsfree:activity", { turn, activity: "unclear" });
   await page.clock.fastForward(2500);
   assert.equal(await cue.isVisible(), false);
-  assert.match(await mode.innerText(), /Mic on.*Review/);
+  assert.match(await mode.innerText(), /Working/);
   assert.equal(await field.inputValue(), request);
-  assert.equal(await page.locator("#body").innerText(), "“" + request + "”");
-  const disclosure = await page.locator("#details").innerText();
-  assert.match(disclosure, /installed app names and default browser.*actions can run automatically/);
-  assert.match(disclosure, /Share text only sends just your words.*cannot run actions/);
-  assert.doesNotMatch(disclosure, /Only this text is sent/);
-  assert.match(await page.locator("#result").innerText(), /Nothing sent yet/);
-  assert.equal(await page.locator("#actions .primary").count(), 1);
-  assert.equal(await page.locator("#actions .primary").innerText(), "Plan task with app list");
-  assert.equal(await f.button("Share text only").isVisible(), true);
-  assert.equal(await task.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight), true);
-  assert.equal(f.plans.length, 0);
-  await task.click();
-  await f.eventually(() => f.plans.length === 1);
+  assert.equal(await page.locator("#review").isVisible(), false);
+  assert.equal(await page.locator("#actions button").count(), 0);
+  assert.equal(f.state.listening, false);
   assert.deepEqual(f.plans[0].args, {
     task: request,
     image: null,
@@ -86,14 +75,95 @@ export async function micActivity(t, fixture) {
   });
   await f.deliver(0, {
     plan: { kind: "create_document", app: "Pages" },
-    review: { kind: "create", target: "Pages", detail: "One blank document." },
+    automatic: "blank",
   });
-  await f.button("Create document").waitFor();
-  await page.keyboard.press("Escape");
-  await f.stopped();
-  await notify("handsfree:activity", { turn, activity: "sound" });
-  assert.equal(await cue.isVisible(), false);
-  assert.equal(f.effects.length + f.starts.length, 0);
+  await f.eventually(() => f.launches.length === 1);
+  assert.deepEqual(f.launches, [{ id: f.plans[0].id }]);
+  await update("resolved");
+  assert.equal(f.plans.length, 1);
+  assert.equal(f.effects.length, 1);
+}
+
+export async function micDefault(t, fixture) {
+  // The compact native symbol and the open composer enter the same path.
+  for (const compact of [true, false]) {
+    const f = await fixture(t, true, { app_name: "Private", title: "Secret", token: 7, remaining_ms: 1200 }, true);
+    const { page, state, notify } = f;
+    const mic = page.locator("#mic");
+    const disclosure = await page.locator("#sharing").innerText();
+    assert.match(disclosure, /Offline test planner/);
+    assert.match(disclosure, /installed app names/);
+    if (compact) {
+      await f.button("Collapse Skydive").click();
+      await f.eventually(() => f.audio.collapsed);
+      await notify("symbol:open", { voice_turn: state.turn_id - 1 });
+      assert.deepEqual(f.audio.starts, []);
+      await notify("symbol:open", { voice_turn: state.turn_id });
+    } else await mic.click();
+    await f.eventually(() => state.listening);
+    const task = compact ? "Open the browser." : "How do I open the browser?";
+    const turn = await f.speak(task, true);
+    assert.deepEqual(f.plans[0].args, {
+      task, speechPlan: true, speechTurn: turn, expectedTurn: turn, image: null, previewId: null,
+    });
+    assert.equal(state.listening, false);
+    assert.equal(await page.locator("#review").isVisible(), false);
+    assert.doesNotMatch(await page.locator("main").innerText(), /Cancel|Esc|Plan task|Share text|Secret/);
+    await notify("handsfree:update", { turn, phase: "resolved" });
+    if (compact) {
+      await f.deliver(0, { plan: { kind: "open_app", app: "Safari" }, automatic: "launch" });
+      await page.getByText("Browser is open.", { exact: true }).waitFor();
+      assert.deepEqual(f.launches, [{ id: f.plans[0].id }]);
+    } else {
+      await f.deliver(0, { plan: { kind: "answer", text: "Click Safari in the Dock." } });
+      assert.equal(await page.locator("#body").innerText(), "Click Safari in the Dock.");
+      assert.equal(await page.locator("#heading").innerText(), "Skydive");
+      assert.equal(await page.locator("#actions button").count(), 0);
+      assert.equal(await page.locator("#stop").isVisible(), false);
+      assert.equal(f.effects.length + f.starts.length, 0);
+    }
+    assert.equal(f.plans.length, 1);
+    assert.equal(f.audio.starts.length, 1);
+  }
+}
+
+export async function micRetire(t, fixture) {
+  for (const change of ["offline", "identity", "protocol", "hidden", "stop", "edit", "interrupt"]) {
+    const f = await fixture(t, true, null, true);
+    const { page, state, notify } = f;
+    await page.locator("#mic").click();
+    await f.eventually(() => state.listening);
+    const task = "Open the browser.";
+    if (change === "offline") state.planner_connected = false;
+    if (change === "identity") state.model = "Other";
+    if (change === "protocol") state.protocol = "other";
+    if (change === "hidden") {
+      await f.button("Collapse Skydive").click();
+      await f.eventually(() => f.audio.collapsed);
+    }
+    const turn = ++state.turn_id;
+    finalCard(state, task);
+    await notify("handsfree:update", { turn, phase: "resolved" });
+    if (["stop", "edit", "interrupt"].includes(change)) {
+      await f.eventually(() => f.plans.length === 1);
+      if (change === "edit") await page.locator("#request").fill("Actually, leave it.");
+      if (change === "stop") await page.locator("#stop").click();
+      if (change === "interrupt") await page.locator("#mic").click();
+      await f.stopped();
+      await f.deliver(0, { plan: { kind: "open_app", app: "Safari" }, automatic: "launch" });
+      if (change === "interrupt") {
+        await f.eventually(() => state.listening);
+        await f.speak("What is Safari?", true);
+        await f.deliver(1, { plan: { kind: "answer", text: "A web browser." } });
+        assert.equal(await page.locator("#body").innerText(), "A web browser.");
+      }
+    } else {
+      await notify("symbol:open", "type");
+      assert.equal(await page.locator("#request").inputValue(), task);
+      assert.equal(f.plans.length, 0);
+    }
+    assert.equal(f.effects.length + f.starts.length, 0);
+  }
 }
 
 export async function micRestore(t, fixture) {
@@ -101,11 +171,6 @@ export async function micRestore(t, fixture) {
   const { page, state, notify } = f;
   const field = page.locator("#request");
   const cue = page.locator("#voice-activity");
-  await f.button("More options").click();
-  await page.locator("#settings").click();
-  await f.stopped();
-  await page.locator("#voice-plan").check();
-  await page.keyboard.press("Escape");
   await page.locator("#mic").click();
   await cue.waitFor();
   await f.button("Collapse Skydive").click();
@@ -116,14 +181,13 @@ export async function micRestore(t, fixture) {
   finalCard(state, request);
   await notify("symbol:open", "type");
   await notify("handsfree:update", { turn: old, phase: "resolved" });
-  const stale = await f.button("Plan task with app list").elementHandle();
+  assert.equal(await page.locator("#actions button").count(), 0);
   assert.equal(await field.inputValue(), request);
   assert.equal(f.plans.length, 0);
   const turn = ++state.turn_id;
   state.speech_card = null;
   state.voice_activity = "speech";
   await notify("handsfree:update", { turn, phase: "onset" });
-  await stale.evaluate((button) => button.click());
   state.voice_activity = "unclear";
   await notify("handsfree:update", { turn, phase: "listening" });
   assert.match(await cue.innerText(), /speak again/);

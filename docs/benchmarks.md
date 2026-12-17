@@ -2,6 +2,14 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.7
+
+**17 December 2026 · macOS · M1 voice submission.** The [launcher replay](../benchmarks/interaction/voice-activity.mjs) drives the actual composer with synthetic microphone events and simulated native IPC. All 73 interaction cases passed. Both microphone entry points use the same task path. The browser command produced one simulated launch, the how-to question displayed an answer with zero effects, and the exact B10 final requested one simulated blank. The tests also cover a stale shortcut, a hidden final, edits, Stop, replacement speech, a changed planner and optional narrower sharing. Native tests keep failed blank preflight, generated text and wider scopes out of direct dispatch.
+
+[Seven paid Kie Responses probes](../apps/desktop/src-tauri/src/agent/tests.rs) used gpt-6-sol, synthetic text and a synthetic Mac inventory with Safari as the default. Seven first attempts returned the expected plan type and target. “open browser” and “Open the browser.” chose Safari in 9.43 and 6.15 seconds. The browser how-to and browser versus search engine questions returned text in 8.13 and 6.61 seconds. “open a new doc in pages” proposed an empty Pages document in 5.96 seconds, while the Pages how-to returned text in 5.68 seconds. “帮我打开谷歌浏览器” chose Google Chrome in 7.01 seconds. This probe did not score answer quality or expose usage and cost. It ran no desktop actions.
+
+Physical microphone, browser, Pages, interruption and Windows trials remain pending. Neither simulation nor model output counts toward M1 or the physical ledger.
+
 ## Developer preview 0.7.3-dev.5
 
 **17 December 2026 · Apple Silicon Mac · Core B/C development checks.** The exact task was `search sport in youtube`. One paid Kie Responses text probe used a synthetic app list and the normal native tool registration. Its four requests selected the expected search twice and answered the how-to and negated variants without an action. Durations were 7.49, 11.74, 6.06 and 7.63 seconds in test order. A separate combined run used one more paid call, the native publication path, simulated approval and a real visible signed-out Chrome session. The search proposal took 9.64 seconds and the verified result took 23.60 seconds total. The native review rejected reuse. No usage or cost figures were exposed by this harness. The combined run did not drive a physical click or microphone.

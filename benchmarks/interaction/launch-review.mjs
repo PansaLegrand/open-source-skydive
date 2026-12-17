@@ -7,8 +7,7 @@ async function ask(f, task, spoken = false) {
   if (spoken) {
     await f.page.locator("#mic").click();
     await f.eventually(() => f.state.listening);
-    await f.speak(task);
-    await f.button("Plan task with app list").click();
+    await f.speak(task, true);
     await f.eventually(() => f.plans.length === 1);
   } else await f.submit(task);
   await f.deliver(0, proposal);
@@ -97,8 +96,7 @@ export async function searchReview(t, fixture) {
     if (mode === "voice") {
       await f.page.locator("#mic").click();
       await f.eventually(() => f.state.listening);
-      await f.speak(task);
-      await f.button("Plan task with app list").click();
+      await f.speak(task, true);
       await f.eventually(() => f.plans.length === 1);
     } else await f.submit(task);
     await f.deliver(0, { plan: { kind: "window_action", tool } });

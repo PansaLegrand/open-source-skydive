@@ -189,7 +189,9 @@ pub(super) fn finish(
         {
             match &plan {
                 Plan::WindowAction { tool } if tool.width_app().is_some() => Some(Kind::Window),
-                Plan::CreateDocument { app, .. } if native::editor::Open::supports(app) => {
+                Plan::CreateDocument { app, .. }
+                    if native::editor::Open::supports(app) && !scope.direct_blank(&plan) =>
+                {
                     Some(Kind::Create)
                 }
                 Plan::EditDraft { .. } => Some(Kind::Edit),
@@ -534,6 +536,84 @@ pub(super) mod tests {
             reading: false,
             contextual: true,
             has_image: false,
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[tokio::test]
+    async fn ordinary_speech_is_one_task_without_extra_window_or_document_authority() {
+        let app = if cfg!(windows) { "Notepad" } else { "Pages" };
+        let blank = Plan::CreateDocument {
+            app: app.into(),
+            body: None,
+        };
+        let mut voice = request(1);
+        voice.voice_only = true;
+        voice.contextual = false;
+        assert!(!voice.direct_blank(&blank));
+        voice.voice_task = true;
+        assert!(voice.direct_blank(&blank));
+        for other in [
+            request(1),
+            TurnScope {
+                contextual: true,
+                ..voice
+            },
+            TurnScope {
+                has_image: true,
+                ..voice
+            },
+            TurnScope {
+                continuing: true,
+                ..voice
+            },
+            TurnScope {
+                reading: true,
+                ..voice
+            },
+            TurnScope {
+                advancing: true,
+                ..voice
+            },
+        ] {
+            assert!(!other.direct_blank(&blank));
+        }
+        assert!(!voice.direct_blank(&Plan::CreateDocument {
+            app: app.into(),
+            body: Some("draft".into())
+        }));
+        assert!(!voice.direct_blank(&Plan::CreateDocument {
+            app: "Unknown".into(),
+            body: None
+        }));
+
+        // Simulate a failed preflight, a question and a routine launch.
+        // No actual editor, network access or action dispatch.
+        for (plan, automatic) in [
+            (blank, None),
+            (
+                Plan::Answer {
+                    text: "Use the Dock.".into(),
+                },
+                None,
+            ),
+            (
+                Plan::OpenApp {
+                    app: "Browser".into(),
+                },
+                Some(routine::Automatic::Launch),
+            ),
+        ] {
+            let rt = build_runtime();
+            let mut s = lock_session(&rt);
+            voice.id = s.begin_turn().unwrap();
+            s.execution.in_flight = Some((voice.id, tokio::spawn(async {}).abort_handle()));
+            drop(s);
+            let reply = finish(&rt, voice, "spoken task".into(), Ok(completed(plan))).unwrap();
+            assert_eq!(reply.automatic, automatic);
+            assert!(reply.review.is_none());
+            let s = lock_session(&rt);
+            assert!(s.history.is_empty() && s.reviews.blank.is_none());
         }
     }
 

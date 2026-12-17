@@ -84,7 +84,7 @@ pub fn position(window: &WebviewWindow, width: f64) {
         ));
     }
 }
-fn show(app: &AppHandle, kind: &str) {
+fn show(app: &AppHandle, kind: impl serde::Serialize + Clone) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
@@ -248,27 +248,21 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                 match event {
                     1 => show(&host, "type"),
                     2 => {
-                        // Only a visible, interactive field can arbitrate an
-                        // in-progress edit. A hidden field is never required
-                        // for starting or processing ordinary voice commands.
-                        if session::lock_session(&control).voice.handsfree.is_none() {
-                            if OPEN.load(Ordering::Acquire) {
-                                let _ = host.emit_to("main", "symbol:voice-request", turn);
-                                continue;
-                            }
-                            if PROTECTED_DRAFT.load(Ordering::Acquire) {
-                                show(&host, "type");
-                                let _ = host.emit_to(
-                                    "main",
-                                    "symbol:notice",
-                                    "Finish or clear the draft before starting voice.",
-                                );
-                                continue;
-                            }
-                        }
-                        let result = session::toggle_handsfree(&host, &control, Some(turn));
-                        if let Err(reason) = result {
-                            session::handsfree::failure(&host, &control, turn, reason);
+                        // The visible composer owns the microphone gesture and its
+                        // disclosure. Only the original turn can start listening.
+                        if session::lock_session(&control).voice.handsfree.is_some() {
+                            session::mute_handsfree(&host, &control);
+                        } else if OPEN.load(Ordering::Acquire) {
+                            let _ = host.emit_to("main", "symbol:voice-request", turn);
+                        } else if PROTECTED_DRAFT.load(Ordering::Acquire) {
+                            show(&host, "type");
+                            let _ = host.emit_to(
+                                "main",
+                                "symbol:notice",
+                                "Finish or clear the draft before starting voice.",
+                            );
+                        } else {
+                            show(&host, serde_json::json!({ "voice_turn": turn }));
                         }
                     }
 

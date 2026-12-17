@@ -166,7 +166,11 @@ async function showComposer(kind) {
     renderStatus();
     controls();
   }
-  if (kind === "settings" && !state.busy && !state.assisting && !hasVoice() && state.livePhase === "idle") {
+  if (Number.isSafeInteger(kind?.voice_turn)) {
+    // A compact mic gesture opens the same composer as a direct mic click.
+    // A queued gesture cannot restart listening after the turn changes.
+    if (current && current.turn_id === kind.voice_turn) voice.requestVoice({ payload: kind.voice_turn });
+  } else if (kind === "settings" && !state.busy && !state.assisting && !hasVoice() && state.livePhase === "idle") {
     menu(false);
     toggleSettings(true);
   } else if (
@@ -269,7 +273,7 @@ function renderCapabilities() {
   const pills = [
     ["Controls", c.accessibility],
     ["Capture", c.screen_capture],
-    ["Esc×2", c.global_stop],
+    ["Global stop", c.global_stop],
   ];
   const el = $("caps");
   el.replaceChildren();
@@ -312,7 +316,6 @@ $("privacy").onclick = async () => {
   }
   try {
     state.session = await invoke("private_handoff", { expected: state.session.turn_id, resume });
-    $("voice-plan").checked = false;
     voice.revoke();
     cleanReview();
     renderStatus();
@@ -342,7 +345,6 @@ function renderStatus() {
     $("mode").textContent = "Model setup";
   }
 
-  $("voice-plan").disabled = !state.session.planner_connected;
   $("connected").textContent = state.session.planner_connected
     ? `Configured (${state.session.model} · ${state.session.protocol === "responses" ? "Responses" : "Chat"})${state.session.has_key ? " · key in memory." : " · no key."}`
     : "Connect a model for natural requests. Practice works offline.";
@@ -353,7 +355,6 @@ function renderStatus() {
     selected.add(new Option(windowTitle(win), String(win.id)));
   }
   selected.value = win ? String(win.id) : "";
-  $("stop").textContent = state.session.capabilities.global_stop ? "■ Stop (Esc×2)" : "■ Stop";
   $("capture-window").title = !state.session.capabilities.screen_capture
     ? "Window capture unavailable. Check OS permissions or attach a static image."
     : "Preview the selected window before sending";
@@ -370,23 +371,22 @@ function renderStatus() {
     ["window", "launch", "continuation", "excerpt"].includes(state.scopeReview) ||
     state.session.private ||
     !state.session.planner_connected ||
-    (hasVoice() && !state.planning);
+    (hasVoice() && !state.planning && !!state.speechReview);
   const included = win
     ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps"
     : "";
-  $("sharing").textContent = speechPlan
-    ? voice.speechDisclosure(win)
-    : "Routine actions run automatically. Stop anytime. Planner input · " +
-      [
-        "request",
-        "local date",
-        "recent turns",
-        "installed apps and default browser",
-        included,
-        state.image ? "image" : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
+  const typed = [included, state.image ? "image" : ""].filter(Boolean);
+  const model = state.session.model;
+  if (speechPlan) $("sharing").textContent = voice.speechDisclosure(win);
+  else if (
+    hasVoice() ||
+    (voiceEngine() && !state.image && !win && (!$("request").value || state.voiceDraft))
+  )
+    $("sharing").textContent = voice.micDisclosure();
+  else
+    $("sharing").textContent =
+      model + " receives your request, local date, platform, installed app names and default browser. " +
+      "Typing also shares " + ["recent turns", ...typed].join(", ") + ". Routine actions run automatically.";
 
   const reconId = state.session.pending_reconciliation_id;
   $("reconcile").hidden = reconId == null;
@@ -458,11 +458,11 @@ function controls() {
           : "Start hands-free listening") +
     " · " +
     (engine || "Local voice") +
-    " on this device";
+    " on this device" + (hasVoice() ? "" : ". " + voice.micDisclosure());
   $("mic").title = micLabel;
   $("mic").setAttribute("aria-label", micLabel);
   $("voice-help").textContent = engine
-    ? "Click the microphone, wait for “Speak now” and say “Open Calculator”. Pause, then choose “Plan task with app list”. Say “Stop” to cancel."
+    ? "Click the microphone and say “Open Calculator” as soon as Listening appears. Pause when you finish."
     : noVoice();
   $("guide-help").textContent =
     state.session.capabilities.platform === "windows"
@@ -521,6 +521,7 @@ function controls() {
   $("connect").disabled = state.busy || state.issuing;
   for (const key of ["install-voice", "start-local", "save-profile", "restore-profile", "forget-profile"])
     $(key).disabled = state.busy || state.issuing || state.planning;
+  $("submit").hidden = listening || !!state.voiceDraft;
   $("submit").textContent = state.planning ? "Stop" : "↑";
   $("submit").setAttribute("aria-label", state.planning ? "Stop" : "Send request");
   $("submit").title = deciding
@@ -780,8 +781,10 @@ $("request").oninput = () => {
   if (state.voiceDraft && $("request").value.trim() === state.voiceDraft.trim()) return;
   ++state.speechRevision;
   clearInterim();
+  const disclosureChanged = state.voiceDraft || state.typedDraft !== !!$("request").value;
   state.typedDraft = !!$("request").value;
   state.voiceDraft = "";
+  if (disclosureChanged) renderStatus();
   controls();
   if (
     !takingOver &&

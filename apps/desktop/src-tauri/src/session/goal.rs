@@ -20,7 +20,7 @@ pub(crate) fn display_name(name: &str) -> String {
     }
 }
 
-// Speech is held for an explicit sharing decision. No local intent inference.
+// Bind the final to the current request. No local intent inference.
 pub(super) fn speech_route(text: &str) -> Answer<Route> {
     if text.trim().is_empty() || text.len() > 16384 {
         return Err("Invalid transcript.");

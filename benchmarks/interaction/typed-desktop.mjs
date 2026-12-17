@@ -126,6 +126,7 @@ const resizeAnswer = action({ operation: "wider" }, "Widen window by 80");
 async function requestWindow(f, spoken = false) {
   const count = f.starts.length;
   if (spoken) {
+    await f.reviewSpeech();
     await f.page.locator("#mic").click();
     await f.eventually(() => f.state.listening);
     await f.speak(resizeTask);

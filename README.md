@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview · 0.7.3-dev.5** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev5). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.7** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev7). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -113,23 +113,23 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Change your mind while Skydive is thinking.** In a voice build, click the microphone during a pending text or speech plan. Wait for **Listening**, then say the full replacement request, such as “Select Green Report instead.” The earlier answer can no longer start an action. A step already performed stays in place. [Evidence](docs/benchmarks.md#interrupt-planning-by-voice)
 
-**Start from speech in your current app.** With no window selected, focus the sample Reports window and start local voice. Say “Select Green Report.” When the transcript appears, check the window title and choose **Plan in Reports**. This shares the named window context and starts a fresh conversation for that window. [Evidence](docs/benchmarks.md#spoken-planning-in-the-previous-window)
+**Start from speech in your current app.** Enable **Review speech before sending** in Settings. With no window selected, focus the sample Reports window and start local voice. Say “Select Green Report.” When the transcript appears, check the window title and choose **Plan in Reports**. This shares the named window context and starts a fresh conversation for that window. [Evidence](docs/benchmarks.md#spoken-planning-in-the-previous-window)
 
 **Follow a report through a reorder on Mac.** In a window task with row labels, a guide can follow the same report when its position changes. Run `npm run bench:m1:tracking` for a read-only check in a temporary Reports window. The test needs existing Accessibility access. [Evidence](docs/benchmarks.md#tracking-a-reordered-report)
 
-**Switch from speech to typing.** In the Reports sample, use **Plan in Reports** for “Find the second report” and then “Wait, the blue one.” Once the guide is correct, type “Select it.” The host checks that the model chose the same report in the current list before it can start a selection. [Evidence](docs/benchmarks.md#following-a-corrected-guide)
+**Switch from speech to typing.** With speech review enabled in the Reports sample, use **Plan in Reports** for “Find the second report” and then “Wait, the blue one.” Once the guide is correct, type “Select it.” The host checks that the model chose the same report in the current list before it can start a selection. [Evidence](docs/benchmarks.md#following-a-corrected-guide)
 
 **Try a conditional task on Mac.** In the paired Reports sample, ask “First check whether Comfortable view is selected. Only if it is, check Show details and turn it on if it is off. Otherwise leave everything unchanged.” Watch which controls the agent checks. A supported change proceeds after the interruptible preview. [Three model trials with synthetic controls](docs/benchmarks.md#conditional-control-planning) cover both no-change outcomes. A live desktop trial remains open.
 
-**Try a spoken request.** Click the mic in the open composer. Speak as soon as **Listening** appears. Try “Open browser”, pause briefly, then check the final words and choose **Plan task with app list**. **Share text only** asks for an answer. No additional waiting period is required. [Speech review and recovery](docs/offline-voice.md)
+**Try a spoken request.** With a model connected, tap the mic and speak as soon as **Listening** appears. Say “How do I open the browser?” for an answer. Tap the mic again and say “Open the browser.” for a launch. Pause briefly at the end of each request. The agent decides how to respond. [Voice tests and recovery](docs/offline-voice.md)
 
 **Check the microphone.** On Mac, the main microphone shows **Listening** once an audio block arrives. Use **Mute** or **Stop** to end capture. Collapsing the composer keeps an active session running. If you see **Listening ended**, click the symbol for [the reason and recovery steps](docs/offline-voice.md#when-listening-ends-early).
 
-**Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Click the symbol to check the words. Choose **Plan task with app list**, review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
+**Try a spoken task.** In a voice build, click the microphone and wait for **Listening**. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly. Review the proposed content, then choose **Save document** and a folder. Whisper Base runs on this device without a key. [See the offline test and its limits](docs/benchmarks.md#offline-voice-replay).
 
-**Choose what to share.** Speech recognition stays on the device. **Share text only** asks for an answer. **Guide with labels** adds selected window context. **Plan in** the named window shares its visible labels, row names, control states and recent turns in addition to the app list. When starting from a suggested window, the first request omits recent turns. Use this choice for a spoken correction or action. The app-list-only option excludes window contents and history. In Settings you can opt into automatic task planning for final speech in the open composer for this session. Listening ends when planning starts.
+**What the mic shares.** Each fresh request sends the final words, local date, platform, installed app names and default browser to the configured model. Listening ends when planning starts. Audio, images, window contents and prior turns stay local. Routine actions can run immediately. For a narrower text-only answer or a specific window grant, enable **Review speech before sending** in Settings before starting the mic. [Privacy details](SECURITY.md)
 
-**Developer preview · 0.7.3-dev.5** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.7** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
@@ -189,7 +189,7 @@ A direct launch request can run immediately. When opening an app would complete 
 
 On Windows, an indirect default-browser name can now resolve through the HTTPS registration if one matching browser is installed. This is covered by synthetic tests. [Evidence](docs/benchmarks.md#windows-browser-registration)
 
-**Fewer interruptions during a conversation.** With a window already selected, review the transcript and choose **Plan here until Stop**. Later final speech can use that same window while the composer is open. Press **End voice sharing** to revoke it. [Evidence](docs/benchmarks.md#voice-permission-for-one-window)
+**Fewer interruptions during a conversation.** With optional speech review enabled and a window already selected, review the transcript and choose **Plan here until Stop**. Later final speech can use that same window while the composer is open. Press **End voice sharing** to revoke it. [Evidence](docs/benchmarks.md#voice-permission-for-one-window)
 
 This earlier Reports trial illustrates the target checks. The current build asks a model to interpret each request.
 

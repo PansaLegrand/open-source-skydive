@@ -816,6 +816,14 @@ export function bindConsentCards(
       status("No app was opened.", true);
     } else {
       showAnswer(reply, { $, state, choice, draftFromAnswer, reviewDestination });
+      if (plan.kind === "answer" && state.voiceDraft && !reply.excerpt_answer && !state.image) {
+        // A completed answer needs no decision or pending Stop control.
+        state.proposalId = null;
+        status("");
+        controls();
+        resize();
+        return;
+      }
       status("You can edit your request and try again.");
     }
 

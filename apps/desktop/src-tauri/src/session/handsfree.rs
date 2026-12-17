@@ -256,7 +256,7 @@ impl Session {
                 .reviewed_voice(turn)
                 .is_some_and(|c| c.route == goal::Route::Ask && c.text == text)
         {
-            return Err("Review the current question and choose what to share.");
+            return Err("This spoken request changed or expired. Speak again.");
         }
         // Retire the exact generation before leaving the local session. A
         // stopped mic cannot be restarted by a late renderer acknowledgment.

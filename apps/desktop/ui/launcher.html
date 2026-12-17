@@ -27,6 +27,7 @@
             class="icon"
             title="Start listening"
             aria-label="Start listening"
+            aria-describedby="sharing"
             aria-pressed="false"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -265,8 +266,8 @@
       <section id="config" hidden>
         <h2>Advanced settings</h2>
         <p id="connected"></p>
-        <label><input type="checkbox" id="voice-plan" disabled />
-          This session, automatically send final speech from the open composer, local date, installed app names and default browser to the configured model. Routine tasks run automatically. Stop anytime.
+        <label><input type="checkbox" id="review-speech" />
+          Review speech before sending. Use this for text-only answers or to share a specific window.
         </label>
         <label><input type="checkbox" id="track-guide" /> Follow steps uses a local single-window frame stream to detect changes. No frames are shared.</label>
         <label><input type="checkbox" id="spoken-reply" /> Speak answers and guidance with a local voice</label>

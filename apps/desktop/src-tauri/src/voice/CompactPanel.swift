@@ -503,8 +503,10 @@ private func hotKeyHandler(
     more.frame = NSRect(x: 0, y: row, width: 44, height: 44)
     more.isHidden = !idle || !expanded
     mic.glyph = listening ? .mute : .microphone
-    mic.setAccessibilityLabel(listening ? "Mute microphone" : "Start hands-free listening")
-    mic.toolTip = (listening ? "Mute microphone" : "Start hands-free listening")
+    let voiceHint = listening ? "Mute microphone" :
+      "Speak to Skydive. The configured model can receive final words, date, platform, app names and default browser and run routine tasks. Audio stays local."
+    mic.setAccessibilityLabel(voiceHint)
+    mic.toolTip = voiceHint
       + (registration == nil ? "" : " (⌘⇧Space)")
     mic.frame = NSRect(x: idle ? 88 : width-trailing-44, y: row, width: 44, height: 44)
     mic.isHidden = !micVisible

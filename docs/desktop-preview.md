@@ -31,7 +31,7 @@ Run `npm run build:preview:mac` with Node 22.19 or newer, Rust, the Apple develo
 
 ## Editor experiment
 
-Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. Type or give a final spoken request and choose the task planning disclosure. Review the editor name and proposed draft before approving creation. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
+Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. A spoken request for one blank can proceed directly through local preflight. Typed creation and proposed document text retain a review. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
 
 After a successful creation, **Continue editing in** can appear for up to 30 seconds. It selects the new draft locally when its window and document identity still match. Submit a new request to share the selected context. If the draft was saved or changed windows, select the intended window again.
 
@@ -59,9 +59,9 @@ Start the preview with a verified local voice model and Kie.ai profile. `npm run
 
 Use disposable documents and keep one resizable TextEdit test window with room to grow. An independent observer records all attempts, timings, failures and interventions.
 
-1. With Pages closed and no selected window, say “open a new doc in pages”. Approve the transcript for task planning and one blank. Verify exactly one new editable unsaved blank and close only the test document.
+1. With Pages closed and no selected window, say “open a new doc in pages”. Leave optional speech review off. The blank should start without another click. Verify exactly one new editable unsaved blank and close only the test document.
 2. With two disposable blank Pages documents open, run `npm run bench:workspace -- --warm-pages` in another terminal. After `warm_baseline=2`, repeat the spoken request. Require `warm_after=3`, unchanged originals and one new focused editable blank. See the full [B10 matrix](first-task.md#acceptance-matrix).
-3. In Finder, show all six reports in List view, ungrouped and sorted by name ascending. Start with no selection. Choose **Plan in Finder** for “Find the second report”. Expect Beige. Reverse the sort and say “Wait, the blue one”. Expect Blue in row four. Neither guide should select a file.
+3. For window context, enable **Review speech before sending** in Advanced Settings. In Finder, show all six reports in List view, ungrouped and sorted by name ascending. Start with no selection. Choose **Plan in Finder** for “Find the second report”. Expect Beige. Reverse the sort and say “Wait, the blue one”. Expect Blue in row four. Neither guide should select a file.
 4. Say “Select it” and move the trackpad during the preview. Verify cancellation and no selection. Only after a confirmed cancellation, repeat step 3 and the selection in a fresh attempt without interrupting. Check that only Blue Report.txt is selected.
 5. In the same session say “Make the TextEdit window wider”. Check the app and title before choosing **Use this window**. Verify that only the editor comes forward before its resize preview. Stop if either preview targets another app. Verify the 80-point change and unchanged position, height and text. Say “Undo” and check exact restoration. Count any manual app handoff as an intervention. Leave an uncertain result locked.
 6. Mute and stop. Close the disposable windows and press Return in the terminal. The helper can verify its temporary files and clean up. It does not score voice, takeover or editor outcomes.

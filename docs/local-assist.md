@@ -1,18 +1,18 @@
 # Try Local Assist
 
-**Model-first preview.** Connect a model for natural requests. Use the main microphone to review a spoken task. Fixed resize and undo buttons remain local.
+**Model-first preview.** Connect a model for natural requests. Use the main microphone to ask a question or request an action. Fixed resize and undo buttons remain local.
 
 ## Start with the symbol
 
 Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. On a Mac with Pages installed, `open a new doc in pages` proposes one unsaved blank Pages document through a native consent card (spoken and physical release qualification remain open). If creation preflight is unavailable, **Open Pages only** consents to launch the app alone and **Cancel** keeps the draft. A separate request can also create a [saved Word document](document-copies.md).
 
-In a [voice build](offline-voice.md), click the microphone in the field. On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. An open composer stays visible. Speak as soon as you see **Listening**. Review the words, then choose **Plan task with app list** to act. From the compact Mac symbol, click the words to open the review. There is no need to hold the key. The bundled Whisper model works independently of Apple’s installed languages. Stop ends work. Mute ends capture. Collapse hides only the composer.
+In a [voice build](offline-voice.md), click the microphone in the field. On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. The composer opens for voice. Speak as soon as you see **Listening**. Pause briefly. The configured model gets the final words and app inventory and can answer or act. There is no need to hold the key. The bundled Whisper model works independently of Apple’s installed languages. Stop ends work. Mute ends capture. Collapse hides only the composer.
 
 Open **…** to change target manually, access Settings or use **Help & examples**. Choose **Practice** for the isolated editor. Choose **Try a task** on a Mac to start the signed companion. **Window actions** exposes the existing detailed controls. **Voice & screen sharing** is a separate hosted read-only guide. No hosted account or API key is needed for the local sample.
 
-For a spoken resize, say “make it wider”, then choose **Plan task with app list**. The native host checks the target and previews the change automatically. Use **Plan in** the selected window if you want to share its labels and recent turns.
+For a spoken resize, say “make it wider” and pause. The native host checks the target and previews the change automatically. Enable **Review speech before sending** in Settings and choose **Plan in** the selected window if you want to share its labels and recent turns.
 
-For a question like “Why is format unavailable?”, click the symbol to review the words. **Share text only** asks the configured planner for a text answer. To request a visual guide, first select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. No image or audio is sent by either button. Cancel sends nothing.
+A question like “How do I open Pages?” should display an answer immediately after planning. To request a visual guide, first enable speech review and select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. The optional **Share text only** action excludes the app inventory. Neither choice sends images or audio.
 
 ## Opening an app for part of a task
 
@@ -81,7 +81,7 @@ In the sample app, start with Amber selected. Use the following commands one at 
 2. Press **Reorder** in Reports. **Wait, the blue one** asks the model to identify the corrected row in the new observation. Verify the highlight. Clarify ambiguity before requesting a selection.
 3. **Select it** requests the last guided name once. It resolves the location again and displays the preview before making any change. You can use an exact command such as **Select Blue Report** instead.
 
-In the composer, use **Plan in** the selected window for one spoken turn or **Plan here until Stop** to reuse that choice while the composer stays visible. The latter shares future final transcripts and the same window context automatically. **End voice sharing** stops the active task and revokes the choice. You can type the last request directly over the corrected transcript. The next selection must match the refreshed guide. If the item changed, ask for a new guide first. Stop clears the reference. [Conversation test](benchmarks.md#following-a-corrected-guide).
+With speech review enabled, use **Plan in** the selected window for one spoken turn or **Plan here until Stop** to reuse that choice while the composer stays visible. The latter shares future final transcripts and the same window context automatically. **End voice sharing** stops the active task and revokes the choice. You can type the last request directly over the corrected transcript. The next selection must match the refreshed guide. If the item changed, ask for a new guide first. Stop clears the reference. [Conversation test](benchmarks.md#following-a-corrected-guide).
 
 For Finder the matched row must refer to a local item with accessible metadata. The host compares its local URL and file identity without opening its contents. Remote locations, symbolic links and unavailable metadata are refused. The reference expires 30 seconds after resolving the guide. It requires the same window, process, title and set of visible names. Reordering those names is allowed. A changed list, ambiguous match, Stop, unrelated command or an already used reference requires a fresh request. A plain “wait” pauses voice input handling until the next command. The model interprets “Wait, the blue one” as a correction. Only approve a selection when you intend to act.
 
@@ -91,7 +91,7 @@ For a read-only tracking check on an interactive Mac, run `npm run bench:m1:trac
 
 The voice build checks the Whisper model before starting microphone capture. A model-free Mac build checks for a supported local English recognizer instead. If neither is available, type the request or install the [voice build](offline-voice.md).
 
-Use the main microphone. Choose **Plan in** the named window to share the current transcript, app list, selected window context and recent turns. Watch the preview and stop if the target is wrong. Start the microphone again for a follow-up. Audio remains local. Use the physical Stop controls during planning or action review.
+With speech review enabled, choose **Plan in** the named window to share the current transcript, app list, selected window context and recent turns. Watch the preview and stop if the target is wrong. Start the microphone again for a follow-up. Audio remains local. Use the physical Stop controls during planning or action review.
 
 ## Reproduce the independent test
 

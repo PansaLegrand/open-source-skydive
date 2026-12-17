@@ -138,7 +138,7 @@ pub(super) async fn run(
     // A local scope decision, never an interpretation of free-form
     // wording. No image capture, Pi exchange, or outbound request
     // occurs until the user chooses the image or labels path.
-    let scope = if voice_only && !voice_task && speech_window.is_some() {
+    let local_profile = if voice_only && !voice_task && speech_window.is_some() {
         Some(agent::Profile::Guide)
     } else if contextual {
         Some(agent::Profile::Task)
@@ -159,8 +159,8 @@ pub(super) async fn run(
             .as_ref()
             .is_none_or(|w| w.vision)
     {
-        if let Some(profile) =
-            scope.filter(|scope| obs.as_ref().is_some_and(|o| vision::local_offer(o, *scope)))
+        if let Some(profile) = local_profile
+            .filter(|scope| obs.as_ref().is_some_and(|o| vision::local_offer(o, *scope)))
         {
             if let Some(grant) = &speech_window {
                 grant.check(obs.as_ref())?;
@@ -684,12 +684,11 @@ pub(super) async fn run(
     };
     let blank = match &plan {
         Plan::CreateDocument { app, .. }
-            if kind == Some(Kind::Create)
+            if ((kind == Some(Kind::Create) && contextual) || scope.direct_blank(&plan))
                 && !smoke_requested()
                 && !has_image
                 && !continuing
                 && !advancing
-                && contextual
                 && selected_window.is_none() =>
         {
             let name = app.clone();
