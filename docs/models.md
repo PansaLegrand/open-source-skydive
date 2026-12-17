@@ -61,7 +61,7 @@ For optional hosted planning evaluate a published text and image model such as [
 3. Timestamp audio chunks and selection changes on the same monotonic clock. Maintain a short, volatile pre-roll buffer. Drop it when the session ends. Never log PCM by default.
 4. Partial text can warm a planner, resolve a candidate control or preview a mark. If the transcript changes, discard any speculative target attached to the obsolete phrase.
 5. On push-to-talk release or a stable endpoint, distinguish a question, a correction, a direct command and an explicit stop. A pause is not consent. Resolve competing targets visually.
-6. Choose a deterministic operation if the request and current app make it unambiguous. Otherwise supply filtered state to the chosen planner. Return only structured proposals.
+6. Handle fixed UI controls (such as Stop or Mute) locally. Send every free-form typed or final spoken request with filtered, approved state to the configured planner—never through keyword lists, regexes or prefix parsers. Return only structured proposals.
 7. Revalidate scope, target and instruction at the moment of dispatch. Read back the result. Provide short visual feedback. Speak only if requested or needed for accessibility.
 
 A silence detector can confuse the user's hesitation with the end of an instruction. Retain a reversible preview during uncertainty. Support a keyboard stop and visible stop regardless of voice quality. Test ambient speech separately from actual commands.

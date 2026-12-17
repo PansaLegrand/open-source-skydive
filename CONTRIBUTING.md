@@ -66,8 +66,8 @@ Choose one disposable window on macOS 14 or newer with Screen Recording access. 
 | [crates/controller](crates/controller/) | Single-use authorization and reconciliation |
 | [crates/computer-use](crates/computer-use/) | Window scope, coordinate handling, platform adapters, observation and fake execution |
 | [crates/realtime-session](crates/realtime-session/) | Media timing, interruption, sampling and provider protocol |
-| [session.rs](apps/desktop/src-tauri/src/session.rs) | Native session, history, cancellation and receipts |
-| [agent.rs](apps/desktop/src-tauri/src/agent.rs) · [chat.rs](apps/desktop/src-tauri/src/agent/chat.rs) | Typed model requests, streamed response parsing and validation |
+| [session.rs](apps/desktop/src-tauri/src/session.rs) · [session/](apps/desktop/src-tauri/src/session/) | Native session owners, proposal/consent routing, file-move receipts, vision proofs, history and cancellation. Extend focused sub-modules rather than growing `session.rs` or `proposal.rs`. |
+| [agent.rs](apps/desktop/src-tauri/src/agent.rs) · [agent/](apps/desktop/src-tauri/src/agent/) | Shared tool registry, streamed Responses/Chat function-call decoders and domain validation. Extend `WindowTool` or sub-modules rather than adding top-level `Plan` variants. |
 | [listening.rs](apps/desktop/src-tauri/src/listening.rs) · [live.rs](apps/desktop/src-tauri/src/live.rs) · [voice](apps/desktop/src-tauri/src/voice/) | Explicit Live session, transport and macOS microphone bridge |
 | [overlay.rs](apps/desktop/src-tauri/src/overlay.rs) · [UI](apps/desktop/ui/) | Native window behavior, visual marks and practice |
 | [capabilities](apps/desktop/src-tauri/capabilities/) · [build.rs](apps/desktop/src-tauri/build.rs) | Per-window permissions and command manifest |

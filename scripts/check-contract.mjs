@@ -61,10 +61,49 @@ assert(read(app + "/Cargo.toml").includes('version = "' + version + '"'));
 assert(read("README.md").includes(version));
 
 checkWorkspaces();
-const plan = read(rust + "/agent.rs");
+assert(
+  read("AGENT.md").includes("Anti-drift and scale rules"),
+  "Keep anti-drift and scale rules in AGENT.md",
+);
+const plan = read(rust + "/agent.rs").replaceAll("\r\n", "\n");
 assert.doesNotMatch(plan, /reqwest::blocking/);
 assert.doesNotMatch(read(rust + "/session.rs"), /reqwest::blocking|notion::/);
-assert.doesNotMatch(plan, /notion::|\bPage\s*\{/);
+assert.doesNotMatch(plan, /notion::|\bPage\s*\{|\bMovePair\b/);
+const planBody = plan.split("pub enum Plan {\n")[1]?.split("\n}\n")[0];
+assert(planBody, "Could not locate pub enum Plan in agent.rs");
+const planVariants = [...planBody.matchAll(/^ {4}([A-Z][A-Za-z0-9]*)\b/gm)].map(
+  (m) => m[1],
+);
+assert(
+  planVariants.length >= 10 && planVariants.length <= 17,
+  `Top-level Plan has ${planVariants.length} variants (max 17). Extend WindowTool or existing primitives instead of adding Plan variants (AGENT.md §3).`,
+);
+const legacyLineCaps = new Map([
+  ["apps/desktop/ui/launcher.js", 3212],
+  ["apps/desktop/src-tauri/src/agent.rs", 2532],
+  ["crates/computer-use/src/macos/actions.rs", 1733],
+  ["apps/desktop/src-tauri/src/session.rs", 1628],
+  ["apps/desktop/src-tauri/src/session/proposal.rs", 1230],
+  ["apps/desktop/src-tauri/src/session/focus.rs", 1145],
+  ["apps/desktop/src-tauri/src/session/assist.rs", 1100],
+  ["apps/desktop/src-tauri/src/session/handsfree.rs", 1016],
+]);
+const trackedSources = execFileSync(
+  "git",
+  ["ls-files", "-z", "--", "apps", "crates"],
+  { encoding: "utf8" },
+)
+  .split("\0")
+  .filter((f) => /\.(?:rs|swift|m?js)$/.test(f) && existsSync(f));
+assert(trackedSources.length > 50, "Expected tracked source files");
+for (const file of trackedSources) {
+  const cap = legacyLineCaps.get(file) ?? 1000;
+  const lines = read(file).trimEnd().split(/\r?\n/).length;
+  assert(
+    lines <= cap,
+    `${file} has ${lines} lines (cap ${cap}). Split into focused sub-modules instead of growing monoliths (AGENT.md §3).`,
+  );
+}
 assert.match(read(rust + "/session.rs"), /\.authorize\(/);
 assert(
   !read(rust + "/live.rs").includes("launcher::"),

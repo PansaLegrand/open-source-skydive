@@ -87,6 +87,15 @@ Review each affected boundary against the [implementation and gaps](docs/archite
 4. **Providers.** Isolate protocol framing, streaming and vendor metadata from domain validation. Ignore inert telemetry and require verified completion. Keep credentials native. New providers and model profiles should plug into an adapter without changing the session. Use OS credential stores for any future persistent secrets.
 5. **Voice and media.** Keep VAD, ASR and future TTS replaceable. Normalize onset, partial and final events. Only approved final speech can enter the same Pi and controller path as typing. A media adapter cannot become an independent execution path.
 
+### Anti-drift and scale rules
+
+Review these four rules on every change. `scripts/check-contract.mjs` checks source size, the top-level plan and known regressions. Reviewers check the design and the evidence behind documentation claims.
+
+1. **No benchmark-shaped schemas or fixed-count tools.** Never encode a benchmark prompt's item count, filenames, English UI words or multi-turn test choreography into `Plan`, `WindowTool` or a driver (for example, no pair-only file moves, no combined "act and immediately undo" flags and no hardcoded English label allowlists). Parameterize N-ary operations (`1..=N` bounded batches) and classify UI controls by semantic role plus consequential-effect denylists.
+2. **General OS primitives first; app bridges are optional verifiers, never ceilings.** Every mutation class (press/expand, select, scroll, focused text edit, file move) must work through general AX/UIA or OS filesystem contracts on any user-approved surface that exposes the required semantics and passes [privacy vetoes](crates/computer-use/src/privacy.rs). App-specific bridges (Pages AppleEvents, Word/Outlook COM) may strengthen document-identity readback when available, never block other apps from using the general primitive.
+3. **Decompose monoliths instead of growing them.** `scripts/check-contract.mjs` enforces decreasing line-count ratchets on legacy large files (`launcher.js`, `agent.rs`, `macos/actions.rs`, `session.rs`, `proposal.rs`, `focus.rs`, `assist.rs`, `handsfree.rs`), a 1,000-line ceiling on all other source files under `apps/` and `crates/`, and a 17-variant ceiling on top-level `Plan`. Split by cohesive sub-owner before adding functionality, and extend `WindowTool` or registered scoped tools rather than adding top-level `Plan` variants.
+4. **Keep reference docs synchronized with reality.** Never leave stale claims (such as English-only Whisper, missing desktop function registries or "unsupported" Pages preview paths) in `README.md`, `ROADMAP.md`, `SECURITY.md` or `docs/`. Distinguish *implemented in developer preview* from *qualified on physical hardware* everywhere.
+
 Trace an operation through these boundaries when reviewing a change. A model can suggest a goal. Only the local controller can authorize a change.
 
 ~~~mermaid

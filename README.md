@@ -21,7 +21,7 @@ The blue report moved from third to first. Skydive followed the correction, wait
 
 ## Where we stand
 
-**Early prototype · 0.7.3 developer preview · December 16, 2026.** The model can understand more requests than the desktop can safely carry out. Our next priority is letting it choose the next tool, check the result and recover when the screen changes.
+**Early prototype · 0.7.3 developer preview · December 17, 2026.** The model can understand more requests than the desktop has qualified on real hardware. Our immediate priority is qualifying the general primitives, spoken corrections, physical takeover and latency across real macOS and Windows apps without adding app-specific bloat.
 
 These are rough engineering estimates of progress toward the [product goal](docs/product.md). They don’t measure task success or predict a release date. See the [test results](docs/benchmarks.md) and [remaining release gates](ROADMAP.md#remaining-exit-gates) for measured evidence.
 
@@ -34,19 +34,19 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 | Benchmark infrastructure | 80% | 🟢 Strong | Versioned reports, regression checks and opt-in model tests |
 | Document processing | 70% | 🟢 Functional | Create Word files and edit saved Word and PowerPoint copies |
 | Desktop interface | 65% | 🟡 Functional | Compact request field, review and Stop. First-use testing remains open |
-| Speech recognition | 65% | 🟡 Functional | Whisper auto-detection. Real speakers and noisy rooms need testing |
-| Desktop observation | 55% | 🟡 Partial | Selected windows and accessible controls. Coverage varies by app |
-| Visual understanding | 55% | 🟡 Partial | Locate a control or summarize a screenshot with user approval |
+| Speech recognition | 65% | 🟡 Functional | Multilingual Whisper auto-detection. Real speakers and noisy rooms need testing |
+| Desktop observation | 60% | 🟡 Partial | Selected windows, verified child sheets/menus/panels and local excerpts |
+| Visual understanding | 60% | 🟡 Partial | Bounded 1280 px marked frames and 16×16 target-crop luma checks |
 | Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
-| Agent planning | 40% | 🟠 Early | Bounded tool sequences. Long tasks still need supervision |
-| Recovery and replanning | 35% | 🟠 Early | One fresh guide after a layout change. Broader recovery remains open |
+| Agent planning | 55% | 🟡 Partial | Shared typed function registry and streamed tool calls via Pi Agent Core |
+| Recovery and replanning | 45% | 🟠 Early | Bounded guide refresh, 4-step walkthroughs and write-ahead file receipts |
 | Browser navigation | 30% | 🟠 Early | Real Chrome navigation is confined to an isolated benchmark |
-| Cross-platform parity | 30% | 🟠 Early | Shared core. Windows still lacks several Mac capabilities |
-| Desktop manipulation | 25% | 🔴 Limited | Resize, Undo and selected controls. Native Pages creation remains open |
-| Continuous voice and vision | 20% | 🔴 Experimental | Streaming experiments. Moving-target trials remain open |
-| Conversation and task memory | 20% | 🔴 Limited | Recent turns and action results within a session |
-| Distribution | 15% | 🔴 Early | Developer builds. Signed installation and recovery remain open |
-| Spoken dialogue | 10% | 🔴 Experimental | Voice input works. Interruptible spoken replies remain open |
+| Cross-platform parity | 45% | 🟠 Early | Shared core + Windows UIA/Explorer/PrintWindow/Word/Notepad drivers built; Windows device testing open |
+| Desktop manipulation | 45% | 🟠 Early | Resize, tabs, scroll, menu expansion, focused field edits, 1–32-file moves and Mac Pages/TextEdit dev checks; physical qualification open |
+| Continuous voice and vision | 25% | 🔴 Experimental | Local SCStream/WGC change signals and Gemini Live guide; moving-target trials open |
+| Conversation and task memory | 30% | 🟠 Early | Session turns, verified draft continuation, numbered choices and OS vault receipts |
+| Distribution | 20% | 🔴 Early | Gated release scripts, OS credential store and offline worker; signing and clean-machine trials open |
+| Spoken dialogue | 25% | 🔴 Experimental | Opt-in local spoken replies and mic-onset cutoff in preview; `<150 ms` barge-in timing open |
 | Official OSWorld evaluation | 0% | ⚪ Pending | No official run or score yet |
 
 ## Why Open Source Skydive?

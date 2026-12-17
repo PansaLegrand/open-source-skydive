@@ -4,7 +4,7 @@
 
 ## Start with the symbol
 
-Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. An unsaved Pages document is still unsupported. A separate request can create a [saved Word document](document-copies.md). Choosing **Open Pages only** consents to launch the app alone. **Cancel** keeps the draft.
+Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. On a Mac with Pages installed, `open a new doc in pages` proposes one unsaved blank Pages document through a native consent card (spoken and physical release qualification remain open). If creation preflight is unavailable, **Open Pages only** consents to launch the app alone and **Cancel** keeps the draft. A separate request can also create a [saved Word document](document-copies.md).
 
 In a [voice build](offline-voice.md), click the microphone in the field. On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. There is no need to hold the key. The bundled Whisper model works independently of Apple’s installed languages. Stop ends work. Mute ends capture. Collapse hides only the composer.
 
@@ -51,7 +51,7 @@ If the launcher says the sample is unavailable, close older copies and keep the 
 
 With a configured text planner and the matching sample selected, ask where Show details is. A final Guide that identifies an eligible control can offer **Review in Assist**. Review shows an exact command and the proposed state change. Only **Run once** can request the operation. The native review expires after 30 seconds. Discarding it, moving the target, changing state or switching windows invalidates it. Image proposals and Live cannot supply control actions.
 
-Other apps remain eligible for the existing window width operation and supported Finder row selection. The host does not press arbitrary checkboxes, tabs, radio buttons, disclosure triangles, links or menu items. It checks the companion's binary, process, window and exact control again before each press.
+Other apps remain eligible for window width changes, supported Finder and File Explorer row selection, experimental native tab selection, bounded vertical scrollbar steps, role-based menu/disclosure expansion (with consequential-label vetoes) and reviewed edits on focused non-credential AX/UIA text fields. Arbitrary binary checkbox toggles remain restricted to the signed sample until independent effect readback is qualified, and links or consequential buttons remain blocked.
 
 In Finder use List view (Command-2) and make the folder the front window. A section heading does not count as a file. If you have four synthetic files named Amber Report.txt, Blue Report.txt, Green Report.txt and Red Report.txt in that order, `show me the second report` should identify Blue Report.txt. Only `select Blue Report.txt` or a separate explicit selection request should change the selection. In TextEdit try **Wider +80** and **Undo resize** on a disposable document. If Assist reports a focus timeout, bring the correct window to the front and repeat the request. It will never choose a different window for you.
 
