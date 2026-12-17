@@ -44,6 +44,7 @@ pub(crate) struct VoiceDuplexState {
 
 #[derive(Default)]
 pub(crate) struct ReviewLedger {
+    pub(super) consent: Option<consent::Pending>,
     pub(super) pending_tool: Option<assist::PendingTool>,
     pub(super) control_review: Option<assist::ControlReview>,
     pub(super) pending_action: Option<(u64, Armed<launcher::Launch>, View, Instant)>,
@@ -83,6 +84,7 @@ impl TurnExecution {
 }
 impl ReviewLedger {
     pub(super) fn retire(&mut self) {
+        self.consent = None;
         self.pending_tool = None;
         self.control_review = None;
         self.pending_action = None;

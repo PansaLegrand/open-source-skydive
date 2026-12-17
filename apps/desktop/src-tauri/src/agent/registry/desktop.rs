@@ -16,7 +16,9 @@ pub(crate) fn schema(name: &str, definition: &str) -> Answer<Value> {
 type Execute = fn(&str) -> Answer<Plan>;
 fn risk(plan: &Plan) -> RiskTier {
     match plan {
-        Plan::Answer { .. }
+        Plan::ReadWindow { .. }
+        | Plan::EditDraft { .. }
+        | Plan::Answer { .. }
         | Plan::DraftMessage { .. }
         | Plan::GuideElement { .. }
         | Plan::GuideRegion { .. }
@@ -48,6 +50,11 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
         };
     }
     let (tier, executor): (u8, Execute) = match name {
+        "read_window" => (0, typed!(ReadWindow,source:crate::agent::SourceKind)),
+        "edit_draft" => (
+            0,
+            typed!(EditDraft,mode:crate::native::buffer::Mode,text:String),
+        ),
         "answer" => (0, typed!(Answer,text:String)),
         "draft_message" => (0, typed!(DraftMessage,text:String)),
         "guide_element" => (
@@ -91,6 +98,10 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
     let string = json!({"type":"string"});
     let nullable = json!({"type":["string","null"]});
     let props = match name {
+        "read_window" => json!({"source":{"type":"string","enum":["frame","excerpt"]}}),
+        "edit_draft" => {
+            json!({"mode":{"type":"string","enum":["insert","append","replace_selection"]},"text":string})
+        }
         "answer" | "draft_message" => json!({"text":string}),
         "open_app" | "open_for_task" => json!({"app":string}),
         "create_document" => json!({"app":string,"body":nullable}),
@@ -141,6 +152,7 @@ pub(crate) fn restrict(
         .map(|e| &e.id)
         .collect();
     tools.retain_mut(|schema| match schema["name"].as_str() {
+        Some("read_window"|"edit_draft")=>obs.is_some(),
         Some("inspect_control") => {
             schema["parameters"]["properties"]["element_id"]["enum"] = json!(unread);
             !unread.is_empty()

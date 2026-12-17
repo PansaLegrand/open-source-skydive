@@ -63,26 +63,6 @@ let session = {
 let windowsList = [];
 let pixels = null;
 let image = null;
-let editorGrant=null;
-$("editor-access").onchange=()=>{
-  editorGrant=$("editor-access").checked ? speechWindowOf(session)??"new" : null;
-  if (editorGrant) clearVisualGrant();
-  renderStatus();
-};
-function clearEditorGrant(){
-  editorGrant=null;
-  $("editor-access").checked=false;
-}
-let visualGrant = null;
-function clearVisualGrant() {
-  visualGrant=null;
-  $("visual-window").checked=false;
-}
-$("visual-window").onchange=()=>{
-  if ($("visual-window").checked) clearEditorGrant();
-  visualGrant=$("visual-window").checked?speechWindowOf(session):null;
-  renderStatus();
-};
 const speaker=localSpeaker(window.speechSynthesis,window.SpeechSynthesisUtterance,
   (turn,enable)=>invoke("monitor_reply",{turn,enable}),text=>{
     $("speaking").textContent=text;
@@ -1238,16 +1218,6 @@ function renderStatus() {
   $("context").hidden = speechPlan || !!speechReview || !!documentReview || !win ||
     !$("assist-panel").hidden || livePhase !== "idle";
   $("sharing").hidden = session.private || !session.planner_connected || (hasVoice() && !planning);
-  const canEdit=session.planner_connected && !image && !session.private && !hasVoice() && (!win || !!speechWindowOf(session));
-  $("editor-option").hidden=!canEdit;
-  $("editor-disclosure").textContent=win ?
-    "Allow one typed request to edit this unsaved TextEdit, Word or classic Notepad buffer. Text is checked locally. The planner sees a caret or selection indicator." :
-    "Allow the next typed request to create a new unsaved document. Use a disposable profile. Existing Pages or Word drafts are checked locally.";
-  if (!canEdit || (editorGrant && (editorGrant==="new" ? !!win : !sameSpeechWindow(editorGrant,session)))) clearEditorGrant();
-  const canGround = !!speechWindowOf(session) && session.planner_connected &&
-    session.capabilities.screen_capture && !image && !session.private && !hasVoice();
-  $("visual-option").hidden=!canGround;
-  if (!canGround || (visualGrant && !sameSpeechWindow(visualGrant,session))) clearVisualGrant();
   const included = win ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps" : "";
   $("sharing").textContent = speechPlan
     ? (speechTaskEpoch === epoch && speechGuideEpoch === epoch && !win
@@ -1257,7 +1227,7 @@ function renderStatus() {
       ? "Planner input · current transcript, app name, window title, layout, control labels, roles, IDs, states and cursor position"
       : "Planner input · current transcript only")
     : "Routine actions run automatically. Stop anytime. Planner input · " +
-    ["request", "local date", "recent turns", "installed apps and default browser", included, editorGrant ? "one unsaved editor request" : "", image ? "image" : visualGrant ? "one window image if needed" : ""]
+    ["request", "local date", "recent turns", "installed apps and default browser", included, image ? "image" : ""]
       .filter(Boolean)
       .join(", ");
 
@@ -1472,8 +1442,6 @@ async function stopAll(
 }
 
 function clearImage() {
-  clearEditorGrant();
-  clearVisualGrant();
   pixels = null;
   image = null;
   $("photo").removeAttribute("src");
@@ -1773,10 +1741,46 @@ async function draftFromAnswer(id, original, excerpt = false) {
   }
 }
 
+function reviewScope(id, card, plan) {
+  const labels = {
+    create: ["Create in " + card.target + "?", "Create document"],
+    edit: ["Edit " + card.target + "?", "Apply edit once"],
+    frame: ["Use an image of " + card.target + "?", "Share one image"],
+    excerpt: ["Read " + card.target + "?", "Share page text once"],
+  };
+  const labelsForCard=labels[card.kind];
+  if (!labelsForCard || !card.target || !card.detail) return stopAll("Invalid review.");
+  const [title,approve]=labelsForCard;
+  const draft=$("request").value;
+  const task=voiceDraft || draft.trim();
+  const generation=epoch;
+  $("review").hidden=false;
+  $("heading").textContent=title;
+  $("body").textContent=card.kind==="frame" && plan.kind==="answer" ? plan.text+"\n\n"+card.detail : card.detail;
+  $("details").textContent=card.kind==="create"
+    ? "Only a new unsaved document. Prior drafts are checked locally. No save or send."
+    : card.kind==="edit" ? "Only the reviewed unsaved buffer. A changed selection cancels this edit."
+    : "Read-only. No clicks, edits or sharing of microphone audio.";
+  choice(approve,()=>{
+    if (planning || issuing || busy || generation!==epoch || image || hiddenComposer || hasVoice() ||
+        id!==proposalId || id!==session.turn_id || draft!==$("request").value) return;
+    cleanReview();
+    return requestPlan(task,++epoch,null,null,null,{id,kind:card.kind});
+  },true);
+  choice("Cancel",()=>stopAll("Cancelled. Your request is still here."));
+  status("Review this step. It expires in one minute.");
+  controls();
+  resize();
+}
+
 function showProposal(reply) {
   cleanReview();
   showChecks(reply.checks);
   const { id, plan, marks, overlay_shown, assist_hint } = reply;
+  if (reply.review) {
+    proposalId=id;
+    return reviewScope(id,reply.review,plan);
+  }
   if ($("spoken-reply").checked && !smokeMode && session.turn_id===id &&
       ["answer","guide_element","guide_region","clarify"].includes(plan.kind)) {
     void speaker.speak(id,plan.instruction ?? plan.question ?? plan.text,$("barge-in").checked,navigator.language);
@@ -2001,10 +2005,15 @@ async function previewSource(request) {
   }
 };
 
-async function requestPlan(task, generation, continueTurn = null, taskTurn = null, excerptTurn = null) {
+async function requestPlan(task, generation, continueTurn = null, taskTurn = null, excerptTurn = null, review = null) {
   planning = true;
   controls();
-  if (excerptTurn !== null) {
+  if (review) {
+    $("sharing").hidden=false;
+    $("sharing").textContent=({create:"Checking the reviewed editor locally",edit:"Checking the reviewed selection locally",
+      frame:"Planner input · request, labels and one marked window image",
+      excerpt:"Planner input · request and visible page text only"})[review.kind];
+  } else if (excerptTurn !== null) {
     $("sharing").hidden = false;
     $("sharing").textContent = "Planner input · request and reviewed excerpt only";
   } else if (taskTurn !== null) {
@@ -2015,24 +2024,17 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
     $("sharing").textContent = "Planner input · original request, task date and approved window labels, title, layout and cursor";
   }
   status(
-    taskTurn !== null ? "Step verified. Checking the window for the next action…" :
+    review ? "Checking your approved step…" : taskTurn !== null ? "Step verified. Checking the window for the next action…" :
     continueTurn !== null ? "Checking the verified window and planning…" : session.selected_window
       ? `Observing ${session.selected_window.app_name} and planning…`
       : "Planning…",
   );
   try {
     previewId = generation;
-    const visualWindow = !image && !excerptTurn && !continueTurn && !taskTurn &&
-      visualGrant && sameSpeechWindow(visualGrant,session) ? visualGrant : null;
-    const editing = !image && !excerptTurn && !continueTurn && !taskTurn && editorGrant;
-    clearEditorGrant();
-    clearVisualGrant();
     const reply = await invoke("propose", {
       task,
       image,
-      ...(visualWindow ? { visualWindow } : {}),
-      ...(editing==="new" && !session.selected_window ? {newEditor:true} :
-          editing && editing!=="new" && sameSpeechWindow(editing,session) ? {editWindow:editing} : {}),
+      ...(review ? {reviewTurn:review.id} : {}),
       continueTurn, taskTurn, ...(excerptTurn === null ? {} : { excerptTurn }), expectedTurn: session.turn_id,
       previewId: generation,
     });

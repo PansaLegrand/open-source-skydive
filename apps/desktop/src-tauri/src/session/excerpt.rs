@@ -40,6 +40,35 @@ pub(super) fn take(s: &mut Session, id: u64, task: &str) -> Answer<Preview> {
     Ok(preview)
 }
 
+pub(super) async fn approved(frame: &WindowObservation, task: &str) -> Answer<Preview> {
+    let window = frame.window.clone();
+    let source = window.clone();
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        let scope = Scope::from(&source);
+        Desktop.snapshot(scope, 0)?.check_disclosure()?;
+        let text = native::document_excerpt(&source)?;
+        let after = Desktop.snapshot(scope, 1)?;
+        after.check_disclosure()?;
+        focus::check_identity(&source, &after.window)?;
+        if source.bounds != after.window.bounds {
+            return Err(CHANGED);
+        }
+        Ok(text)
+    })
+    .await
+    .map_err(|_| CHANGED)??;
+    let p = Preview {
+        window: Some(window),
+        until: Instant::now() + Duration::from_secs(60),
+        task: task.into(),
+        text: text.chars().take(2600).collect(),
+    };
+    if p.prompt(task).chars().count() > 4096 {
+        return Err(CHANGED);
+    }
+    Ok(p)
+}
+
 #[derive(Serialize)]
 pub struct Reply {
     id: u64,

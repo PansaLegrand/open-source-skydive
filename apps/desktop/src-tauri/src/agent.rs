@@ -190,6 +190,13 @@ pub struct Turn {
     pub content: String,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    Frame,
+    Excerpt,
+}
+
 /// The model can name an operation and an observed ID. Display text, scope,
 /// permissions and coordinates are all derived independently by the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -299,6 +306,13 @@ impl WindowTool {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Plan {
+    ReadWindow {
+        source: SourceKind,
+    },
+    EditDraft {
+        mode: crate::native::buffer::Mode,
+        text: String,
+    },
     /// A host must explicitly provide a navigation scope. No URL from the model.
     FollowLink {
         element_id: String,
@@ -565,6 +579,17 @@ pub fn validate_with_context(
         .unwrap_or_default();
 
     let validated = match plan {
+        Plan::ReadWindow { source } if !has_image && observation.is_some() => {
+            Plan::ReadWindow { source }
+        }
+        Plan::EditDraft { mode, text }
+            if !has_image && observation.is_some() && crate::native::editor::valid_text(&text) =>
+        {
+            Plan::EditDraft { mode, text }
+        }
+        Plan::EditDraft { .. } | Plan::ReadWindow { .. } => {
+            return Err("Choose a window for this request.")
+        }
         Plan::FollowLink { .. } => return Err("This session has no navigation grant."),
         Plan::GuideElement {
             element_id,

@@ -4,6 +4,7 @@
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
+mod consent;
 pub(crate) mod continuation;
 pub(crate) mod copies;
 pub(crate) mod document;
@@ -100,6 +101,7 @@ pub struct SessionStatus {
 
 #[derive(Clone, Serialize)]
 pub struct ProposalReply {
+    pub review: Option<consent::Card>,
     pub id: u64,
     pub plan: Plan,
     pub marks: Vec<OverlayMark>,
@@ -439,6 +441,8 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
             question,
             candidates,
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
+        Plan::ReadWindow { .. } => "Proposed reading the selected window".into(),
+        Plan::EditDraft { .. } => "Proposed an unsaved text edit".into(),
         Plan::OpenForTask { app } => format!("Proposed opening {app} as a first step"),
         Plan::FollowLink { .. } => "Proposed following a scoped link".into(),
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
@@ -530,7 +534,9 @@ fn build_marks(
                 tracked_region = Some(TrackedRegion);
             }
         }
-        Plan::OpenApp { .. }
+        Plan::ReadWindow { .. }
+        | Plan::EditDraft { .. }
+        | Plan::OpenApp { .. }
         | Plan::FollowLink { .. }
         | Plan::OpenForTask { .. }
         | Plan::CreateDocument { .. }

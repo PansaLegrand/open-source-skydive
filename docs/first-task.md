@@ -40,7 +40,7 @@ If a microphone, model or service is unavailable, keep the wording and any confi
 
 ## Unsaved editor experiment
 
-Use a disposable profile with synthetic drafts. With no selected window or attached image, choose **… → Allow the next typed request to create a new unsaved document**. Type `open a new doc in pages`. This one-use choice is available in normal builds. Without it the smaller **Open Pages only** offer remains. A successful launch alone cannot complete B10.
+Use a disposable profile with synthetic drafts. Type or speak `open a new doc in pages`. For speech, approve the completed transcript for task planning. Inspect the proposed editor and blank document before choosing **Create document**. If preflight cannot qualify creation, the smaller **Open Pages only** offer remains separate. A successful launch alone cannot complete B10.
 
 On a Mac with Pages running, the **Review Pages Automation access** button in Settings can request OS permission. The [native bridge](../crates/computer-use/src/macos_pages.swift) checks permission without prompting during the task. Accessibility and Input Monitoring must also be available. The host tries the built-in blank template identifiers independently of localized display names. The experiment requires a complete mapping of up to seven existing unsaved documents to distinct standard windows. A sheet, unknown template, missing identity or file-backed document can prevent creation.
 

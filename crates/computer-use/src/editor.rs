@@ -94,6 +94,10 @@ fn unique(pid: u32) -> Option<WindowInfo> {
 }
 
 impl Open {
+    pub fn supports(app: &str) -> bool {
+        (cfg!(target_os = "macos") && matches!(app, "Pages" | "TextEdit"))
+            || (cfg!(windows) && matches!(app, "Notepad" | "Word" | "Microsoft Word"))
+    }
     pub fn prepare(app: &str) -> Option<Self> {
         if !crate::capabilities().global_stop || crate::physical_input_age_ms().is_none() {
             return None;

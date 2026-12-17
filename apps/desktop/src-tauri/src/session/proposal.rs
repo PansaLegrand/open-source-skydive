@@ -1,3 +1,4 @@
+use super::consent::Kind;
 use super::*;
 // Each argument is a separate, versioned Tauri IPC field.
 #[allow(clippy::too_many_arguments)]
@@ -18,9 +19,7 @@ pub async fn propose(
     continue_turn: Option<u64>,
     task_turn: Option<u64>,
     excerpt_turn: Option<u64>,
-    visual_window: Option<SpeechWindow>,
-    edit_window: Option<SpeechWindow>,
-    new_editor: Option<bool>,
+    review_turn: Option<u64>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
     overlay::hide(&app);
@@ -91,6 +90,7 @@ pub async fn propose(
         progress,
         spoken_source,
         launch_worker,
+        approved,
         excerpt,
     ) = {
         let mut s = lock_session(&state);
@@ -110,42 +110,32 @@ pub async fn propose(
                 return Err("This offline profile has no verified vision projector.");
             }
         }
-        if edit_window.is_some() || new_editor == Some(true) {
-            if continuing
-                || advancing
+        let approved = if let Some(turn) = review_turn {
+            if turn != expected_turn
                 || voice_only
-                || reading
-                || image.is_some()
-                || visual_window.is_some()
-                || s.target.capture.is_some()
-                || smoke_requested()
-                || !contextual
-            {
-                return Err("Review an unsaved editor separately.");
-            }
-            if let Some(grant) = &edit_window {
-                if new_editor == Some(true)
-                    || Some(grant.check(s.target.last_observation.as_ref())?) != s.scope()
-                {
-                    return Err("Check the selected editor.");
-                }
-            } else if s.scope().is_some() {
-                return Err("Clear the selected window before creating a document.");
-            }
-        }
-        if let Some(grant) = &visual_window {
-            if voice_only
-                || continuing
+                || speech_window.is_some()
+                || speech_plan.is_some()
+                || speech_previous.is_some()
+                || speech_sharing.is_some()
                 || advancing
+                || continuing
                 || reading
                 || image.is_some()
-                || s.target.capture.is_some()
                 || smoke_requested()
-                || s.local.as_ref().is_some_and(|w| !w.vision)
-                || Some(grant.check(s.target.last_observation.as_ref())?) != s.scope()
             {
-                return Err("Review this window before sharing its image.");
+                return Err("Review the original request separately.");
             }
+            let pending = consent::take(&mut s, turn, &task)?;
+            if pending.kind == Kind::Frame && s.local.as_ref().is_some_and(|w| !w.vision) {
+                return Err("No verified local vision projector.");
+            }
+            Some(pending)
+        } else {
+            None
+        };
+        let kind = approved.as_ref().map(|p| p.kind);
+        if kind == Some(Kind::Excerpt) {
+            request_date = None;
         }
         let excerpt = excerpt_turn
             .map(|turn| excerpt::take(&mut s, turn, &task))
@@ -222,14 +212,19 @@ pub async fn propose(
         (
             id,
             s.settings.clone(),
-            if advancing || continuing || !contextual || spoken_source.is_some() {
+            if approved.is_some()
+                || advancing
+                || continuing
+                || !contextual
+                || spoken_source.is_some()
+            {
                 Vec::new()
             } else {
                 s.history.clone()
             },
             if let Some(w) = resumed.as_ref() {
                 Some(Scope::from(w))
-            } else if voice_only && speech_window.is_none() {
+            } else if (voice_only && speech_window.is_none()) || kind == Some(Kind::Create) {
                 None
             } else {
                 s.target.selected_window
@@ -242,6 +237,7 @@ pub async fn propose(
             progress,
             spoken_source,
             launch_worker,
+            approved,
             excerpt,
         )
     };
@@ -250,6 +246,9 @@ pub async fn propose(
     let event_app = app.clone();
     let input = task.clone();
 
+    let kind = approved.as_ref().map(|p| p.kind);
+    let reading = reading || kind == Some(Kind::Excerpt);
+    let contextual = contextual && !reading;
     let has_image = image.is_some();
     let handle = {
         // Install cancellation authority before spawning any slow accessibility
@@ -282,16 +281,17 @@ pub async fn propose(
             if let Some(excerpt) = &excerpt {
                 excerpt.check(obs.as_ref().map(|f| &f.window))?;
             }
-            if let Some(grant) = &edit_window {
-                let frame = obs.as_mut().ok_or("Select an unsaved editor.")?;
-                grant.check(Some(frame))?;
-                let window = frame.window.clone();
-                let element =
-                    tauri::async_runtime::spawn_blocking(move || native::buffer::element(&window))
-                        .await
-                        .map_err(|_| "Editor inspection interrupted.")??;
-                frame.elements.push(element);
-            }
+            let resumed = if let Some(p) = &approved {
+                Some(p.resolve(obs.as_mut()).await?)
+            } else {
+                None
+            };
+            let excerpt = if kind == Some(Kind::Excerpt) {
+                let frame = obs.as_ref().ok_or("No source window.")?;
+                Some(excerpt::approved(frame, &input).await?)
+            } else {
+                excerpt
+            };
             let capture = if let Some(frame) = obs.as_ref().filter(|_| has_image) {
                 let saved = lock_session(&result_rt)
                     .target
@@ -375,7 +375,9 @@ pub async fn propose(
             let mut progress = progress;
             let mut paused = None;
             let mut evidence = agent::Evidence::default();
-            let mut plan = if continuing {
+            let mut plan = if let Some(plan) = resumed.filter(|_| !reading) {
+                plan
+            } else if continuing {
                 let frame = obs.as_mut().ok_or("The launched window is unavailable.")?;
                 let (worker, receipt) = launch_worker.ok_or("The original Pi session expired.")?;
                 pi::Bridge::new(&result_rt, &event_app, id)
@@ -516,40 +518,35 @@ pub async fn propose(
             };
             let mut region = None;
             let mut grounded = false;
-            if let Some(current) = obs
-                .as_ref()
-                .filter(|o| vision::needed(visual_window.is_some(), o, &plan))
-            {
+            if kind == Some(Kind::Frame) {
+                let current = obs.as_ref().ok_or("No reviewed window.")?;
                 (plan, region) =
                     vision::guide(&result_rt, &event_app, id, &cfg, &input, current).await?;
                 grounded = true;
             }
             if matches!(
-                plan,
+                &plan,
                 Plan::WindowAction {
                     tool: agent::WindowTool::EditText { .. }
                 }
-            ) && edit_window.is_none()
+            ) && kind != Some(Kind::Edit)
             {
-                return Err("Select the editor and approve one unsaved edit.");
+                return Err("Approve the unsaved edit before continuing.");
             }
-            if edit_window.is_some()
-                && !matches!(
-                    &plan,
-                    Plan::Answer { .. }
-                        | Plan::Clarify { .. }
-                        | Plan::WindowAction {
-                            tool: agent::WindowTool::EditText { .. }
-                        }
+            let binding = if matches!(&plan, Plan::EditDraft { .. }) {
+                let w = obs
+                    .as_ref()
+                    .ok_or("Select the unsaved editor first.")?
+                    .window
+                    .clone();
+                Some(
+                    tauri::async_runtime::spawn_blocking(move || native::buffer::element(&w))
+                        .await
+                        .map_err(|_| "Editor inspection interrupted.")??,
                 )
-            {
-                return Err("The model proposed a different task. No editor action ran.");
-            }
-            if new_editor == Some(true)
-                && !matches!(&plan, Plan::Answer { .. } | Plan::CreateDocument { .. })
-            {
-                return Err("This request only allows a new unsaved document.");
-            }
+            } else {
+                None
+            };
             if voice_only && !voice_task && !voice_response_allowed(&plan, speech_window.as_ref()) {
                 return Err("The reply exceeded the approved guidance. No action was taken.");
             }
@@ -693,7 +690,7 @@ pub async fn propose(
             };
             let blank = match &plan {
                 Plan::CreateDocument { app, .. }
-                    if new_editor == Some(true)
+                    if kind == Some(Kind::Create)
                         && !smoke_requested()
                         && !has_image
                         && !continuing
@@ -712,7 +709,7 @@ pub async fn propose(
                 _ => None,
             };
             Ok((
-                plan, obs, review, row, checks, remaining, paused, blank, region, grounded,
+                plan, obs, review, row, checks, remaining, paused, blank, region, grounded, binding,
             ))
         });
         s.execution.in_flight = Some((id, h.abort_handle()));
@@ -721,29 +718,41 @@ pub async fn propose(
     let plan_result = handle
         .await
         .unwrap_or(Err("Stopped. In-flight planner cancelled."));
-    let (plan, fresh_obs, review, row, checks, remaining, launch_waiter, blank, region, grounded) =
-        match plan_result {
-            Ok(p) => p,
-            Err(e) => {
-                let mut s = lock_session(&state);
-                if s.execution
-                    .in_flight
-                    .as_ref()
-                    .is_some_and(|(fid, _)| *fid == id)
-                {
-                    s.execution.in_flight = None;
-                    s.execution.pi = None;
-                    s.voice.voice_scope = None;
-                    s.target.candidate = None;
-                    if e == native::privacy::PRIVATE {
-                        s.enter_private();
-                    }
+    let (
+        plan,
+        fresh_obs,
+        review,
+        row,
+        checks,
+        remaining,
+        launch_waiter,
+        blank,
+        region,
+        grounded,
+        binding,
+    ) = match plan_result {
+        Ok(p) => p,
+        Err(e) => {
+            let mut s = lock_session(&state);
+            if s.execution
+                .in_flight
+                .as_ref()
+                .is_some_and(|(fid, _)| *fid == id)
+            {
+                s.execution.in_flight = None;
+                s.execution.pi = None;
+                s.voice.voice_scope = None;
+                s.target.candidate = None;
+                if e == native::privacy::PRIVATE {
+                    s.enter_private();
                 }
-                return Err(e);
             }
-        };
+            return Err(e);
+        }
+    };
 
     let more_steps = remaining.is_some();
+    let mut consent_card = None;
     let (marks, assist_hint, target_app, action_label, automatic, can_follow) = {
         let mut s = lock_session(&state);
         if s.execution
@@ -778,6 +787,34 @@ pub async fn propose(
         if has_image || reading || grounded {
             s.remember_image_answer(id, &plan);
         }
+        let offered = if kind.is_none()
+            && !has_image
+            && !reading
+            && !continuing
+            && !advancing
+            && (!voice_only || voice_task)
+            && !smoke_requested()
+        {
+            match &plan {
+                Plan::CreateDocument { app, .. } if native::editor::Open::supports(app) => {
+                    Some(Kind::Create)
+                }
+                Plan::EditDraft { .. } => Some(Kind::Edit),
+                Plan::ReadWindow {
+                    source: agent::SourceKind::Excerpt,
+                } => Some(Kind::Excerpt),
+                Plan::ReadWindow {
+                    source: agent::SourceKind::Frame,
+                } => Some(Kind::Frame),
+                _ if fresh_visual_candidate(&s, contextual, &plan) => Some(Kind::Frame),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(offer) = offered {
+            consent_card = Some(consent::stage(&mut s, id, &task, &plan, offer, binding)?);
+        }
         let saved_candidate = s.target.candidate.take();
         s.target.guided = row;
         let mut action_label = None;
@@ -803,7 +840,7 @@ pub async fn propose(
                         until: Instant::now() + Duration::from_secs(30),
                     });
                     action_label = Some(format!("New unsaved document in {app}"));
-                } else {
+                } else if consent_card.is_none() {
                     document::arm_offer(&mut s, id, app.clone())?
                 }
             }
@@ -878,7 +915,7 @@ pub async fn propose(
             .control_review
             .as_ref()
             .map(assist::ControlReview::hint);
-        if contextual && !grounded {
+        if contextual && !grounded && consent_card.is_none() {
             let summary = match &plan {
                 Plan::GuideElement { element_id, .. } => s
                     .target
@@ -932,6 +969,7 @@ pub async fn propose(
     let overlay_shown = !smoke_requested()
         && (grounded && !marks.is_empty() || marks.iter().any(|m| m.element_id.is_some()));
     Ok(ProposalReply {
+        review: consent_card,
         id,
         plan,
         marks,
@@ -945,4 +983,13 @@ pub async fn propose(
         more_steps,
         automatic,
     })
+}
+
+fn fresh_visual_candidate(s: &Session, contextual: bool, plan: &Plan) -> bool {
+    contextual
+        && s.local.as_ref().is_none_or(|w| w.vision)
+        && s.target
+            .last_observation
+            .as_ref()
+            .is_some_and(|o| vision::needed(true, o, plan))
 }

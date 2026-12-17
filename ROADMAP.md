@@ -50,6 +50,10 @@ Use these [trials](docs/benchmarks.md#core-desktop-trials) to prioritize the wor
 
 Keep live LLM work on Kie.ai during core qualification. The provider comparisons and optional services below are future work. No change of provider or sharing scope happens automatically.
 
+## Core parity and latency
+
+Keep Stages 1–5 frozen until A–D pass. Current work targets the [physical workload](benchmarks/core/README.md) and the [parity checks](docs/benchmarks.md#proposal-time-consent). Test final spoken requests and typed requests against identical post-proposal approval, edit, interruption and readback cases. Measure lower-latency Kie.ai profiles with the same tasks before changing the default.
+
 ## Next commits in order
 
 **Pi integration · M1 steps 4 and 6.** Use Pi for the general loop and keep the device controller native. [Architecture decision](docs/architecture.md#adr-01--own-the-controller-reuse-agent-loops)

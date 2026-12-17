@@ -2,8 +2,10 @@
 export const journeys = Object.freeze({
   "skill":"loading a Skill restores only the request and never submits it",
   "privacy":"private handoff revokes the selected scope until explicit resume",
-  "editorGrant":"editor permission and frame permission are disjoint and single use",
-  "visualGrant":"one visual grant attaches only to the next typed request in the selected window",
+  "editorGrant":"typed and spoken editor proposals require a single payload-bound review",
+  "spokenReview":"a spoken excerpt and visual proposal each wait for explicit consent",
+  "retireReview":"editing or stopping a proposal prevents later confirmation",
+  "visualGrant":"visual sharing is offered only after the goal and carries no effect",
   "excerpt": "review page text locally before one read-only request",
   "follow": "ending a walkthrough rejects late ink updates",
   "piResume": "resume one Pi conversation on a fresh native turn after verification",

@@ -907,34 +907,76 @@ test(journeys.privacy,async t=>{
   assert.equal(f.plans.length,0);
 });
 
+async function proposeCard(f,kind,spoken){
+  const task=kind==="create"?"open a new doc in pages":"Work on the selected window";
+  if(spoken){
+    await f.page.locator("#mic").click();
+    await eventually(()=>f.state.listening);
+    await f.speak(task);
+    await f.button(kind==="create"?"Plan task with app list":"Plan in Reports").click();
+    await eventually(()=>f.plans.length===1);
+  }else await f.submit(task);
+  const id=f.plans[0].id;
+  assert.equal(f.plans[0].args.reviewTurn,undefined);
+  assert.equal(f.plans[0].args.image,null);
+  const plan=kind==="create"?{kind:"create_document",app:"Pages"}:kind==="edit"?{kind:"edit_draft",mode:"append",text:"Test"}:{kind:"read_window",source:kind};
+  await f.deliver(0,{plan,review:{kind,target:kind==="create"?"Pages":"Reports",detail:"Reviewed text"}});
+  assert.equal(f.effects.length+f.starts.length,0);
+  const button=f.button(({create:"Create document",edit:"Apply edit once",frame:"Share one image",excerpt:"Share page text once"})[kind]);
+  await button.waitFor();
+  return {id,task,button};
+}
+test(journeys.editorGrant,async t=>{
+  for(const spoken of [true,false]) for(const kind of ["create","edit"]){
+    const f=await fixture(t);
+    const {id,task,button}=await proposeCard(f,kind,spoken);
+    await button.click();
+    await eventually(()=>f.plans.length===2);
+    const args=f.plans[1].args;
+    assert.equal(args.reviewTurn,id);
+    assert.equal(args.task,task);
+    assert.equal(args.speechTurn,undefined);
+    assert.equal(args.body,undefined);
+    if(kind==="create"){
+      await f.deliver(1,{plan:{kind:"create_document",app:"Pages"},automatic:"blank"});
+      await eventually(()=>f.effects.length===1);
+    }else{
+      await f.deliver(1,{...first,more_steps:false});
+      await eventually(()=>f.starts.length===1);
+    }
+  }
+});
 test(journeys.visualGrant,async t=>{
   const f=await fixture(t);
-  await f.button("More options").click();
-  await f.page.locator("#visual-window").check();
-  await f.button("More options").click();
-  await f.submit("Show the export control");
-  assert.deepEqual(f.plans[0].args.visualWindow,win);
-  await f.deliver(0,{plan:{kind:"guide_region",rect:[100,100,200,200],label:"File",instruction:"Open the menu"},can_follow:true,overlay_shown:true});
+  const {id,button}=await proposeCard(f,"frame",false);
+  await button.click();
+  await eventually(()=>f.plans.length===2);
+  assert.equal(f.plans[1].args.reviewTurn,id);
+  await f.deliver(1,{plan:{kind:"guide_region",rect:[100,100,200,200],label:"File",instruction:"Open the menu"},can_follow:true,overlay_shown:true});
   await f.button("Follow steps").waitFor();
-  await f.submit("Where is Print?");
-  assert.equal(f.plans[1].args.visualWindow,undefined);
-  await f.deliver(1,{plan:{kind:"answer",text:"Review this window."}});
   assert.equal(f.starts.length,0);
 });
-
-test(journeys.editorGrant,async t=>{
-  const f=await fixture(t);
-  await f.button("More options").click();
-  await f.page.locator("#visual-window").check();
-  await f.page.locator("#editor-access").check();
-  assert.equal(await f.page.locator("#visual-window").isChecked(),false);
-  await f.button("More options").click();
-  await f.submit("Insert the new heading");
-  assert.deepEqual(f.plans[0].args.editWindow,win);
-  assert.equal(f.plans[0].args.visualWindow,undefined);
-  await f.deliver(0,{plan:{kind:"answer",text:"No matching editor."}});
-  await f.submit("Read the headings");
-  assert.equal(f.plans[1].args.editWindow,undefined);
-  await f.deliver(1,{plan:{kind:"answer",text:"Read only."}});
-  assert.equal(f.starts.length,0);
+test(journeys.spokenReview,async t=>{
+  for(const kind of ["frame","excerpt"]){
+    const f=await fixture(t);
+    const {id,button}=await proposeCard(f,kind,true);
+    await button.click();
+    await eventually(()=>f.plans.length===2);
+    assert.equal(f.plans[1].args.reviewTurn,id);
+    await f.deliver(1,{plan:{kind:"answer",text:"Summary"},excerpt_answer:true});
+    await f.button("Review as Word draft").waitFor();
+    assert.equal(f.effects.length+f.starts.length,0);
+  }
+});
+test(journeys.retireReview,async t=>{
+  for(const edit of [false,true]){
+    const f=await fixture(t);
+    const {button}=await proposeCard(f,"edit",false);
+    const old=await button.elementHandle();
+    if(edit)await f.input.fill("Wait");else await f.button("Cancel").click();
+    await f.stopped();
+    await old.evaluate(el=>el.click());
+    assert.equal(f.plans.length,1);
+    assert.equal(f.effects.length+f.starts.length,0);
+  }
 });

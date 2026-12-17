@@ -140,6 +140,8 @@ impl Menu {
 impl Plan {
     pub fn decision(&self) -> &'static str {
         match self {
+            Self::ReadWindow { .. } => "read_window",
+            Self::EditDraft { .. } => "edit_draft",
             Self::Answer { .. } => "answer",
             Self::OpenApp { .. } => "open_app",
             Self::OpenForTask { .. } => "open_for_task",

@@ -115,12 +115,12 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
-3. On a Mac with Pages installed, type `open a new doc in pages`. By default, the preview offers **Open Pages only** or **Cancel**. For the [unsaved editor experiment](docs/desktop-preview.md#editor-experiment), enable the one-request editor option in **…** in a disposable profile. Live acceptance remains open.
+3. On a Mac with Pages installed, type `open a new doc in pages`. In a disposable profile, review the [unsaved editor proposal](docs/desktop-preview.md#editor-experiment). Approve creation once or cancel. If creation is unavailable, the smaller launch offer is separate. Live acceptance remains open.
 4. In a disposable, resizable window, try “make it wider”. Move the pointer during preview to interrupt. Try “undo resize” in the same window.
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.
 
-**Get visual guidance when labels are missing.** In **…**, select a window and enable one marked image for the next typed request. A matching semantic control takes priority. A live image estimate expires when the frame changes or after 20 seconds. Uploaded screenshots stay on the preview. [Sharing details](SECURITY.md)
+**Get visual guidance when labels are missing.** Select a window and type or speak your request. Review the image-sharing card if it appears. A matching semantic control takes priority. A live image estimate expires when the frame changes or after 20 seconds. Uploaded screenshots stay on the preview. [Sharing details](SECURITY.md)
 
 **Try a read-only summary.** Select a window with a disposable web page, type a question, then choose **… → Preview page text**. Review the excerpt before sharing it once. A returned answer can become a Word draft through a separate review. The excerpt may omit content. With a semantic guide, **Follow steps** can refresh the mark after a tap or keyboard activation in a window or its verified child surface. [Limits and evidence](docs/benchmarks.md#core-desktop-trials)
 
