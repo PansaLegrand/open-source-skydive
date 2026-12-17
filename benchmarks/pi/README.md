@@ -8,7 +8,7 @@ The six scored cases require the correct Pages creation goal, two guides, select
 
 Only with explicit approval for charges, run `npm run bench:pi -- --live` for up to eight Kie Responses requests, or `npm run bench:pi -- --live --pair` for up to two. Each invocation has a separate budget. The runner builds before loading the complete SKY_LLM process profile or the private checkout .env.local. Hosted mode is disabled in CI. It sends fixed synthetic inputs including the [test image](../fixtures/export.jpg) in the full trial. It never runs a proposed desktop operation. A failed or interrupted request may incur charges.
 
-For one Pages decision, use `npm run bench:pi -- --pages`. With separate approval add `--live --model gpt-6-1-terra` or another Kie model ID for a single request. The model override applies only to that benchmark process. Reports count heartbeats separately from completed replies.
+For one Pages decision, use `npm run bench:pi -- --pages`. With separate approval add `--live --model gpt-6-1-terra` or another Kie model ID for a single request. The model override applies only to that benchmark process. Add `--effort low` or `--effort minimal` to a live Kie run to compare reasoning profiles. The ordinary app retains its configured model and uses low effort for GPT-6. Reports count heartbeats separately from completed replies. The complete test refreshes the actual previous guide against the reordered synthetic rows through the native reference checker. The pair diagnostic supplies a known prior guide for each case.
 
 ## Interpretation
 

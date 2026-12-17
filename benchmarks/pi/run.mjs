@@ -11,7 +11,7 @@ import { plannerProfile } from "../release/planner.mjs";
 
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const {
-  values: { live = false, pair = false, pages = false, functions = false, chat = false, model },
+  values: { live = false, pair = false, pages = false, functions = false, chat = false, model, effort },
 } = parseArgs({
   options: {
     live: { type: "boolean" },
@@ -20,9 +20,12 @@ const {
     chat: { type: "boolean" },
     pages: { type: "boolean" },
     model: { type: "string" },
+    effort: { type: "string" },
   },
 });
 if (live && (chat || functions)) throw Error("Live uses the configured Kie Responses profile.");
+if (effort !== undefined && (!live || !["minimal", "low"].includes(effort)))
+  throw Error("Use --effort low or minimal only with the live Kie trial.");
 const toolMode = functions || chat || live;
 if (pages && pair) throw Error("Choose just one test scope.");
 if (model !== undefined && (!live || !/^[a-z0-9.-]{1,64}$/i.test(model)))
@@ -82,6 +85,11 @@ const server = createServer(async (req, res) => {
     const body = JSON.parse(raw);
     if (toolMode) {
       const messages = chat ? body.messages : body.input;
+      if (!pair && (i === 2 || i === 3)) {
+        const prior = JSON.stringify(messages.at(-2));
+        if (!prior.includes(i === 2 ? "row3" : "row5") || !prior.includes("Guided observed"))
+          throw Error();
+      }
       const tools = body.tools.map(t=>chat ? t.function : t);
       const {kind, ...args} = replies[i];
       const names = tools.map(t=>t.name);
@@ -91,6 +99,11 @@ const server = createServer(async (req, res) => {
           messages.length !== [2,2,4,6,2,2,2,2][i] || messages.at(-1).role !== "user" ||
           (i >= 5 && names.includes("open_app")) || (i===7 && (names.includes("window_action") || !raw.includes(image))))
         throw Error();
+      if (i === 3) {
+        const options = tools.find(t => t.name === "window_action").parameters.properties.tool.anyOf;
+        const rows = options.find(o => o.properties.operation.enum.includes("select_row"));
+        if (rows?.properties.element_id.enum.join() !== "row5,row6") throw Error();
+      }
       const id = "desktop-"+i;
       const tool = {name:kind,arguments:JSON.stringify(args)};
       const response = chat ? {choices:[{finish_reason:"tool_calls", message:{role:"assistant",content:null,
@@ -198,7 +211,7 @@ const measure = process.platform === "darwin" && !live;
 try {
   const mode = live ? "--pi-trial-live" : "--pi-trial-local";
   const child = spawn(measure ? "/usr/bin/time" : bin, measure ? ["-l", bin, mode] : [mode], {
-    env: { ...env, ...profile, SKY_TEST_JPEG: image, SKY_PI_TRIAL_LIMIT: String(limit) },
+    env: { ...env, ...profile, ...(effort ? { SKY_PI_EFFORT: effort } : {}), SKY_TEST_JPEG: image, SKY_PI_TRIAL_LIMIT: String(limit) },
     stdio: ["ignore", "pipe", measure ? "pipe" : "ignore"],
     timeout: live ? 500_000 : 90_000,
   });
@@ -250,7 +263,7 @@ const ok =
 const report = {
   commit,
   modified,
-  protocol:profile.SKY_LLM_PROTOCOL,
+  protocol: profile.SKY_LLM_PROTOCOL,
   toolMode,
   live,
   pair,
@@ -259,6 +272,7 @@ const report = {
   platform: process.platform,
   arch: process.arch,
   model: profile.SKY_LLM_MODEL,
+  effort: effort ?? (profile.SKY_LLM_MODEL.startsWith("gpt-6") ? "low" : "default"),
   ok,
   elapsedMs: Math.round(performance.now() - started),
   hostPeakBytes: peak ? Number(peak[1]) : null,

@@ -130,7 +130,7 @@ public func skydiveCaptureWindowWithDigest(
         else { request.finish(nil); return }
 
         let config = SCStreamConfiguration()
-        let scale = min(CGFloat(filter.pointPixelScale), 1440 / longest)
+        let scale = min(CGFloat(filter.pointPixelScale), 1280 / longest)
         guard scale.isFinite, scale > 0 else { request.finish(nil); return }
         config.width = max(1, Int((size.width * scale).rounded()))
         config.height = max(1, Int((size.height * scale).rounded()))

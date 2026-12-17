@@ -52,7 +52,7 @@ Keep live LLM work on Kie.ai during core qualification. The provider comparisons
 
 ## Core parity and latency
 
-Keep Stages 1–5 frozen until A–D pass. Current work targets the [physical workload](benchmarks/core/README.md) and the [parity checks](docs/benchmarks.md#proposal-time-consent). Test final spoken requests and typed requests against identical post-proposal approval, edit, interruption and readback cases. Measure lower-latency Kie.ai profiles with the same tasks before changing the default.
+Keep Stages 1–5 frozen until A–D pass. Current work targets the [physical workload](benchmarks/core/README.md) and the [parity checks](docs/benchmarks.md#proposal-time-consent). Test final spoken requests and typed requests against identical post-proposal approval, edit, interruption and readback cases. The [Kie latency trial](docs/benchmarks.md#kie-latency-and-target-tracking) passed six synthetic decisions on Astra low with long delays. Keep the default unchanged. [ ] Repeat on held-out windows with moving controls and measure end-to-end p95 against the two-second goal.
 
 ## Next commits in order
 

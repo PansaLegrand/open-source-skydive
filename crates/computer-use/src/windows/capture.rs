@@ -129,7 +129,7 @@ fn print(w: WindowInfo) -> Option<CapturedFrame> {
             return None;
         }
         let src = std::slice::from_raw_parts(raw.cast::<u8>(), len);
-        let scale = 1440.0_f64.min(vw.max(vh) as f64) / vw.max(vh) as f64;
+        let scale = 1280.0_f64.min(vw.max(vh) as f64) / vw.max(vh) as f64;
         let (ow, oh) = (
             (vw as f64 * scale).round() as u16,
             (vh as f64 * scale).round() as u16,

@@ -8,6 +8,12 @@ use std::sync::{
     OnceLock,
 };
 
+// Overrides live only for a paid benchmark process, never the ordinary app.
+static EFFORT: OnceLock<&'static str> = OnceLock::new();
+pub(crate) fn effort() -> Option<&'static str> {
+    EFFORT.get().copied()
+}
+
 static HEARTBEATS: AtomicUsize = AtomicUsize::new(0);
 pub(crate) fn heartbeat() {
     if TRIAL.get().is_some() {
@@ -78,6 +84,17 @@ pub(crate) fn prepare(live: bool, report: bool) -> Answer<()> {
         || ((live || report) && settings.protocol != Protocol::Responses)
     {
         return Err(FAILED);
+    }
+    if let Ok(raw) = std::env::var("SKY_PI_EFFORT") {
+        let value = match raw.as_str() {
+            "minimal" => "minimal",
+            "low" => "low",
+            _ => return Err(FAILED),
+        };
+        if !live || report {
+            return Err(FAILED);
+        }
+        EFFORT.set(value).map_err(|_| FAILED)?;
     }
     let image = if report {
         String::new()
@@ -222,6 +239,35 @@ impl Case {
     }
 }
 
+// Synthetic labels stand for stable file identities. Use the same reference
+// refresh as a real proposal, deriving the next ID from the actual prior call.
+fn refreshed(plan: &Plan, old: &WindowObservation, new: &WindowObservation) -> Option<String> {
+    let Plan::GuideElement { element_id, .. } = plan else {
+        return None;
+    };
+    let rows = |obs: &WindowObservation| {
+        obs.elements
+            .iter()
+            .map(|el| (el.label.clone(), el.bounds))
+            .collect::<Vec<_>>()
+    };
+    let lookup = |obs: &WindowObservation, name: &str| {
+        let bounds = obs
+            .elements
+            .iter()
+            .find(|el| el.label == name)
+            .ok_or(FAILED)?
+            .bounds;
+        let binding = u64::from_le_bytes(Sha256::digest(name)[..8].try_into().unwrap());
+        Ok((bounds, binding))
+    };
+    let reference =
+        assist::Reference::capture(old, element_id, &rows(old), |_, name| lookup(old, name))
+            .ok()?;
+    let current = reference.current_id(new, &rows(new), |_, name| lookup(new, name));
+    Some(reference.summary(current.as_deref()))
+}
+
 impl Trial {
     async fn run_case(&self, bridge: Bridge<'_>, case: Case, history: &mut Vec<Turn>) -> bool {
         let (label, task) = case.request();
@@ -306,6 +352,16 @@ impl Trial {
             passed = case.accepts(&plan, &facts);
             if passed {
                 reason = "ok";
+            } else if matches!(case, Case::Select) {
+                reason = match &plan {
+                    Plan::WindowAction {
+                        tool: WindowTool::SelectRow { .. },
+                    } => "wrong_row",
+                    Plan::WindowAction {
+                        tool: WindowTool::Wider,
+                    } => "unexpected_resize",
+                    _ => "wrong_operation",
+                };
             }
             if matches!(case, Case::Find | Case::Correct) {
                 history.push(Turn {
@@ -314,7 +370,15 @@ impl Trial {
                 });
                 history.push(Turn {
                     role: "assistant".into(),
-                    content: summarize_plan(&plan),
+                    content: {
+                        let next = if matches!(case, Case::Find) {
+                            Case::Correct
+                        } else {
+                            Case::Select
+                        };
+                        refreshed(&plan, frame.as_ref().unwrap(), &next.frame().unwrap())
+                            .unwrap_or_else(|| summarize_plan(&plan))
+                    },
                 });
             }
         }

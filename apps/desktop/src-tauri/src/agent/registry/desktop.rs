@@ -182,6 +182,13 @@ pub(crate) fn restrict(
         Some("window_action"|"window_step")=>{
             let final_step=schema["name"]=="window_action";
             let options=schema["parameters"]["properties"]["tool"]["anyOf"].as_array_mut().expect("static tool schema");
+            // Separate row selection from unrelated element operations.
+            // Never offer an obsolete ID after the list reorders.
+            options[1]["properties"]["operation"]["enum"]=json!(["select_tab","toggle","scroll_down","scroll_up"]);
+            let rows:Vec<_>=elements.iter().filter(|e| e.enabled && e.role=="AXRow" && !e.id.is_empty()).map(|e|&e.id).take(128).collect();
+            if !rows.is_empty(){
+                options.push(object(json!({"operation":{"type":"string","enum":["select_row"]},"element_id":{"type":"string","enum":rows}})));
+            }
             let menus:Vec<_>=elements.iter().filter(|e|crate::native::press::eligible(e)).map(|e|&e.id).collect();
             if !menus.is_empty(){
                 options.push(object(json!({"operation":{"type":"string","enum":["press"]},"element_id":{"type":"string","enum":menus}})));

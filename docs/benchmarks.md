@@ -728,3 +728,18 @@ The physical [qualification ledger](../benchmarks/core/README.md#collecting-inde
 On macOS, the launcher interaction suite passed 46 scenarios with a simulated native boundary. The new cases submit typed and final spoken editor tasks, hold an excerpt or frame until the separate offer is accepted, and reject confirmations after cancellation or editing. Rust tests exercise expiration, planner replacement, target substitution and single use. The speech replay starts with synthetic transcript events and gives no microphone or physical editor credit.
 
 The [hosted run for 1b34360](https://github.com/PansaLegrand/open-source-skydive/actions/runs/49944340159) stopped both desktop jobs at the nested ASR formatting check. It produced no MSVC compilation result. Local verification now runs rustfmt on all workspace members.
+
+### Kie latency and target tracking
+
+17 December 2026, macOS arm64, debug build from da6272d with the capture and Pi changes. These paid Kie.ai Responses trials used synthetic observations and the fixed Export PDF JPEG. No desktop action was issued. Times include the Pi bridge. Controls requires three requests.
+
+| Model and effort | Correct | Pages | Find | Correct reference | Select | Controls | Vision |
+|---|---|---|---|---|---|---|---|
+| gpt-6-sol low, original row schema | 6/6 | 5.16 s | 8.05 s | 6.70 s | 5.13 s | 17.47 s | 6.22 s |
+| gpt-6-2-astra low, original row schema | 5/6 | 2.59 s | 3.86 s | 2.67 s | failed | 20.14 s | 4.67 s |
+| gpt-6-2-astra minimal, original row schema | 5/6 | 2.87 s | 5.41 s | 2.77 s | failed | 18.38 s | 4.27 s |
+| gpt-6-2-astra low, refreshed guide and constrained row IDs | 6/6 | 25.86 s | 4.81 s | 2.81 s | 2.53 s | 40.70 s | 3.97 s |
+
+Astra also missed selection with just the history refresh. The updated pair diagnostic passed 2/2. The original gpt-6-astra minimal run missed selection and gpt-6-3-astra minimal returned HTTP 400. A gpt-5-6-luna Pages probe returned HTTP 503. These small trials do not establish a reliable sub-two-second profile. Reproduce with `npm run bench:pi -- --live --model gpt-6-2-astra --effort low` and compare all six cases.
+
+Separately, `npm run bench:excerpt -- --capture --track` detected a real change in isolated Mac Chrome, verified two visible facts and produced a 1280 × 799 scoped JPEG. The crop test changes a simulated caret outside the mark and then changes the button itself. Actual scrolling, animation, false matches and Windows behavior still need observation.

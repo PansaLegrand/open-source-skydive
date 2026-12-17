@@ -61,6 +61,8 @@ fn main() {
                     let mut decoder = JpegDecoder::new(ZCursor::new(bytes));
                     let rgb = decoder.decode().unwrap();
                     let (w, h) = decoder.dimensions().unwrap();
+                    assert!(w.max(h) <= 1280);
+                    println!("scoped_jpeg={w}x{h}");
                     let offset = 3 * ((h / 2) * w + w / 2);
                     let center = &rgb[offset..offset + 3];
 

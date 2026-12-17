@@ -1,14 +1,15 @@
 //! One reviewed window. A captured JPEG, badge mapping and semantic revision
-//! stay together. Only the frame hash survives a live visual guide.
+//! stay together. Only a crop signature survives a live visual guide.
 use super::*;
-use sha2::{Digest, Sha256};
+use native::grounding::Luma;
+use skydive_realtime_session::frame_digest_changed;
 const CHANGED: &str = "The approved window changed. Check the target and ask again.";
 pub(super) struct Capture {
     pub scope: Scope,
     pub data: String,
     pub observed: WindowObservation,
     badges: Vec<native::grounding::Badge>,
-    hash: [u8; 32],
+    luma: Luma,
 }
 
 fn same(a: &WindowObservation, b: &WindowObservation) -> bool {
@@ -47,7 +48,7 @@ impl Capture {
             if !same(&before, &observed) || !current() {
                 return Err(CHANGED);
             }
-            let hash = Sha256::digest(&frame.jpeg).into();
+            let luma = Luma::decode(&frame.jpeg).ok_or(CHANGED)?;
             let badges = native::grounding::badges(&observed);
             let jpeg =
                 native::grounding::annotate(frame, &badges).ok_or("Cannot prepare this frame.")?;
@@ -56,7 +57,7 @@ impl Capture {
                 data: native::encode_jpeg_data_url(&jpeg),
                 observed,
                 badges,
-                hash,
+                luma,
             })
         })
         .await
@@ -68,15 +69,21 @@ impl Capture {
 pub(super) struct Region {
     scope: Scope,
     bounds: Rect,
-    hash: [u8; 32],
+    rect: [u16; 4],
+    dimensions: (usize, usize),
+    target: [u8; 256],
     expires: Instant,
 }
 impl Region {
     fn matches(&self, w: &WindowInfo, jpeg: &[u8]) -> bool {
-        Instant::now() < self.expires
-            && Scope::from(w) == self.scope
-            && w.bounds == self.bounds
-            && <[u8; 32]>::from(Sha256::digest(jpeg)) == self.hash
+        if Instant::now() >= self.expires || Scope::from(w) != self.scope || w.bounds != self.bounds
+        {
+            return false;
+        }
+        Luma::decode(jpeg)
+            .filter(|p| p.dimensions() == self.dimensions)
+            .and_then(|p| p.signature(self.rect))
+            .is_some_and(|next| !frame_digest_changed(&self.target, &next))
     }
     pub fn valid(&self, w: &WindowInfo) -> bool {
         Instant::now() < self.expires
@@ -86,6 +93,15 @@ impl Region {
     }
 }
 
+// Region estimates are read-only. Changes to the target's own AX/UIA
+// neighborhood retire the mark even if the new control looks similar.
+fn neighborhood(obs: &WindowObservation, rect: [u16; 4]) -> Vec<&native::UiElement> {
+    let box_on_screen = Rect::from_normalized_in(obs.window.bounds, rect);
+    obs.elements
+        .iter()
+        .filter(|el| el.bounds.intersects(box_on_screen))
+        .collect()
+}
 /// Keep the first semantic decision and its native step loop independent
 /// from pixels. Only an unresolved read can consume the one-shot image grant.
 pub(super) fn needed(grant: bool, obs: &WindowObservation, plan: &Plan) -> bool {
@@ -134,23 +150,40 @@ pub(super) async fn guide(
     if !lock_session(rt).current(id) {
         return Err(CHANGED);
     }
-    let region = tauri::async_runtime::spawn_blocking(move || {
+    let crop = match &proposal {
+        Plan::GuideRegion { rect, .. } => Some(*rect),
+        _ => None,
+    };
+    let live = tauri::async_runtime::spawn_blocking(move || {
+        let fresh = Desktop.snapshot(capture.scope, id)?;
+        fresh.check_disclosure()?;
+        focus::check_identity(&capture.observed.window, &fresh.window)?;
+        if fresh.window.bounds != capture.observed.window.bounds
+            || fresh.semantic_available != capture.observed.semantic_available
+        {
+            return Err(CHANGED);
+        }
+        let rect = crop.unwrap_or([0, 0, 1000, 1000]);
+        if neighborhood(&fresh, rect) != neighborhood(&capture.observed, rect) {
+            return Err(CHANGED);
+        }
         let proof = Region {
             scope: capture.scope,
-            bounds: capture.observed.window.bounds,
-            hash: capture.hash,
+            bounds: fresh.window.bounds,
+            rect,
+            dimensions: capture.luma.dimensions(),
+            target: capture.luma.signature(rect).ok_or(CHANGED)?,
+            // The lifetime measures display time. A slow provider does not
+            // extend an old proof. Recheck a fresh capture before first ink.
             expires: Instant::now() + Duration::from_secs(20),
         };
-        let fresh = Desktop.snapshot(proof.scope, id)?;
-        capture.checked(&fresh)?;
         if !proof.valid(&fresh.window) {
             return Err(CHANGED);
         }
-        Ok(proof)
+        Ok(crop.map(|_| proof))
     })
     .await
     .map_err(|_| CHANGED)??;
-    let live = matches!(proposal, Plan::GuideRegion { .. }).then_some(region);
     Ok((proposal, live))
 }
 
@@ -180,22 +213,27 @@ mod tests {
                 tool: agent::WindowTool::Wider
             }
         ));
+        let pixels = include_bytes!("../../../../../benchmarks/fixtures/export.jpg");
+        let luma = Luma::decode(pixels).unwrap();
+        let rect = [780, 80, 990, 188];
         let mut proof = Region {
             scope: Scope::from(&w),
             bounds: w.bounds,
-            hash: Sha256::digest(b"one").into(),
+            dimensions: luma.dimensions(),
+            rect,
+            target: luma.signature(rect).unwrap(),
             expires: Instant::now() + Duration::from_secs(5),
         };
-        assert!(proof.matches(&w, b"one"));
+        assert!(proof.matches(&w, pixels));
         assert!(!proof.matches(&w, b"two"));
         assert!(!proof.matches(
             &WindowInfo {
                 pid: w.pid + 1,
                 ..w.clone()
             },
-            b"one"
+            pixels
         ));
         proof.expires = Instant::now();
-        assert!(!proof.matches(&w, b"one"));
+        assert!(!proof.matches(&w, pixels));
     }
 }

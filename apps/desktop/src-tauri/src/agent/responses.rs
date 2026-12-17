@@ -28,6 +28,10 @@ pub(super) fn request(
     if model.starts_with("gpt-6") {
         body["reasoning"] = json!({"effort":"low"});
     }
+    #[cfg(debug_assertions)]
+    if let Some(effort) = crate::session::pi::trial::effort() {
+        body["reasoning"] = json!({"effort":effort});
+    }
     body
 }
 

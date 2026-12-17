@@ -99,14 +99,14 @@ pub(crate) fn encode(rgb: &[u8], width: u16, height: u16) -> Option<Vec<u8>> {
 
 // Only internally captured JPEGs enter this function. User attachments stay intact.
 pub fn annotate(frame: CapturedFrame, marks: &[Badge]) -> Option<Vec<u8>> {
-    if marks.is_empty() {
-        return Some(frame.jpeg);
-    }
     let mut decoder = JpegDecoder::new(ZCursor::new(&frame.jpeg));
     decoder.decode_headers().ok()?;
     let (w, h) = decoder.dimensions()?;
-    if !(40..=1440).contains(&w) || !(24..=1440).contains(&h) {
+    if !(40..=1280).contains(&w) || !(24..=1280).contains(&h) {
         return None;
+    }
+    if marks.is_empty() {
+        return Some(frame.jpeg);
     }
     let mut pixels = decoder.decode().ok()?;
     if pixels.len() != 3 * w * h {
@@ -220,4 +220,111 @@ mod tests {
         assert_eq!(pair[0].rect, [0, 250, 125, 350]);
         assert_eq!(pair[1].element, Some(4));
     }
+}
+
+// A bounded, non-serializable luminance plane from the unmarked window.
+// Each target gets a 16x16 signature. Never compare overlay pixels or JPEG bytes.
+pub struct Luma {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
+impl Luma {
+    pub fn decode(jpeg: &[u8]) -> Option<Self> {
+        if jpeg.len() > 3_000_000 {
+            return None;
+        }
+        let mut decoder = JpegDecoder::new(ZCursor::new(jpeg));
+        decoder.decode_headers().ok()?;
+        let (width, height) = decoder.dimensions()?;
+        if !(16..=1280).contains(&width) || !(16..=1280).contains(&height) {
+            return None;
+        }
+        let rgb = decoder.decode().ok()?;
+        if rgb.len() != width * height * 3 {
+            return None;
+        }
+        let pixels = rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[r, g, b]| {
+                ((77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b)) >> 8) as u8
+            })
+            .collect();
+        Some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+    pub fn signature(&self, rect: [u16; 4]) -> Option<[u8; 256]> {
+        let [l, t, r, b] = rect;
+        if l >= r || t >= b || r > 1000 || b > 1000 {
+            return None;
+        }
+        let x = usize::from(l) * self.width / 1000;
+        let y = usize::from(t) * self.height / 1000;
+        let width = (usize::from(r) * self.width).div_ceil(1000) - x;
+        let height = (usize::from(b) * self.height).div_ceil(1000) - y;
+        if width < 4 || height < 4 {
+            return None;
+        }
+        let mut grid = [0; 256];
+        for (i, cell) in grid.iter_mut().enumerate() {
+            let (row, col) = (i / 16, i % 16);
+            let x0 = x + col * width / 16;
+            let x1 = (x + (col + 1) * width / 16).max(x0 + 1);
+            let y0 = y + row * height / 16;
+            let y1 = (y + (row + 1) * height / 16).max(y0 + 1);
+            let mut sum = 0usize;
+            for line in y0..y1 {
+                let offset = line * self.width;
+                sum += self.pixels[offset + x0..offset + x1]
+                    .iter()
+                    .map(|&v| v as usize)
+                    .sum::<usize>();
+            }
+            *cell = (sum / ((x1 - x0) * (y1 - y0))) as u8;
+        }
+        Some(grid)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_caret_outside_the_target_does_not_invalidate_it_but_a_changed_button_does() {
+    let (w, h) = (640, 360);
+    let mut rgb = vec![224u8; w * h * 3];
+    let crop = [250, 250, 500, 500];
+    let digest = |rgb: &[u8]| {
+        Luma::decode(&encode(rgb, w as u16, h as u16).unwrap())
+            .unwrap()
+            .signature(crop)
+            .unwrap()
+    };
+    let original = digest(&rgb);
+    for y in 10..34 {
+        let k = (y * w + 4) * 3;
+        rgb[k..k + 6].fill(0);
+    }
+    assert_eq!(original, digest(&rgb));
+    for y in 112..152 {
+        let k = (y * w + 215) * 3;
+        rgb[k..k + 180].fill(0);
+    }
+    assert_ne!(original, digest(&rgb));
+    let plane = Luma::decode(&encode(&rgb, w as u16, h as u16).unwrap()).unwrap();
+    for bad in [
+        [0, 0, 0, 0],
+        [999, 200, 1000, 500],
+        [0, 0, 1001, 1000],
+        [0, 1, 10, 0],
+    ] {
+        assert!(plane.signature(bad).is_none());
+    }
+    assert!(Luma::decode(b"corrupt").is_none());
 }

@@ -2307,7 +2307,7 @@ function loadDataUrlFrame(dataUrl, id, native = false) {
     img.onload = () => {
       if (id !== epoch) return resolve();
       try {
-        const scale = Math.min(1, 1440 / Math.max(img.width, img.height));
+        const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.round(img.width * scale);
         canvas.height = Math.round(img.height * scale);
