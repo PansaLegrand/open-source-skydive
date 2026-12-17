@@ -211,6 +211,8 @@ impl Task {
         }
         // A continuation must be adjacent. Switching bars or direction
         // without an intervening operation is not forward progress.
+        // Scroll continuation requires an active baseline on the same bar and
+        // direction; scroll-bar IDs never double as press/toggle targets.
         if scroll_tool(tool).is_some() {
             if let Some((last, _)) = self
                 .verified
@@ -221,10 +223,18 @@ impl Task {
                     .then_some(())
                     .ok_or(BLOCKED);
             }
-        }
-        if self.verified.iter().any(|(old, _)| {
-            old == tool || (old.element_id().is_some() && old.element_id() == tool.element_id())
-        }) {
+            if self
+                .verified
+                .iter()
+                .any(|(old, _)| scroll_tool(old).is_some())
+            {
+                return Err(BLOCKED);
+            }
+        } else if self
+            .verified
+            .iter()
+            .any(|(old, _)| scroll_tool(old).is_some() && old.element_id() == tool.element_id())
+        {
             return Err(BLOCKED);
         }
         Ok(())
@@ -558,6 +568,11 @@ mod tests {
         assert!(next
             .allow(&Plan::WindowAction {
                 tool: WindowTool::Wider { app: None }
+            })
+            .is_ok());
+        assert!(next
+            .allow(&Plan::WindowAction {
+                tool: WindowTool::Undo
             })
             .is_err());
         assert!(next

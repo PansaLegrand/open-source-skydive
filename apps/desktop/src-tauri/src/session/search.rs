@@ -31,7 +31,10 @@ impl Pending {
 }
 
 pub(super) fn stage(s: &mut Session, turn: u64, task: &str, host: &str, query: &str) -> Answer<()> {
-    let goal = Goal::for_request(host, query, task)?;
+    if native::privacy::sensitive(task) {
+        return Err(native::browser::search::INVALID);
+    }
+    let goal = Goal::new(host, query)?;
     if !s.current(turn)
         || s.execution.issuing
         || s.target.capture.is_some()

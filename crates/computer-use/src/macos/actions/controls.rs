@@ -4,7 +4,7 @@ use crate::{control_kind, has_binary_control_shape, ControlKind};
 
 const CONTROL_MISSING: &str = "Control changed, ambiguous or unavailable. Refresh and try again.";
 const CONTROL_UNSUPPORTED: &str =
-    "Only native tabs, disclosure triangles and verified sample display controls are supported.";
+    "Only native checkboxes, radio buttons, tabs and disclosure triangles with verifiable binary state are supported.";
 
 unsafe extern "C" {
     fn AXUIElementPerformAction(el: *const c_void, action: *const c_void) -> i32;
@@ -49,24 +49,9 @@ fn control_root(window: &WindowInfo, focus: bool) -> Result<CfOwned> {
 
 // Read directly from the node at the point of use. Only AXTitle is a
 // command label, even when Guide used a fallback description for a mark.
-fn navigation_node(node: &CfOwned, el: &UiElement) -> bool {
-    if !crate::semantic::navigation(&el.role, &el.label)
-        || text(node, "AXTitle").as_deref() != Some(&el.label)
-    {
-        return false;
-    }
-    if el.role == "AXDisclosureTriangle" {
-        return true;
-    }
-    // AppKit tabs frequently present as radio buttons. Require actual
-    // membership in the parent's AXTabs array, never a stand-alone radio.
-    let Some(group) = (unsafe { ax_attr(node.as_ptr(), "AXParent") }) else {
-        return false;
-    };
-    prepare_ax(group.as_ptr())
-        && text(&group, "AXRole").as_deref() == Some("AXTabGroup")
-        && children(&group, "AXTabs", 64)
-            .is_some_and(|tabs| tabs.iter().filter(|t| same_node(t, node)).count() == 1)
+fn eligible_control_node(node: &CfOwned, el: &UiElement) -> bool {
+    crate::semantic::eligible_binary_control(&el.role, &el.label)
+        && text(node, "AXTitle").as_deref() == Some(&el.label)
 }
 
 fn control_state(
@@ -79,7 +64,7 @@ fn control_state(
     if !has_binary_control_shape(el)
         || !inside(window.bounds, el.bounds)
         || !identity(node, window.pid)
-        || !(navigation_node(node, el) || fixture::display_control(window, node, el))
+        || !eligible_control_node(node, el)
         || !supports_action(node, "AXPress")
         || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }
             .is_some_and(|parent| same_node(root, &parent))
@@ -189,9 +174,7 @@ pub(super) fn invoke_element(
     before_state: i64,
     current: &impl Fn() -> bool,
 ) -> Result<Option<u64>> {
-    if !crate::semantic::navigation(expected_role, expected_label)
-        && fixture::display_setting(expected_role, expected_label).is_none()
-    {
+    if !crate::semantic::eligible_binary_control(expected_role, expected_label) {
         return Err(CONTROL_UNSUPPORTED);
     }
     let kind = control_kind(expected_role).ok_or(CONTROL_UNSUPPORTED)?;

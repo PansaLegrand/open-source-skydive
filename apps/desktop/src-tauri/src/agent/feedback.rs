@@ -71,7 +71,10 @@ impl Feedback {
             tool: WindowTool::RequestSearchScope { host, query },
         } = &next
         {
-            crate::native::browser::search::Goal::new(host, query)?.check_request(task)?;
+            if crate::native::privacy::sensitive(task) {
+                return Err(INVALID);
+            }
+            crate::native::browser::search::Goal::new(host, query)?;
         }
         Ok(next)
     }
@@ -134,16 +137,28 @@ mod tests {
                 app: "Browser".into(),
                 body: None,
             },
-            search("other.org", "red kites"),
-            search("example.org", "unrelated"),
+            search("localhost", "red kites"),
+            search("example.org", "credit card"),
         ] {
             assert!(accept(task, &original, replacement).is_err());
         }
+        assert!(accept(
+            "Find my password on example.org",
+            &original,
+            search("example.org", "red kites")
+        )
+        .is_err());
         assert_eq!(
             accept(task, &original, original.clone()),
             Ok(original.clone())
         );
         assert!(accept(task, &original, search("example.org", "red kites")).is_ok());
+        assert!(accept(
+            "Look up rust async on YT",
+            &original,
+            search("www.youtube.com", "rust async")
+        )
+        .is_ok());
         assert!(accept(
             task,
             &original,

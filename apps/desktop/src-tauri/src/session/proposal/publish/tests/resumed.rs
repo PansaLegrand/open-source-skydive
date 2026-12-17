@@ -245,11 +245,9 @@ async fn hosted_search(headless: bool) {
         panic!("Expected a direct public search")
     };
     assert_eq!(query, "sport");
-    assert!(
-        native::browser::search::Goal::for_request(host, query, task)
-            .unwrap()
-            .permits_home("www.youtube.com")
-    );
+    assert!(native::browser::search::Goal::new(host, query)
+        .unwrap()
+        .permits_home("www.youtube.com"));
     let reply = finish(&rt, scope, task.into(), Ok(completed(plan))).unwrap();
     assert_eq!(reply.automatic, Some(routine::Automatic::Search));
     eprintln!("search proposal {}ms", start.elapsed().as_millis());

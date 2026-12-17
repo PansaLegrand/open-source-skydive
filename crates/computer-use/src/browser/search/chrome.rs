@@ -253,7 +253,7 @@ mod tests {
     use super::*;
     #[test]
     fn field_and_results_lock_to_the_first_eligible_https_home() {
-        let goal = Goal::for_request("example.com", "sport", "Search sport on example").unwrap();
+        let goal = Goal::new("example.com", "sport").unwrap();
         let root = "https://www.example.com";
         assert_eq!(
             checked_host(&goal, None, root, &format!("{root}/")),

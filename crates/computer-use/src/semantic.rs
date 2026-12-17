@@ -72,103 +72,126 @@ pub(crate) fn allowed_size(before: Rect, width: u32) -> bool {
     }
 }
 
-// Narrow the *effect* first. The text veto is defense in depth, never
-// authority to invoke an arbitrary button, link, menu item or form field.
-pub(crate) fn navigation(role: &str, label: &str) -> bool {
-    matches!(
-        role,
-        "AXTab" | "AXTabButton" | "AXRadioButton" | "AXDisclosureTriangle" | "TabItem"
-    ) && safe_control_label(label)
+// Narrow the *effect* by semantic role first, then apply token-level
+// consequential-action vetoes so benign labels like "Accessibility",
+// "Sort Order", or "Saved Views" are never blocked by substring collisions.
+pub(crate) fn eligible_binary_control(role: &str, label: &str) -> bool {
+    control_kind(role).is_some() && safe_control_label(label)
+}
+
+fn collapse_single_char_runs(words: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut run = String::new();
+    for w in words {
+        if w.chars().count() == 1 {
+            run.push_str(w);
+        } else {
+            if run.chars().count() > 1 {
+                out.push(std::mem::take(&mut run));
+            } else {
+                run.clear();
+            }
+        }
+    }
+    if run.chars().count() > 1 {
+        out.push(run);
+    }
+    out
 }
 
 pub(crate) fn safe_control_label(label: &str) -> bool {
-    if label.trim().is_empty() || label.len()>192 || label.chars().any(|c| c.is_control() || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}')){
+    if label.trim().is_empty()
+        || label.len() > 192
+        || label.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\u{200b}'..='\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                        | '\u{feff}'
+                )
+        })
+    {
         return false;
     }
-    let key = label
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>();
-    !key.is_empty()
-        && ![
-            "send",
-            "resend",
-            "post",
-            "save",
-            "checkout",
-            "confirm",
-            "donate",
-            "grant",
-            "discard",
-            "uninstall",
-            "envoyer",
-            "soumettre",
-            "supprimer",
-            "partager",
-            "publier",
-            "payer",
-            "enviar",
-            "eliminar",
-            "pagar",
-            "senden",
-            "löschen",
-            "提交",
-            "付款",
-            "确认",
-            "购买",
-            "移除",
-            "submit",
-            "delete",
-            "remove",
-            "erase",
-            "pay",
-            "buy",
-            "purchase",
-            "order",
-            "publish",
-            "share",
-            "password",
-            "passcode",
-            "signin",
-            "login",
-            "authenticate",
-            "authorize",
-            "approve",
-            "permission",
-            "access",
-            "transfer",
-            "overwrite",
-            "invite",
-            "logout",
-            "install",
-            "发送",
-            "删除",
-            "支付",
-            "购买",
-            "发布",
-            "共享",
-            "分享",
-            "密码",
-            "登录",
-            "授权",
-        ]
-        .iter()
-        .any(|word| key.contains(word))
-}
-
-// Only the packaged sample exposes a reversible checkbox. The AX driver
-// also verifies the signed process and exact control identity at dispatch.
-fn sample_setting(window: &WindowInfo, role: &str, label: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        crate::macos::actions::sample_setting(window, role, label)
+    let lower = label.to_lowercase();
+    let words: Vec<String> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if words.is_empty() {
+        return false;
     }
-    #[cfg(not(target_os = "macos"))]
+    if [
+        "提交", "付款", "确认", "购买", "移除", "发送", "删除", "支付", "发布", "共享", "分享",
+        "密码", "登录", "授权",
+    ]
+    .iter()
+    .any(|cjk| lower.contains(cjk))
     {
-        let _ = (window, role, label);
-        false
+        return false;
     }
+    let collapsed = collapse_single_char_runs(&words);
+    let has_word =
+        |target: &str| words.iter().any(|w| w == target) || collapsed.iter().any(|w| w == target);
+    let has_pair = |a: &str, b: &str| words.windows(2).any(|pair| pair[0] == a && pair[1] == b);
+    ![
+        "send",
+        "resend",
+        "post",
+        "save",
+        "checkout",
+        "confirm",
+        "donate",
+        "grant",
+        "allow",
+        "discard",
+        "uninstall",
+        "envoyer",
+        "soumettre",
+        "supprimer",
+        "partager",
+        "publier",
+        "payer",
+        "enviar",
+        "eliminar",
+        "pagar",
+        "senden",
+        "löschen",
+        "submit",
+        "delete",
+        "remove",
+        "erase",
+        "pay",
+        "payment",
+        "buy",
+        "purchase",
+        "publish",
+        "share",
+        "password",
+        "passcode",
+        "signin",
+        "login",
+        "authenticate",
+        "authorize",
+        "approve",
+        "permission",
+        "access",
+        "transfer",
+        "overwrite",
+        "invite",
+        "logout",
+        "install",
+    ]
+    .iter()
+    .any(|word| has_word(word))
+        && !has_pair("sign", "in")
+        && !has_pair("sign", "out")
+        && !has_pair("log", "in")
+        && !has_pair("log", "out")
+        && !has_pair("place", "order")
 }
 
 impl skydive_controller::ActionPolicy for SemanticAction {
@@ -189,7 +212,7 @@ impl skydive_controller::ActionPolicy for SemanticAction {
                 element_id,
                 bounds,
                 before_state,
-            } if !(navigation(role, label) || sample_setting(&self.window, role, label))
+            } if !eligible_binary_control(role, label)
                 || element_id.is_empty()
                 || !bounds.is_valid()
                 || !matches!(before_state, 0 | 1) =>
@@ -484,7 +507,7 @@ mod tests {
             ("AXTab", "Password"),
             ("TabItem", "Sign in"),
             ("AXCheckBox", "Allow"),
-            ("AXCheckBox", "Show details"),
+            ("AXCheckBox", "Grant access"),
         ] {
             let bounds = sample(role, true).bounds;
             let action = SemanticAction {
@@ -504,9 +527,17 @@ mod tests {
                     before_state: 0,
                 },
             };
-            assert_eq!(action.risk_tier(), RiskTier::Consequential);
+            assert_eq!(
+                action.risk_tier(),
+                RiskTier::Consequential,
+                "{role} {label}"
+            );
         }
-        assert!(navigation("TabItem", "General"));
+        assert!(eligible_binary_control("TabItem", "General"));
+        assert!(eligible_binary_control("TabItem", "Accessibility"));
+        assert!(eligible_binary_control("AXCheckBox", "Show details"));
+        assert!(eligible_binary_control("CheckBox", "Wrap to Page"));
+        assert!(eligible_binary_control("AXRadioButton", "Sort Order"));
     }
 
     #[test]

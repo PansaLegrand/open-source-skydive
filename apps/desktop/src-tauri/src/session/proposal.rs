@@ -45,7 +45,7 @@ impl TurnScope {
             && !self.resumed_guide
             && !native::privacy::sensitive(task)
             && matches!(plan, Plan::CreateDocument { app, body } if native::editor::Open::supports(app)
-                && body.as_deref().is_none_or(|text| native::editor::valid_text(text) && task.contains(text)))
+                && body.as_deref().is_none_or(|text| native::editor::valid_text(text) && !native::privacy::sensitive(text)))
     }
 }
 

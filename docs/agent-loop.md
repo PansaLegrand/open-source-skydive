@@ -42,21 +42,21 @@ sequenceDiagram
   P-->>U: Answer or next decision
 ~~~
 
-An initial request to create an unsaved document carries the approved editor and optional text. Activation can reveal a startup panel, an already-created blank, an editor ready for New or a missing grant. The [adapter](../apps/desktop/src-tauri/src/session/document/device.rs) exposes only the operations those observations support. For an already verified blank, New is unavailable. A text operation requires an approved body and the same verified blank. The typed content remains bound in Rust. A model cannot replace the payload through a tool argument.
+An initial request to create an unsaved document carries the approved editor and optional requested or drafted non-sensitive text. Activation can reveal a startup panel, an already-created blank, an editor ready for New or a missing grant. The [adapter](../apps/desktop/src-tauri/src/session/document/device.rs) currently exposes state-dependent operations for four registered editors; the active architectural migration replaces these 1-option resource state machines with general OS focus, shortcut/button press, and buffer primitives inside one unified ReAct loop.
 
-The [browser adapter](../apps/desktop/src-tauri/src/session/search/conversation.rs) exposes the controls of one signed-out search session. The shared agent can request another observation, focus a field, fill it directly or stop. Only the approved query and a matching search form can be submitted. A verified search establishes that a result page appeared. It conveys no knowledge of the contents or quality of those results.
+The [browser adapter](../apps/desktop/src-tauri/src/session/search/conversation.rs) currently drives one signed-out search session on any valid public domain without verbatim prompt-substring checks. Only the approved query and a matching search form can be submitted in that scoped path. General browser and application interaction will converge onto unified AX + visual-grounding primitives rather than site- or browser-specific tables.
 
 The [worker bridge](../apps/desktop/src-tauri/src/session/pi.rs) binds an outstanding call to a native turn, ticket and sequence number. Each completion has to echo the right invocation and ordered receipts. On return to the desktop, the host binds the exact original words, connection, deadline and completed scopes. The next decision can answer, draft or propose another reviewed capability. It cannot inherit a new window, image, direct launch or duplicate the same completed resource. A changed request replaces the pending task. Stop is immediate and an unknown outcome stays locked.
 
-## What still has a specialized contract
+## What still needs de-siloing for coding-agent generalization
 
-The same agent can choose among a finite set of tools. The following boundaries are deliberate and visible.
+The safety kernel, single-use permits, and physical takeover guards are in place, while the following legacy silos are slated for unification into one self-correcting ReAct loop ([roadmap](../ROADMAP.md#next-commits-in-order)):
 
-- Native AX, UIA, editor and browser adapters determine eligibility and verify their own effects. They cannot invent a task or assistant answer.
-- One-shot image and excerpt grants remain read-only. The source reader validates quotations and arithmetic against the reviewed excerpt.
-- Local pickers and explicit destination buttons own file and folder selection. File moves, saved Office copies and unsent mail drafts still end with local receipts. The agent cannot yet freely chain those utilities into arbitrary further changes.
-- Practice, isolated report demos and simulated document transitions are test surfaces. They provide no fallback behavior for ordinary user requests.
-- Requests remain bounded to ten operations in an approved window and eight calls to device tools per reviewed resource, with up to four resource scopes. These limits prevent runaway effects. They do not guarantee that every combination is supported.
+- **Recoverable tool feedback instead of fatal-on-first-error turns.** Today `finishTurn` aborts on `isError`; Pi should receive structured failure observations (missing element, dialog opened, disabled state) alongside a fresh snapshot so the model can self-correct.
+- **Tier-0 observation inside the action loop.** Today `ReadWindow` (`Frame` or `Excerpt`) transitions into a read-only `Profile::Vision` or `Profile::Source` turn; reading AX values and screenshots within an approved window grant should freely precede Tier-1 actions and inline Tier-2 confirmations in the same loop.
+- **Orthogonal OS actuators.** Binary controls (checkboxes, radio buttons, tabs, disclosure triangles) and iterative same-window steps now work across general applications without fixture allowlists or single-touch element bans. Remaining gaps are general push-button/menu-item `AXPress` (without requiring `AXExpanded`), arbitrary app document workflows beyond the 4-editor adapter, and permit-checked visual-coordinate pointer/keyboard fallback on sparse Electron/Web surfaces.
+- **Chaining file and draft utilities.** Local pickers and destination reviews currently terminate in local receipts rather than returning composable handles to the active Pi loop.
+- **Bounded safety budgets.** Requests remain bounded to ten operations in an approved window and eight device-tool calls per reviewed resource (up to four resource scopes), enforced natively alongside immediate Stop and takeover preemption.
 
 ## Extending the agent
 

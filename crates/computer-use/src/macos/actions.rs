@@ -17,7 +17,6 @@ mod scroll;
 pub(crate) use buffer::{read_buffer, verify_pages_body};
 pub(crate) use controls::{control_target, review_control, visible_controls};
 pub(crate) use finder::{review_choices, review_rows, row_target, tracked_row, visible_rows};
-pub(crate) use fixture::sample_setting;
 pub(crate) use scroll::read_scroll;
 
 type Result<T> = std::result::Result<T, &'static str>;

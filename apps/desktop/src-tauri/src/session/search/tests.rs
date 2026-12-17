@@ -45,12 +45,9 @@ fn live_search_menu() {
                 tool: agent::WindowTool::RequestSearchScope { host, query },
             }) => {
                 expects_search
-                    && Goal::new(&host, &query)
-                        .and_then(|g| g.check_request(task))
-                        .is_ok()
+                    && Goal::new(&host, &query).is_ok()
                     && if task == TASK {
-                        Goal::for_request(&host, &query, task)
-                            .is_ok_and(|g| g.permits_home("www.youtube.com"))
+                        Goal::new(&host, &query).is_ok_and(|g| g.permits_home("www.youtube.com"))
                             && query == "sport"
                     } else {
                         host == "www.example.org" && query == "red kites"
@@ -69,9 +66,28 @@ fn only_the_bound_search_can_start_and_only_once() {
     for mode in 0..7 {
         let mut s = Session::new();
         let id = s.begin_turn().unwrap();
-        assert!(stage(&mut s, id, TASK, "www.example.com", "sport").is_err());
-        assert!(stage(&mut s, id, TASK, "www.youtube.com", "another query").is_err());
+        assert!(stage(
+            &mut s,
+            id,
+            "my banking password",
+            "www.youtube.com",
+            "sport"
+        )
+        .is_err());
+        assert!(stage(&mut s, id, TASK, "localhost", "sport").is_err());
         stage(&mut s, id, TASK, "www.youtube.com", "sport").unwrap();
+        assert!(!s
+            .reviews
+            .search
+            .as_ref()
+            .unwrap()
+            .matches(&s, id, "www.example.com", "sport"));
+        assert!(!s.reviews.search.as_ref().unwrap().matches(
+            &s,
+            id,
+            "www.youtube.com",
+            "another query"
+        ));
         assert!(s.reviews.pending_action.is_none() && s.reviews.pending_tool.is_none());
         match mode {
             0 => s.stop_all(),

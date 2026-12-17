@@ -71,3 +71,21 @@ test("a router cannot replace a model answer or dispatch a transcript as an acti
     'case "document": open(payload);'), /through the agent/);
   checkSource("apps/desktop/src-tauri/src/session/proposal/infer.rs", "matches!(plan, Plan::Answer { .. })");
 });
+
+test("source contract blocks hardcoded site tables, fixture control gates and prompt-substring checks", () => {
+  for (const snippet of [
+    "const SITES: &[Site] = &[];",
+    "goal.check_request(task)?;",
+    "Goal::for_request(host, query, task)",
+    "sample_setting(&window, role, label)",
+    "fixture::display_control(window, node, el)",
+    'display_setting("AXCheckBox", "Show details")',
+    "task.contains(text)",
+  ]) {
+    assert.throws(
+      () => checkSource("crates/computer-use/src/semantic.rs", snippet),
+      /corridor|substring/,
+      snippet,
+    );
+  }
+});

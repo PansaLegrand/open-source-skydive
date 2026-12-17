@@ -21,6 +21,18 @@ export function checkSource(file, source) {
   }
   if (!file.endsWith(".rs")) return;
   assert.doesNotMatch(source, /\b(?:MovePair|move_pair)\b/, file);
+  // Prevent benchmark-shaped corridors: no hardcoded website tables, fixture-only
+  // UI control gates, or verbatim prompt-substring validators in drivers or session.
+  assert.doesNotMatch(
+    source,
+    /\bconst\s+SITES\s*:|\b(?:check_request|for_request|sample_setting|display_control|display_setting)\b/,
+    `Hardcoded site/fixture/prompt-substring corridor in ${file} (AGENT.md §3)`,
+  );
+  assert.doesNotMatch(
+    source,
+    /\btask\.contains\(\s*text\s*\)/,
+    `Do not gate model-authored content on verbatim prompt substrings in ${file}`,
+  );
   // Include child modules so moving code does not erase an existing boundary.
   if (/^apps\/desktop\/src-tauri\/src\/(agent|session)(?:\.rs$|\/)/.test(file)) {
     assert.doesNotMatch(source, /reqwest::blocking|notion::/, file);

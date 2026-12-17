@@ -142,7 +142,7 @@ async fn live_desktop_intent() {
             Ok(Plan::OpenApp { app }) if app == "Google Chrome" => "launch",
             Ok(Plan::WindowAction {
                 tool: agent::WindowTool::RequestSearchScope { host, query },
-            }) if native::browser::search::Goal::for_request(host, query, task)
+            }) if native::browser::search::Goal::new(host, query)
                 .is_ok_and(|g| g.permits_home("www.youtube.com"))
                 && query.eq_ignore_ascii_case("sport")
                 && s.reviews.search.is_some()

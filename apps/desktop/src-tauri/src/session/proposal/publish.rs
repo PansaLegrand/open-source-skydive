@@ -626,9 +626,16 @@ pub(super) mod tests {
         };
         for mode in [voice, request(1)] {
             assert!(mode.direct_document(&draft, "Write Hello in a new document"));
-            assert!(!mode.direct_document(&draft, "Write an introduction"));
+            assert!(mode.direct_document(&draft, "Write an introduction"));
             assert!(!mode.direct_document(&draft, "Write my password Hello"));
             assert!(!mode.direct_document(&blank, "New document for banking credentials"));
+            assert!(!mode.direct_document(
+                &Plan::CreateDocument {
+                    app: app.into(),
+                    body: Some("api_key=secret".into()),
+                },
+                "Write a config note"
+            ));
         }
         assert!(!voice.direct_document(
             &Plan::CreateDocument {

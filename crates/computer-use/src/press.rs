@@ -19,7 +19,6 @@ pub fn eligible(element: &UiElement) -> bool {
                 | "SplitButton"
         )
         && crate::semantic::safe_control_label(&element.label)
-        && !element.label.trim().eq_ignore_ascii_case("blank")
 }
 pub fn read(w: &WindowInfo, id: &str) -> Result<UiElement, &'static str> {
     let snapshot = Desktop.snapshot(Scope::from(w), 0)?;
@@ -70,6 +69,10 @@ fn expansion_is_role_based_and_consequential_controls_are_vetoed() {
     assert!(eligible(&el));
     for name in [
         "Typography",
+        "Blank",
+        "Accessibility",
+        "Sort Order",
+        "Saved Searches",
         "Auswahl",
         "浏览历史",
         "Table styles",
@@ -94,7 +97,7 @@ fn expansion_is_role_based_and_consequential_controls_are_vetoed() {
         "Share",
         "Submit",
         "Log in",
-        "Blank",
+        "Place Order",
         "View\u{200b}",
         "S E N D",
         "删除联系人",
