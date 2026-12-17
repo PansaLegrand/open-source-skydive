@@ -10,7 +10,9 @@ pub(crate) mod word;
 pub(crate) use group::guide_surface;
 pub(crate) mod uia;
 use super::{CapabilityReport, Point, Rect, WindowInfo};
-pub(crate) use resize::{execute_semantic, physical_input_age_ms};
+pub(crate) use resize::{
+    execute_semantic, focus_candidate, physical_input_age_ms, priority_sample,
+};
 use std::ffi::c_void;
 use std::path::Path;
 pub(crate) use uia::query_elements;

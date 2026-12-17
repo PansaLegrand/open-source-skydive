@@ -205,6 +205,7 @@ fn completed_guide_is_only_a_constraint_for_the_next_voice_or_typed_request() {
             1 => s.interrupt_for_edit(None),
             _ => {
                 s.reviews.pending_tool = Some(assist::PendingTool {
+                    activation: None,
                     tool: agent::WindowTool::SelectRow {
                         element_id: "row-a".into(),
                     },

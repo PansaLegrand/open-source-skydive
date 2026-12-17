@@ -10,6 +10,7 @@ pub(super) async fn run(
     inputs: Inputs,
 ) -> Answer<Outcome> {
     let TurnScope {
+        priority,
         id,
         request_date,
         continuing,
@@ -43,6 +44,9 @@ pub(super) async fn run(
         approved,
         excerpt,
     } = inputs;
+    if priority.is_some_and(|p| !p.current()) {
+        return Err("Window switch interrupted.");
+    }
     let mut obs = if let Some(source) = spoken_source {
         Some(focus::inspect_previous(window, source, rev).await?)
     } else if let Some(scope) = selected_window {
@@ -75,10 +79,21 @@ pub(super) async fn run(
     if let Some(excerpt) = &excerpt {
         excerpt.check(obs.as_ref().map(|f| &f.window))?;
     }
+    let mut destination = approved.as_ref().and_then(|p| p.destination.clone());
     let resumed = if let Some(p) = &approved {
         if labels_only {
             p.check(obs.as_ref().map(|v| &v.window))?;
             None
+        } else if p.kind == Kind::Window {
+            let windows = tauri::async_runtime::spawn_blocking(native::list_windows)
+                .await
+                .map_err(|_| "Window lookup interrupted.")?;
+            Some(resize::approved(
+                &p.plan,
+                destination.as_ref().ok_or("Missing window review.")?,
+                obs.as_ref().ok_or("Missing reviewed window.")?,
+                &windows,
+            )?)
         } else {
             Some(p.resolve(obs.as_mut()).await?)
         }
@@ -139,6 +154,7 @@ pub(super) async fn run(
             }
 
             return Ok(Outcome {
+                destination: None,
                 plan: Plan::ReadWindow {
                     source: agent::SourceKind::Frame,
                 },
@@ -191,7 +207,8 @@ pub(super) async fn run(
             last.content = prior.summary(current_guide.as_deref());
         }
     }
-    let mut context = if reading
+    let mut context = if resumed.is_some()
+        || reading
         || resumed_guide
         || advancing
         || continuing
@@ -528,12 +545,8 @@ pub(super) async fn run(
             })
             .await
             .map_err(|_| "Row inspection interrupted.")??;
-            if matches!(plan, Plan::WindowAction { .. })
-                && guided.as_ref().is_some_and(|prior| {
-                    current_guide.as_deref() != Some(id.as_str()) || !proof.matches_prior(prior)
-                })
-            {
-                return Err("The guided item changed. Review a fresh guide before selecting.");
+            if matches!(plan, Plan::WindowAction { .. }) {
+                proof.check_selection(guided.as_ref(), current_guide.as_deref())?;
             }
             row = Some(proof);
         }
@@ -616,7 +629,26 @@ pub(super) async fn run(
         }
         _ => None,
     };
+    if matches!(&plan,Plan::WindowAction{tool} if tool.width_app().is_some()) {
+        if kind.is_some()
+            || grounded
+            || continuing
+            || advancing
+            || has_image
+            || !contextual
+            || reading
+            || resumed_guide
+            || smoke_requested()
+        {
+            return Err("Choose the window in a separate task.");
+        }
+        let windows = tauri::async_runtime::spawn_blocking(native::list_windows)
+            .await
+            .map_err(|_| "Window lookup interrupted.")?;
+        destination = resize::prepare(&mut plan, obs.as_ref().map(|o| &o.window), &windows)?;
+    }
     Ok(Outcome {
+        destination,
         plan,
         fresh_obs: obs,
         review,

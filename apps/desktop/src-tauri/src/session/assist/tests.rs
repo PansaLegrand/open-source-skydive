@@ -14,28 +14,23 @@ pub(in crate::session) fn target() -> WindowInfo {
         is_focused: true,
     }
 }
-fn guard() -> Guard {
-    Guard {
-        alive: Arc::new(AtomicBool::new(true)),
-        gate: InterruptGate::default(),
-        started: Instant::now(),
-    }
-}
 #[test]
 fn only_the_pending_tool_can_be_accepted_once() {
     let mut s = Session::new();
     let id = s.begin_turn().unwrap();
     let proposal = || PendingTool {
-        tool: WindowTool::Wider,
+        activation: None,
+        tool: WindowTool::Wider { app: None },
         expires: Instant::now() + Duration::from_secs(2),
     };
     s.reviews.pending_tool = Some(proposal());
     assert!(s.take_tool(id + 1, None).is_err());
-    assert_eq!(s.take_tool(id, None), Ok(WindowTool::Wider));
+    assert_eq!(s.take_tool(id, None), Ok(WindowTool::Wider { app: None }));
     assert!(s.take_tool(id, None).is_err());
     s.reviews.pending_tool = Some(proposal());
     assert!(s.take_tool(id, Some(Shortcut::Narrower)).is_err());
     s.reviews.pending_tool = Some(PendingTool {
+        activation: None,
         expires: Instant::now(),
         ..proposal()
     });
@@ -57,8 +52,8 @@ fn windows_rows_require_accessibility_and_global_stop() {
         input_post_allowed: false,
     };
     for intent in [
-        WindowTool::Wider,
-        WindowTool::Narrower,
+        WindowTool::Wider { app: None },
+        WindowTool::Narrower { app: None },
         WindowTool::UndoResize,
     ] {
         assert_eq!(check_platform(&caps, Some(&intent)), Ok(()));
@@ -85,17 +80,20 @@ fn windows_rows_require_accessibility_and_global_stop() {
     caps.global_stop = false;
     assert!(check_platform(&caps, Some(&row)).is_err());
     caps.accessibility = false;
-    assert!(check_platform(&caps, Some(&WindowTool::Wider)).is_err());
+    assert!(check_platform(&caps, Some(&WindowTool::Wider { app: None })).is_err());
     caps.platform = "macos";
     caps.global_stop = true;
-    assert!(check_platform(&caps, Some(&WindowTool::Wider)).is_err());
+    assert!(check_platform(&caps, Some(&WindowTool::Wider { app: None })).is_err());
     caps.accessibility = true;
     assert_eq!(check_platform(&caps, None), Ok(()));
 }
 #[test]
 fn undo_requires_verified_size_and_matching_scope() {
     let mut w = target();
-    assert_eq!(resize_target(&w, &WindowTool::Wider, None), Ok(660));
+    assert_eq!(
+        resize_target(&w, &WindowTool::Wider { app: None }, None),
+        Ok(660)
+    );
     let receipt = Inverse::Resize {
         before: w.clone(),
         width: 660,
@@ -140,7 +138,7 @@ fn undo_requires_verified_size_and_matching_scope() {
         assert!(resize_target(&bad, &WindowTool::Undo, Some(&receipt)).is_err())
     }
     w.bounds.width = 4096.;
-    assert!(resize_target(&w, &WindowTool::Wider, None).is_err())
+    assert!(resize_target(&w, &WindowTool::Wider { app: None }, None).is_err())
 }
 #[test]
 fn reversible_control_resolution_and_guide_hints_stay_strict() {
@@ -190,7 +188,7 @@ fn reversible_control_resolution_and_guide_hints_stay_strict() {
 }
 #[test]
 fn new_speech_revokes_an_already_resumed_generation() {
-    let g = guard();
+    let g = Guard::new();
     let first = g.gate.interrupt(Interrupt::Speech);
     assert!(g.gate.resume(first));
     let next = g.gate.interrupt(Interrupt::Speech);
@@ -224,7 +222,7 @@ fn input_and_missing_monitor_block_the_effect() {
 fn cancellation_precedes_a_delayed_worker_for_100_trials() {
     let mut controller = Controller::default();
     for id in 1..=100 {
-        let g = guard();
+        let g = Guard::new();
         let gate = g.gate.generation();
         let view = View {
             window: 5,

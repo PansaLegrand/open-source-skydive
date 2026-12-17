@@ -4,6 +4,9 @@ import { journeys } from "../interaction/cases.mjs";
 export const schema = 1;
 export const required = {
   core: [
+    "focus::tests::only_stable_foreground_evidence_settles_and_focus_never_resizes",
+    "focus::tests::cancellation_stale_scope_and_takeover_never_reach_activation",
+    "focus::tests::input_during_lookup_cannot_be_waited_out",
     "only_bounded_operations_can_receive_a_permit_and_risk_is_rechecked",
     "permit_binds_operation_and_controller_and_is_consumed_once",
     "driver::tests::native_and_fake_share_observation_contracts_and_reject_ambiguous_scope",
@@ -17,6 +20,9 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::assist::typed_replay::typed_correction_reorder_takeover_then_selection_and_scoped_undo",
+    "session::assist::typed_replay::preview_takeover_late_stop_and_missing_focus_receipt_never_issue_resize",
+    "session::assist::typed_replay::changed_or_superseded_review_never_redirects_the_old_window",
     "session::pi::registry::tests::registry_rejects_duplicate_names_unreviewed_risks_and_changed_schemas",
     "session::pi::registry::tests::browser_offer_and_binding_use_the_same_scoped_registration",
     "session::handsfree::tests::voice_window_consent_survives_onset_but_never_stop_or_retargeting",

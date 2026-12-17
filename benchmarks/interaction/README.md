@@ -8,6 +8,11 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 
 | User behavior | What must hold |
 |---|---|
+| Type `open a new doc in pages` against cold and warm simulated inventories | One review and one native creation request. A repeated click cannot create a second draft. Preserve both warm documents. |
+| Find the second report and correct to Blue after the list reverses | Show Beige in row two and Blue in row four without selecting either. Stop the first selection preview. A late completion must leave the fresh preview intact. |
+| Request a wider TextEdit window from Finder, then Undo | The host offers one local window change. Approve the named target without picking a window or supplying its ID. Preview the resize, then restore the original frame and preserve text. |
+| Cancel or edit a window review, change the target process, or Stop during approval | No resize can start from a detached approval button, stale window or late reply. Reject automatic actions that still specify an unbound app. Test typing and simulated final speech. |
+| Choose a window whose process changed, then lose a fresh scope during planning | Clear the old window. Ignore delayed actions and leave the request editable. |
 | Return to a verified new draft | A typed or final speech request offers the reviewed editor and clears the completed request. Choosing it requires no extra model call. |
 | Choose a numbered guide | Only the current turn and index return to the host. No second planner request or action. |
 | Choose an expired or unbound option | Preserve the original request and withhold action. |

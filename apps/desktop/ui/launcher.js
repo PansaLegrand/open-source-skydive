@@ -51,6 +51,7 @@ const state = {
   proposalId: null,
   documentReview: null,
   speechReview: null,
+  windowReview: false,
   busy: false,
   live: { supported: false, configured: false, active: false },
   livePhase: "idle",
@@ -357,7 +358,10 @@ function renderStatus() {
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
   $("sharing").hidden =
-    state.session.private || !state.session.planner_connected || (hasVoice() && !state.planning);
+    state.windowReview ||
+    state.session.private ||
+    !state.session.planner_connected ||
+    (hasVoice() && !state.planning);
   const included = win
     ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps"
     : "";
@@ -648,6 +652,7 @@ async function requestPlan(
       : {
           create: "Checking the reviewed editor locally",
           edit: "Checking the reviewed selection locally",
+          window: "Checking the reviewed window locally",
           frame: "Planner input · request, labels and one marked window image",
           excerpt: "Planner input · request and visible page text only",
         }[review.kind];
@@ -692,7 +697,11 @@ async function requestPlan(
     if (generation === state.epoch) {
       state.session = next;
       renderStatus();
-      if (next.turn_id === reply.id) await showProposal(reply);
+      if (next.turn_id === reply.id) {
+        if (review?.kind === "window" && reply.automatic === "window")
+          $("sharing").textContent = "Local window change · no image or control labels sent";
+        await showProposal(reply);
+      }
     }
   } catch (e) {
     const next = await invoke("session_status").catch(() => state.session);

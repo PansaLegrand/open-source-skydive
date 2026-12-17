@@ -112,10 +112,10 @@ fn vision_catalog_excludes_every_effect_even_with_valid_arguments() {
             element_id: "ax:0.1".into(),
         },
         Plan::WindowAction {
-            tool: WindowTool::Wider,
+            tool: WindowTool::Wider { app: None },
         },
         Plan::WindowStep {
-            tool: WindowTool::Wider,
+            tool: WindowTool::Wider { app: None },
         },
         Plan::OpenApp {
             app: "Safari".into(),
@@ -614,7 +614,7 @@ fn live_window_sequence() {
     assert_eq!(
         first,
         Plan::WindowStep {
-            tool: WindowTool::Wider
+            tool: WindowTool::Wider { app: None }
         }
     );
     let task = Task::new(goal, &window.window, None).unwrap();

@@ -192,7 +192,7 @@ pub(in crate::session) async fn once(rt: &Runtime, app: &AppHandle, id: u64) -> 
 async fn resume_trial(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
     let goal = "Make the sample wider and then show the result.";
     let proposal = Plan::WindowStep {
-        tool: WindowTool::Wider,
+        tool: WindowTool::Wider { app: None },
     };
     let (plan, _, waiting) = Bridge::new(rt, app, id)
         .with_steps(true)

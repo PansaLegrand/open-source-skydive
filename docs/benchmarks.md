@@ -824,3 +824,29 @@ Nearest ranks use correct completed guides only. With two or three measurements 
 - `npm run bench:offline-voice` produced 6/6 handoffs or local Stop and 5/6 normalized transcripts. The short Pages phrase differed. Four synthetic language checks passed. A vocabulary comparison initially aborted when a noise sample hit the decoder length limit. It now counts that refusal separately and still fails on command errors or other decoder errors. Automatic detection produced 5/6 matches, no captions on five noise inputs and one length refusal. Both test prompts produced 6/6 and no captions or refusals in this run. Earlier false captions and the small sample leave both prompts experimental.
 - The [semantic driver tests](../crates/computer-use/src/fake/tests.rs) cover editing, expansion, binary controls, scrolling, selection, resize and independent readback after interruption. They check same-ID bystanders, replaced draft identities, separate Undo and scoped JPEG invalidation. Computer-use passed Windows GNU cross-target Clippy on the Mac. No Windows application ran.
 - `npm run bench:m1:live` prepared and cleaned up six synthetic reports. Human speech, physical Stop, TextEdit Undo and cold and warm spoken B10 are pending. The [paired ledger](../benchmarks/core/README.md) remains at **0/250**. No fixture, renderer signal or cross-build supplies an independent physical observation.
+
+## Typed Core and window handoff
+
+**17 December 2026 · Apple Silicon · development work after `31fa128`.** The [text diagnostic](../benchmarks/core/README.md#typed-diagnostics) checks one proposal per task and simulated platform. All 50 loopback proposals and 200 negative controls passed. They test protocol and cancellation behavior. The [59 composer journeys](../benchmarks/interaction/cases.mjs) passed in Chrome with a simulated IPC boundary.
+
+The separate [native replay](../apps/desktop/src-tauri/src/session/assist/typed_replay.rs) used scripted proposals with the real controller and a deterministic desktop. It verified Beige in row two, Blue in row four after reordering, no selection after preview cancellation, then one verified selection after a fresh request. A local scope review selected TextEdit without a manual window picker. Separate permits verified focus, width 580 → 660 and Undo back to 580. The synthetic document and selected file stayed unchanged. Replaced targets, ambiguous windows, changed requests, takeover, late Stop and missing receipts were exercised separately. These tests cannot establish human or device acceptance.
+
+### Kie text results
+
+The approved batch used `gpt-6-sol` at low effort, up to three concurrent workers and 50 text-only requests. No retries. Nearest-rank times cover all attempts through Pi and the native planner, including misses. They exclude desktop observation, subsequent actions, speaking time and display.
+
+| Synthetic context | Matched first proposal | p50 | p95 |
+|---|---:|---:|---:|
+| macOS | 22/25 | 6.603 s | 9.110 s |
+| Windows | 22/25 | 6.228 s | 14.171 s |
+| Combined | 44/50 | 6.368 s | 10.940 s |
+
+Both cold and warm blank-document decisions and both explicitly named editor resizes matched. The shortest attempt took 3.839 s. No interactive profile qualified. None of these results count toward the physical ledger.
+
+Six proposals missed the predeclared expectations. Both project updates proposed document creation but missed the app or content check. The request omitted the intended editor and the test supplied no selected window. The Windows heading request returned an answer. The Mac narrowing request had different arguments. Both outline requests proposed opening an app before reading the selected page. The diagnostic stopped those two turns without launching anything. The first report retained categories only, so the precise mismatched arguments are unknown.
+
+Version 2 names the intended editor and heading in the affected setups, distinguishes argument mismatches from target changes, and gives the planner clearer guidance to read a selected source before opening a destination. The updated offline checks passed. No second paid batch was run.
+
+### Local request preparation
+
+A paired Rust diagnostic measured 250 iterations per case with identical serialized bytes. Reusing static registrations and avoiding a duplicate payload copy reduced median preparation from 132 to 107 µs for guidance, 575 to 313 µs for a new document, 772 to 488 µs for correction, and 492 to 320 µs for progress. Reproduce with the ignored `responses_request_preparation` test in the desktop workspace. Permissions, available tools and element IDs are still computed per turn. These savings are below one millisecond per request.

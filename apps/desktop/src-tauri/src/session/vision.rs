@@ -248,7 +248,7 @@ mod tests {
             true,
             &obs,
             &Plan::WindowStep {
-                tool: agent::WindowTool::Wider
+                tool: agent::WindowTool::Wider { app: None }
             }
         ));
         let pixels = include_bytes!("../../../../../benchmarks/fixtures/export.jpg");

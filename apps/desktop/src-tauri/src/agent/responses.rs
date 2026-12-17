@@ -23,8 +23,12 @@ pub(super) fn request(
     if let Some(data) = image {
         content.push(json!({"type":"input_image","image_url":data}));
     }
-    input.push(json!({"role":"user","content":content}));
-    let mut body = json!({"model":model,"input":input,"stream":true});
+    // Move the prompt and any approved JPEG through the envelope once.
+    let mut user = json!({"role":"user"});
+    user["content"] = Value::Array(content);
+    input.push(user);
+    let mut body = json!({"model":model,"stream":true});
+    body["input"] = Value::Array(input);
     if model.starts_with("gpt-6") {
         body["reasoning"] = json!({"effort":"low"});
     }

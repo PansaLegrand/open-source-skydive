@@ -129,3 +129,33 @@ public func finderIdentity(_ raw: UnsafeRawPointer, _ output: UnsafeMutablePoint
         return true
     }
 }
+
+// The caller has already bound the unique standard window. The actual
+// handoff requires our active composer and an existing regular process.
+// Return true for any attempted request. Rust independently reads the result.
+@_cdecl("skydive_focus_existing")
+public func focusExisting(_ pid: Int32, _ context: UnsafeRawPointer,
+                          _ current: @convention(c) (UnsafeRawPointer) -> Bool) -> Bool {
+    autoreleasepool {
+        guard !Thread.isMainThread, pid > 0, pid != getpid(),
+              let app = NSRunningApplication(processIdentifier: pid),
+              app.activationPolicy == .regular else { return false }
+        return DispatchQueue.main.sync {
+            guard let source = NSApp, source.isActive,
+                  AXIsProcessTrusted(), CGPreflightListenEventAccess(),
+                  current(context), !app.isTerminated, !app.isHidden, !app.isActive,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+            else { return false }
+            if #available(macOS 14.0, *) {
+                source.yieldActivation(to: app)
+                if current(context), !app.isTerminated, !app.isHidden, source.isActive,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                    _ = app.activate(from: .current, options: [])
+                }
+            } else {
+                _ = app.activate(options: [])
+            }
+            return true
+        }
+    }
+}

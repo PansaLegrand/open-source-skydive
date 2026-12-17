@@ -219,8 +219,14 @@ pub enum WindowTool {
     ScrollUp {
         element_id: String,
     },
-    Wider,
-    Narrower,
+    Wider {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    Narrower {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
     Undo,
     UndoResize,
     SelectRow {
@@ -617,3 +623,6 @@ fn uploaded_jpegs_never_inherit_observation_badges() {
     assert!(Image::Uploaded(bytes).badges().is_empty());
     assert_eq!(Image::Scoped(bytes, &marks).badges(), marks);
 }
+
+#[cfg(test)]
+mod typed;

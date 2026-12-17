@@ -400,7 +400,7 @@ mod tests {
                 element_id: "ax:1".into(),
             },
             Plan::WindowAction {
-                tool: agent::WindowTool::Wider,
+                tool: agent::WindowTool::Wider { app: None },
             },
             Plan::WriteDocument {
                 title: None,

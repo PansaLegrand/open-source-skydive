@@ -9,11 +9,8 @@ fn object(props: Value) -> Value {
     json!({"type":"object","properties":props,"required":keys,"additionalProperties":false})
 }
 
-pub(crate) fn schema(name: &str, definition: &str) -> Answer<Value> {
-    register(name, definition).map(|r| r.schema)
-}
-
 type Execute = fn(&str) -> Answer<Plan>;
+pub(in crate::agent) type Tool = Registration<Execute>;
 fn risk(plan: &Plan) -> RiskTier {
     match plan {
         Plan::ReadWindow { .. }
@@ -36,7 +33,7 @@ fn risk(plan: &Plan) -> RiskTier {
     }
 }
 
-fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
+pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
     // Decode the original argument string directly. No synthetic kind field
     // or map merge can hide duplicate keys, change an executor or elevate a read.
     macro_rules! typed {
@@ -120,10 +117,17 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
             json!({"question":string,"candidates":{"type":"array","items":string,"minItems":2,"maxItems":4}})
         }
         "inspect_control" | "follow_link" => json!({"element_id":string}),
-        "window_action" | "window_step" => json!({"tool":{"anyOf":[
-            object(json!({"operation":{"type":"string","enum":["wider","narrower","undo","undo_resize"]}})),
-            object(json!({"operation":{"type":"string","enum":["select_row","select_tab","toggle","scroll_down","scroll_up"]},"element_id":string}))
-        ]}}),
+        "window_action" | "window_step" => {
+            let mut resize = json!({"operation":{"type":"string","enum":["wider","narrower"]}});
+            if name == "window_action" {
+                resize["app"] = nullable;
+            }
+            json!({"tool":{"anyOf":[
+                object(resize),
+                object(json!({"operation":{"type":"string","enum":["select_tab","toggle","scroll_down","scroll_up"]},"element_id":string})),
+                object(json!({"operation":{"type":"string","enum":["undo","undo_resize"]}}))
+            ]}})
+        }
         _ => return Err(INVALID),
     };
     let desc = definition
@@ -147,6 +151,7 @@ pub(crate) fn restrict(
     obs: Option<&WindowObservation>,
     checked: &[String],
     revise: bool,
+    allow_named_width: bool,
 ) {
     use crate::native::{control_kind, has_binary_control_shape, ControlKind};
     let elements = obs
@@ -157,6 +162,10 @@ pub(crate) fn restrict(
         .filter(|e| has_binary_control_shape(e) && !checked.contains(&e.id))
         .map(|e| &e.id)
         .collect();
+    // The next-step and final-step tools use the same current IDs. Scan
+    // this observation once, and only if either tool is available.
+    let rows = std::cell::OnceCell::new();
+    let menus = std::cell::OnceCell::new();
     tools.retain_mut(|schema| match schema["name"].as_str() {
         Some("read_window")=>obs.is_some(),
         Some("edit_draft")=>{
@@ -196,12 +205,18 @@ pub(crate) fn restrict(
             let options=schema["parameters"]["properties"]["tool"]["anyOf"].as_array_mut().expect("static tool schema");
             // Separate row selection from unrelated element operations.
             // Never offer an obsolete ID after the list reorders.
-            options[1]["properties"]["operation"]["enum"]=json!(["select_tab","toggle","scroll_down","scroll_up"]);
-            let rows:Vec<_>=elements.iter().filter(|e| e.enabled && e.role=="AXRow" && !e.id.is_empty()).map(|e|&e.id).take(128).collect();
+            if final_step && !allow_named_width {
+                options[0]["properties"]["app"] = json!({"type":"null"});
+            }
+            let rows = rows.get_or_init(|| elements.iter()
+                .filter(|e| e.enabled && e.role=="AXRow" && !e.id.is_empty())
+                .map(|e| &e.id).take(128).collect::<Vec<_>>());
             if !rows.is_empty(){
                 options.push(object(json!({"operation":{"type":"string","enum":["select_row"]},"element_id":{"type":"string","enum":rows}})));
             }
-            let menus:Vec<_>=elements.iter().filter(|e|crate::native::press::eligible(e)).map(|e|&e.id).collect();
+            let menus = menus.get_or_init(|| elements.iter()
+                .filter(|e| crate::native::press::eligible(e))
+                .map(|e| &e.id).collect::<Vec<_>>());
             if !menus.is_empty(){
                 options.push(object(json!({"operation":{"type":"string","enum":["press"]},"element_id":{"type":"string","enum":menus}})));
             }
@@ -218,7 +233,7 @@ pub(crate) fn restrict(
 }
 
 pub(crate) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
-    let entry = register(name, "Typed desktop operation")?;
+    let entry = crate::agent::catalog::registration(name)?;
     if !raw.trim_start().starts_with('{') {
         return Err(INVALID);
     }
@@ -226,7 +241,19 @@ pub(crate) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
     if plan.decision() != name || !entry.allows(risk(&plan)) {
         return Err(INVALID);
     }
-    Ok((serde_json::from_str(raw).map_err(|_| INVALID)?, plan))
+    let args: Value = serde_json::from_str(raw).map_err(|_| INVALID)?;
+    // A missing target from a provider is not evidence that the user
+    // meant the current window. Local legacy fixtures decode separately.
+    let resize = matches!(
+        &plan,
+        Plan::WindowAction {
+            tool: WindowTool::Wider { .. } | WindowTool::Narrower { .. }
+        }
+    );
+    if resize != args["tool"].get("app").is_some() {
+        return Err(INVALID);
+    }
+    Ok((args, plan))
 }
 
 #[cfg(test)]
@@ -342,4 +369,63 @@ fn the_draft_function_requires_an_observed_opaque_buffer() {
     assert!(crate::agent::validate(plan.clone(), Some(&obs), true).is_err());
     obs.elements[0].id = "draft:2".into();
     assert!(crate::agent::validate(plan, Some(&obs), false).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn only_an_ordinary_resize_can_name_an_app_and_the_provider_must_include_the_field() {
+    use crate::agent::{Menu, Profile};
+    for operation in ["wider", "narrower"] {
+        let legacy = json!({"tool":{"operation":operation}});
+        let current = json!({"tool":{"operation":operation,"app":null}});
+        let explicit = json!({"tool":{"operation":operation,"app":"Editor"}});
+        let (_, plan) = bind("window_action", &current.to_string()).unwrap();
+        let internal: Plan = serde_json::from_value(json!({
+            "kind":"window_action","tool":legacy["tool"]
+        }))
+        .unwrap();
+        assert_eq!(plan, internal);
+        assert!(bind("window_action", &legacy.to_string()).is_err());
+        assert!(bind("window_action", &explicit.to_string()).is_ok());
+        assert!(bind("window_step", &legacy.to_string()).is_ok());
+        assert!(bind("window_step", &explicit.to_string()).is_err());
+        assert!(bind("window_step", &current.to_string()).is_err());
+    }
+    for raw in [
+        r#"{"tool":{"operation":"wider","app":null,"app":"Editor"}}"#,
+        r#"{"tool":{"operation":"narrower","app":true}}"#,
+        r#"{"tool":{"operation":"wider","app":"Editor","id":7}}"#,
+        r#"{"tool":{"operation":"undo","app":"Editor"}}"#,
+        r#"{"tool":{"operation":"select_tab","element_id":"a","app":"Editor"}}"#,
+    ] {
+        assert!(bind("window_action", raw).is_err());
+    }
+    for profile in [Profile::Task, Profile::Progress, Profile::Task] {
+        let tools = Menu::reference(profile).offered(None).unwrap();
+        for name in ["window_action", "window_step"] {
+            let tool = tools.iter().find(|s| s["name"] == name).unwrap();
+            let options = tool["parameters"]["properties"]["tool"]["anyOf"]
+                .as_array()
+                .unwrap();
+            for option in options {
+                let fields = &option["properties"];
+                if name == "window_action"
+                    && fields["operation"]["enum"] == json!(["wider", "narrower"])
+                {
+                    assert!(option["required"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("app")));
+                    let ty = if profile == Profile::Task {
+                        json!(["string", "null"])
+                    } else {
+                        json!("null")
+                    };
+                    assert_eq!(fields["app"]["type"], ty);
+                } else {
+                    assert!(fields.get("app").is_none());
+                }
+            }
+        }
+    }
 }

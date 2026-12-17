@@ -1,5 +1,10 @@
 // Stable case names are also the release evidence contract.
 export const journeys = Object.freeze({
+  "typedColdPages": "Typed B10 opens one reviewed blank in a simulated cold editor",
+  "typedWarmPages": "Typed B10 preserves both existing documents in a simulated warm editor",
+  "typedCorrection": "Typed M1 corrects a reordered row, stops one preview and undoes a resize after window consent",
+  "typedScopeLoss": "Typed M1 rejects a stale picker target and a delayed action after scope loss",
+  "windowReview": "Window consent expires on cancellation, edits, a changed target or a late approval",
   "spokenMove": "A spoken file move submits only the current turn to native file review",
   "excerptDestination": "An excerpt can open a separate destination review without another planner call",
   "symbolTyping": "an explicitly open composer can type with the native symbol installed",

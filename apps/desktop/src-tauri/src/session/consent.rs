@@ -8,6 +8,7 @@ const STALE: &str = "This review changed or expired. No additional action was ta
 #[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Window,
     Create,
     Edit,
     Frame,
@@ -23,6 +24,7 @@ pub struct Card {
     pub detail: String,
 }
 pub(super) struct Pending {
+    pub(super) destination: Option<native::focus::Focus>,
     pub local_scope: Option<agent::Profile>,
     pub plan: Plan,
     pub kind: Kind,
@@ -48,6 +50,9 @@ impl Pending {
         }
     }
     pub async fn resolve(&self, obs: Option<&mut WindowObservation>) -> Answer<Plan> {
+        if self.kind == Kind::Window {
+            return Err(STALE);
+        }
         self.check(obs.as_deref().map(|v| &v.window))?;
         if let Plan::EditDraft { mode, text } = &self.plan {
             let frame = obs.ok_or(STALE)?;
@@ -123,6 +128,7 @@ pub(super) fn stage(
         _=>return Err(STALE),
     };
     s.reviews.consent = Some(Pending {
+        destination: None,
         local_scope: None,
         turn: id,
         window,
@@ -132,6 +138,52 @@ pub(super) fn stage(
         until: Instant::now() + Duration::from_secs(60),
         planner: Arc::downgrade(&s.settings),
         binding,
+    });
+    Ok(card)
+}
+
+/// Store the source and destination separately. The WebView returns only
+/// the original request and turn ID, never a window handle or operation.
+pub(super) fn stage_window(
+    s: &mut Session,
+    turn: u64,
+    task: &str,
+    plan: &Plan,
+    destination: native::focus::Focus,
+) -> Answer<Card> {
+    let Plan::WindowAction { tool } = plan else {
+        return Err(STALE);
+    };
+    let target = destination.window();
+    if !s.current(turn)
+        || s.execution.issuing
+        || s.target.capture.is_some()
+        || s.reviews.consent.is_some()
+        || s.controller.state() != ControllerState::Idle
+        || !tool
+            .width_app()
+            .is_some_and(|app| app.eq_ignore_ascii_case(&target.app_name))
+    {
+        return Err(STALE);
+    }
+    let window = s.target.last_observation.as_ref().map(|o| o.window.clone());
+    if window.as_ref().map(Scope::from) != s.scope() || s.scope() == Some(Scope::from(target)) {
+        return Err(STALE);
+    }
+    let card=Card {local_scope:None,kind:Kind::Window,
+        target:format!("{} · {}",target.app_name,target.title),
+        detail:format!("Bring this window forward. {}. Move the pointer or press Stop during preview to cancel.",tool.describe(None)?)};
+    s.reviews.consent = Some(Pending {
+        local_scope: None,
+        plan: plan.clone(),
+        kind: Kind::Window,
+        window,
+        task: task.into(),
+        turn,
+        until: Instant::now() + Duration::from_secs(30),
+        planner: Arc::downgrade(&s.settings),
+        binding: None,
+        destination: Some(destination),
     });
     Ok(card)
 }

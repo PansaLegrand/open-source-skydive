@@ -226,10 +226,14 @@ fn selected_return_needs_the_exact_invocation_and_current_review() {
     };
     s.target.last_observation = Some(observe(fresh.clone()));
     assert!(s
-        .suggest_with_candidate(candidate(), WindowTool::Wider)
+        .suggest_with_candidate(candidate(), WindowTool::Wider { app: None })
         .is_some());
-    assert!(s.accept_suggestion(id, &WindowTool::Wider).is_ok());
-    assert!(s.accept_suggestion(id, &WindowTool::Wider).is_err());
+    assert!(s
+        .accept_suggestion(id, &WindowTool::Wider { app: None })
+        .is_ok());
+    assert!(s
+        .accept_suggestion(id, &WindowTool::Wider { app: None })
+        .is_err());
     for field in 0..5 {
         let mut changed = fresh.clone();
         match field {
@@ -242,19 +246,22 @@ fn selected_return_needs_the_exact_invocation_and_current_review() {
         assert_eq!(check_identity(&original, &changed).is_ok(), field == 4);
         s.target.last_observation = Some(observe(changed));
         assert!(s
-            .suggest_with_candidate(candidate(), WindowTool::Wider)
+            .suggest_with_candidate(candidate(), WindowTool::Wider { app: None })
             .is_none());
     }
     s.target.last_observation = Some(observe(fresh));
-    s.suggest_with_candidate(candidate(), WindowTool::Wider)
+    s.suggest_with_candidate(candidate(), WindowTool::Wider { app: None })
         .unwrap();
     s.reviews.pending_tool = Some(super::super::assist::PendingTool {
-        tool: WindowTool::Wider,
+        activation: None,
+        tool: WindowTool::Wider { app: None },
         expires: Instant::now() + LIFETIME,
     });
     s.clear_suggestion();
     assert!(s.reviews.pending_tool.is_none());
-    assert!(s.accept_suggestion(id, &WindowTool::Wider).is_err());
+    assert!(s
+        .accept_suggestion(id, &WindowTool::Wider { app: None })
+        .is_err());
 }
 
 #[test]
@@ -262,7 +269,9 @@ fn a_suggestion_is_one_use_local_and_bound_to_the_request() {
     let mut s = Session::new();
     for mode in 0..5 {
         s.target.candidate = Candidate::capture(&[window(2, 10, true)], OWN, Instant::now());
-        let (id, label) = s.suggest(crate::agent::WindowTool::Wider).unwrap();
+        let (id, label) = s
+            .suggest(crate::agent::WindowTool::Wider { app: None })
+            .unwrap();
         assert_eq!(label, "Editor");
         assert!(s.scope().is_none() && s.target.last_observation.is_none());
         match mode {
@@ -272,14 +281,14 @@ fn a_suggestion_is_one_use_local_and_bound_to_the_request() {
                 s.begin_turn().unwrap();
             }
             3 => assert!(s
-                .accept_suggestion(id, &crate::agent::WindowTool::Narrower)
+                .accept_suggestion(id, &crate::agent::WindowTool::Narrower { app: None })
                 .is_err()),
             _ => {
                 assert!(s
-                    .accept_suggestion(id - 1, &crate::agent::WindowTool::Wider)
+                    .accept_suggestion(id - 1, &crate::agent::WindowTool::Wider { app: None })
                     .is_err());
                 assert_eq!(
-                    s.accept_suggestion(id, &crate::agent::WindowTool::Wider)
+                    s.accept_suggestion(id, &crate::agent::WindowTool::Wider { app: None })
                         .unwrap()
                         .window()
                         .id,
@@ -288,7 +297,7 @@ fn a_suggestion_is_one_use_local_and_bound_to_the_request() {
             }
         }
         assert!(s
-            .accept_suggestion(id, &crate::agent::WindowTool::Wider)
+            .accept_suggestion(id, &crate::agent::WindowTool::Wider { app: None })
             .is_err());
         assert!(s.scope().is_none() && s.target.last_observation.is_none());
     }

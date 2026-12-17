@@ -5,11 +5,16 @@ use super::*;
 
 mod infer;
 mod publish;
+mod resize;
+
+#[cfg(test)]
+pub(super) use publish::tests::{publish_resize, publish_typed};
 
 /// Native decisions shared by the worker and the session that receives it.
 /// Neither Pi nor the provider can change the scope during inference.
 #[derive(Clone, Copy)]
 struct TurnScope {
+    priority: Option<assist::Priority>,
     id: u64,
     request_date: Option<time::Date>,
     continuing: bool,
@@ -47,6 +52,7 @@ struct Inputs {
 
 /// Only local evidence may accompany the validated proposal. No permits.
 struct Outcome {
+    destination: Option<native::focus::Focus>,
     plan: Plan,
     fresh_obs: Option<WindowObservation>,
     review: Option<assist::ControlReview>,
@@ -194,6 +200,13 @@ pub async fn propose(
             None
         };
         let kind = approved.as_ref().map(|p| p.kind);
+        // Start before any asynchronous observation. Input during an AX/UIA
+        // delay or while waiting for the launcher must retire this approval.
+        let priority = if kind == Some(Kind::Window) {
+            Some(assist::Priority::Device(native::focus::Priority::capture()?))
+        } else {
+            None
+        };
         if kind == Some(Kind::Excerpt) {
             request_date = None;
         }
@@ -204,13 +217,19 @@ pub async fn propose(
         if let Some(run) = &progress {
             request_date = run.date();
         }
-        let (resumed, launch_worker) = if let Some(turn) = continue_turn {
-            let (target, launch) = s.accept_continuation(turn, &task)?;
-            request_date = launch.request_date;
-            (Some(target), Some((launch.worker, turn)))
-        } else {
-            (None, None)
-        };
+        let (resumed, launch_worker) =
+            if let Some(dest) = approved.as_ref().and_then(|p| p.destination.as_ref()) {
+                if kind != Some(Kind::Window) {
+                    return Err("Invalid target review.");
+                }
+                (Some(dest.window().clone()), None)
+            } else if let Some(turn) = continue_turn {
+                let (target, launch) = s.accept_continuation(turn, &task)?;
+                request_date = launch.request_date;
+                (Some(target), Some((launch.worker, turn)))
+            } else {
+                (None, None)
+            };
         if let Some(grant) = &speech_window {
             if !voice_only || Some(grant.check(s.target.last_observation.as_ref())?) != s.scope() {
                 return Err("Review the named window and question first.");
@@ -238,7 +257,8 @@ pub async fn propose(
                 );
             }
         }
-        let prior_candidate = if !continuing
+        let prior_candidate = if kind != Some(Kind::Window)
+            && !continuing
             && (!voice_only || voice_task)
             && image.is_none()
             && s.execution.in_flight.is_none()
@@ -289,7 +309,7 @@ pub async fn propose(
         let expected_window = resumed
             .or_else(|| spoken_source.as_ref().map(|c| c.window().clone()))
             .or_else(|| s.target.last_observation.as_ref().map(|o| o.window.clone()));
-        let attached = if continuing {
+        let attached = if continuing || kind == Some(Kind::Window) {
             None
         } else if let Some(source) = &spoken_source {
             source.draft
@@ -306,6 +326,7 @@ pub async fn propose(
         let has_image = image.is_some();
 
         let scope = TurnScope {
+            priority,
             id,
             request_date,
             continuing,

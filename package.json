@@ -47,6 +47,7 @@
     "bench:m1:live": "node benchmarks/core/workspace.mjs --m1",
     "bench:workspace": "node benchmarks/core/workspace.mjs",
     "bench:observe": "node benchmarks/core/observe.mjs",
+    "bench:core:typed": "node benchmarks/core/typed/run.mjs",
     "bench:core": "node benchmarks/core/gate.mjs",
     "bench:release": "node benchmarks/release/run.mjs",
     "demo:brain": "node benchmarks/brain/demo.mjs",

@@ -119,3 +119,29 @@ test("missing marks stay unmeasured and observer percentiles remain separate fro
   assert.equal(score(build(250)).p95FirstMarkMs,null);
   assert.equal(score([]).p50StepMs,null);
 });
+
+test("typed diagnostics cover every task twice, with no observer identity or credit",async()=>{
+  const {cases,matches}=await import("./typed/cases.mjs");
+  assert.equal(cases.length,50);
+  const key=(f)=>f.task+"-"+f.os;
+  assert.deepEqual(new Set(cases.map(key)),new Set(matrix.map(key)));
+  assert.throws(()=>score(cases));
+  for(const f of cases){
+    assert(matches(f.expected,f.expected));
+    assert(!matches(f.expected,null));
+    assert(!matches(f.expected,{kind:"open_app",app:f.window??"Other"}));
+    if(f.expected.kind==="guide_element")
+      assert(!matches(f.expected,{...f.expected,element_id:"retired"}));
+    if(f.expected.kind==="create_document")
+      assert(!matches(f.expected,{...f.expected,app:"Other"}));
+    if(f.expected.kind==="window_action"){
+      const tool={...f.expected.tool,app:"Other"};
+      assert(!matches(f.expected,{...f.expected,tool}));
+    }
+  }
+  const get=(id)=>cases.find(f=>key(f)===id);
+  assert.equal(get("UC2-1-macos").text,"open a new doc in pages");
+  assert.equal(get("UC3-3-macos").window,"Finder");
+  assert.equal(get("UC3-3-macos").expected.tool.app,"TextEdit");
+  assert.equal(get("UC3-3-windows").expected.tool.app,"Notepad");
+});

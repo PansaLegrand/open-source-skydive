@@ -46,3 +46,13 @@ npm run bench:core -- --score local-results/core.jsonl --provider kie.ai
 ~~~
 
 An incomplete or failing score exits with status 1. An invalid import exits with status 2. Verify the physical device and observer evidence separately. File hashes and an OS name alone cannot prove what happened on screen.
+
+## Typed diagnostics
+
+Use `npm run bench:core:typed` for an offline check on either development machine. It takes 25 task families from the matrix and exercises the first decision for each in synthetic macOS and Windows contexts. Multi-turn requests are split at the simulated turn boundary. One resize names a different editor while a file manager remains selected. The driver uses Pi Agent Core and an effects-disabled Rust test process with the production catalog, transport and validator. The loopback server supplies a scripted function call, then separately checks a stale element, unknown tool, truncated stream and cancellation before completion. The 250 checks include 200 negative controls. None can write an observation or affect the release denominator.
+
+Use `npm run test:interaction` to exercise the production composer in Chrome with simulated host responses. The Rust test filter `session::assist::typed_replay` independently exercises the controller, target checks, action receipts and Undo with a fake desktop.
+
+Only with explicit approval for charges, `npm run bench:core:typed -- --live N` accepts a fixed budget of 1 to 50 Kie Responses requests. It sends synthetic text, a fixed calendar date, sample app names and synthetic UI labels and geometry. It runs up to three concurrent workers without retries or fallback. Each case uses one model call. No desktop actions, real window observations, speech or screenshots are involved.
+
+Reports under `local-results/typed` contain only identifiers, decision categories, timing and match flags. Matching checks the proposed operation and selected arguments, including exact target IDs or app names and the presence of requested document content. An answer check only establishes that the model returned nonempty text. Output quality, later steps, visible results and user intervention require separate evidence. Times include the Pi call through native validation and exclude desktop observation and display.

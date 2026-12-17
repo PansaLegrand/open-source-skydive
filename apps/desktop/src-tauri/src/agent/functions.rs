@@ -156,25 +156,37 @@ pub(crate) async fn infer<Op>(
     })
 }
 
-fn function_body(protocol: Protocol, mut body: Value, offered: &[Value]) -> Value {
+// Responses can serialize the already-restricted tools directly. Keep
+// those same immutable schemas for checking streamed and terminal names.
+#[derive(Serialize)]
+struct FunctionBody<'a> {
+    #[serde(flatten)]
+    body: Value,
+    tools: std::borrow::Cow<'a, [Value]>,
+}
+
+fn function_body(protocol: Protocol, mut body: Value, offered: &[Value]) -> FunctionBody<'_> {
+    use std::borrow::Cow;
+
     body["stream"] = json!(true);
     body["tool_choice"] = json!("required");
     body["parallel_tool_calls"] = json!(false);
-    body["tools"] = Value::Array(
-        offered
-            .iter()
-            .cloned()
-            .map(|mut def| {
-                if protocol == Protocol::Chat {
+    let tools = match protocol {
+        Protocol::Responses => Cow::Borrowed(offered),
+        Protocol::Chat => Cow::Owned(
+            offered
+                .iter()
+                .cloned()
+                .map(|mut def| {
                     def.as_object_mut().unwrap().remove("type");
-                    json!({"type":"function","function":def})
-                } else {
-                    def
-                }
-            })
-            .collect(),
-    );
-    body
+                    let mut wrapper = json!({"type":"function"});
+                    wrapper["function"] = def;
+                    wrapper
+                })
+                .collect(),
+        ),
+    };
+    FunctionBody { body, tools }
 }
 
 fn chat_item(reply: &Value) -> Answer<Value> {
@@ -273,7 +285,7 @@ pub(super) async fn desktop(
 #[test]
 fn chat_requires_exactly_one_final_call_and_no_mixed_text() {
     let schemas = Menu::reference(Profile::Guide).tools().unwrap();
-    let body = function_body(Protocol::Chat, json!({}), &schemas);
+    let body = serde_json::to_value(function_body(Protocol::Chat, json!({}), &schemas)).unwrap();
     assert_eq!(body["tools"][0]["function"]["name"], "answer");
     assert!(body["tools"][0]["function"]["type"].is_null());
     let call = json!({"type":"function","id":"a","function":{"name":"answer","arguments":"{\"text\":\"hello\"}"}});
@@ -339,3 +351,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod latency;

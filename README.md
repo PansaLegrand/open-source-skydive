@@ -95,6 +95,8 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Revise a heading.** In a disposable plain-text field, ask “Put Weekly Review at the top, followed by a newline.” Review the edit. Then ask “Change just the heading you added to Budget Review. Keep the newline.” Skydive can check its previous insertion locally, even if the same words occur elsewhere. [Editor experiment](docs/desktop-preview.md#editor-experiment)
 
+**Change windows without starting over.** With Finder selected and one disposable TextEdit window open, type “Make the TextEdit window wider”. Check the app and title before choosing **Use this window**. Skydive previews focus and checks the result before a separate resize preview. Type “Undo” to restore the width. This [developer preview](docs/local-assist.md#resize-a-named-window) passed [typed simulations](docs/benchmarks.md#typed-core-and-window-handoff). Device qualification remains open.
+
 **Interrupt or steer the assistant.** Edit a pending request to replace it, or press Escape to stop. If the first change has already been verified, stopping leaves it in place. [Run the interaction tests](benchmarks/interaction/README.md) with `npm run test:interaction`. [Evidence](docs/benchmarks.md#human-interaction-replays)
 
 **Draft a message.** Ask “Write an email to Taylor confirming Wednesday’s meeting.” Edit the result directly and use **Select draft** to copy it before starting another request. Your edits stay local. You can review the original text in an already running Mail or classic Outlook client. The client may sync unsent drafts. Skydive has no send operation. [Evidence](docs/benchmarks.md#drafting-and-critical-boundaries)
@@ -129,6 +131,8 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 **Get visual guidance when labels are missing.** Select a window and type or speak your request. Review the image-sharing card if it appears. On a sparse window, Skydive can offer a read-only image before the first planner call. You can continue with labels alone. The app scales images to a maximum long edge of 1280 pixels. A live estimate checks the marked area again after inference and expires after 20 seconds or sooner if its window or target changes. Uploaded screenshots stay on the preview. [Sharing details](SECURITY.md)
 
 **Organize local files.** Ask “Move my screenshots into Review.” Choose 1–32 files and the destination folder, then confirm the exact paths. Ask “Undo” in a separate turn and review the reverse move. [Recovery and limits](docs/desktop-preview.md#moving-files)
+
+**Test using text.** `npm run bench:core:typed` exercises Pi and the native planner on 25 tasks with synthetic Mac and Windows contexts. The [offline diagnostic](benchmarks/core/README.md#typed-diagnostics) has no device authority. Run `npm run test:interaction` for the actual composer with a simulated native host.
 
 **Test the live conversation.** On Mac, `npm run bench:m1:live` prepares six synthetic Finder reports and walks through cold and warm Pages creation, a spoken correction after reordering, physical takeover and TextEdit Undo. The microphone starts only when you choose it. [Test instructions](docs/desktop-preview.md#spoken-and-physical-checks) · [Timing results and open gates](docs/benchmarks.md#mac-window-timing-and-m1-regressions)
 

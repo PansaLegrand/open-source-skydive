@@ -566,7 +566,7 @@ mod tests {
     #[tokio::test]
     async fn paused_step_needs_verification_and_cannot_survive_stop() {
         let mut gate = Gate::default();
-        let wider = agent::WindowTool::Wider;
+        let wider = agent::WindowTool::Wider { app: None };
         let plan = Plan::WindowStep {
             tool: wider.clone(),
         };

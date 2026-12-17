@@ -187,7 +187,7 @@ fn context_validation_resolves_browser_and_guards_new_action_shapes() {
         })
     );
     let resize = Plan::WindowAction {
-        tool: WindowTool::Wider,
+        tool: WindowTool::Wider { app: None },
     };
     assert_eq!(
         validate_with_context(resize.clone(), None, Some(&ctx), false),
@@ -320,4 +320,64 @@ fn prompts_only_share_the_reviewed_observation_and_matching_image_scope() {
     );
     obs.elements.clear();
     assert!(build(Some(&obs)).is_err());
+}
+
+#[test]
+fn a_named_resize_preserves_the_canonical_target_even_with_a_different_selection() {
+    let obs = sample_observation();
+    let mut ctx = DesktopContext::default();
+    ctx.catalog.apps = vec!["Editor".into(), "Photo Viewer".into()];
+    for operation in ["wider", "narrower"] {
+        let captured = |app: &str| {
+            let (_, proposal) = desktop_tools::bind(
+                "window_action",
+                &json!({
+                    "tool": {"operation":operation,"app":app}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            proposal
+        };
+        let plan = captured("PHOTO viewer");
+        let checked = validate_with_context(plan.clone(), Some(&obs), Some(&ctx), false).unwrap();
+        let Plan::WindowAction { tool } = &checked else {
+            panic!("Expected a width proposal")
+        };
+        assert_eq!(tool.width_app(), Some("Photo Viewer"));
+        assert!(tool.describe(Some(&obs)).unwrap().contains("Photo Viewer"));
+        assert_eq!(
+            serde_json::to_value(&checked).unwrap()["tool"]["app"],
+            "Photo Viewer"
+        );
+        assert!(Menu::reference(Profile::Task).contains(&checked));
+        for denied in [
+            Profile::Progress,
+            Profile::Checked,
+            Profile::Launch,
+            Profile::Guide,
+        ] {
+            assert!(!Menu::reference(denied).contains(&checked));
+        }
+        let step = Plan::WindowStep { tool: tool.clone() };
+        assert!(!Menu::reference(Profile::Task).contains(&step));
+        assert!(validate_with_context(step, Some(&obs), Some(&ctx), false).is_err());
+        assert!(validate_with_context(plan.clone(), Some(&obs), Some(&ctx), true).is_err());
+        assert!(validate_with_context(plan.clone(), Some(&obs), None, false).is_err());
+        for name in [
+            "",
+            "Missing",
+            "Photo",
+            "../Photo Viewer",
+            "Photo Viewer --open",
+            "Viewer\nEditor",
+            "Photo\u{202e} Viewer",
+            "Open Source Skydive",
+        ] {
+            assert!(validate_with_context(captured(name), Some(&obs), Some(&ctx), false).is_err());
+        }
+        let mut ambiguous = ctx.clone();
+        ambiguous.catalog.apps.push("photo viewer".into());
+        assert!(validate_with_context(plan, Some(&obs), Some(&ambiguous), false).is_err());
+    }
 }

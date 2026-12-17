@@ -225,7 +225,12 @@ impl Session {
             .ok_or(EXPIRED)
     }
 
-    fn adopt_hint(&mut self, turn: u64, token: u64, obs: native::WindowObservation) -> Answer<()> {
+    pub(super) fn adopt_hint(
+        &mut self,
+        turn: u64,
+        token: u64,
+        obs: native::WindowObservation,
+    ) -> Answer<()> {
         let candidate = self.hinted(turn, token)?.clone();
         check_identity(candidate.window(), &obs.window)?;
         if candidate.window().bounds != obs.window.bounds {

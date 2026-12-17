@@ -3,6 +3,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { journeys } from "./cases.mjs";
+import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typed-desktop.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
@@ -35,11 +36,11 @@ async function eventually(condition) {
   assert.fail("Expected IPC event did not arrive");
 }
 
-async function fixture(t, permission=true, previous=null, symbol=false) {
+async function fixture(t, permission=true, previous=null, symbol=false, desktop=null) {
   const page = await browser.newPage({viewport:{width:610,height:720}});
   page.setDefaultTimeout(3500);
   const errors=[], plans=[], starts=[], permissions=[], effects=[];
-  const state={turn_id:1, selected_window:permission && !previous ? win : null, previous_window:previous, model:"Offline test planner", planner_connected:true,
+  const state={turn_id:1, selected_window:permission && !previous && !desktop ? win : null, previous_window:previous, model:"Offline test planner", planner_connected:true,
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,screen_capture:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
   let stops=0;
@@ -75,12 +76,16 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
       case "is_smoke": return false;
       case "session_status": return {...state};
       case "live_status": return {active:false,configured:false};
-      case "list_desktop_windows": return permission?[win]:[];
+      case "list_desktop_windows": return permission ? desktop?.windows ?? [win] : [];
       case "select_window": {
         if (args.previousToken != null) {
           if (args.windowId || args.windowPid || args.expectedTurn!==state.turn_id) errors.push("Unbound scope request");
           if (state.previous_window?.token!==args.previousToken) throw Error("Window changed. Choose again.");
           state.selected_window={...win,app_name:state.previous_window.app_name,title:state.previous_window.title};
+        } else if (args.windowId != null) {
+          const match=desktop?.windows.find(w=>w.id===args.windowId && w.pid===args.windowPid);
+          if (!match) throw "The window changed. Select it again.";
+          state.selected_window={...match};
         } else {
           state.selected_window=null;
         }
@@ -113,6 +118,20 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
         return pi.respond(args);
       case "propose": {
         if (args.expectedTurn!==state.turn_id) errors.push("Stale planner request");
+        // The simulated host stores the reviewed identity. No target, app
+        // name or operation supplied by the WebView may change the scope.
+        if (args.reviewTurn != null) {
+          const pending=plans.find(p=>p.id===args.reviewTurn);
+          if (pending?.answer?.review?.kind==="window") {
+            const target=pending.windowTarget;
+            const match=desktop?.windows.find(w=>w.id===target.id && w.pid===target.pid &&
+                w.app_name===target.app_name && w.title===target.title);
+            if (pending.id!==state.turn_id || pending.args.task!==args.task || !match)
+              throw "The reviewed window changed. No action was taken.";
+            state.selected_window={...match};
+            state.voice_window_grant=null;
+          }
+        }
         if (args.speechPrevious != null) {
           const prior=state.previous_window;
           if (args.speechPrevious!==prior?.token || args.speechWindow || args.image ||
@@ -129,7 +148,7 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
         if(args.speechSharing?.kind==="continue" && args.speechSharing.id!==state.voice_window_grant)
           errors.push("Stale consent");
         state.next_step_ready=false;
-        return new Promise(resolve=>plans.push({id,args,resolve}));
+        return new Promise(resolve=>plans.push({id,args,scope:state.selected_window,resolve}));
       }
       case "emergency_stop":
         if (args.editingTurn != null) edits.push(args.editingTurn);
@@ -159,16 +178,19 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
         retire();
         return {id:state.turn_id,plan:{kind:"guide_element",element_id:"fresh",label:"Blue",instruction:"Look here"},marks:[],overlay_shown:true};
       }
-      case "apply_proposal":
+      case "apply_proposal": {
         if (args.id!==state.turn_id) errors.push("Stale launch");
         effects.push(args.id);
-        if (plans.find(p=>p.id===args.id)?.answer?.automatic==="blank" && state.nextDraft) {
-          state.previous_window=state.nextDraft;
+        const step=plans.find(p=>p.id===args.id);
+        const draft=desktop ? desktop.apply(step) : state.nextDraft;
+        if (step?.answer?.automatic==="blank" && draft) {
+          state.previous_window=draft;
           state.selected_window=null;
           delete state.nextDraft;
           return "Blank ready.";
         }
         return "Browser is open.";
+      }
       case "start_assist": {
         if (args.expectedTurn!==state.turn_id || state.assisting || !permission){
           errors.push("Unbound or repeated execution");
@@ -226,7 +248,10 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
     if(token===state.turn_id && state.assisting){
       state.assisting=false;
       state.next_step_ready=phase==="done" && start.more;
-      if (phase==="done") effects.push(token);
+      if (phase==="done") {
+        desktop?.apply(plans.find(p=>p.id===start.args.expectedTurn));
+        effects.push(token);
+      }
     }
     await notify("assist:update",{token,phase,message:phase==="done"?"Verified.":"Unverified."});
   }
@@ -247,9 +272,16 @@ async function fixture(t, permission=true, previous=null, symbol=false) {
     else await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,
+  return {state,page,plans,starts,permissions,effects,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,eventually,
     stopped:async()=>eventually(()=>stops>0)};
 }
+
+const desktopFixture=(t,desktop)=>fixture(t,true,null,false,desktop);
+test(journeys.typedColdPages,t=>typedBlank(t,desktopFixture,false));
+test(journeys.typedWarmPages,t=>typedBlank(t,desktopFixture,true));
+test(journeys.typedCorrection,t=>typedCorrection(t,desktopFixture));
+test(journeys.typedScopeLoss,t=>typedScopeLoss(t,desktopFixture));
+test(journeys.windowReview,t=>windowReview(t,desktopFixture));
 
 test(journeys.escape,async t=>{
   const f=await fixture(t);

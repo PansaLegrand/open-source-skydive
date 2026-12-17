@@ -9,6 +9,7 @@ pub(super) fn finish(
     plan_result: Answer<Outcome>,
 ) -> Answer<ProposalReply> {
     let TurnScope {
+        priority,
         id,
         request_date,
         continuing,
@@ -34,6 +35,7 @@ pub(super) fn finish(
     }
     s.execution.in_flight = None;
     let Outcome {
+        mut destination,
         plan,
         fresh_obs,
         review,
@@ -70,8 +72,40 @@ pub(super) fn finish(
         if let Some(token) = speech_previous {
             s.check_spoken_target(id, token)?;
         }
+        let switching = kind == Some(Kind::Window);
+        if switching {
+            if !priority.is_some_and(|p| p.current()) {
+                return Err("Window switch interrupted.");
+            }
+            let dest = destination
+                .as_ref()
+                .ok_or("Missing reviewed target.")?
+                .window();
+            let obs = fresh_obs.as_ref().ok_or("Missing target observation.")?;
+            focus::check_identity(dest, &obs.window)?;
+            obs.check_disclosure()?;
+            if !matches!(
+                plan,
+                Plan::WindowAction {
+                    tool: agent::WindowTool::Wider { app: None }
+                        | agent::WindowTool::Narrower { app: None }
+                }
+            ) || dest.bounds != obs.window.bounds
+                || remaining.is_some()
+                || has_image
+                || continuing
+                || advancing
+                || reading
+                || grounded
+            {
+                return Err("The requested window changed.");
+            }
+            s.target = Default::default();
+            s.voice.voice_scope = None;
+            s.reviews.file_undo = None;
+        }
         if let Some(obs) = fresh_obs {
-            if continuing || speech_previous.is_some() {
+            if switching || continuing || speech_previous.is_some() {
                 s.target.attached_draft = attached;
                 s.target.selected_window = Some(Scope::from(&obs.window));
                 s.history.clear();
@@ -103,6 +137,7 @@ pub(super) fn finish(
             && !smoke_requested()
         {
             match &plan {
+                Plan::WindowAction { tool } if tool.width_app().is_some() => Some(Kind::Window),
                 Plan::CreateDocument { app, .. } if native::editor::Open::supports(app) => {
                     Some(Kind::Create)
                 }
@@ -124,7 +159,17 @@ pub(super) fn finish(
         } else {
             None
         };
-        if let Some(offer) = offered {
+        if offered == Some(Kind::Window) {
+            consent_card = Some(consent::stage_window(
+                &mut s,
+                id,
+                &task,
+                &plan,
+                destination
+                    .take()
+                    .ok_or("Review the requested window first.")?,
+            )?);
+        } else if let Some(offer) = offered {
             let mut card = consent::stage(&mut s, id, &task, &plan, offer, binding)?;
             if let Some(scope) = local_scope {
                 card.local_scope = Some(scope);
@@ -239,6 +284,11 @@ pub(super) fn finish(
             } if s.reviews.files.is_some() => {
                 action_label = Some("Review restoring moved files".into());
             }
+            Plan::WindowAction { tool } if tool.width_app().is_some() => {
+                if offered != Some(Kind::Window) {
+                    return Err("Approve the new window before continuing.");
+                }
+            }
             Plan::WindowAction { tool } => {
                 let label = tool.describe(s.target.last_observation.as_ref())?;
                 match tool {
@@ -266,6 +316,11 @@ pub(super) fn finish(
                             tool: tool.clone(),
                         });
                     s.reviews.pending_tool = Some(assist::PendingTool {
+                        activation: if switching {
+                            destination.take().zip(priority)
+                        } else {
+                            None
+                        },
                         tool: tool.clone(),
                         expires: Instant::now() + Duration::from_secs(30),
                     });
@@ -370,11 +425,12 @@ fn fresh_visual_candidate(s: &Session, contextual: bool, plan: &Plan) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn request(id: u64) -> TurnScope {
         TurnScope {
+            priority: None,
             id,
             request_date: None,
             continuing: false,
@@ -394,6 +450,7 @@ mod tests {
 
     fn completed(plan: Plan) -> Outcome {
         Outcome {
+            destination: None,
             plan,
             fresh_obs: None,
             review: None,
@@ -408,6 +465,94 @@ mod tests {
             local_scope: None,
             choices: None,
         }
+    }
+
+    pub(in crate::session) fn publish_resize(
+        rt: &Runtime,
+        task: &str,
+        fresh: WindowObservation,
+        windows: &[WindowInfo],
+        request_or_approval: Result<Plan, (u64, bool)>,
+    ) -> Answer<ProposalReply> {
+        let mut s = lock_session(rt);
+        let mut req = request(0);
+        let (plan, destination) = match request_or_approval {
+            Ok(model) => {
+                let mut ctx = agent::DesktopContext::default();
+                ctx.catalog.apps = windows.iter().map(|w| w.app_name.clone()).collect();
+                ctx.catalog.apps.sort();
+                ctx.catalog.apps.dedup();
+                let mut plan =
+                    agent::validate_with_context(model, Some(&fresh), Some(&ctx), false)?;
+                let next = resize::prepare(&mut plan, Some(&fresh.window), windows)?;
+                (plan, next)
+            }
+            Err((turn, current)) => {
+                let pending = consent::take(&mut s, turn, task)?;
+                req.kind = Some(pending.kind);
+                req.priority = Some(assist::Priority::Synthetic(current));
+                let next = pending.destination.ok_or("Missing target.")?;
+                let plan = resize::approved(&pending.plan, &next, &fresh, windows)?;
+                (plan, Some(next))
+            }
+        };
+        req.id = s.begin_turn()?;
+        s.execution.revision += 1;
+        s.execution.in_flight = Some((req.id, tokio::spawn(async {}).abort_handle()));
+        drop(s);
+        finish(
+            rt,
+            req,
+            task.into(),
+            Ok(Outcome {
+                destination,
+                fresh_obs: Some(fresh),
+                ..completed(plan)
+            }),
+        )
+    }
+
+    // Inject the planner's structured result and synthetic observation only.
+    // Use the normal turn, validator and publication path, including history,
+    // mark construction, one-use review and routine-action eligibility.
+    pub(in crate::session) fn publish_typed(
+        rt: &Runtime,
+        task: &str,
+        plan: Plan,
+        fresh: WindowObservation,
+        bind_row: impl FnOnce(
+            &Plan,
+            &WindowObservation,
+            Option<&assist::Reference>,
+        ) -> Answer<Option<assist::Reference>>,
+    ) -> Answer<ProposalReply> {
+        let (id, prior) = {
+            let mut s = lock_session(rt);
+            focus::check_identity(
+                &s.target
+                    .last_observation
+                    .as_ref()
+                    .ok_or("Missing target")?
+                    .window,
+                &fresh.window,
+            )?;
+            let prior = s.target.guided.take();
+            let id = s.begin_turn()?;
+            s.execution.revision += 1;
+            s.execution.in_flight = Some((id, tokio::spawn(async {}).abort_handle()));
+            (id, prior)
+        };
+        let result = (|| {
+            fresh.check_disclosure()?;
+            let plan = agent::validate_with_context(plan, Some(&fresh), None, false)?;
+            let row = bind_row(&plan, &fresh, prior.as_ref())?;
+            Ok(Outcome {
+                fresh_obs: Some(fresh),
+                row,
+                ..completed(plan)
+            })
+        })();
+        finish(rt, request(id), task.into(), result)
     }
 
     #[tokio::test]

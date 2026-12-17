@@ -1,5 +1,8 @@
 //! Native execution of reviewed tools. Never interpret free-form requests here.
 use super::*;
+mod activation;
+pub(super) use activation::Priority;
+mod dispatch;
 mod reference;
 mod review;
 use crate::agent::WindowTool;
@@ -67,6 +70,7 @@ pub enum Shortcut {
 }
 
 pub(super) struct PendingTool {
+    pub(super) activation: Option<(native::focus::Focus, Priority)>,
     pub(super) tool: WindowTool,
     pub(super) expires: Instant,
 }
@@ -88,8 +92,8 @@ impl Session {
                 if self.scope().is_some() && self.reviews.control_review.is_none() =>
             {
                 Ok(match button {
-                    Shortcut::Wider => WindowTool::Wider,
-                    Shortcut::Narrower => WindowTool::Narrower,
+                    Shortcut::Wider => WindowTool::Wider { app: None },
+                    Shortcut::Narrower => WindowTool::Narrower { app: None },
                     Shortcut::Undo => WindowTool::Undo,
                     Shortcut::UndoResize => WindowTool::UndoResize,
                 })
@@ -134,14 +138,18 @@ fn resolve_control(
     Ok(first.clone())
 }
 
-fn resize_target(w: &WindowInfo, intent: &WindowTool, undo: Option<&Inverse>) -> Answer<u32> {
+pub(super) fn resize_target(
+    w: &WindowInfo,
+    intent: &WindowTool,
+    undo: Option<&Inverse>,
+) -> Answer<u32> {
     let width = w.bounds.width;
     if !width.is_finite() || width.fract() != 0.0 || !(320.0..=4096.0).contains(&width) {
         return Err("Unsupported window dimensions.");
     }
     let new = match intent {
-        WindowTool::Wider => width as u32 + 80,
-        WindowTool::Narrower => width as u32 - 80,
+        WindowTool::Wider { app: None } => width as u32 + 80,
+        WindowTool::Narrower { app: None } => width as u32 - 80,
         WindowTool::Undo | WindowTool::UndoResize => {
             let Some(Inverse::Resize { before, width }) = undo else {
                 return Err("No verified resize to undo for this window.");
@@ -165,6 +173,67 @@ fn resize_target(w: &WindowInfo, intent: &WindowTool, undo: Option<&Inverse>) ->
     Ok(new)
 }
 
+fn prepare_resize(
+    w: &WindowInfo,
+    intent: &WindowTool,
+    undo: Option<&Inverse>,
+    undo_after: &mut Option<Inverse>,
+) -> Answer<(SemanticOp, Rect, String)> {
+    let width = resize_target(w, intent, undo)?;
+    if matches!(
+        intent,
+        WindowTool::Wider { app: None } | WindowTool::Narrower { app: None }
+    ) {
+        *undo_after = Some(Inverse::Resize {
+            before: w.clone(),
+            width,
+        });
+    }
+    let bounds = Rect {
+        x: w.bounds.x + w.bounds.width - 30.,
+        y: w.bounds.y + w.bounds.height / 2. - 24.,
+        width: 24.,
+        height: 48.,
+    };
+    Ok((
+        SemanticOp::Resize { width },
+        bounds,
+        format!(
+            "{} → {width} {}",
+            w.bounds.width,
+            if cfg!(target_os = "windows") {
+                "px"
+            } else {
+                "pt"
+            }
+        ),
+    ))
+}
+
+fn prepare_row(
+    w: &WindowInfo,
+    previous: Option<&Reference>,
+    element_id: &str,
+    rows: &[(String, Rect)],
+    lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
+) -> Answer<(SemanticOp, Rect, String)> {
+    let proof = previous.ok_or(reference::EXPIRED)?;
+    let (name, bounds) = proof.resolve(element_id, w, rows, Instant::now())?;
+    let (latest, binding) = lookup(w, &name)?;
+    if latest != bounds || !proof.matches_item(binding, Instant::now()) {
+        return Err(CHANGED);
+    }
+    Ok((
+        SemanticOp::SelectRow {
+            name: name.clone(),
+            bounds,
+            binding,
+        },
+        bounds,
+        name,
+    ))
+}
+
 #[derive(Clone)]
 struct Guard {
     alive: Arc<AtomicBool>,
@@ -172,6 +241,14 @@ struct Guard {
     started: Instant,
 }
 impl Guard {
+    fn new() -> Self {
+        Self {
+            alive: Arc::new(AtomicBool::new(true)),
+            gate: InterruptGate::default(),
+            started: Instant::now(),
+        }
+    }
+
     fn active(&self) -> bool {
         self.alive.load(Ordering::Acquire) && self.started.elapsed() < MAX_ACTION_TIME
     }
@@ -203,6 +280,7 @@ struct Host {
     follow_up: Option<window_task::Task>,
     target: WindowInfo,
     handoff: Option<(focus::Candidate, WebviewWindow)>,
+    activation: Option<(native::focus::Focus, Priority)>,
 
     review: Option<ControlReview>,
     guard: Guard,
@@ -224,6 +302,9 @@ impl Host {
             .ok_or(CHANGED)
     }
     fn wait_focus(&self, g: u64) -> Answer<WindowInfo> {
+        if let Some((activation, priority)) = self.activation.as_ref() {
+            return self.activate_reviewed(activation, *priority, g);
+        }
         if let Some((candidate, composer)) = &self.handoff {
             if !self.guard.valid(g) {
                 return Err(STOPPED);
@@ -282,6 +363,7 @@ impl Host {
             self.guard.valid(g)
                 && self.review.as_ref().is_none_or(|r| r.fresh(Instant::now()))
                 && previous.as_ref().is_none_or(|r| r.is_fresh(Instant::now()))
+                && self.activation.as_ref().is_none_or(|(_, p)| p.current())
                 && untouched(start, native::physical_input_age_ms())
         };
         let mut undo_after = None;
@@ -333,24 +415,13 @@ impl Host {
                 };
                 (SemanticOp::Scroll(scroll), bounds, caption.to_owned())
             }
-            WindowTool::SelectRow { element_id } => {
-                let rows = native::visible_rows(&w)?;
-                let proof = previous.as_ref().ok_or(reference::EXPIRED)?;
-                let (name, bounds) = proof.resolve(element_id, &w, &rows, Instant::now())?;
-                let (latest, binding) = native::row_target(&w, &name)?;
-                if latest != bounds || !proof.matches_item(binding, Instant::now()) {
-                    return Err(CHANGED);
-                }
-                (
-                    SemanticOp::SelectRow {
-                        name: name.clone(),
-                        bounds,
-                        binding,
-                    },
-                    bounds,
-                    name,
-                )
-            }
+            WindowTool::SelectRow { element_id } => prepare_row(
+                &w,
+                previous.as_ref(),
+                element_id,
+                &native::visible_rows(&w)?,
+                native::row_target,
+            )?,
             WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id } => {
                 let kind = if matches!(intent, WindowTool::Toggle { .. }) {
                     ControlKind::Toggle
@@ -457,58 +528,16 @@ impl Host {
                             caption,
                         )
                     }
-                    other => {
-                        let width = resize_target(&w, &intent, other.as_ref())?;
-                        let bounds = Rect {
-                            x: w.bounds.x + w.bounds.width - 30.,
-                            y: w.bounds.y + w.bounds.height / 2. - 24.,
-                            width: 24.,
-                            height: 48.,
-                        };
-                        (
-                            SemanticOp::Resize { width },
-                            bounds,
-                            format!(
-                                "{} → {width} {}",
-                                w.bounds.width,
-                                if cfg!(target_os = "windows") {
-                                    "px"
-                                } else {
-                                    "pt"
-                                }
-                            ),
-                        )
-                    }
+                    other => prepare_resize(&w, &intent, other.as_ref(), &mut undo_after)?,
                 }
             }
-            WindowTool::Wider | WindowTool::Narrower | WindowTool::UndoResize => {
-                let width =
-                    resize_target(&w, &intent, lock_session(&self.rt).reviews.undo.as_ref())?;
-                if !matches!(intent, WindowTool::UndoResize) {
-                    undo_after = Some(Inverse::Resize {
-                        before: w.clone(),
-                        width,
-                    });
-                }
-                let bounds = Rect {
-                    x: w.bounds.x + w.bounds.width - 30.,
-                    y: w.bounds.y + w.bounds.height / 2. - 24.,
-                    width: 24.,
-                    height: 48.,
-                };
-                (
-                    SemanticOp::Resize { width },
-                    bounds,
-                    format!(
-                        "{} → {width} {}",
-                        w.bounds.width,
-                        if cfg!(target_os = "windows") {
-                            "px"
-                        } else {
-                            "pt"
-                        }
-                    ),
-                )
+            WindowTool::Wider { .. } | WindowTool::Narrower { .. } | WindowTool::UndoResize => {
+                prepare_resize(
+                    &w,
+                    &intent,
+                    lock_session(&self.rt).reviews.undo.as_ref(),
+                    &mut undo_after,
+                )?
             }
         };
         if !safe() {
@@ -535,6 +564,9 @@ impl Host {
                 }
                 std::thread::sleep(Duration::from_millis(12));
             }
+            if let Some((change, _)) = &self.activation {
+                change.recheck(&native::list_windows())?;
+            }
             let fresh = self.window()?;
             if !safe() || !fresh.is_focused || fresh.bounds != w.bounds {
                 return Err(CHANGED);
@@ -551,21 +583,18 @@ impl Host {
                         return Err(CHANGED);
                     }
                 }
-                SemanticOp::SelectRow { name, binding, .. } => {
+                SemanticOp::SelectRow { .. } => {
                     let WindowTool::SelectRow { element_id } = &intent else {
                         return Err(CHANGED);
                     };
-                    let rows = native::visible_rows(&fresh)?;
-                    if previous
-                        .as_ref()
-                        .ok_or(reference::EXPIRED)?
-                        .resolve(element_id, &fresh, &rows, Instant::now())?
-                        .1
-                        != bounds
-                    {
-                        return Err(CHANGED);
-                    }
-                    if native::row_target(&fresh, name)? != (bounds, *binding) {
+                    let (checked, _, _) = prepare_row(
+                        &fresh,
+                        previous.as_ref(),
+                        element_id,
+                        &native::visible_rows(&fresh)?,
+                        native::row_target,
+                    )?;
+                    if checked != op {
                         return Err("Row moved. Repeat the command.");
                     }
                 }
@@ -590,99 +619,21 @@ impl Host {
                 }
                 SemanticOp::Resize { .. } => {}
             }
-            let text_change = matches!(op, SemanticOp::Edit(_));
-            let (id, view, permit) = {
-                let mut s = lock_session(&self.rt);
-                if !s.current(self.token)
-                    || s.execution.issuing
-                    || !safe()
-                    || !self.guard.gate.resume(g)
-                {
-                    return Err(STOPPED);
-                }
-                let id = s.alloc_id();
-                s.execution.revision += 1;
-                let view = View {
-                    window: w.id,
-                    revision: s.execution.revision,
-                    target: hash_str(&caption),
-                };
-                let action = SemanticAction { window: fresh, op };
-                let ticket = s
-                    .controller
-                    .arm_action(id, Mode::Act, view, 1, action)
-                    .ok_or("Reconcile the previous action before continuing.")?;
-                let permit = s
-                    .controller
-                    .authorize(ticket, view)
-                    .map_err(|d| d.as_str())?;
-                s.execution.issuing = true;
-                (id, view, permit)
-            };
-            let _issue = IssuingGuard {
-                rt: self.rt.clone(),
-            };
-            trace("permitted", self.token);
-            let readback =
-                SemanticDriver(|| safe() && self.guard.gate.can_dispatch(g)).execute(permit);
-            let editor_window = if text_change && matches!(readback, Ok(Some(1))) && safe() {
-                Desktop
-                    .resolve_window(Scope::from(&w))
-                    .ok()
-                    .filter(|v| v.is_focused && v.app_name == w.app_name && v.bounds == w.bounds)
-            } else {
-                None
-            };
-            let mut s = lock_session(&self.rt);
-            s.execution.revision += 1;
-            let after = View {
-                revision: s.execution.revision,
-                ..view
-            };
-            let decision = s.controller.observe(id, after, readback.unwrap_or(Some(0)));
-            trace(decision.as_str(), self.token);
-            readback?;
-            match decision {
-                Decision::Verified => {
-                    if !s.current(self.token) {
-                        return Err(STOPPED);
-                    }
-                    if let Some(fresh) = editor_window {
-                        if let Some(obs) = s
-                            .target
-                            .last_observation
-                            .as_mut()
-                            .filter(|o| Scope::from(&o.window) == Scope::from(&fresh))
-                        {
-                            obs.window = fresh;
-                            obs.elements.clear();
-                        }
-                    }
-                    if matches!(
-                        intent,
-                        WindowTool::Press { .. }
-                            | WindowTool::EditText { .. }
-                            | WindowTool::ScrollDown { .. }
-                            | WindowTool::ScrollUp { .. }
-                            | WindowTool::Wider
-                            | WindowTool::Narrower
-                            | WindowTool::Undo
-                            | WindowTool::UndoResize
-                            | WindowTool::Toggle { .. }
-                            | WindowTool::SelectTab { .. }
-                    ) {
-                        s.reviews.file_undo = None;
-                        s.reviews.undo = undo_after;
-                    }
-                    let receipt = format!("Verified {caption}.");
-                    if let Some(task) = follow_up.filter(|_| safe()) {
-                        s.advance_verified(self.token, task, intent, decision, &receipt);
-                    }
-                    Ok(receipt)
-                }
-                Decision::Mismatch => Err("Readback did not match. Check the target."),
-                _ => Err("Could not verify. Inspect the window and reconcile."),
+            dispatch::Step {
+                intent,
+                action: SemanticAction { window: fresh, op },
+                caption,
+                undo_after,
+                follow_up,
             }
+            .dispatch(
+                &self.rt,
+                self.token,
+                &self.guard,
+                g,
+                safe,
+                |permit, active| SemanticDriver(active).execute(permit),
+            )
         })();
         overlay::hide(&self.app);
         result
@@ -720,8 +671,8 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -
             if matches!(
                 typed,
                 Some(
-                    WindowTool::Wider
-                        | WindowTool::Narrower
+                    WindowTool::Wider { app: None }
+                        | WindowTool::Narrower { app: None }
                         | WindowTool::Undo
                         | WindowTool::UndoResize
                 )
@@ -769,7 +720,21 @@ pub async fn start_assist(
     if s.execution.window_task.is_some() && shortcut.is_some() {
         return Err(STOPPED);
     }
+    let activation = s
+        .reviews
+        .pending_tool
+        .as_ref()
+        .and_then(|p| p.activation.clone());
     let typed = s.take_tool(expected_turn, shortcut)?;
+    if typed.width_app().is_some()
+        || (activation.is_some()
+            && (!matches!(
+                typed,
+                WindowTool::Wider { .. } | WindowTool::Narrower { .. }
+            ) || s.target.suggestion.is_some()))
+    {
+        return Err(CHANGED);
+    }
     let review = match &typed {
         WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id } => {
             s.take_control_review(Some(expected_turn), Some(element_id))?
@@ -803,11 +768,7 @@ pub async fn start_assist(
         None
     };
     let token = s.begin_assist_turn(expected_turn)?;
-    let guard = Guard {
-        alive: Arc::new(AtomicBool::new(true)),
-        gate: InterruptGate::default(),
-        started: Instant::now(),
-    };
+    let guard = Guard::new();
     let host = Host {
         app: app.clone(),
         rt: Arc::clone(state),
@@ -815,6 +776,7 @@ pub async fn start_assist(
         proposal_turn: expected_turn,
         follow_up,
         target,
+        activation,
         handoff,
 
         review,
@@ -841,3 +803,5 @@ pub async fn start_assist(
 
 #[cfg(test)]
 pub(super) mod tests;
+#[cfg(test)]
+mod typed_replay;

@@ -55,7 +55,7 @@ fn tick_age(now: u32, last: u32) -> Option<u64> {
     (age <= i32::MAX as u32).then_some(u64::from(age))
 }
 
-pub(crate) fn physical_input_age_ms() -> Option<u64> {
+fn monitored_input() -> Option<(u32, Instant)> {
     // The session tick can go backwards, including on injected events.
     // Once sampled, every change restarts the local quiet interval.
     static LAST: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
@@ -72,7 +72,20 @@ pub(crate) fn physical_input_age_ms() -> Option<u64> {
         )?))?,
     };
     *last = Some((stamp, since));
-    Some(now.saturating_duration_since(since).as_millis() as u64)
+    Some((stamp, since))
+}
+
+pub(crate) fn physical_input_age_ms() -> Option<u64> {
+    let (_, since) = monitored_input()?;
+    Some(since.elapsed().as_millis() as u64)
+}
+
+/// Preserve the exact last-input stamp and the start of its quiet interval.
+/// Sample the same monitor as later width checks, including on approval.
+pub(crate) fn priority_sample() -> Option<(u32, Instant)> {
+    let sample = monitored_input()?;
+    tick_age(unsafe { GetTickCount64() } as u32, sample.0)?;
+    Some(sample)
 }
 
 pub(super) struct PhysicalPixels(DPI_AWARENESS_CONTEXT);
@@ -155,6 +168,28 @@ fn normal_style(style: u32, extra: u32) -> bool {
     let special =
         (WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT).0;
     style & required == required && style & blocked == 0 && extra & special == 0
+}
+
+/// Reuse the width driver's structural restrictions before a separately
+/// authorized handoff. The normal foreground checks still run for resize.
+pub(crate) fn focus_candidate(window: &WindowInfo, hwnd: HWND) -> bool {
+    let Some(_pixels) = PhysicalPixels::enter() else {
+        return false;
+    };
+    // SAFETY: synchronous metadata checks on one public HWND.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        SetLastError(ERROR_SUCCESS);
+        let extra = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        (extra != 0 || GetLastError() == ERROR_SUCCESS)
+            && normal_style(style, extra)
+            && GetAncestor(hwnd, GA_ROOTOWNER) == hwnd
+            && !IsZoomed(hwnd).as_bool()
+            && !IsHungAppWindow(hwnd).as_bool()
+            && GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))
+                == DPI_AWARENESS_PER_MONITOR_AWARE
+            && super::uia::current(window, hwnd)
+    }
 }
 
 fn foreground(hwnd: HWND, pid: u32) -> Option<u32> {

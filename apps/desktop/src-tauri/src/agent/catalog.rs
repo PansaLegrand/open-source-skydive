@@ -1,6 +1,6 @@
 //! Pi chooses which decisions the model sees. Only packaged instructions
 //! may reach the provider. An IPC message cannot introduce a prompt or tool.
-use super::{Answer, Plan};
+use super::{desktop_tools, Answer, Plan};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -25,11 +25,21 @@ struct ProfileSpec {
     instruction: String,
     decisions: Vec<String>,
 }
+// The only reusable data are the packaged definitions. The set of offered
+// tools and every ID, permission and observation remain local to the turn.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct Definition {
+    text: String,
+    #[serde(skip)]
+    entry: OnceLock<Answer<desktop_tools::Tool>>,
+}
+
 #[derive(Deserialize)]
 struct Catalog {
     base: String,
     profiles: HashMap<Profile, ProfileSpec>,
-    definitions: HashMap<String, String>,
+    definitions: HashMap<String, Definition>,
 }
 
 fn catalog() -> &'static Catalog {
@@ -38,6 +48,15 @@ fn catalog() -> &'static Catalog {
         serde_json::from_str(include_str!("../../../pi/catalog.json"))
             .expect("Invalid packaged decision catalog")
     })
+}
+
+pub(super) fn registration(name: &str) -> Answer<&'static desktop_tools::Tool> {
+    let (key, definition) = catalog().definitions.get_key_value(name).ok_or(BAD)?;
+    definition
+        .entry
+        .get_or_init(|| desktop_tools::register(key, &definition.text))
+        .as_ref()
+        .map_err(|e| *e)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -92,6 +111,13 @@ impl Menu {
 
     pub fn contains(&self, plan: &Plan) -> bool {
         self.decisions.iter().any(|d| d == plan.decision())
+            && match plan {
+                Plan::WindowAction { tool } if tool.width_app().is_some() => {
+                    self.profile == Profile::Task
+                }
+                Plan::WindowStep { tool } => tool.width_app().is_none(),
+                _ => true,
+            }
     }
     pub(super) fn matches_data(&self, image: bool, links: bool) -> bool {
         image == (self.profile == Profile::Vision) && links == (self.profile == Profile::Links)
@@ -114,14 +140,41 @@ impl Menu {
         &self,
         obs: Option<&crate::native::WindowObservation>,
     ) -> Answer<Vec<serde_json::Value>> {
-        let mut tools = self.tools()?;
-        super::desktop_tools::restrict(&mut tools, obs, &self.checked_ids, self.revise);
-        Ok(tools)
+        Ok(self.restrict(self.tools()?, obs))
+    }
+    #[cfg(test)]
+    pub(super) fn uncached_offer(
+        &self,
+        obs: Option<&crate::native::WindowObservation>,
+    ) -> Answer<Vec<serde_json::Value>> {
+        let tools = self
+            .decisions
+            .iter()
+            .map(|name| {
+                desktop_tools::register(name, &catalog().definitions[name].text).map(|r| r.schema)
+            })
+            .collect::<Answer<_>>()?;
+        Ok(self.restrict(tools, obs))
+    }
+
+    fn restrict(
+        &self,
+        mut tools: Vec<serde_json::Value>,
+        obs: Option<&crate::native::WindowObservation>,
+    ) -> Vec<serde_json::Value> {
+        desktop_tools::restrict(
+            &mut tools,
+            obs,
+            &self.checked_ids,
+            self.revise,
+            self.profile == Profile::Task,
+        );
+        tools
     }
     pub(super) fn tools(&self) -> Answer<Vec<serde_json::Value>> {
         self.decisions
             .iter()
-            .map(|name| super::desktop_tools::schema(name, &catalog().definitions[name]))
+            .map(|name| registration(name).map(|entry| entry.schema.clone()))
             .collect()
     }
     pub(super) fn instructions(&self) -> String {
@@ -130,7 +183,7 @@ impl Menu {
         let mut prompt = format!("{}\n{}\nAvailable decisions", c.base, profile.instruction);
         for decision in &self.decisions {
             prompt.push('\n');
-            prompt.push_str(&c.definitions[decision]);
+            prompt.push_str(&c.definitions[decision].text);
         }
         prompt
     }
@@ -171,6 +224,25 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_packaged_registrations_are_reused_and_each_offer_is_independent() {
+        for (name, definition) in &catalog().definitions {
+            let entry = registration(name).unwrap();
+            assert!(std::ptr::eq(entry, registration(name).unwrap()));
+            let fresh = desktop_tools::register(name, &definition.text).unwrap();
+            assert_eq!(entry.schema, fresh.schema);
+            assert_eq!(entry.tier, fresh.tier);
+        }
+        assert!(registration("unknown").is_err());
+        let mut bad = Menu::reference(Profile::Task);
+        bad.decisions.push("unknown".into());
+        assert!(bad.tools().is_err());
+        let menu = Menu::reference(Profile::Guide);
+        let mut changed = menu.tools().unwrap();
+        changed[0]["name"] = serde_json::json!("other");
+        assert_eq!(menu.tools().unwrap()[0]["name"], "answer");
+    }
+
     #[test]
     fn pi_can_narrow_the_offered_decisions_but_cannot_expand_the_grant() {
         for (profile, allowed) in [
@@ -230,7 +302,9 @@ mod tests {
             .is_err());
         for spec in catalog().profiles.values() {
             for name in &spec.decisions {
-                assert!(catalog().definitions[name].contains(&format!(r#""kind":"{name}""#)));
+                assert!(catalog().definitions[name]
+                    .text
+                    .contains(&format!(r#""kind":"{name}""#)));
             }
         }
     }

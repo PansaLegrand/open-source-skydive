@@ -22,6 +22,14 @@ With access available, focus a disposable resizable window. Click the symbol and
 
 This path is experimental. A suggestion expires 30 seconds after invocation. A typed follow-up to a completed row guide can reuse the original window within that time. Clicking a numbered option does not reset the timer. If you switch apps, move the window or open system settings, start again from the intended window. Skydive never forces an unrelated app to the front. When no unique target is available, use the manual picker in **…**. On Mac, review Accessibility first. A separate Input Monitoring request appears only if global Stop is still unavailable. Reviewing permission does not run the command.
 
+## Resize a named window
+
+For a disposable test, keep a single resizable editor window visible. Select another app in Skydive. Type “Make the TextEdit window wider” on Mac or “Make the Notepad window wider” on Windows. The model must identify the named app. If the review shows a different app or title, cancel.
+
+**Use this window** changes the selected scope locally. Approval does not send a new image, new labels or another model request. Future requests in the window may share its labels under the usual disclosure. An ambiguous target, a changed identity, a private window or input during verification blocks the handoff. The app must already be running. If the OS refuses, choose the target manually or stop.
+
+When focus must change, the host previews it, uses a single permit and verifies foreground identity before previewing a separate 80-point or 80-pixel width change. Stop remains available. Unknown focus blocks resizing. A separate “Undo” can restore a verified width while the same frame still matches. It leaves the editor in front. Both platforms still need [physical checks](../ROADMAP.md#todos-for-human-and-hardware-review).
+
 ## Windows resize
 
 Select a disposable resizable window. Use **Window actions** and type `wider`, `narrower` or `undo resize`, or choose the corresponding button. Return to the selected window within 20 seconds, then hold still. Confirm that the visible width changes by 80 physical pixels. The driver checks both window frames and the selected foreground app. It will refuse a changed window or a new input during the preview.

@@ -74,9 +74,11 @@ impl Task {
         session.execution.window_task = Some(Progress::Pending {
             turn: id,
             task: self,
-            tool: WindowTool::Wider,
+            tool: WindowTool::Wider { app: None },
         });
-        let approved = session.take_step(id, &WindowTool::Wider, &window).unwrap();
+        let approved = session
+            .take_step(id, &WindowTool::Wider { app: None }, &window)
+            .unwrap();
         let turn = session.begin_assist_turn(id).unwrap();
         let action = session.alloc_id();
         let before = View {
@@ -101,7 +103,7 @@ impl Task {
         session.advance_verified(
             turn,
             approved,
-            WindowTool::Wider,
+            WindowTool::Wider { app: None },
             decision,
             "Verified width 800 → 880.",
         );
@@ -149,6 +151,7 @@ impl Task {
             _ => return Err(BLOCKED),
         };
         if self.verified.len() + 1 + usize::from(more) > LIMIT
+            || tool.width_app().is_some()
             || matches!(tool, WindowTool::Undo | WindowTool::UndoResize)
             || self.verified.iter().any(|(old, _)| {
                 old == tool || (old.element_id().is_some() && old.element_id() == tool.element_id())
@@ -253,7 +256,7 @@ mod tests {
         s.execution.window_task = Some(Progress::Pending {
             turn,
             task: Task::new(GOAL, &w, None).unwrap(),
-            tool: WindowTool::Wider,
+            tool: WindowTool::Wider { app: None },
         });
         (s, turn, w)
     }
@@ -270,7 +273,9 @@ mod tests {
     #[test]
     fn denied_readback_stays_locked_even_if_a_late_completion_arrives() {
         let (mut s, id, w) = setup();
-        let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
+        let task = s
+            .take_step(id, &WindowTool::Wider { app: None }, &w)
+            .unwrap();
         let turn = s.begin_assist_turn(id).unwrap();
         let action = s.alloc_id();
         let view = View {
@@ -303,7 +308,13 @@ mod tests {
             Some(1),
         );
         assert_eq!(late, Decision::Verified);
-        s.advance_verified(turn, task, WindowTool::Wider, late, "Late result");
+        s.advance_verified(
+            turn,
+            task,
+            WindowTool::Wider { app: None },
+            late,
+            "Late result",
+        );
         assert!(!s.next_ready());
         assert!(s.take_next(turn, GOAL).is_err());
     }
@@ -311,12 +322,14 @@ mod tests {
     #[test]
     fn follow_up_stops_on_physical_input_or_unavailable_monitor() {
         let (mut s, id, w) = setup();
-        let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
+        let task = s
+            .take_step(id, &WindowTool::Wider { app: None }, &w)
+            .unwrap();
         let turn = s.begin_assist_turn(id).unwrap();
         s.advance_verified(
             turn,
             task,
-            WindowTool::Wider,
+            WindowTool::Wider { app: None },
             Decision::Verified,
             "Width verified",
         );
@@ -331,7 +344,9 @@ mod tests {
     fn stop_denial_scope_loss_and_unknown_results_never_advance() {
         for mode in 0..9 {
             let (mut s, id, w) = setup();
-            let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
+            let task = s
+                .take_step(id, &WindowTool::Wider { app: None }, &w)
+                .unwrap();
             let turn = s.begin_assist_turn(id).unwrap();
             let decision = match mode {
                 0 => Decision::Unknown,
@@ -347,7 +362,13 @@ mod tests {
                 }
                 _ => {}
             }
-            s.advance_verified(turn, task, WindowTool::Wider, decision, "Width verified");
+            s.advance_verified(
+                turn,
+                task,
+                WindowTool::Wider { app: None },
+                decision,
+                "Width verified",
+            );
             match mode {
                 6 => s.stop_all(),
                 7 => assert!(s.take_next(turn, "Actually stop").is_err()),
@@ -366,13 +387,17 @@ mod tests {
     fn fresh_permission_and_one_verified_step_allow_only_a_distinct_next_tool() {
         let (mut s, id, w) = setup();
         assert!(s.take_next(id, GOAL).is_err());
-        let task = s.take_step(id, &WindowTool::Wider, &w).unwrap();
-        assert!(s.take_step(id, &WindowTool::Wider, &w).is_err());
+        let task = s
+            .take_step(id, &WindowTool::Wider { app: None }, &w)
+            .unwrap();
+        assert!(s
+            .take_step(id, &WindowTool::Wider { app: None }, &w)
+            .is_err());
         let turn = s.begin_assist_turn(id).unwrap();
         s.advance_verified(
             turn,
             task,
-            WindowTool::Wider,
+            WindowTool::Wider { app: None },
             Decision::Verified,
             "Changed width",
         );
@@ -407,7 +432,14 @@ mod tests {
             .is_err());
         assert!(next
             .allow(&Plan::WindowAction {
-                tool: WindowTool::Wider
+                tool: WindowTool::Wider { app: None }
+            })
+            .is_err());
+        assert!(next
+            .allow(&Plan::WindowAction {
+                tool: WindowTool::Narrower {
+                    app: Some(w.app_name.clone())
+                },
             })
             .is_err());
         let tool = WindowTool::Toggle {

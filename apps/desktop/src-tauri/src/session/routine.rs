@@ -61,13 +61,14 @@ impl Session {
                 Some(Automatic::Launch)
             }
             Plan::WindowAction { tool }
-                if self.reviews.pending_tool.as_ref().is_some_and(|pending| {
-                    &pending.tool == tool && pending.expires > Instant::now()
-                }) =>
+                if tool.width_app().is_none()
+                    && self.reviews.pending_tool.as_ref().is_some_and(|pending| {
+                        &pending.tool == tool && pending.expires > Instant::now()
+                    }) =>
             {
                 let bound = match tool {
-                    WindowTool::Wider
-                    | WindowTool::Narrower
+                    WindowTool::Wider { .. }
+                    | WindowTool::Narrower { .. }
                     | WindowTool::Undo
                     | WindowTool::UndoResize => {
                         self.scope().is_some() || self.target.suggestion.is_some()
@@ -141,8 +142,8 @@ mod tests {
         let id = s.begin_turn().unwrap();
         s.target.selected_window = Some(Scope::from(&assist::tests::target()));
         for tool in [
-            WindowTool::Wider,
-            WindowTool::Narrower,
+            WindowTool::Wider { app: None },
+            WindowTool::Narrower { app: None },
             WindowTool::Undo,
             WindowTool::UndoResize,
             WindowTool::Toggle {
@@ -154,6 +155,7 @@ mod tests {
         ] {
             let plan = Plan::WindowAction { tool: tool.clone() };
             s.reviews.pending_tool = Some(assist::PendingTool {
+                activation: None,
                 tool: tool.clone(),
                 expires: Instant::now() + Duration::from_secs(1),
             });

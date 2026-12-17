@@ -137,6 +137,19 @@ impl Reference {
             && self.binding == prior.binding
             && self.list_hash == prior.list_hash
     }
+
+    pub(in crate::session) fn check_selection(
+        &self,
+        prior: Option<&Self>,
+        current_guide: Option<&str>,
+    ) -> Answer<()> {
+        if prior.is_some_and(|prior| {
+            current_guide != Some(self.element_id.as_str()) || !self.matches_prior(prior)
+        }) {
+            return Err("The guided item changed. Review a fresh guide before selecting.");
+        }
+        Ok(())
+    }
     pub(super) fn matches_item(&self, key: u64, now: Instant) -> bool {
         self.binding == key && self.is_fresh(now)
     }

@@ -16,6 +16,15 @@ pub(crate) fn unique_element<'a>(obs: &'a WindowObservation, id: &str) -> Option
 }
 
 impl WindowTool {
+    /// An explicit application constrains a single resize. It never authorizes
+    /// launching, switching focus or changing a verified multi-step target.
+    pub fn width_app(&self) -> Option<&str> {
+        match self {
+            Self::Wider { app } | Self::Narrower { app } => app.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn element_id(&self) -> Option<&str> {
         match self {
             Self::Press { element_id }
@@ -43,8 +52,17 @@ impl WindowTool {
                     crate::native::buffer::Mode::ReviseLast => "Revise last edit in",
                 }
             }
-            Self::Wider => return Ok("Widen window by 80".into()),
-            Self::Narrower => return Ok("Narrow window by 80".into()),
+            Self::Wider { app } | Self::Narrower { app } => {
+                let verb = if matches!(self, Self::Wider { .. }) {
+                    "Widen"
+                } else {
+                    "Narrow"
+                };
+                return Ok(match app {
+                    Some(app) => format!("{verb} {} window by 80", launcher::validate_name(app)?),
+                    None => format!("{verb} window by 80"),
+                });
+            }
             Self::Undo => return Ok("Undo last verified change".into()),
             Self::UndoResize => return Ok("Undo last verified resize".into()),
             Self::ScrollDown { .. } => "Scroll down 10% in",
@@ -307,6 +325,7 @@ pub fn validate_with_context(
         }
         Plan::WindowStep { tool } => {
             if has_image
+                || tool.width_app().is_some()
                 || observation.is_none()
                 || matches!(
                     tool,
@@ -318,9 +337,17 @@ pub fn validate_with_context(
             tool.describe(observation)?;
             Plan::WindowStep { tool }
         }
-        Plan::WindowAction { tool } => {
+        Plan::WindowAction { mut tool } => {
             if has_image {
                 return Err("Images cannot authorize window actions.");
+            }
+            if let WindowTool::Wider { app: Some(name) }
+            | WindowTool::Narrower { app: Some(name) } = &mut tool
+            {
+                let requested = launcher::validate_name(name)?;
+                *name = context
+                    .and_then(|ctx| launcher::resolve_in_catalog(&requested, &ctx.catalog))
+                    .ok_or("Choose an installed application from the current list.")?;
             }
             tool.describe(observation)?;
             Plan::WindowAction { tool }

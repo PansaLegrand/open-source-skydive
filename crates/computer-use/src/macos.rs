@@ -2,6 +2,7 @@
 //! queries, non-prompting permission checks, scoped single-window capture, and
 //! global Escape state inspection. Zero external Rust crate overhead.
 pub(crate) mod actions;
+pub(super) mod focus;
 mod group;
 mod structure;
 pub(crate) use group::guide_surface;
@@ -237,7 +238,7 @@ pub fn capabilities() -> CapabilityReport {
     }
 }
 
-pub fn list_windows(self_pid: u32) -> Vec<WindowInfo> {
+pub(super) fn on_screen_windows(self_pid: u32) -> Vec<WindowInfo> {
     let mut result = Vec::new();
     let Some(arr) = (unsafe {
         CfOwned::from_create(CGWindowListCopyWindowInfo(
@@ -299,6 +300,11 @@ pub fn list_windows(self_pid: u32) -> Vec<WindowInfo> {
             is_focused: false,
         });
     }
+    result
+}
+
+pub fn list_windows(self_pid: u32) -> Vec<WindowInfo> {
+    let mut result = on_screen_windows(self_pid);
     // Front-to-back order is not focus, especially when the launcher is excluded.
     if let Some((pid, bounds, title)) = focused_window() {
         let mut hits = result

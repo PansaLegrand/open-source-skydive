@@ -24,6 +24,7 @@ export function createReview({ state, $ }, clearPreview) {
     $("draft-title").value = "";
     state.documentReview = null;
     state.speechReview = null;
+    state.windowReview = false;
     clearPreview();
     $("review").hidden = true;
     $("ring").hidden = true;
@@ -411,15 +412,29 @@ export function bindConsentCards(
   }
 
   function reviewScope(id, card, plan) {
+    const readOnly = "Read-only. No clicks, edits or sharing of microphone audio.";
     const labels = {
-      create: ["Create in " + card.target + "?", "Create document"],
-      edit: ["Edit " + card.target + "?", "Apply edit once"],
-      frame: ["Use an image of " + card.target + "?", "Share one image"],
-      excerpt: ["Read " + card.target + "?", "Share page text once"],
+      create: [
+        "Create in " + card.target + "?",
+        "Create document",
+        "Only a new unsaved document. Prior drafts are checked locally. No save or send.",
+      ],
+      edit: [
+        "Edit " + card.target + "?",
+        "Apply edit once",
+        "Only this reviewed field. Changing focus, text or selection cancels the edit. No Enter key or Send action.",
+      ],
+      window: [
+        "Switch to " + card.target + "?",
+        "Use this window",
+        "This change runs locally. No image or control labels from this window are sent. Future window requests use this selection and may share its labels with your planner.",
+      ],
+      frame: ["Use an image of " + card.target + "?", "Share one image", readOnly],
+      excerpt: ["Read " + card.target + "?", "Share page text once", readOnly],
     };
     const labelsForCard = labels[card.kind];
-    if (!labelsForCard || !card.target || !card.detail) return stopAll("Invalid review.");
-    const [title, approve] = labelsForCard;
+    if (!Array.isArray(labelsForCard) || !card.target || !card.detail) return stopAll("Invalid review.");
+    const [title, approve, details] = labelsForCard;
     const draft = $("request").value;
     const task = state.voiceDraft || draft.trim();
     const generation = state.epoch;
@@ -427,12 +442,11 @@ export function bindConsentCards(
     $("heading").textContent = title;
     $("body").textContent =
       card.kind === "frame" && plan.kind === "answer" ? plan.text + "\n\n" + card.detail : card.detail;
-    $("details").textContent =
-      card.kind === "create"
-        ? "Only a new unsaved document. Prior drafts are checked locally. No save or send."
-        : card.kind === "edit"
-          ? "Only this reviewed field. Changing focus, text or selection cancels the edit. No Enter key or Send action."
-          : "Read-only. No clicks, edits or sharing of microphone audio.";
+    $("details").textContent = details;
+    if (card.kind === "window") {
+      state.windowReview = true;
+      $("sharing").hidden = true;
+    }
     const proceed = (labelsOnly) => {
       if (
         state.planning ||
@@ -473,6 +487,11 @@ export function bindConsentCards(
     cleanReview();
     showChecks(reply.checks);
     const { id, plan, marks, overlay_shown, assist_hint } = reply;
+    // A named app is only a proposal. The host must bind the reviewed
+    // window and return an ordinary scoped tool before the preview.
+    if (plan.kind === "window_action" && plan.tool?.app != null && reply.automatic === "window") {
+      return stopAll("I couldn’t verify the window change. Your request is still here.");
+    }
     if (reply.review) {
       state.proposalId = id;
       return reviewScope(id, reply.review, plan);

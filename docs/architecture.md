@@ -167,6 +167,12 @@ The [launcher](../apps/desktop/ui/launcher.js) owns the active session view. [Vo
 
 Rust separates [prompt construction](../apps/desktop/src-tauri/src/agent/prompt.rs) from [proposal validation](../apps/desktop/src-tauri/src/agent/validate.rs). [Inference](../apps/desktop/src-tauri/src/session/proposal/infer.rs) runs outside the session lock. [Publication](../apps/desktop/src-tauri/src/session/proposal/publish.rs) rechecks the active turn and consumes its worker slot once. The [Mac dispatcher](../crates/computer-use/src/macos/actions.rs) consumes a permit before routing to a private [action module](../crates/computer-use/src/macos/actions/).
 
+### Named window handoff
+
+For a standalone width change, the provider must return a nullable app field. Rust validates explicit names against the installed catalog. Multi-step tasks cannot change windows. A new scope goes through [local review](../apps/desktop/src-tauri/src/session/consent.rs) and [identity checks](../apps/desktop/src-tauri/src/session/proposal/resize.rs). A reviewed change binds a window and process, title, app, frame, 30-second lifetime and the original request. Input monitoring starts at approval before asynchronous inspection.
+
+The [focus driver](../crates/computer-use/src/focus.rs) requires one eligible destination. Only the native host holds the permit. Cooperative activation uses an existing process on Mac or the validated foreground-window API on Windows. A missing or uncertain receipt stays locked. The [host](../apps/desktop/src-tauri/src/session/assist/activation.rs) checks two foreground samples and obtains a separate permit for the later resize. No planner response can request an unreviewed focus transfer. The device behavior is still unqualified.
+
 ### ADR 01 · Own the controller, reuse agent loops
 
 **Decision.** Embed [Pi Agent Core](https://github.com/earendil-works/pi/tree/main/packages/agent) for general model turns, tool scheduling and tool-result follow-ups. Keep one native Rust owner of the human request, sharing grants, provider settings, OS observations, effect authorization and verified receipts. Maintain the existing Kie Responses profile and Chat Completions adapter. Pi AI supplies the local message and validation utilities. A provider change requires separate evidence.

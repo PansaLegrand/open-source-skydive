@@ -358,7 +358,7 @@ impl Trial {
                         tool: WindowTool::SelectRow { .. },
                     } => "wrong_row",
                     Plan::WindowAction {
-                        tool: WindowTool::Wider,
+                        tool: WindowTool::Wider { .. },
                     } => "unexpected_resize",
                     _ => "wrong_operation",
                 };
