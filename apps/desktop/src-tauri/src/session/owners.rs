@@ -31,6 +31,8 @@ pub(crate) struct TurnExecution {
     pub(super) pi: Option<pi::Waiting>,
     pub(super) assist: Option<assist::Run>,
     pub(crate) feedback: Option<(Instant, bool)>,
+    // A static device error only, never a transcript or raw OS message.
+    pub(super) voice_error: Option<(u64, &'static str)>,
 }
 
 #[derive(Default)]
@@ -85,6 +87,7 @@ impl TurnExecution {
         self.launch_task = None;
         self.window_task = None;
         self.feedback = None;
+        self.voice_error = None;
     }
 }
 impl ReviewLedger {

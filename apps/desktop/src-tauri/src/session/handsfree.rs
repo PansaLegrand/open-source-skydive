@@ -155,6 +155,9 @@ impl Run {
     pub(super) fn transcribing(&self) -> bool {
         self.transcribing
     }
+    pub(super) fn stopping(&self) -> bool {
+        !self.lease.signal.active()
+    }
     pub(crate) fn listening(&self) -> bool {
         self.lease.signal.ready.load(Ordering::Acquire) && self.lease.signal.active()
     }
@@ -430,10 +433,12 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
     let mic = LocalSpeech::start(signal.accepting.clone(), signal.deadline, move |event| {
         sender.receive(&tx, event)
     })?;
+    // The engine starting does not prove we have received any audio.
+    mic.wait_for_audio(signal.deadline)?;
     let (turn, target) = {
         let s = lock_session(rt);
         if !owns(&s, signal) || !signal.active() {
-            return Ok(());
+            return mic.check_delivery();
         }
         signal.ready.store(true, Ordering::Release);
         (
@@ -489,7 +494,39 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             let _ = notify(app, update);
         }
     }
-    Ok(())
+    mic.check_delivery()
+}
+
+impl Session {
+    pub(super) fn voice_failure(&self) -> Option<&'static str> {
+        self.execution
+            .voice_error
+            .filter(|(turn, _)| {
+                self.current(*turn) && self.voice.handsfree.is_none() && self.voice.live.is_none()
+            })
+            .map(|(_, reason)| reason)
+    }
+    fn record_voice_failure(&mut self, turn: u64, reason: &'static str) -> bool {
+        if !self.current(turn) || self.voice.handsfree.is_some() || self.voice.live.is_some() {
+            return false;
+        }
+        self.execution.voice_error = Some((turn, reason));
+        self.execution.feedback = Some((Instant::now(), false));
+        true
+    }
+}
+
+pub(crate) fn failure(app: &AppHandle, rt: &Runtime, turn: u64, reason: &'static str) {
+    if lock_session(rt).record_voice_failure(turn, reason) {
+        let _ = notify(
+            app,
+            Update {
+                phase: "error",
+                turn,
+                text: reason.into(),
+            },
+        );
+    }
 }
 
 fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
@@ -516,14 +553,7 @@ fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
     overlay::hide(&app);
     let (phase, text) = match end {
         End::Stop => ("stopped", "Listening stopped."),
-        End::Error(error) => {
-            let mut s = lock_session(&rt);
-            if s.current(turn) {
-                s.execution.feedback = Some((Instant::now(), false));
-            }
-            drop(s);
-            ("error", error)
-        }
+        End::Error(error) => return failure(&app, &rt, turn, error),
     };
     let _ = notify(
         &app,

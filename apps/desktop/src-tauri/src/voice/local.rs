@@ -66,7 +66,33 @@ impl LocalSpeech {
         &self.locale
     }
 
+    pub(crate) fn wait_for_audio(&self, deadline: std::time::Instant) -> Result<(), &'static str> {
+        #[cfg(target_os = "macos")]
+        {
+            let started = std::time::Instant::now();
+            while !self._microphone.has_audio() {
+                self.check_delivery()?;
+                if !self.accepting.load(Ordering::Acquire) || std::time::Instant::now() >= deadline
+                {
+                    return Err("Stopped.");
+                }
+                if started.elapsed() >= std::time::Duration::from_secs(3) {
+                    return Err("No audio arrived. Check the microphone in System Settings → Sound → Input.");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = deadline;
+        self.check_delivery()
+    }
+    pub(crate) fn check_delivery(&self) -> Result<(), &'static str> {
+        #[cfg(target_os = "macos")]
+        self._microphone.check_delivery()?;
+        Ok(())
+    }
     pub fn check(&self) -> Result<(), &'static str> {
+        self.check_delivery()?;
         if let Some(run) = &self._offline {
             return run.check();
         }
@@ -115,6 +141,8 @@ impl LocalSpeech {
                 Some((accepting.clone(), deadline)),
                 move |pcm| input.push(&pcm),
             )?;
+            #[cfg(target_os = "macos")]
+            mic.check_delivery()?;
             if !accepting.load(Ordering::Acquire) || std::time::Instant::now() >= deadline {
                 return Err("Stopped.");
             }

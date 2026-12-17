@@ -33,7 +33,6 @@ mod mac {
         ptr::NonNull,
         sync::{
             atomic::{AtomicBool, Ordering},
-            mpsc::{sync_channel, SyncSender},
             Arc,
         },
     };
@@ -41,35 +40,8 @@ mod mac {
     type Frame = [i16; 320];
     type AssistGuard = (Arc<AtomicBool>, std::time::Instant);
 
-    /// The audio tap must never block. Live Guide can discard a frame.
-    /// Assist cannot safely lose a single block of a correction or stop command.
-    struct Queue {
-        tx: SyncSender<Frame>,
-        guard: Option<AssistGuard>,
-    }
-    impl Queue {
-        fn active(&self) -> bool {
-            let Some((accepting, deadline)) = &self.guard else {
-                return true;
-            };
-            if std::time::Instant::now() >= *deadline {
-                accepting.store(false, Ordering::Release);
-                return false;
-            }
-            accepting.load(Ordering::Acquire)
-        }
-
-        fn push(&self, frame: Frame) {
-            if !self.active() || self.tx.try_send(frame).is_ok() {
-                return;
-            }
-            if let Some((accepting, _)) = &self.guard {
-                // This is the same flag read by the host immediately before
-                // dispatch. Do not wait for a second queue or recognizer.
-                accepting.store(false, Ordering::Release);
-            }
-        }
-    }
+    mod delivery;
+    use delivery::{Delivery, Queue};
 
     extern "C" fn active(context: *mut c_void) -> bool {
         // SAFETY: Swift only calls this predicate synchronously during start.
@@ -106,6 +78,7 @@ mod mac {
         _live_device: Option<Device>,
         owner: Option<std::thread::Thread>,
         live: Arc<AtomicBool>,
+        delivery: Arc<Delivery>,
     }
 
     // SAFETY: The opaque retained session is never dereferenced in Rust and is
@@ -123,17 +96,19 @@ mod mac {
             guard: Option<AssistGuard>,
             send: impl Fn(Frame) + Send + Sync + 'static,
         ) -> Result<Self, &'static str> {
-            let (tx, rx) = sync_channel::<Frame>(5);
-            let queue = Box::new(Queue { tx, guard });
-            if !queue.active() {
-                return Err("Stopped.");
-            }
+            let live = Arc::new(AtomicBool::new(true));
+            // Start the receiver before AVAudioEngine can deliver a tap.
+            // Dropping the queue also releases it on any startup failure.
+            let guarded = guard.is_some();
+            let queue = Queue::start(guard, live.clone(), send)?;
+            let delivery = queue.delivery.clone();
             let mut raw = std::ptr::null_mut();
             let context = std::ptr::from_ref(queue.as_ref()).cast_mut().cast();
             // SAFETY: The callback context remains allocated until after stop.
             // Failed starts synchronously invalidate any partially installed tap.
             let result = unsafe { skydive_mic_start(context, frame, active, &mut raw) };
             let Some(handle) = NonNull::new(raw) else {
+                delivery.check()?;
                 return Err(match result {
                     1 => "Use the packaged macOS app with a microphone usage description.",
                     2 => "Start the microphone from a background worker.",
@@ -145,11 +120,10 @@ mod mac {
                 });
             };
 
-            let live = Arc::new(AtomicBool::new(true));
             let device = Device { handle, queue };
             // Local capture must close independently of the session loop, which
             // may be blocked on a slow window query. Live owns its separate tap.
-            let (owner, direct) = if device.queue.guard.is_some() {
+            let (owner, direct) = if guarded {
                 let active = live.clone();
                 let worker = std::thread::Builder::new()
                     .name("voice-device".into())
@@ -165,23 +139,19 @@ mod mac {
             } else {
                 (None, Some(device))
             };
-            let microphone = Self {
+            Ok(Self {
                 _live_device: direct,
                 owner,
-                live: live.clone(),
-            };
-            std::thread::Builder::new()
-                .name("voice-frames".into())
-                .spawn(move || {
-                    while let Ok(data) = rx.recv() {
-                        if !live.load(Ordering::Acquire) {
-                            break;
-                        }
-                        send(data);
-                    }
-                })
-                .map_err(|_| "Could not start the microphone delivery worker.")?;
-            Ok(microphone)
+                live,
+                delivery,
+            })
+        }
+
+        pub(super) fn check_delivery(&self) -> Result<(), &'static str> {
+            self.delivery.check()
+        }
+        pub(super) fn has_audio(&self) -> bool {
+            self.delivery.has_audio()
         }
     }
 
@@ -200,66 +170,6 @@ mod mac {
             // the tap before dropping the boxed sender. A callback already in
             // the user's handler can finish, so never join while holding its lock.
             unsafe { skydive_mic_stop(self.handle.as_ptr()) };
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use std::time::{Duration, Instant};
-
-        #[test]
-        fn first_overrun_revokes_assist_even_after_backlog_drains() {
-            let (tx, rx) = sync_channel(5);
-            let alive = Arc::new(AtomicBool::new(true));
-            let queue = Queue {
-                tx,
-                guard: Some((alive.clone(), Instant::now() + Duration::from_secs(60))),
-            };
-            for _ in 0..5 {
-                queue.push([0; 320]);
-            }
-            assert!(alive.load(Ordering::Acquire));
-            queue.push([1; 320]);
-            assert!(!alive.load(Ordering::Acquire));
-            assert_eq!(rx.try_iter().count(), 5);
-            queue.push([2; 320]);
-            assert!(rx.try_recv().is_err());
-        }
-
-        #[test]
-        fn disconnected_receiver_and_expired_start_revoke_assist() {
-            for expired in [true, false] {
-                let (tx, rx) = sync_channel(1);
-                let alive = Arc::new(AtomicBool::new(true));
-                let deadline = if expired {
-                    Instant::now()
-                } else {
-                    Instant::now() + Duration::from_secs(60)
-                };
-                let queue = Queue {
-                    tx,
-                    guard: Some((alive.clone(), deadline)),
-                };
-                if expired {
-                    assert!(!queue.active())
-                } else {
-                    drop(rx);
-                    queue.push([1; 320]);
-                }
-                assert!(!alive.load(Ordering::Acquire));
-            }
-        }
-
-        #[test]
-        fn guide_recovers_after_a_full_queue() {
-            let (tx, rx) = sync_channel(1);
-            let queue = Queue { tx, guard: None };
-            queue.push([1; 320]);
-            queue.push([2; 320]);
-            assert_eq!(rx.try_recv().unwrap()[0], 1);
-            queue.push([3; 320]);
-            assert_eq!(rx.try_recv().unwrap()[0], 3);
         }
     }
 }

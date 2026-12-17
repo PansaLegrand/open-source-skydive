@@ -56,6 +56,9 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
         };
     }
     if let Some(h) = s.voice.handsfree.as_ref() {
+        if h.stopping() {
+            return (1, "Stopping microphone", "On device");
+        }
         if !h.listening() {
             return (1, "Starting microphone", "On device");
         }
@@ -105,6 +108,9 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
     }
     if let Some((when, ok)) = s.execution.feedback {
         if when.elapsed() < Duration::from_secs(4) {
+            if !ok && s.voice_failure().is_some() {
+                return (4, "Listening ended", "Click for details");
+            }
             return (4, if ok { "Done" } else { "Paused" }, "Click for details");
         }
     }

@@ -68,7 +68,8 @@ let previewId = null;
 let awaitingReceipt = false;
 let takingOver = null;
 let lastSize = "";
-const hasVoice = () => state.session.listening || state.session.starting_voice;
+const hasVoice = () =>
+  state.session.listening || state.session.starting_voice || state.session.stopping_voice;
 
 const ui = { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll };
 const speaker = bindSpeaker(ui);
@@ -154,7 +155,7 @@ async function showComposer(kind) {
   if (current && current.turn_id >= state.session.turn_id) {
     state.session = current;
     clearInterim();
-    if (!renderSpeechCard()) showInterim();
+    if (!voice.restoreVoiceError() && !renderSpeechCard()) showInterim();
     renderStatus();
     controls();
   }
@@ -233,6 +234,7 @@ function showPreview({ payload }) {
 }
 
 function status(text, error = false) {
+  delete $("result").dataset.voiceTurn;
   $("result").textContent = typeof text === "string" ? text : "Request failed. Check your settings.";
   $("result").dataset.error = String(error);
 }
@@ -437,13 +439,16 @@ function controls() {
     ["starting", "active", "stopping"].includes(state.livePhase);
   $("stop").hidden = !activeWork;
   const engine = voiceEngine();
-  $("mic").setAttribute("aria-pressed", String(!!hasVoice() && !state.planning));
+  const stopping = !!state.session.stopping_voice;
+  $("mic").setAttribute("aria-pressed", String(!!hasVoice() && !stopping && !state.planning));
   const micLabel =
-    (state.planning
-      ? "Stop planning and speak a new request"
-      : hasVoice()
-        ? "Mute microphone"
-        : "Start hands-free listening") +
+    (stopping
+      ? "Stopping microphone"
+      : state.planning
+        ? "Stop planning and speak a new request"
+        : hasVoice()
+          ? "Mute microphone"
+          : "Start hands-free listening") +
     " · " +
     (engine || "Local voice") +
     " on this device";
@@ -456,7 +461,8 @@ function controls() {
     state.session.capabilities.platform === "windows"
       ? "Choose a window and try “wider”, then “undo resize”."
       : "In Finder’s list view, choose a window with reports. Try “Find the second report”, then “Wait, the blue one”.";
-  if (hasVoice() && !state.planning)
+  if (stopping) $("mode").textContent = "Stopping microphone…";
+  else if (hasVoice() && !state.planning)
     $("mode").textContent =
       (state.session.listening ? "Listening" : "Starting microphone") + " · " + (engine || "On device");
   else if (activeWork && state.livePhase === "idle" && $("assist-panel").hidden)
@@ -520,6 +526,7 @@ function controls() {
   $("mic").hidden = !engine && !hasVoice();
   $("mic").disabled =
     $("mic").hidden ||
+    stopping ||
     state.switchingToVoice ||
     ((state.planning || !hasVoice()) && (locked || !!state.image || !!state.documentReview)) ||
     (state.planning && (state.assisting || hasLocalDraft()));
@@ -757,6 +764,7 @@ $("command").onsubmit = async (e) => {
 };
 $("request").oninput = () => {
   speaker.cancel();
+  voice.clearVoiceError();
   if (state.voiceDraft && $("request").value.trim() === state.voiceDraft.trim()) return;
   ++state.speechRevision;
   clearInterim();

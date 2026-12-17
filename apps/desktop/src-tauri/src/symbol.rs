@@ -268,12 +268,7 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                         }
                         let result = session::toggle_handsfree(&host, &control, Some(turn));
                         if let Err(reason) = result {
-                            let mut s = session::lock_session(&control);
-                            if s.current(turn) {
-                                s.execution.feedback = Some((std::time::Instant::now(), false));
-                            }
-                            drop(s);
-                            let _ = host.emit_to("main", "symbol:notice", reason);
+                            session::handsfree::failure(&host, &control, turn, reason);
                         }
                     }
 

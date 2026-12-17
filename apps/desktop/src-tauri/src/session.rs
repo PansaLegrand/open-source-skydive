@@ -97,6 +97,9 @@ pub struct SessionStatus {
     pub assisting: bool,
     pub listening: bool,
     pub starting_voice: bool,
+    pub stopping_voice: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_error: Option<&'static str>,
     pub voice_engine: Option<&'static str>,
     pub speech_card: Option<handsfree::Card>,
     pub voice_window_grant: Option<u64>,
@@ -396,7 +399,13 @@ impl Session {
                 .voice
                 .handsfree
                 .as_ref()
-                .is_some_and(|v| !v.listening()),
+                .is_some_and(|v| !v.listening() && !v.stopping()),
+            stopping_voice: self
+                .voice
+                .handsfree
+                .as_ref()
+                .is_some_and(handsfree::Run::stopping),
+            voice_error: self.voice_failure(),
             speech_card: self.visible_voice().cloned(),
             voice_window_grant: self.voice_grant(),
             speech_partial: self

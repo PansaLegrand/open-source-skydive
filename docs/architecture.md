@@ -18,6 +18,8 @@ The [Live schedule](../apps/desktop/src-tauri/src/live.rs) holds idle images loc
 
 [Activity detection](../crates/realtime-session/src/utterance.rs), [model integrity](../apps/desktop/src-tauri/asr/src/model.rs), [recognition](../apps/desktop/src-tauri/asr/src/whisper.rs) and the [bounded audio worker](../apps/desktop/src-tauri/src/voice/offline.rs) have separate tests. The native Mac tap and Windows WASAPI device supply mono signed 16 kHz blocks. The device owner can release capture independently of a slow window inspection. Capture never waits for model inference.
 
+For [Mac audio delivery](../apps/desktop/src-tauri/src/voice/mac/delivery.rs), a single tap can emit many 20 ms blocks together. Start the delivery worker before the tap and allow up to 32 queued blocks for guarded local capture. At delivery, a block queued longer than 100 ms, an overrun or a disconnected receiver revokes the local speech lease. The queue limit bounds memory separately from the age check. The unguarded Live Guide queue retains its previous five-slot drop policy. The local composer can restore a turn-bound static failure reason without retaining any sound in the status message.
+
 The local gate assigns a generation on onset. That generation follows a complete utterance through a single pending job slot, decoder cancellation callback and final delivery. Queue overflow, capture stalls, Stop, deadline or supersession revoke older results. The session owner accepts at most one final for the current onset. Disclosure, action and document consent remain separate. [Build and test instructions](offline-voice.md).
 
 ## Local document operations · 0.7.1 preview

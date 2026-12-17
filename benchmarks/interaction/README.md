@@ -51,6 +51,7 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Edit while waiting for Stop | Preserve the new typed draft. No microphone start. |
 | Lose the Stop response | No automatic retry or microphone request. |
 | Deny microphone access | Keep the old draft editable and accept a typed correction. |
+| Lose a failure notification while the composer is hidden | Restore the current terminal reason on reopening. A stale event cannot replace a fresh listener or draft, and the mic stays disabled during teardown. |
 | Discover an unresolved result during the switch | Keep reconciliation visible. No microphone request. |
 | Plan in the previous app by voice | Share the token only for the named choice. Dispatch the corrected row once. |
 | Change or expire the suggested window | Preserve the transcript without sending the task. |

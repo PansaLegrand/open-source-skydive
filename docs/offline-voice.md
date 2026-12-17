@@ -12,6 +12,16 @@ The development build uses automatic language detection for each Whisper utteran
 
 Say “Wait” to pause and continue. Saying “Stop” ends this session if recognized. Moving the pointer during a preview interrupts a pending window operation. A new speech onset revokes old work even before the next words are available. A change already sent to an app can still require inspection. Recognition can mishear background speech. It does not authenticate the speaker.
 
+## When listening ends early
+
+On Mac, **Starting microphone** covers device setup and waiting for the first audio block. **Listening** means local voice is active. **Stopping microphone** can appear briefly during shutdown. A failed session shows **Listening ended**. Open the symbol for details. The app retains the current failure message in memory until Stop or a new turn. Opening the details does not restart capture.
+
+- For a microphone access message, review **System Settings → Privacy & Security → Microphone** for the copy you opened.
+- For missing audio, check **System Settings → Sound → Input**. Try the built-in microphone and make sure another Skydive copy is not running.
+- For delayed audio or an overrun, the app stops to avoid acting on an incomplete command. Start a fresh request or type. Note the exact message if it recurs.
+
+**Mute** or **Stop** ends local listening. Collapsing the composer or saying “Wait” keeps the session available for a correction. If the system microphone indicator stays visible, check which application is using the input in Control Center. Voice and screen sharing and the optional interrupt monitor for spoken replies have separate controls.
+
 ## What happens locally
 
 Sessions last up to 90 seconds. The microphone is off at launch. The recognizer starts after the user requests voice. The detector processes 20 ms mono blocks, keeps 240 ms of leading audio and normally closes an utterance after 500 ms of quiet. Keep each request below 15 seconds. Overlong audio is discarded through the next quiet interval. Silence, a dropped block or an incomplete result does not authorize an action.

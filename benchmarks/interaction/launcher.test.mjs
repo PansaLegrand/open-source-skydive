@@ -53,6 +53,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
   const audio={starts:[], denied:false, stopDelay:null};
   function retire(){
     state.turn_id++;
+    delete state.voice_error;
     state.next_step_ready=false;
     state.listening=false;
     state.speech_card=null;
@@ -86,7 +87,9 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         Object.assign(state,desktop.configure(args.config));
         retire();
         return {...state};
-      case "session_status": return {...state};
+      case "session_status":
+        if (audio.statusUnavailable) throw Error("Status unavailable");
+        return {...state};
       case "live_status": return {active:false,configured:false};
       case "list_desktop_windows": return permission ? desktop?.windows ?? [win] : [];
       case "select_window": {
@@ -106,11 +109,17 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         return {...state};
       }
       case "shell_action":
+        if (symbol && args.action==="collapse") {audio.collapsed=true;return;}
         if (!["voice","mute"].includes(args.action)) errors.push("Unexpected shell action");
         if (args.action==="voice") {
           if (state.turn_id!==args.expectedTurn || state.listening) errors.push("Unexpected microphone start");
           audio.starts.push(args.expectedTurn);
           if (audio.denied) throw "Microphone access denied.";
+          if (audio.immediateError) {
+            retire();
+            state.voice_error=audio.immediateError;
+            return;
+          }
         }
         state.listening=args.action==="voice";
         return;
@@ -163,6 +172,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         }
         state.listening=false;
         state.speech_card=null;
+        delete state.voice_error;
         const id=++state.turn_id;
         if(args.speechSharing?.kind==="begin")state.voice_window_grant=id;
         if(args.speechSharing?.kind==="continue" && args.speechSharing.id!==state.voice_window_grant)
@@ -672,6 +682,74 @@ test(journeys.micDenied,async t=>{
   assert.equal(f.starts.length,0);
   await f.submit(revised);
   assert.equal(f.plans[1].args.task,revised);
+});
+
+test(journeys.micTerminal,async t=>{
+  const f=await fixture(t,true,null,true);
+  const mic=f.page.locator("#mic"), result=f.page.locator("#result");
+  await mic.click();
+  await eventually(()=>f.audio.collapsed);
+  f.retire();
+  f.state.voice_error="Input device <unavailable>.";
+  const ended=f.state.turn_id;
+  // The hidden WebView misses both the terminal event and one status read.
+  f.audio.statusUnavailable=true;
+  await f.notify("symbol:open","type");
+  assert.doesNotMatch(await result.innerText(),/Input device/);
+  f.audio.statusUnavailable=false;
+  await f.notify("symbol:open","type");
+  assert.match(await result.innerText(),/Listening ended.*Input device <unavailable>.*type/);
+  assert.equal(await result.locator("*").count(),0);
+  assert.equal(await mic.getAttribute("aria-pressed"),"false");
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+  f.retire();
+  f.state.listening=true;
+  await f.notify("handsfree:update",{phase:"listening",turn:f.state.turn_id,text:"Listening again"});
+  await f.notify("handsfree:update",{phase:"error",turn:ended,text:"Stale failure"});
+  assert.equal(await result.innerText(),"Listening again");
+  const phrase="Explain this report.";
+  await f.speak(phrase);
+  const stale=await f.button("Share text only").elementHandle();
+  f.state.speech_card=null;
+  f.state.listening=false;
+  f.state.stopping_voice=true;
+  await f.notify("symbol:open","type");
+  assert.equal(await mic.isDisabled(),true);
+  assert.match(await f.page.locator("#mode").innerText(),/Stopping/);
+  assert.equal(await result.innerText(),"Listening ended.");
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+  f.retire();
+  f.state.stopping_voice=false;
+  f.state.voice_error="The device stopped.";
+  await f.notify("symbol:open","type");
+  assert.match(await result.innerText(),/Listening ended.*device stopped/);
+  assert.equal(await f.page.locator("#review").isVisible(),false);
+  assert.equal(await f.page.locator("#request").inputValue(),phrase);
+  await stale.evaluate(button=>button.click());
+  await f.notify("handsfree:update",{phase:"error",turn:f.state.turn_id,text:f.state.voice_error});
+  assert.match(await result.innerText(),/Listening ended.*device stopped/);
+  assert.equal(await mic.isDisabled(),false);
+  await f.page.locator("#request").fill("Keep this correction");
+  await f.notify("symbol:open","type");
+  assert.equal(await f.input.inputValue(),"Keep this correction");
+  assert.doesNotMatch(await result.innerText(),/Listening ended/);
+  assert.equal(f.plans.length+f.effects.length,0);
+
+  const g=await fixture(t,true,null,true);
+  g.audio.immediateError="No frames arrived.";
+  await g.page.locator("#mic").click();
+  await g.page.getByText(/Listening ended.*No frames arrived/).waitFor();
+  assert.equal(g.audio.collapsed,undefined);
+  assert.equal(g.audio.starts.length,1);
+  assert.equal(g.plans.length+g.effects.length,0);
+  await g.submit(goal);
+  await g.notify("handsfree:update",{phase:"error",turn:g.state.turn_id,text:"Unexpected failure"});
+  assert.match(await g.page.locator("#result").innerText(),/planning/i);
+  assert.equal(await g.input.inputValue(),goal);
+  await g.page.locator("#stop").click();
+  await g.stopped();
+  await g.deliver(0,first);
+  assert.equal(g.starts.length,0);
 });
 
 test(journeys.micUnknown,async t=>{

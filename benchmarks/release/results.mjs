@@ -23,6 +23,8 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::handsfree::tests::speech_error_is_visible_after_open_and_cleared_by_a_new_turn_or_stop",
+    "session::handsfree::tests::revoked_listener_cannot_claim_to_be_starting_or_listening",
     "agent::composition::offers_only_current_objects_and_rejects_replaced_authority",
     "session::composition::tests::interrupt_steer_style_and_resume_only_the_remaining_pages",
     "session::composition::tests::a_late_planner_reply_or_old_preview_cannot_consume_a_new_turn",

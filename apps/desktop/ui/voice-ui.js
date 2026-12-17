@@ -147,6 +147,52 @@ export function bindVoiceUI(
     resize();
   }
 
+  function clearVoiceError() {
+    if ($("result").dataset.voiceTurn !== undefined) status("");
+  }
+
+  // Rehydrate only from a fresh native snapshot. A matching terminal event
+  // can supply the same reason on older hosts. Neither path starts capture.
+  function restoreVoiceError(fallback) {
+    const s = state.session;
+    const reason = s.voice_error ?? fallback;
+    const failed = typeof reason === "string" && !!reason.trim();
+    const previous = $("result").dataset.voiceTurn;
+    if (previous !== undefined && (previous !== String(s.turn_id) || s.listening || s.starting_voice))
+      clearVoiceError();
+    if (
+      (!failed && !s.stopping_voice) ||
+      !acceptsSpeech("error", s.turn_id) ||
+      s.listening ||
+      s.starting_voice ||
+      s.private ||
+      s.assisting ||
+      s.controller_state !== "idle" ||
+      s.pending_reconciliation_id != null ||
+      s.active_mark_count > 0 ||
+      state.planning ||
+      state.assisting ||
+      state.issuing ||
+      state.busy ||
+      hasLocalDraft()
+    )
+      return false;
+    // A missed terminal event can also leave a prior speech choice visible.
+    // Retire only that choice, keeping the transcript available for editing.
+    if (
+      state.speechReview ||
+      state.documentReview?.spoken ||
+      (state.scopeReview === "launch" && state.voiceDraft && state.proposalId === lastVoiceFinal)
+    )
+      cleanReview();
+    if (!$("review").hidden || state.proposalId != null) return false;
+    clearInterim();
+    if (failed) voiceError("Listening ended. " + reason.trim());
+    else status("Listening ended.");
+    $("result").dataset.voiceTurn = String(s.turn_id);
+    return true;
+  }
+
   function acceptsSpeech(phase, turn) {
     if (
       !Number.isSafeInteger(turn) ||
@@ -458,7 +504,28 @@ export function bindVoiceUI(
     if (phase === "partial" && (!text || next.speech_partial !== text || next.speech_card)) return;
     if (phase === "transcribing" && (hasLocalDraft() || state.planning || state.busy || state.issuing))
       return;
+    if (
+      phase === "error" &&
+      (next.listening ||
+        next.starting_voice ||
+        state.planning ||
+        state.assisting ||
+        state.busy ||
+        state.issuing)
+    )
+      return;
     state.session = next;
+    if (
+      phase === "error" ||
+      next.stopping_voice ||
+      (next.voice_error && !next.listening && !next.starting_voice)
+    ) {
+      restoreVoiceError(phase === "error" ? text : undefined);
+      renderStatus();
+      controls();
+      resize();
+      return;
+    }
     if (hasLocalDraft()) {
       controls();
       if (hasVoice() && (await shell("mute", turn)) && revision === state.speechRevision)
@@ -478,9 +545,6 @@ export function bindVoiceUI(
       status("Checking on this device…");
     } else if (phase === "resolved") {
       if (!renderSpeechCard(true) && !state.planning) status(text || "");
-    } else if (phase === "error") {
-      cleanReview();
-      voiceError(text);
     } else {
       // The host returns to Listening on a discarded or paused utterance.
       // Late partials and finals for that same turn can no longer replace it.
@@ -539,6 +603,17 @@ export function bindVoiceUI(
       if (!(await shell("voice", state.session.turn_id))) return;
       const fresh = await invoke("session_status").catch(() => null);
       if (generation !== state.epoch || revision !== state.speechRevision) return;
+      if (
+        fresh &&
+        fresh.turn_id >= state.session.turn_id &&
+        !fresh.listening &&
+        !fresh.starting_voice &&
+        (fresh.voice_error || fresh.stopping_voice)
+      ) {
+        state.session = fresh;
+        restoreVoiceError();
+        return;
+      }
       if (!fresh || fresh.turn_id < state.session.turn_id || !(fresh.listening || fresh.starting_voice)) {
         await stopAll("Couldn’t verify the microphone. You can keep typing.");
         return;
@@ -555,6 +630,7 @@ export function bindVoiceUI(
   }
 
   $("mic").onclick = async () => {
+    if (state.session.stopping_voice) return;
     if (state.planning) return interruptForVoice();
     const muting = !!hasVoice();
     if (!muting && !voiceEngine()) return voiceError(noVoice());
@@ -569,7 +645,9 @@ export function bindVoiceUI(
     )
       return;
     state.session = current;
-    if (muting !== !!hasVoice()) {
+    if (current.stopping_voice || muting !== !!hasVoice()) {
+      restoreVoiceError();
+      renderStatus();
       controls();
       return;
     }
@@ -585,12 +663,15 @@ export function bindVoiceUI(
       const fresh = await invoke("session_status").catch(() => null);
       if (!fresh || fresh.turn_id < state.session.turn_id) return;
       state.session = fresh;
+      restoreVoiceError();
       renderStatus();
       controls();
       resize();
       if (
         !muting &&
         hasVoice() &&
+        !fresh.stopping_voice &&
+        !hasLocalDraft() &&
         state.hasSymbol &&
         !approvedVoiceWindow(state.session) &&
         !$("voice-plan").checked
@@ -664,6 +745,8 @@ export function bindVoiceUI(
     voiceEngine,
     noVoice,
     voiceError,
+    clearVoiceError,
+    restoreVoiceError,
     requestVoice,
     speechUpdate,
     renderSpeechCard,

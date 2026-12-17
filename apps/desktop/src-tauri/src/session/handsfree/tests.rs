@@ -413,3 +413,42 @@ fn mute_rejects_in_flight_transcript_without_ending_a_new_turn() {
         assert!(lock_session(&rt).voice.handsfree.is_none());
     }
 }
+
+#[test]
+fn speech_error_is_visible_after_open_and_cleared_by_a_new_turn_or_stop() {
+    let rt = build_runtime();
+    let mut s = lock_session(&rt);
+    let turn = s.begin_turn().unwrap();
+    assert!(s.record_voice_failure(turn, LOST));
+    drop(s);
+    assert_eq!(
+        panel_status(&rt),
+        (4, "Listening ended", "Click for details")
+    );
+    let mut s = lock_session(&rt);
+    s.execution.feedback = None;
+    assert_eq!(s.voice_failure(), Some(LOST));
+    let next = s.begin_turn().unwrap();
+    assert_eq!(s.voice_failure(), None);
+    assert!(!s.record_voice_failure(turn, LOST));
+    assert!(s.record_voice_failure(next, LOST));
+    s.stop_all();
+    assert_eq!(s.voice_failure(), None);
+    assert!(s.history.is_empty());
+}
+
+#[test]
+fn revoked_listener_cannot_claim_to_be_starting_or_listening() {
+    let rt = build_runtime();
+    let mut s = lock_session(&rt);
+    let signal = Signal::new();
+    let id = s.begin_turn().unwrap();
+    let current = begin_listening(&mut s, id, signal.clone()).unwrap();
+    assert!(!s.record_voice_failure(current, LOST));
+    drop(s);
+    assert_eq!(panel_status(&rt).1, "Starting microphone");
+    signal.ready.store(true, Ordering::Release);
+    assert_eq!(panel_status(&rt).1, "Listening");
+    signal.finish(End::Error(LOST));
+    assert_eq!(panel_status(&rt).1, "Stopping microphone");
+}
