@@ -110,6 +110,26 @@ pub(super) fn needed(grant: bool, obs: &WindowObservation, plan: &Plan) -> bool 
         && native::grounding::needed(obs)
 }
 
+pub(super) fn local_offer(obs: &WindowObservation, scope: agent::Profile) -> bool {
+    if !matches!(scope, agent::Profile::Task | agent::Profile::Guide)
+        || obs.check_disclosure().is_err()
+    {
+        return false;
+    }
+    // Keep directly actionable lists and an already bound edit semantic.
+    // Ordinary browser text controls (including the address bar) do not
+    // establish that the requested content is accessible.
+    if scope == agent::Profile::Task
+        && obs
+            .elements
+            .iter()
+            .any(|e| e.enabled && matches!(e.role.as_str(), "AXRow" | "DraftBuffer"))
+    {
+        return false;
+    }
+    native::grounding::needed(obs)
+}
+
 pub(super) async fn guide(
     rt: &Runtime,
     app: &AppHandle,
@@ -201,6 +221,24 @@ mod tests {
             cursor: None,
             elements: vec![],
         };
+        assert!(local_offer(&obs, agent::Profile::Task));
+        assert!(local_offer(&obs, agent::Profile::Guide));
+        assert!(!local_offer(&obs, agent::Profile::Text));
+        let mut field = obs.clone();
+        field.elements.push(native::UiElement {
+            id: "id".into(),
+            role: "AXTextField".into(),
+            bounds: w.bounds,
+            label: "Body".into(),
+            value: None,
+            enabled: true,
+        });
+        assert!(local_offer(&field, agent::Profile::Task));
+        field.elements[0].role = "AXRow".into();
+        assert!(!local_offer(&field, agent::Profile::Task));
+        assert!(local_offer(&field, agent::Profile::Guide));
+        field.elements[0].label = "Password".into();
+        assert!(!local_offer(&field, agent::Profile::Guide));
         let read = Plan::Answer {
             text: "unresolved".into(),
         };

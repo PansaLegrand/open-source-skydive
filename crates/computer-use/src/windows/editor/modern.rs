@@ -13,13 +13,7 @@ use ::windows::{
     core::BSTR,
     Win32::{
         Foundation::HWND,
-        System::{
-            Ole::{
-                SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetElement, SafeArrayGetElemsize,
-                SafeArrayGetLBound, SafeArrayGetUBound,
-            },
-            Variant::VARIANT,
-        },
+        System::Variant::VARIANT,
         UI::{
             Accessibility::*,
             WindowsAndMessaging::{
@@ -87,36 +81,6 @@ pub(super) fn packaged(pid: u32) -> bool {
     }
 }
 
-fn runtime(node: &IUIAutomationElement) -> Option<Vec<i32>> {
-    unsafe {
-        let a = node.GetRuntimeId().ok()?;
-        if a.is_null() {
-            return None;
-        }
-        let result = (|| {
-            if SafeArrayGetDim(a) != 1
-                || SafeArrayGetElemsize(a) != 4
-                || SafeArrayGetLBound(a, 1).ok()? != 0
-            {
-                return None;
-            }
-            let end = SafeArrayGetUBound(a, 1).ok()?;
-            if !(0..64).contains(&end) {
-                return None;
-            }
-            (0..=end)
-                .map(|i| {
-                    let mut element = 0i32;
-                    SafeArrayGetElement(a, &raw const i, (&raw mut element).cast()).ok()?;
-                    Some(element)
-                })
-                .collect()
-        })();
-        let _ = SafeArrayDestroy(a);
-        result
-    }
-}
-
 struct Target {
     state: Snapshot,
     value: Option<IUIAutomationValuePattern>,
@@ -176,7 +140,7 @@ fn inspect(client: &IUIAutomation2, w: &WindowInfo, focus: bool) -> Option<Targe
                 {
                     return None;
                 }
-                selected = Some(runtime(&tab)?);
+                selected = Some(super::field::runtime(&tab)?);
             }
         }
         let docs = find(UIA_DocumentControlTypeId)?;
@@ -200,33 +164,8 @@ fn inspect(client: &IUIAutomation2, w: &WindowInfo, focus: bool) -> Option<Targe
             return None;
         }
         let mut key = DefaultHasher::new();
-        (w.pid, w.id, selected?, runtime(&node)?).hash(&mut key);
-        let text: IUIAutomationTextPattern = node.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
-        let doc = text.DocumentRange().ok()?;
-        let full = doc.GetText(16385).ok()?;
-        if full.len() > 16384 {
-            return None;
-        }
-        let selections = text.GetSelection().ok()?;
-        if selections.Length().ok()? != 1 {
-            return None;
-        }
-        let range = selections.GetElement(0).ok()?;
-        let offset = |point| {
-            let prefix = doc.Clone().ok()?;
-            prefix
-                .MoveEndpointByRange(TextPatternRangeEndpoint_End, &range, point)
-                .ok()?;
-            let bytes = prefix.GetText(16385).ok()?;
-            full.starts_with(&bytes).then_some(bytes.len())
-        };
-        let selection = (
-            offset(TextPatternRangeEndpoint_Start)?,
-            offset(TextPatternRangeEndpoint_End)?,
-        );
-        if full.get(selection.0..selection.1)? != &*range.GetText(16385).ok()? {
-            return None;
-        }
+        (w.pid, w.id, selected?, super::field::runtime(&node)?).hash(&mut key);
+        let (full, selection) = super::field::text_and_selection(&node)?;
         let value = node
             .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             .ok();

@@ -6,25 +6,27 @@ const SERVICE: &str = "io.github.pansalegrand.opensourceskydive";
 pub(crate) enum Slot {
     Planner,
     Journal,
+    JournalPart(u8, u8),
 }
 impl Slot {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Planner => "planner-v1",
-            Self::Journal => "receipt-v1",
+            Self::Planner => "planner-v1".into(),
+            Self::Journal => "receipt-v1".into(),
+            Self::JournalPart(bank, index) => format!("move-v2-{bank}-{index}"),
         }
     }
     pub(crate) fn read(self) -> Result<Option<Vec<u8>>> {
-        platform::read(self.name())
+        platform::read(&self.name())
     }
     pub(crate) fn save(self, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() || bytes.len() > 2500 {
             return Err("Credential record exceeds the platform limit.");
         }
-        platform::write(self.name(), Some(bytes))
+        platform::write(&self.name(), Some(bytes))
     }
     pub(crate) fn remove(self) -> Result<()> {
-        platform::write(self.name(), None)
+        platform::write(&self.name(), None)
     }
 }
 

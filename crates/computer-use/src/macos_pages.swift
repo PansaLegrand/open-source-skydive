@@ -79,7 +79,37 @@ private struct Pages {
         return UInt64(bitPattern: Int64(key.finalize()))
     }
 
-    func inventory() -> [[UInt64]]? {
+    // AppKit's title-bar accessory can appear in AXWindows as a small
+    // dialog. Ignore only a nonmodal, unfocused accessory with no document
+    // or sheets, fully contained by a standard window's title strip.
+    private func accessory(_ node: AXUIElement, in windows: [AXUIElement]) -> Bool {
+        func frame(_ item: AXUIElement) -> CGRect? {
+            var point: CFTypeRef?
+            var size: CFTypeRef?
+            var rect = CGRect.zero
+            guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &point) == .success,
+                  AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &size) == .success,
+                  let point = point, let size = size,
+                  CFGetTypeID(point) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
+                  AXValueGetValue(point as! AXValue, .cgPoint, &rect.origin),
+                  AXValueGetValue(size as! AXValue, .cgSize, &rect.size),
+                  rect.width > 0, rect.height > 0 else { return nil }
+            return rect
+        }
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(node,kAXFocusedAttribute as CFString,&raw) == .success,
+              raw as? Bool == false,
+              AXUIElementCopyAttributeValue(node,kAXDocumentAttribute as CFString,&raw) == .noValue,
+              let rect = frame(node), rect.width <= 96, rect.height <= 32 else { return false }
+        return windows.contains { parent in
+            var kind: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(parent,kAXSubroleAttribute as CFString,&kind) == .success,
+                  kind as? String == "AXStandardWindow", let parentFrame = frame(parent) else { return false }
+            return CGRect(x: parentFrame.minX, y: parentFrame.minY, width: parentFrame.width, height: 48).contains(rect)
+        }
+    }
+
+    func inventory(foreground: Bool = true) -> [[UInt64]]? {
         let app = AXUIElementCreateApplication(pid)
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app,kAXWindowsAttribute as CFString,&raw) == .success,
@@ -104,37 +134,56 @@ private struct Pages {
                       focused as? Bool == false else { return nil }
                 continue
             }
+            if subrole as? String == "AXDialog", accessory(window, in: allWindows) { continue }
             guard subrole as? String == "AXStandardWindow" else { return nil }
             windows.append(window)
         }
-        guard windows.count <= 8, ids.numberOfItems == windows.count else { return nil }
-        var records = [[UInt64]]()
-        var available = Set<String>()
+        // Only visible tabs have an AX window. Enumerate *every* script
+        // document by ID, then associate visible windows with those IDs.
+        // Zero denotes a background tab and can never be an action target.
+        let count = ids.numberOfItems
+        guard count <= 8, count >= windows.count,
+              count == 0 || !windows.isEmpty else { return nil }
+        var visible = [String: UInt64]()
         for index in windows.indices {
-            guard let id = ids.atIndex(index+1)?.stringValue, !id.isEmpty,
-                  available.insert(id).inserted else { return nil }
+            guard let window = spec("cwin", "indx", Descriptor(int32: Int32(index + 1))),
+                  let number = property("ID  ", window)?.int32Value, number > 0,
+                  let doc = property("docu", window),
+                  let id = property("ID  ", doc)?.stringValue, !id.isEmpty,
+                  visible.updateValue(UInt64(number), forKey: id) == nil else { return nil }
         }
-        for index in windows.indices {
-            guard let window = spec("cwin","indx",Descriptor(int32:Int32(index+1))),
-                  let number = property("ID  ",window)?.int32Value, number > 0,
-                  let doc = property("docu",window),
-                  let id = property("ID  ",doc)?.stringValue, available.remove(id) != nil,
-                  property("file",doc)?.typeCodeValue == code("msng"),
-                  property("pDbo",doc)?.booleanValue == true,
-                  let modified = property("imod",doc)?.booleanValue,
-                  let assigned = property("Tmpl",doc),
-                  let template = property("ID  ",assigned)?.stringValue,
-                  let body = property("pTxt",doc)?.stringValue, body.utf8.count <= 1_048_576
+        guard Set(visible.values).count == visible.count else { return nil }
+        var records = [[UInt64]]()
+        var seen = Set<String>()
+        for index in 0..<count {
+            guard let id = ids.atIndex(index + 1)?.stringValue, !id.isEmpty,
+                  seen.insert(id).inserted,
+                  let doc = spec("docu", "ID  ", Descriptor(string: id)),
+                  property("ID  ", doc)?.stringValue == id,
+                  let file = property("file", doc),
+                  let modified = property("imod", doc)?.booleanValue,
+                  let assigned = property("Tmpl", doc),
+                  let template = property("ID  ", assigned)?.stringValue,
+                  property("pDbo", doc)?.booleanValue == true,
+                  let body = property("pTxt", doc)?.stringValue, body.utf8.count <= 1_048_576
             else { return nil }
+            let saved = file.typeCodeValue != code("msng")
             var digest = Hasher()
+            if saved {
+                // Never read the file from disk or expose its URL to the planner.
+                guard let url = file.fileURLValue, url.isFileURL else { return nil }
+                digest.combine(url.standardizedFileURL.absoluteString)
+            }
             digest.combine(body.utf8.count)
             for byte in body.utf8 { digest.combine(byte) }
             digest.combine(modified)
             digest.combine(template)
-            records.append([token(id),UInt64(number),UInt64(bitPattern:Int64(digest.finalize())),body.isEmpty ? 1 : 0])
+            let state: UInt64 = (body.isEmpty ? 1 : 0) | (saved ? 2 : 0)
+            records.append([token(id), visible.removeValue(forKey: id) ?? 0,
+                            UInt64(bitPattern: Int64(digest.finalize())), state])
         }
-        guard available.isEmpty, Set(records.map { $0[0] }).count == records.count,
-              Set(records.map { $0[1] }).count == records.count, Pages(pid) != nil else { return nil }
+        guard visible.isEmpty, Set(records.map { $0[0] }).count == records.count,
+              Pages(pid, foreground: foreground) != nil else { return nil }
         return records.sorted { $0[0] < $1[0] }
     }
 
@@ -212,9 +261,10 @@ public func pagesBody(_ pid: Int32, _ windowID: UInt64, _ foreground: Bool,
 }
 
 @_cdecl("skydive_pages_inventory")
-public func pagesInventory(_ pid: Int32, _ buffer: UnsafeMutablePointer<UInt64>, _ capacity: Int32) -> Int32 {
+public func pagesInventory(_ pid: Int32, _ buffer: UnsafeMutablePointer<UInt64>, _ capacity: Int32, _ foreground: Bool) -> Int32 {
     autoreleasepool {
-        guard let pages = Pages(pid), pages.blankTemplate() != nil, let rows = pages.inventory(),
+        guard let pages = Pages(pid, foreground: foreground), pages.blankTemplate() != nil,
+              let rows = pages.inventory(foreground: foreground),
               rows.count * 4 <= Int(capacity) else { return -1 }
         for (i, value) in rows.flatMap({$0}).enumerated() { buffer[i] = value }
         return Int32(rows.count)
@@ -231,9 +281,19 @@ public func pagesBlank(_ pid: Int32, _ expected: UnsafePointer<UInt64>, _ count:
               let baseline = pages.inventory(), count >= 0, count < 8, baseline.count == Int(count),
               baseline.flatMap({$0}).elementsEqual(UnsafeBufferPointer(start:expected,count:Int(count)*4)),
               Pages(pid) != nil, active(context) else { return 0 }
-        guard let doc = pages.make(template), let id = pages.readback(doc, template), id != 0 else { return 1 }
-        token.pointee = id
-        return 2
+        // Create once. Pages can register a tab in the script dictionary
+        // before AppKit has published its window and editable body.
+        guard let doc = pages.make(template) else { return 1 }
+        let until = ProcessInfo.processInfo.systemUptime + 3
+        repeat {
+            guard active(context), Pages(pid) != nil else { return 1 }
+            if let id = pages.readback(doc, template), id != 0 {
+                token.pointee = id
+                return 2
+            }
+            Thread.sleep(forTimeInterval: 0.08)
+        } while ProcessInfo.processInfo.systemUptime < until
+        return 1
     }
 }
 
@@ -264,7 +324,17 @@ public func startEditor(_ pages: Bool, _ expected: Int32, _ context: UnsafeRawPo
         if expected > 0 {
             guard pages, let app = NSRunningApplication(processIdentifier: expected),
                   editorPID(true) == expected, active(context) else { return -1 }
-            return app.activate(options: []) ? expected : 0
+            // Yield cooperatively from the composer. A refusal here has
+            // never issued New and needs no document reconciliation.
+            if app.isActive { return expected }
+            return DispatchQueue.main.sync {
+                guard editorPID(true) == expected, active(context) else { return -1 }
+                if #available(macOS 14.0, *), NSApp?.isActive == true {
+                    NSApplication.shared.yieldActivation(to: app)
+                    return app.activate(from: .current, options: []) ? expected : -1
+                }
+                return app.activate(options: []) ? expected : -1
+            }
         }
         let path = pages ? "/Applications/Pages.app" : "/System/Applications/TextEdit.app"
         let config = NSWorkspace.OpenConfiguration()
@@ -295,6 +365,7 @@ private extension Pages {
               let body = spec("prop", "prop", Descriptor(typeCode: code("pTxt")), doc),
               readback(doc, template) == token else { return 0 }
         let request = event("setd")
+        request.setAttribute(Descriptor.null(), forKeyword: code("subj"))
         request.setParam(body, forKeyword: keyDirectObject)
         request.setParam(Descriptor(string: text), forKeyword: code("data"))
         guard Pages(pid) != nil, property("pTxt", doc)?.stringValue == "", current() else { return 0 }

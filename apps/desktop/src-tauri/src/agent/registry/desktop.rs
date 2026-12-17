@@ -16,8 +16,7 @@ pub(crate) fn schema(name: &str, definition: &str) -> Answer<Value> {
 type Execute = fn(&str) -> Answer<Plan>;
 fn risk(plan: &Plan) -> RiskTier {
     match plan {
-        Plan::MovePair { .. }
-        | Plan::ReadWindow { .. }
+        Plan::ReadWindow { .. }
         | Plan::EditDraft { .. }
         | Plan::Answer { .. }
         | Plan::DraftMessage { .. }
@@ -25,7 +24,8 @@ fn risk(plan: &Plan) -> RiskTier {
         | Plan::GuideRegion { .. }
         | Plan::Clarify { .. }
         | Plan::InspectControl { .. } => RiskTier::ReadOnly,
-        Plan::OpenApp { .. }
+        Plan::MoveFiles { .. }
+        | Plan::OpenApp { .. }
         | Plan::OpenForTask { .. }
         | Plan::CreateDocument { .. }
         | Plan::WriteDocument { .. }
@@ -51,7 +51,7 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
         };
     }
     let (tier, executor): (u8, Execute) = match name {
-        "move_pair" => (0, typed!(MovePair,folder:String,undo:bool)),
+        "move_files" => (1, typed!(MoveFiles,folder:Option<String>,count:Option<u8>)),
         "read_window" => (0, typed!(ReadWindow,source:crate::agent::SourceKind)),
         "edit_draft" => (
             0,
@@ -100,7 +100,9 @@ fn register(name: &str, definition: &str) -> Answer<Registration<Execute>> {
     let string = json!({"type":"string"});
     let nullable = json!({"type":["string","null"]});
     let props = match name {
-        "move_pair" => json!({"folder":string,"undo":{"type":"boolean"}}),
+        "move_files" => {
+            json!({"folder":nullable,"count":{"type":["integer","null"],"minimum":1,"maximum":32}})
+        }
         "read_window" => json!({"source":{"type":"string","enum":["frame","excerpt"]}}),
         "edit_draft" => {
             json!({"mode":{"type":"string","enum":["insert","append","replace_selection"]},"text":string})

@@ -162,7 +162,7 @@ fn matches_window(expected: &WindowInfo, current: &WindowInfo) -> bool {
         && expected.bounds == current.bounds
 }
 
-fn current(window: &WindowInfo, hwnd: HWND) -> bool {
+pub(super) fn current(window: &WindowInfo, hwnd: HWND) -> bool {
     if window.title == "Active popup menu" && super::group::current_menu(window) {
         return true;
     }
@@ -220,7 +220,7 @@ fn classify(ty: UIA_CONTROLTYPE_ID, password: bool, offscreen: bool) -> Option<K
     })
 }
 
-fn inside(frame: Rect, rect: Rect) -> bool {
+pub(super) fn inside(frame: Rect, rect: Rect) -> bool {
     rect.is_valid()
         && rect.x >= frame.x
         && rect.y >= frame.y
@@ -704,8 +704,7 @@ pub(super) fn press(
 ) -> Result<Option<u64>, &'static str> {
     use ::windows::Win32::UI::Accessibility::{
         ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
-        IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
-        UIA_ExpandCollapsePatternId, UIA_InvokePatternId,
+        IUIAutomationExpandCollapsePattern, UIA_ExpandCollapsePatternId,
     };
     let start = Instant::now();
     let valid = || {
@@ -754,9 +753,6 @@ pub(super) fn press(
             return Err(LOST);
         }
         unsafe {
-            let invoke: IUIAutomationInvokePattern = before
-                .GetCurrentPatternAs(UIA_InvokePatternId)
-                .map_err(|_| LOST)?;
             let pattern: IUIAutomationExpandCollapsePattern = before
                 .GetCurrentPatternAs(UIA_ExpandCollapsePatternId)
                 .map_err(|_| LOST)?;
@@ -767,7 +763,7 @@ pub(super) fn press(
             {
                 return Err(LOST);
             }
-            let _ = invoke.Invoke();
+            let _ = pattern.Expand();
             Ok(locate()
                 .filter(|(node, status)| {
                     *status == ExpandCollapseState_Expanded

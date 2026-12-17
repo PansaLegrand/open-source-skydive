@@ -20,8 +20,13 @@ pub async fn propose(
     task_turn: Option<u64>,
     excerpt_turn: Option<u64>,
     review_turn: Option<u64>,
+    labels_only: Option<bool>,
 ) -> Answer<ProposalReply> {
     check_main(&window)?;
+    let labels_only = labels_only.unwrap_or(false);
+    if labels_only && review_turn.is_none() {
+        return Err("Review this window first.");
+    }
     overlay::hide(&app);
 
     if task.trim().is_empty() || task.len() > 16384 {
@@ -126,7 +131,13 @@ pub async fn propose(
                 return Err("Review the original request separately.");
             }
             let pending = consent::take(&mut s, turn, &task)?;
-            if pending.kind == Kind::Frame && s.local.as_ref().is_some_and(|w| !w.vision) {
+            if labels_only && (pending.kind != Kind::Frame || pending.local_scope.is_none()) {
+                return Err("The local review expired.");
+            }
+            if !labels_only
+                && pending.kind == Kind::Frame
+                && s.local.as_ref().is_some_and(|w| !w.vision)
+            {
                 return Err("No verified local vision projector.");
             }
             Some(pending)
@@ -246,9 +257,13 @@ pub async fn propose(
     let event_app = app.clone();
     let input = task.clone();
 
-    let kind = approved.as_ref().map(|p| p.kind);
+    let resumed_guide = labels_only
+        && approved
+            .as_ref()
+            .is_some_and(|p| p.local_scope == Some(agent::Profile::Guide));
+    let kind = approved.as_ref().filter(|_| !labels_only).map(|p| p.kind);
     let reading = reading || kind == Some(Kind::Excerpt);
-    let contextual = contextual && !reading;
+    let contextual = contextual && !reading && !resumed_guide;
     let has_image = image.is_some();
     let handle = {
         // Install cancellation authority before spawning any slow accessibility
@@ -282,7 +297,12 @@ pub async fn propose(
                 excerpt.check(obs.as_ref().map(|f| &f.window))?;
             }
             let resumed = if let Some(p) = &approved {
-                Some(p.resolve(obs.as_mut()).await?)
+                if labels_only {
+                    p.check(obs.as_ref().map(|v| &v.window))?;
+                    None
+                } else {
+                    Some(p.resolve(obs.as_mut()).await?)
+                }
             } else {
                 None
             };
@@ -307,6 +327,54 @@ pub async fn propose(
                 let current = obs.as_ref().ok_or("No current target.")?;
                 run.check_window(&current.window, &native::capabilities())?;
                 run.check_takeover(native::physical_input_age_ms())?;
+            }
+            // A local scope decision, never an interpretation of free-form
+            // wording. No image capture, Pi exchange, or outbound request
+            // occurs until the user chooses the image or labels path.
+            let scope = if voice_only && !voice_task && speech_window.is_some() {
+                Some(agent::Profile::Guide)
+            } else if contextual {
+                Some(agent::Profile::Task)
+            } else {
+                None
+            };
+            if approved.is_none()
+                && !smoke_requested()
+                && !continuing
+                && !advancing
+                && !has_image
+                && !reading
+                && guided.is_none()
+                && cfg.ready()
+                && lock_session(&result_rt)
+                    .local
+                    .as_ref()
+                    .is_none_or(|w| w.vision)
+            {
+                if let Some(profile) = scope
+                    .filter(|scope| obs.as_ref().is_some_and(|o| vision::local_offer(o, *scope)))
+                {
+                    if let Some(grant) = &speech_window {
+                        grant.check(obs.as_ref())?;
+                    }
+                    let proposal = Plan::ReadWindow {
+                        source: agent::SourceKind::Frame,
+                    };
+                    return Ok((
+                        proposal,
+                        obs,
+                        None,
+                        None,
+                        Vec::new(),
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                        None,
+                        Some(profile),
+                    ));
+                }
             }
             let mut rows = Vec::new();
             if let Some(o) = obs.as_mut().filter(|o| {
@@ -343,6 +411,7 @@ pub async fn propose(
                 }
             }
             let mut context = if reading
+                || resumed_guide
                 || advancing
                 || continuing
                 || (voice_only && !voice_task)
@@ -417,8 +486,8 @@ pub async fn propose(
                 }
                 let profile = match (
                     has_image,
-                    reading || (voice_only && !voice_task),
-                    speech_window.is_some(),
+                    reading || resumed_guide || (voice_only && !voice_task),
+                    speech_window.is_some() || resumed_guide,
                 ) {
                     (true, _, _) => agent::Profile::Vision,
                     (_, true, true) => agent::Profile::Guide,
@@ -516,6 +585,21 @@ pub async fn propose(
                 evidence = checks;
                 result
             };
+            if resumed_guide && !matches!(plan, Plan::Answer { .. } | Plan::GuideElement { .. }) {
+                return Err("Read-only guide exceeded the approved scope.");
+            }
+            if labels_only
+                && matches!(
+                    plan,
+                    Plan::ReadWindow {
+                        source: agent::SourceKind::Frame
+                    }
+                )
+            {
+                plan = Plan::Answer {
+                    text: "The labels were insufficient. No image was shared.".into(),
+                };
+            }
             let mut region = None;
             let mut grounded = false;
             if kind == Some(Kind::Frame) {
@@ -531,12 +615,12 @@ pub async fn propose(
                 }
             ) && kind != Some(Kind::Edit)
             {
-                return Err("Approve the unsaved edit before continuing.");
+                return Err("Approve the field edit before continuing.");
             }
             let binding = if matches!(&plan, Plan::EditDraft { .. }) {
                 let w = obs
                     .as_ref()
-                    .ok_or("Select the unsaved editor first.")?
+                    .ok_or("Select the window containing the editable field first.")?
                     .window
                     .clone();
                 Some(
@@ -709,7 +793,8 @@ pub async fn propose(
                 _ => None,
             };
             Ok((
-                plan, obs, review, row, checks, remaining, paused, blank, region, grounded, binding,
+                plan, obs, review, row, checks, remaining, paused, blank, region, grounded,
+                binding, None,
             ))
         });
         s.execution.in_flight = Some((id, h.abort_handle()));
@@ -730,6 +815,7 @@ pub async fn propose(
         region,
         grounded,
         binding,
+        local_scope,
     ) = match plan_result {
         Ok(p) => p,
         Err(e) => {
@@ -788,7 +874,10 @@ pub async fn propose(
         if has_image || reading || grounded {
             s.remember_image_answer(id, &plan);
         }
-        let offered = if kind.is_none()
+        let offered = if local_scope.is_some() {
+            Some(Kind::Frame)
+        } else if kind.is_none()
+            && !resumed_guide
             && !has_image
             && !reading
             && !continuing
@@ -807,16 +896,43 @@ pub async fn propose(
                 Plan::ReadWindow {
                     source: agent::SourceKind::Frame,
                 } => Some(Kind::Frame),
-                _ if fresh_visual_candidate(&s, contextual, &plan) => Some(Kind::Frame),
+                _ if !labels_only && fresh_visual_candidate(&s, contextual, &plan) => {
+                    Some(Kind::Frame)
+                }
                 _ => None,
             }
         } else {
             None
         };
         if let Some(offer) = offered {
-            consent_card = Some(consent::stage(&mut s, id, &task, &plan, offer, binding)?);
+            let mut card = consent::stage(&mut s, id, &task, &plan, offer, binding)?;
+            if let Some(scope) = local_scope {
+                card.local_scope = Some(scope);
+                card.detail = format!(
+                    "This window has few or repeated labels. Nothing has been sent. {}",
+                    card.detail
+                );
+                s.reviews
+                    .consent
+                    .as_mut()
+                    .ok_or("Review expired.")?
+                    .local_scope = Some(scope);
+            }
+            consent_card = Some(card);
         }
-        if let Plan::MovePair { folder, undo } = &plan {
+        let file_intent = match &plan {
+            Plan::MoveFiles { folder, count } => Some(organize::Intent::Move {
+                folder: folder.clone(),
+                count: *count,
+            }),
+            Plan::WindowAction {
+                tool: agent::WindowTool::Undo,
+            } if s.reviews.undo.is_none() && s.scope().is_none() => {
+                s.reviews.file_undo.map(organize::Intent::Undo)
+            }
+            _ => None,
+        };
+        if let Some(intent) = file_intent {
             if grounded
                 || has_image
                 || reading
@@ -825,12 +941,11 @@ pub async fn propose(
                 || (voice_only && !voice_task)
                 || s.target.capture.is_some()
             {
-                return Err("Choose two files in a separate request.");
+                return Err("Choose files in a separate request.");
             }
-            s.reviews.pair = Some(organize::Request {
+            s.reviews.files = Some(organize::Request {
                 turn: id,
-                folder: folder.clone(),
-                undo: *undo,
+                intent,
                 until: Instant::now() + Duration::from_secs(120),
             });
         }
@@ -884,6 +999,11 @@ pub async fn propose(
                         kind: static_kind,
                     },
                 );
+            }
+            Plan::WindowAction {
+                tool: agent::WindowTool::Undo,
+            } if s.reviews.files.is_some() => {
+                action_label = Some("Review restoring moved files".into());
             }
             Plan::WindowAction { tool } => {
                 let label = tool.describe(s.target.last_observation.as_ref())?;
@@ -953,7 +1073,7 @@ pub async fn propose(
         let automatic = s.automatic(
             id,
             &plan,
-            grounded || has_image || continuing || (voice_only && !voice_task),
+            grounded || has_image || continuing || resumed_guide || (voice_only && !voice_task),
         );
         if matches!(
             plan,

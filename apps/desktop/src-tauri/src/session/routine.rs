@@ -7,6 +7,7 @@ use agent::WindowTool;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Automatic {
+    FileReview,
     Blank,
     Launch,
     Window,
@@ -24,6 +25,19 @@ impl Session {
             || self.controller_status().1.is_some()
         {
             return None;
+        }
+        if matches!(
+            plan,
+            Plan::WindowAction {
+                tool: WindowTool::Undo
+            }
+        ) && self
+            .reviews
+            .files
+            .as_ref()
+            .is_some_and(|r| r.turn == id && r.until>Instant::now() && matches!(r.intent, organize::Intent::Undo(key) if self.reviews.file_undo==Some(key)))
+        {
+            return Some(Automatic::FileReview);
         }
         match plan {
             Plan::CreateDocument { .. }
@@ -81,6 +95,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_undo_is_one_fresh_review_and_never_an_unbound_window_mutation() {
+        let mut s = Session::new();
+        let id = s.begin_turn().unwrap();
+        let plan = Plan::WindowAction {
+            tool: WindowTool::Undo,
+        };
+        s.reviews.file_undo = Some(9);
+        assert_eq!(s.automatic(id, &plan, false), None);
+        s.reviews.files = Some(organize::Request {
+            turn: id,
+            until: Instant::now() + Duration::from_secs(10),
+            intent: organize::Intent::Undo(9),
+        });
+        assert_eq!(s.automatic(id, &plan, false), Some(Automatic::FileReview));
+        assert_eq!(s.automatic(id, &plan, true), None);
+        s.reviews.file_undo = Some(10);
+        assert_eq!(s.automatic(id, &plan, false), None);
+        s.stop_all();
+        assert!(s.reviews.files.is_none());
+    }
     #[test]
     fn ordinary_launch_is_automatic_but_partial_fulfilment_is_not() {
         let mut s = Session::new();

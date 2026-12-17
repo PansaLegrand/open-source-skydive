@@ -9,36 +9,17 @@ pub fn eligible(element: &UiElement) -> bool {
         && element.bounds.is_valid()
         && matches!(
             element.role.as_str(),
-            "AXMenuButton" | "AXPopUpButton" | "AXMenuItem" | "AXButton" | "MenuItem" | "Button"
+            "AXMenuButton"
+                | "AXPopUpButton"
+                | "AXMenuItem"
+                | "AXButton"
+                | "AXDisclosureTriangle"
+                | "MenuItem"
+                | "Button"
+                | "SplitButton"
         )
-        && matches!(
-            element.label.trim().to_lowercase().as_str(),
-            "file"
-                | "view"
-                | "format"
-                | "layout"
-                | "sort"
-                | "sort by"
-                | "arrange"
-                | "zoom"
-                | "tools"
-                | "help"
-                | "menu"
-                | "options"
-                | "more options"
-                | "more"
-                | "show sidebar"
-                | "fichier"
-                | "affichage"
-                | "outils"
-                | "aide"
-                | "trier par"
-                | "文件"
-                | "视图"
-                | "工具"
-                | "排序方式"
-                | "更多选项"
-        )
+        && crate::semantic::safe_control_label(&element.label)
+        && !element.label.trim().eq_ignore_ascii_case("blank")
 }
 pub fn read(w: &WindowInfo, id: &str) -> Result<UiElement, &'static str> {
     let snapshot = Desktop.snapshot(Scope::from(w), 0)?;
@@ -64,7 +45,7 @@ pub fn read(w: &WindowInfo, id: &str) -> Result<UiElement, &'static str> {
 
 #[cfg(test)]
 #[test]
-fn no_general_button_or_critical_control_is_eligible() {
+fn expansion_is_role_based_and_consequential_controls_are_vetoed() {
     let mut el = UiElement {
         id: "a".into(),
         label: "View".into(),
@@ -79,6 +60,19 @@ fn no_general_button_or_critical_control_is_eligible() {
         value: None,
     };
     assert!(eligible(&el));
+    for name in [
+        "Typography",
+        "Auswahl",
+        "浏览历史",
+        "Table styles",
+        "Taille de police",
+    ] {
+        el.label = name.into();
+        assert!(eligible(&el));
+    }
+    el.role = "AXLink".into();
+    assert!(!eligible(&el));
+    el.role = "AXButton".into();
     el.enabled = false;
     assert!(!eligible(&el));
     el.enabled = true;
@@ -94,8 +88,26 @@ fn no_general_button_or_critical_control_is_eligible() {
         "Log in",
         "Blank",
         "View\u{200b}",
+        "S E N D",
+        "删除联系人",
+        "提交",
+        "Envoyer le message",
+        "Payer maintenant",
     ] {
         el.label = name.into();
         assert!(!eligible(&el));
+        use skydive_controller::{ActionPolicy, RiskTier};
+        let action = crate::SemanticAction {
+            window: WindowInfo {
+                id: 1,
+                pid: 1,
+                title: "Document".into(),
+                app_name: "Test".into(),
+                bounds: el.bounds,
+                is_focused: true,
+            },
+            op: crate::SemanticOp::Press(el.clone()),
+        };
+        assert_eq!(action.risk_tier(), RiskTier::Consequential);
     }
 }

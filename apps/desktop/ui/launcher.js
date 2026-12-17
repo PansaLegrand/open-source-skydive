@@ -265,6 +265,8 @@ function sameSpeechWindow(target, snapshot, completed = false) {
 function validSpeechReply(reply, target) {
   const { plan, marks, overlay_shown, assist_hint } = reply;
   if (!plan || assist_hint != null || !Array.isArray(marks)) return false;
+  if (target && plan.kind==="read_window" && plan.source==="frame" && reply.review?.local_scope==="guide")
+    return reply.review.kind==="frame" && !marks.length && !overlay_shown;
   if (plan.kind === "answer")
     return typeof plan.text === "string" && !!plan.text.trim() && !marks.length && !overlay_shown;
   if (!target || plan.kind !== "guide_element" || marks.length !== 1 ||
@@ -1785,14 +1787,20 @@ function reviewScope(id, card, plan) {
   $("body").textContent=card.kind==="frame" && plan.kind==="answer" ? plan.text+"\n\n"+card.detail : card.detail;
   $("details").textContent=card.kind==="create"
     ? "Only a new unsaved document. Prior drafts are checked locally. No save or send."
-    : card.kind==="edit" ? "Only the reviewed unsaved buffer. A changed selection cancels this edit."
+    : card.kind==="edit" ? "Only this reviewed field. Changing focus, text or selection cancels the edit. No Enter key or Send action."
     : "Read-only. No clicks, edits or sharing of microphone audio.";
-  choice(approve,()=>{
+  const proceed=labelsOnly=>{
     if (planning || issuing || busy || generation!==epoch || image || hiddenComposer || hasVoice() ||
         id!==proposalId || id!==session.turn_id || draft!==$("request").value) return;
     cleanReview();
-    return requestPlan(task,++epoch,null,null,null,{id,kind:card.kind});
-  },true);
+    return requestPlan(task,++epoch,null,null,null,{id,kind:card.kind,labelsOnly,scope:card.local_scope});
+  };
+  choice(approve,()=>proceed(false),true);
+  if(card.kind==="frame" && card.local_scope) {
+    const guide=card.local_scope==="guide";
+    choice(guide?"Guide with labels only":"Continue without image",()=>proceed(true));
+    $("details").textContent=guide?"Both options are read-only.":"The image is for read-only guidance. Continue without an image to plan a task with window labels and app names.";
+  }
   choice("Cancel",()=>stopAll("Cancelled. Your request is still here."));
   status("Review this step. It expires in one minute.");
   controls();
@@ -1888,11 +1896,16 @@ function showProposal(reply) {
       ? "Return to the selected window to see numbered choices."
       : "Pick a numbered option or type a correction.";
     status("Choose a numbered control to clarify the target.");
-  } else if (plan.kind === "move_pair") {
-    heading.textContent = plan.undo ? "Move two files and undo?" : "Move two files?";
-    body.textContent = "Choose both files in the same folder and its existing “" + plan.folder + "” subfolder.";
-    details.textContent = "Review exact paths before moving. No overwrite. Synced folders can publish changes.";
-    choice("Choose two files", () => organize("pair", id), true);
+  } else if (plan.kind === "move_files") {
+    heading.textContent = plan.count ? "Move " + plan.count + (plan.count === 1 ? " file?" : " files?") : "Move files?";
+    body.textContent = "Choose the files and " + (plan.folder ? "the existing “" + plan.folder + "” folder." : "a destination folder.");
+    details.textContent = "Review exact paths before moving. Synced folders may publish changes. Ask for Undo separately to restore them.";
+    choice("Choose files", () => organize("proposed", id), true);
+    status("No files have moved.");
+  } else if (plan.kind === "window_action" && reply.automatic === "file_review") {
+    heading.textContent="Restore moved files?";
+    body.textContent="Review the original locations before restoring verified files.";
+    choice("Review Undo", () => organize("proposed",id),true);
     status("No files have moved.");
   } else if (plan.kind === "draft_message") {
     const editor = $("message-draft");
@@ -2055,7 +2068,7 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
   controls();
   if (review) {
     $("sharing").hidden=false;
-    $("sharing").textContent=({create:"Checking the reviewed editor locally",edit:"Checking the reviewed selection locally",
+    $("sharing").textContent=review.labelsOnly ? (review.scope==="guide"?"Planner input · request and window labels":"Planner input · request, window labels, date and apps") : ({create:"Checking the reviewed editor locally",edit:"Checking the reviewed selection locally",
       frame:"Planner input · request, labels and one marked window image",
       excerpt:"Planner input · request and visible page text only"})[review.kind];
   } else if (excerptTurn !== null) {
@@ -2079,7 +2092,7 @@ async function requestPlan(task, generation, continueTurn = null, taskTurn = nul
     const reply = await invoke("propose", {
       task,
       image,
-      ...(review ? {reviewTurn:review.id} : {}),
+      ...(review ? {reviewTurn:review.id,...(review.labelsOnly?{labelsOnly:true}:{})} : {}),
       continueTurn, taskTurn, ...(excerptTurn === null ? {} : { excerptTurn }), expectedTurn: session.turn_id,
       previewId: generation,
     });
@@ -2262,8 +2275,8 @@ presentSkills(loadSkills());
 
 async function organize(choice, id) {
   if (busy || planning || issuing || hasVoice() || smokeMode || livePhase!=="idle") return;
-  if ((session.selected_window && choice !== "pair") || image) return status("Clear the selected window and image first.",true);
-  if (choice === "pair") {
+  if ((session.selected_window && choice !== "proposed") || image) return status("Clear the selected window and image first.",true);
+  if (choice === "proposed") {
     if (proposalId !== id || session.turn_id !== id) return;
     cleanReview();
   } else if (!(await stopAll(""))) return;

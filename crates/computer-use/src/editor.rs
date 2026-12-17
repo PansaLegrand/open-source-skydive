@@ -144,6 +144,8 @@ impl Open {
             target: ((self.expected as u64) << 8) | (self.editor as u64 + 1),
         }
     }
+    // Focus and readiness may fail, but this operation cannot issue the
+    // document creation event. Only the subsequent permit can do so.
     pub fn execute(permit: ActionPermit<Self>, active: &dyn Fn() -> bool) -> Result<Option<Ready>> {
         let op = permit.operation();
         let source = || {
@@ -156,17 +158,17 @@ impl Open {
             return Err(STALE);
         }
         let Some(pid) = op.start(active)? else {
-            return Ok(None);
+            return Err(STALE);
         };
         if pid == 0 || pid == std::process::id() || (op.expected > 0 && op.expected as u32 != pid) {
-            return Ok(None);
+            return Err(STALE);
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut arrived = false;
         while Instant::now() < deadline && active() {
             let front = source();
             if front != 0 && front != pid && (arrived || front != op.source) {
-                return Ok(None);
+                return Err(STALE);
             }
             if front == pid {
                 arrived = true;
@@ -175,7 +177,7 @@ impl Open {
             {
                 let pages = op.editor == Editor::Pages;
                 if unsafe { skydive_editor_pid(pages) } != pid as i32 {
-                    return Ok(None);
+                    return Err(STALE);
                 }
                 if op.expected == 0 && front == pid {
                     if let Some(target) = crate::macos::document::startup_id(pid, pages) {
@@ -209,7 +211,7 @@ impl Open {
             }
             std::thread::sleep(Duration::from_millis(60));
         }
-        Ok(None)
+        Err(STALE)
     }
 
     #[cfg(target_os = "macos")]
@@ -295,23 +297,25 @@ impl Startup {
             return Err(STALE);
         }
         crate::macos::document::handle_startup(op.pid, op.pages, op.target, active)?;
+        // Only TextEdit's New button may already have created a document.
+        let missing = || if op.pages { Err(STALE) } else { Ok(None) };
         for _ in 0..50 {
             if !active() || unsafe { skydive_editor_pid(op.pages) } != op.pid as i32 {
-                return Ok(None);
+                return missing();
             }
             if op.pages {
                 if let Some(blank) = NewBlank::prepare("Pages", permit.view().revision + 1) {
                     if blank.is_empty_session(op.pid) {
                         return Ok(Some(Ready::Document(blank)));
                     }
-                    return Ok(None);
+                    return missing();
                 }
             } else if let Some(empty) = observe(op.pid, Editor::TextEdit, "") {
                 return Ok(Some(Ready::Blank(empty)));
             }
             std::thread::sleep(Duration::from_millis(60));
         }
-        Ok(None)
+        missing()
     }
 }
 
@@ -420,7 +424,10 @@ impl Insert {
             };
             return match outcome {
                 0 => Err(STALE),
-                2 if active() && unique(w.pid).is_some_and(|next| next.id == id.window) => {
+                2 if active()
+                    && crate::find_window(id.window)
+                        .is_some_and(|next| next.is_focused && next.pid == w.pid) =>
+                {
                     Ok(Some(id))
                 }
                 _ => Ok(None),
@@ -469,4 +476,31 @@ fn content_is_never_a_keystroke_sequence_or_existing_buffer() {
     let ticket = c.arm_action(1, Mode::Act, view, 1, op).unwrap();
     let permit = c.authorize(ticket, view).unwrap();
     assert!(Insert::type_text(permit, &|| false).is_err());
+}
+
+#[test]
+fn pre_creation_refusal_leaves_no_unknown_document_receipt() {
+    use skydive_controller::{Controller, ControllerState, Decision, Mode};
+    let op = Open {
+        editor: Editor::Pages,
+        expected: 17,
+        source: 0,
+    };
+    let view = op.view(1);
+    let mut c = Controller::default();
+    let ticket = c.arm_action(1, Mode::Act, view, 1, op).unwrap();
+    let refused = Open::execute(c.authorize(ticket, view).unwrap(), &|| false);
+    assert!(matches!(refused, Err(STALE)));
+    assert_eq!(
+        c.observe(
+            1,
+            View {
+                revision: 2,
+                ..view
+            },
+            Some(0)
+        ),
+        Decision::Mismatch
+    );
+    assert_eq!(c.state(), ControllerState::Idle);
 }

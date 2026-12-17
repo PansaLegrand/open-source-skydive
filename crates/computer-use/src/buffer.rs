@@ -7,7 +7,8 @@ use std::{
     sync::OnceLock,
     time::{Duration, Instant},
 };
-pub(crate) const STALE: &str = "Unsaved editor, document or selection changed. No text sent.";
+pub(crate) const STALE: &str =
+    "The focused field, text or selection changed or cannot be verified. No text sent.";
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
@@ -64,9 +65,9 @@ pub(crate) fn read(w: &WindowInfo, focused: bool) -> Option<Snapshot> {
 pub fn element(w: &WindowInfo) -> Result<UiElement, &'static str> {
     let snapshot = read(w, false).ok_or(STALE)?;
     let label = if snapshot.selection.0 == snapshot.selection.1 {
-        "Unsaved draft with caret"
+        "Focused field with caret"
     } else {
-        "Unsaved draft with selection"
+        "Focused field with selection"
     };
     Ok(UiElement {
         id: snapshot.id(w),
@@ -118,7 +119,7 @@ impl Edit {
         };
         let replacement = if cfg!(windows) && w.app_name.eq_ignore_ascii_case("winword") {
             text.replace('\n', "\r")
-        } else if cfg!(windows) {
+        } else if cfg!(windows) && w.app_name.eq_ignore_ascii_case("notepad") {
             text.replace('\n', "\r\n")
         } else {
             text.into()
@@ -230,4 +231,78 @@ mod tests {
             assert!(!format!("{op:?}").contains('😄'));
         }
     }
+}
+
+#[cfg(all(test, any(target_os = "macos", windows)))]
+#[test]
+#[ignore = "Run only through the disposable field fixture in scripts/b10/field.mjs"]
+fn focused_field_trial() {
+    use crate::{InputActuator, SemanticAction, SemanticDriver, SemanticOp};
+    use skydive_controller::{Controller, Decision, Mode as ControlMode, View};
+    let nonce = std::env::var("SKY_TEST_FIELD_NONCE").unwrap();
+    assert!(nonce.len() == 32 && nonce.bytes().all(|c| c.is_ascii_hexdigit()));
+    let pid = std::env::var("SKY_TEST_FIELD_PID")
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    let title = format!("Skydive field {nonce}");
+    let target = || {
+        crate::list_windows().into_iter().find(|w| {
+            w.pid == pid
+                && w.is_focused
+                && (w.title == title || w.title == format!("{title} - Google Chrome"))
+        })
+    };
+    let w = target().expect("Fixture has no foreground window");
+    let operation = std::env::var("SKY_TEST_FIELD_CASE").unwrap();
+    if operation == "protected" {
+        assert!(element(&w).is_err());
+        return;
+    }
+    let proof = element(&w).expect("No editable field proof");
+    let edit = Edit::prepare(&w, &proof.id, Mode::Append, " · reviewed").unwrap();
+    assert_eq!(
+        String::from_utf16(&edit.before.text).unwrap(),
+        format!("Draft {nonce}")
+    );
+    let inverse = edit.inverse();
+    let mut controller = Controller::default();
+    let start = Instant::now();
+    let mut run = |id, op| {
+        let view = View {
+            window: w.id,
+            revision: id,
+            target: 1,
+        };
+        let task = SemanticAction {
+            window: w.clone(),
+            op: SemanticOp::Edit(op),
+        };
+        let ticket = controller
+            .arm_action(id, ControlMode::Act, view, 1, task)
+            .unwrap();
+        let permit = controller.authorize(ticket, view).unwrap();
+        let result = SemanticDriver(|| {
+            target().as_ref() == Some(&w)
+                && crate::physical_input_age_ms()
+                    .is_some_and(|a| u128::from(a) > start.elapsed().as_millis())
+        })
+        .execute(permit);
+        assert_eq!(result, Ok(Some(1)));
+        assert_eq!(
+            controller.observe(
+                id,
+                View {
+                    revision: id + 1,
+                    ..view
+                },
+                Some(1)
+            ),
+            Decision::Verified
+        );
+    };
+    run(1, edit);
+    println!("field_change=verified");
+    run(2, inverse);
+    println!("field_restore=verified");
 }

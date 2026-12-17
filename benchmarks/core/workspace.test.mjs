@@ -16,6 +16,11 @@ test("each run has a private folder and verifies both drafts before and after Un
     b = createWorkspace();
   try {
     assert.notEqual(a.root, b.root);
+    for (const color of ["Amber", "Beige", "Blue", "Red"])
+      assert.equal(
+        readFileSync(join(a.reports, color + " Report.txt"), "utf8"),
+        "Synthetic " + color + " report.\n",
+      );
     assert.equal(a.verify(), "home");
     const move = (src, dst, name) =>
       renameSync(join(src, name), join(dst, name));

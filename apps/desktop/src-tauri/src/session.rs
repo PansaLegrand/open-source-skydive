@@ -441,7 +441,7 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
             question,
             candidates,
         } => format!("Clarified ({}): {question}", candidates.join(", ")),
-        Plan::MovePair { .. } => "Proposed organizing two files".into(),
+        Plan::MoveFiles { .. } => "Proposed a reviewed local file move".into(),
         Plan::ReadWindow { .. } => "Proposed reading the selected window".into(),
         Plan::EditDraft { .. } => "Proposed an unsaved text edit".into(),
         Plan::OpenForTask { app } => format!("Proposed opening {app} as a first step"),
@@ -535,7 +535,7 @@ fn build_marks(
                 tracked_region = Some(TrackedRegion);
             }
         }
-        Plan::MovePair { .. }
+        Plan::MoveFiles { .. }
         | Plan::ReadWindow { .. }
         | Plan::EditDraft { .. }
         | Plan::OpenApp { .. }

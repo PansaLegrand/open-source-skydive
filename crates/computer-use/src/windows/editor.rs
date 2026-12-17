@@ -1,4 +1,5 @@
 //! Classic Win32 Notepad and verified packaged Notepad have independent proofs.
+mod field;
 mod modern;
 use crate::{editor::Result, WindowInfo};
 use ::windows::Win32::{
@@ -248,6 +249,9 @@ pub(crate) fn read_buffer(w: &WindowInfo, focus: bool) -> Option<crate::buffer::
     if modern::packaged(w.pid) {
         return modern::read(w, focus, false);
     }
+    if !is_classic(w) {
+        return field::read(w, focus);
+    }
     let child = selected(w, focus)?;
     let n = send(child, WM_GETTEXTLENGTH, 0, 0)?;
     if n > 16384 {
@@ -280,6 +284,9 @@ pub(crate) fn edit(
     }
     if modern::packaged(w.pid) {
         return modern::change(w, op, active);
+    }
+    if !is_classic(w) {
+        return field::change(w, op, active);
     }
     let hwnd = focused(w).ok_or(CHANGED)?;
     op.check(w)?;

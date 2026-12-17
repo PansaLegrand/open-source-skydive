@@ -45,7 +45,8 @@ pub(crate) struct VoiceDuplexState {
 #[derive(Default)]
 pub(crate) struct ReviewLedger {
     pub(super) transfer: Option<document::transfer::Pending>,
-    pub(super) pair: Option<organize::Request>,
+    pub(super) files: Option<organize::Request>,
+    pub(super) file_undo: Option<u64>,
     pub(super) consent: Option<consent::Pending>,
     pub(super) pending_tool: Option<assist::PendingTool>,
     pub(super) control_review: Option<assist::ControlReview>,
@@ -87,7 +88,7 @@ impl TurnExecution {
 impl ReviewLedger {
     pub(super) fn retire(&mut self) {
         self.transfer = None;
-        self.pair = None;
+        self.files = None;
         self.consent = None;
         self.pending_tool = None;
         self.control_review = None;

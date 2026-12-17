@@ -227,7 +227,12 @@ pub(crate) fn handle_startup(
     }
     let press = cf_str("AXPress").ok_or(MISSING)?;
     let (actual, node) = startup_button(pid, pages).ok_or(CHANGED)?;
-    if actual != key || !current() {
+    let bundle = Path::new(if pages {
+        "/Applications/Pages.app"
+    } else {
+        TEXT_EDIT
+    });
+    if actual != key || crate::frontmost_bundle_pid(bundle) != Some(pid) || !current() {
         return Err(CHANGED);
     }
     // After this single attempt only a new observation can settle the permit.

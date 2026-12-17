@@ -44,6 +44,7 @@
     "bench:scorecard": "node benchmarks/leaderboard/score.mjs",
     "release:check": "node scripts/distribution/prepare.mjs --check",
     "release:sign": "node scripts/distribution/prepare.mjs --sign",
+    "bench:m1:live": "node benchmarks/core/workspace.mjs --m1",
     "bench:workspace": "node benchmarks/core/workspace.mjs",
     "bench:observe": "node benchmarks/core/observe.mjs",
     "bench:core": "node benchmarks/core/gate.mjs",

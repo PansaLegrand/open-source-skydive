@@ -60,9 +60,14 @@ pub struct SemanticAction {
 // Narrow the *effect* first. The text veto is defense in depth, never
 // authority to invoke an arbitrary button, link, menu item or form field.
 pub(crate) fn navigation(role: &str, label: &str) -> bool {
-    if !matches!(role, "AXTab" | "AXTabButton" | "AXRadioButton" | "AXDisclosureTriangle" | "TabItem")
-        || label.trim().is_empty() || label.len() > 192
-        || label.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+    matches!(
+        role,
+        "AXTab" | "AXTabButton" | "AXRadioButton" | "AXDisclosureTriangle" | "TabItem"
+    ) && safe_control_label(label)
+}
+
+pub(crate) fn safe_control_label(label: &str) -> bool {
+    if label.trim().is_empty() || label.len()>192 || label.chars().any(|c| c.is_control() || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{feff}')){
         return false;
     }
     let key = label
@@ -73,6 +78,31 @@ pub(crate) fn navigation(role: &str, label: &str) -> bool {
     !key.is_empty()
         && ![
             "send",
+            "resend",
+            "post",
+            "save",
+            "checkout",
+            "confirm",
+            "donate",
+            "grant",
+            "discard",
+            "uninstall",
+            "envoyer",
+            "soumettre",
+            "supprimer",
+            "partager",
+            "publier",
+            "payer",
+            "enviar",
+            "eliminar",
+            "pagar",
+            "senden",
+            "löschen",
+            "提交",
+            "付款",
+            "确认",
+            "购买",
+            "移除",
             "submit",
             "delete",
             "remove",

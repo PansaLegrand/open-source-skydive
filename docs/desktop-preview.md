@@ -9,6 +9,9 @@ For developer testing, use synthetic data and a fresh workspace in the current O
 | `npm run bench:workspace` | Run the native organizer tests in a temporary directory. The tests use real files and an in-memory journal. |
 | `npm run bench:workspace -- --manual` | Print a fresh folder containing two drafts, a Review subfolder, a bystander and two local HTML pages. Close those files and press Return to finish. |
 | `npm run bench:workspace -- --capture` | Also check a separate Chrome profile, selected-window image and change detection. Requires local capture and accessibility access. |
+| `npm run bench:workspace -- --fields` | Run native editing and Undo in an isolated Chrome textarea, including password and verification-code vetoes. This is a real local write to synthetic data. |
+| `npm run bench:workspace -- --warm-pages` | Observe two existing disposable blank Pages documents, then check the additional document created via the launcher. |
+| `npm run bench:m1:live` | Prepare a temporary Finder folder for the manual spoken checks below. |
 | `npm run bench:workspace -- --live` | Also run the paid Kie.ai Responses demo with synthetic sales data, four requests at most. Independently reopen the generated Word file and check the values. No installed Word app required. |
 | `npm run desktop -- --compose` | Show the empty debug composer on launch. This starts no request and grants no permission. |
 
@@ -24,15 +27,15 @@ Run `npm run build:preview:mac` with Node 22.19 or newer, Rust, the Apple develo
 2. **Download and verify Whisper Base** installs the pinned model in application data on request. It refuses a corrupt or competing file. No recording starts during installation. Turn on **Speak answers and guidance** to use a local WebView voice, when available. With headphones, enable **Use the microphone during replies** to interrupt speech. This short-lived local listener detects sound and cancels playback. It cannot dispatch a command. Use the regular microphone to give a new instruction.
 3. Select a window and ask how to perform a task. **Follow steps** can optionally use local window change notifications. The stream drops frames after detecting a change. The next model call still requires a click on the mark and stable semantic evidence. This option transmits no stream frames.
 4. Before authentication, choose **Pause for private work**. The host stops work and drops the active scope, history, pending grants and media. Resume explicitly, select a clean window and review the request again. Visible credential roles and selected payment or authentication labels can veto observation sharing. An app can hide its fields from accessibility or change between checks. Do not rely on automatic detection for sensitive work.
-5. With the window and image cleared, try **Organize a local file** with a disposable file up to 32 MiB. Choose a destination on the same disk. Review the exact paths in the native dialog. A matching file at the destination blocks the move. **Check last move** verifies both locations. **Undo move** asks for a fresh approval of the reverse operation. A stale receipt or conflicting contents block further work until reconciled. Do not use synced or shared folders.
+5. With the window and image cleared, try **Organize local files** with disposable files up to 32 MiB each. Choose a destination on the same disk. Review the exact paths in the native dialog. A matching file at the destination blocks the move. **Check last move** verifies both locations. **Undo move** asks for a fresh approval of the reverse operation. A stale receipt or conflicting contents block further work until reconciled. Do not use synced or shared folders.
 
 ## Editor experiment
 
 Follow [B10](first-task.md#unsaved-editor-experiment) in a disposable profile. Ask for a new document in Pages, TextEdit, running Windows Word or Notepad. Type or give a final spoken request and choose the task planning disclosure. Review the editor name and proposed draft before approving creation. New, focus and text entry use separate permits. A chooser, restored work, unsupported editor or unverifiable identity can stop the task.
 
-To change a draft, select a supported unsaved TextEdit, Pages, Notepad or Windows Word window first. Type or say “Insert Project update at the caret”, “Append the sentence ‘Review on Friday.’” or “Replace the selected words with June forecast”. The host checks the document, text and UTF-16 selection locally and offers an opaque editor ID. Review the proposed text and operation. A changed buffer or selection after review retires the ID. An excerpt or frame proposal has its own read-only review. No editor permission carries over.
+To edit a focused field, place the caret in a disposable editable control and choose its window in Skydive. The app can autosave or sync the text. Skydive does not press Return or send a message. Type or say “Insert Project update at the caret”, “Append the sentence ‘Review on Friday.’” or “Replace the selected words with June forecast”. The host checks the document, text and UTF-16 selection locally and offers an opaque editor ID. Review the proposed text and operation. A changed buffer or selection after review retires the ID. An excerpt or frame proposal has its own read-only review. No editor permission carries over.
 
-Use **Undo** in the same window within 90 seconds. It applies a checked inverse to the inserted range only while the verified buffer, position and document still match. The implementation checks plain text. It has no rich formatting guarantee. Use plain, disposable drafts. Pages requires an editable AX text area with a body matching the unsaved script document and window. The packaged Notepad experiment checks the Microsoft package, English Untitled tab, RichEdit control, UI Automation text range and document identity. A redirected cold launch requires a new process with one tab. Unsupported metadata, saved files and ambiguous tabs block editing. Hardware qualification is still open.
+Use **Undo** in the same window within 90 seconds. It applies a checked inverse to the inserted range only while the verified buffer, position and document still match. The implementation checks plain text. It has no rich formatting guarantee. Use plain, disposable drafts. Pages requires an editable AX text area with a body matching the unsaved script document and window. The packaged Notepad experiment checks the Microsoft package, English Untitled tab, RichEdit control, UI Automation text range and document identity. A redirected cold launch requires a new process with one tab. Dedicated editor checks still protect represented files and ambiguous tabs. Other applications can expose editable AX or UI Automation fields. On Windows the field must expose matching TextPattern and writable ValuePattern data with a verifiable selection and window. A virtual control that loses focus during review may be unavailable. Custom canvases and rich text are not guaranteed. In New Outlook or a webmail app, focus the body of an existing unsent draft before requesting an edit. The separate create-message action still requires Mail or classic Outlook. Hardware qualification is still open.
 
 ## From a reviewed summary to another app
 
@@ -40,9 +43,21 @@ After approving a page excerpt or selected-window image, check the response. Cho
 
 The same summary can become a new unsaved TextEdit or Notepad note, or a Pages draft on Mac. These choices use the native copy of the displayed response for up to two minutes. Stop, another request or a scope change retires the text. No second provider request is needed to open the draft.
 
-## Two-file review
+## Moving files
 
-Ask to move two disposable drafts into an existing subfolder, optionally followed by Undo. Choose both files in one directory and choose its named child folder. Approve the exact paths once. Both files must be regular files on the same volume, at most 32 MiB each. Keep the folder local and unsynced. The native journal stores both identities before either rename. Each rename excludes replacement. The pair can be interrupted between renames. **Check last move** reads both sides without repeating the operation. For a partial move choose **Undo move** to review restoration of the moved file. Altered contents or occupied paths require inspection. Never infer that an interrupted move succeeded.
+Choose 1–32 regular local files of up to 32 MiB each and an existing folder on the same volume. The native picker must match any requested count and folder name. Review all paths. A collision, symlink, duplicate or changed file blocks dispatch. Each rename excludes replacement. The app records the complete batch before the first rename and verifies every location afterward.
+
+For a separate reversal, say or type “Undo” and review the original locations. **Check last move** inspects the receipt without replaying anything. **Undo move** is also available after a restart or partial move. Only files that actually moved can be restored. Stop takes priority over rollback. Unrecognized contents or occupied paths require inspection.
+
+## Spoken and physical checks
+
+Start the preview with a verified local voice model and Kie.ai profile. `npm run bench:m1:live` checks the profile locally, opens an isolated Finder folder and prints the test sequence. No microphone starts automatically.
+
+1. With Pages closed and no selected window, use the microphone to say “open a new doc in pages”. Approve the final transcript for planning and the single blank document. Independently check the editable body and close just the test document.
+2. In the generated Finder folder use List view and sort by name ascending. Select that window in Skydive and use **Plan in Finder** for “Find the second report”. Expect Beige. Say “Wait, the blue one”. Expect Blue. Neither guide should change selection.
+3. Say “Select it” and move the trackpad during the preview. Check that nothing is selected. Repeat from a fresh guide without interrupting and verify the exact file. Mute and stop. Close the test window and press Return in the terminal to clean up.
+
+Record human input and timing independently. This helper supplies no voice, movement, score or automatic acceptance.
 
 ## Follow steps
 

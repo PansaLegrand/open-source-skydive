@@ -30,6 +30,7 @@ function identity(path, directory = false) {
 export function createWorkspace() {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "skydive-trial-"));
   const review = join(root, "Review");
+  const reports = join(root, "Skydive Reports");
   const folders = new Map([[root, identity(root, true)]]);
   const files = [];
   const intact = () =>
@@ -87,6 +88,14 @@ export function createWorkspace() {
   try {
     mkdirSync(review, { mode: 0o700 });
     folders.set(review, identity(review, true));
+    mkdirSync(reports, { mode: 0o700 });
+    folders.set(reports, identity(reports, true));
+    for (const color of ["Amber", "Beige", "Blue", "Red"]) {
+      write(
+        join("Skydive Reports", color + " Report.txt"),
+        "Synthetic " + color + " report.\n",
+      );
+    }
     write("Draft A.txt", "Workshop agenda. Review the proposed dates.\n", true);
     write("Draft B.txt", "Workshop agenda. Confirm the facilitators.\n", true);
     write("Unrelated.txt", "This bystander must remain unchanged.\n");
@@ -124,7 +133,7 @@ export function createWorkspace() {
         day(2) + " 11:00 Review with Sam",
       ]),
     );
-    return { root, review, verify, cleanup };
+    return { root, review, reports, verify, cleanup };
   } catch (e) {
     cleanup();
     throw e;
@@ -134,15 +143,22 @@ export function createWorkspace() {
 async function main() {
   process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
   const {
-    values: { manual, live, capture },
+    values: { manual, live, capture, m1, fields, "warm-pages": warmPages },
   } = parseArgs({
     options: {
       manual: { type: "boolean" },
+      m1: { type: "boolean" },
+      fields: { type: "boolean" },
+      "warm-pages": { type: "boolean" },
       live: { type: "boolean" },
       capture: { type: "boolean" },
     },
   });
-  const profile = live ? plannerProfile() : null;
+  if ((m1 || warmPages) && (process.platform !== "darwin" || process.env.CI))
+    throw Error("These trials require an interactive Mac.");
+  if (m1 && (capture || live || fields || warmPages))
+    throw Error("Run --m1 separately so other diagnostics cannot take focus.");
+  const profile = live || m1 ? plannerProfile() : null;
   if (profile) {
     const url = new URL(profile.SKY_LLM_BASE);
     if (
@@ -167,7 +183,36 @@ async function main() {
       throw Error("Trial failed. No qualification result was recorded.");
   };
   try {
-    if (manual) {
+    if (warmPages) {
+      console.log(
+        "With two disposable blank Pages documents open, request a third in Skydive after warm_baseline appears. This observer only reads.",
+      );
+      check("cargo", [
+        "test",
+        "--locked",
+        "-p",
+        "skydive-computer-use",
+        "pages_warm_observer",
+        "--",
+        "--ignored",
+        "--nocapture",
+      ]);
+    }
+    if (manual || m1) {
+      if (m1) {
+        console.log(
+          [
+            "Spoken M1 trial · Kie.ai / " + profile.SKY_LLM_MODEL,
+            "This only prepares Finder. Start the microphone yourself in the tested Skydive app.",
+            "1. With Pages closed, say “open a new doc in pages”. Approve task planning and one blank. Check the result, then close only that test blank.",
+            "2. Open Skydive Reports in Finder List view (Command-2), sort by Name ascending and select this window in Skydive. Use Plan in Finder.",
+            "3. Say “Find the second report”. Expect a mark on Beige. Say “Wait, the blue one”. Expect the mark on Blue. Neither guide should select a file.",
+            "4. Say “Select it”. Move the trackpad during the preview. Confirm no selection, then repeat with a fresh request and no interruption.",
+            "5. Mute and stop Skydive. Close the test window, then return here. Record actual outcomes independently. No score is assigned.",
+          ].join("\n"),
+        );
+        check("/usr/bin/open", [space.reports]);
+      }
       const prompt = createInterface({
         input: process.stdin,
         output: process.stdout,
@@ -207,6 +252,7 @@ async function main() {
         "--capture",
         "--track",
       ]);
+    if (fields) check(process.execPath, ["scripts/b10/field.mjs"]);
     if (live)
       check(
         process.execPath,

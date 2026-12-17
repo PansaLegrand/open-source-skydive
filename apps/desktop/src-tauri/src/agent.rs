@@ -268,7 +268,11 @@ impl WindowTool {
             Self::SelectTab { .. } => "Select tab",
         };
         let stale = "Choose a unique enabled control from the current window.";
-        let obs = obs.filter(|o| o.semantic_available).ok_or(stale)?;
+        // A locally bound field is independently verified even when the
+        // surrounding accessibility traversal was incomplete.
+        let obs = obs
+            .filter(|o| o.semantic_available || matches!(self, Self::EditText { .. }))
+            .ok_or(stale)?;
         let id = self.element_id().ok_or(stale)?;
         let mut hits = obs.elements.iter().filter(|el| el.id == id);
         let el = hits.next().ok_or(stale)?;
@@ -306,9 +310,9 @@ impl WindowTool {
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Plan {
-    MovePair {
-        folder: String,
-        undo: bool,
+    MoveFiles {
+        folder: Option<String>,
+        count: Option<u8>,
     },
     ReadWindow {
         source: SourceKind,
@@ -583,22 +587,25 @@ pub fn validate_with_context(
         .unwrap_or_default();
 
     let validated = match plan {
-        Plan::MovePair { folder, undo } => {
+        Plan::MoveFiles { folder, count } => {
             if has_image
-                || folder.is_empty()
-                || folder.len() > 96
-                || folder.trim() != folder
-                || !skydive_office_copies::safe_file_name(&folder)
-                || folder.contains(['/', '\\', ':'])
-                || matches!(folder.as_str(), "." | "..")
-                || !crate::native::editor::valid_text(&folder)
-                || folder.chars().any(char::is_control)
+                || count.is_some_and(|n| !(1..=32).contains(&n))
+                || folder.as_ref().is_some_and(|folder| {
+                    folder.is_empty()
+                        || folder.len() > 96
+                        || folder.trim() != folder
+                        || !skydive_office_copies::safe_file_name(folder)
+                        || folder.contains(['/', '\\', ':'])
+                        || matches!(folder.as_str(), "." | "..")
+                        || !crate::native::editor::valid_text(folder)
+                        || folder.chars().any(char::is_control)
+                })
             {
                 return Err(
-                    "Choose one existing subfolder by name. No paths or image-based moves.",
+                    "Select 1–32 files and an existing destination. No paths or image-based moves.",
                 );
             }
-            Plan::MovePair { folder, undo }
+            Plan::MoveFiles { folder, count }
         }
         Plan::ReadWindow { source } if !has_image && observation.is_some() => {
             Plan::ReadWindow { source }
@@ -1366,10 +1373,10 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn pair_proposals_never_accept_paths_or_an_image_grant() {
-        let pair = |folder: &str| Plan::MovePair {
-            folder: folder.into(),
-            undo: true,
+    fn file_proposals_never_accept_paths_or_an_image_grant() {
+        let pair = |folder: &str| Plan::MoveFiles {
+            folder: Some(folder.into()),
+            count: Some(3),
         };
         for bad in [
             "",
@@ -1385,10 +1392,25 @@ pub(super) mod tests {
         }
         assert!(validate(pair("Review"), None, true).is_err());
         assert!(validate(pair("Review"), None, false).is_ok());
+        for count in [0, 33] {
+            assert!(validate(
+                Plan::MoveFiles {
+                    folder: None,
+                    count: Some(count)
+                },
+                None,
+                false
+            )
+            .is_err());
+        }
+        assert!(serde_json::from_str::<Plan>(
+            r#"{"kind":"move_files","folder":"Review","count":3,"undo":true}"#
+        )
+        .is_err());
     }
 
     #[test]
-    #[ignore = "Three Kie synthetic decisions. No file paths, account or OS access."]
+    #[ignore = "Four Kie synthetic decisions. No file paths, account or OS access."]
     fn live_core_surfaces() {
         assert!(std::env::var_os("CI").is_none());
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1428,7 +1450,37 @@ pub(super) mod tests {
                 .unwrap()
         };
         let obs = sample_observation();
-        let pair = ask("Move the two draft files into Review and then undo.", None);
+        let files = ask("Move the 15 screenshots into Review.", None);
+        let history = [
+            Turn {
+                role: "user".into(),
+                content: "Move selected files".into(),
+            },
+            Turn {
+                role: "assistant".into(),
+                content: "Verified local file move. Use window_action undo to restore the files."
+                    .into(),
+            },
+        ];
+        let undo = runtime
+            .block_on(plan_with_menu(
+                &cfg,
+                "Undo",
+                &history,
+                &ctx,
+                None,
+                None,
+                Menu::reference(Profile::Task),
+                true,
+                |_| {},
+            ))
+            .unwrap();
+        assert!(matches!(
+            undo,
+            Plan::WindowAction {
+                tool: WindowTool::Undo
+            }
+        ));
         let mail = ask(
             "Summarize the visible issues in an unsent email.",
             Some(&obs),
@@ -1439,11 +1491,13 @@ pub(super) mod tests {
         );
         eprintln!(
             "Kie synthetic proposals: {} {} {}",
-            pair.decision(),
+            files.decision(),
             mail.decision(),
             edit.decision()
         );
-        assert!(matches!(pair,Plan::MovePair{folder,undo:true} if folder=="Review"));
+        assert!(
+            matches!(files,Plan::MoveFiles{folder:Some(folder),count:Some(15)} if folder=="Review")
+        );
         assert!(matches!(mail, Plan::ReadWindow { .. }));
         assert!(matches!(
             edit,

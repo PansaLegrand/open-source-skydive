@@ -1118,6 +1118,43 @@ struct Selection {
     length: isize,
 }
 const CF_RANGE: u32 = 4;
+// No AXValue reads until the selected control and privacy metadata pass.
+fn field_metadata(editor: &CfOwned, w: &WindowInfo) -> Option<Vec<String>> {
+    let mut labels = vec![];
+    for key in [
+        "AXRole",
+        "AXSubrole",
+        "AXTitle",
+        "AXDescription",
+        "AXHelp",
+        "AXIdentifier",
+        "AXDOMIdentifier",
+        "AXPlaceholderValue",
+    ] {
+        match unsafe { ax_attr_result(editor.as_ptr(), key) } {
+            Ok(v) => labels.push(unsafe { cf_to_string(v.as_ptr()) }?),
+            Err(-25212 | AX_ERROR_ATTRIBUTE_UNSUPPORTED) => {}
+            _ => return None,
+        }
+    }
+    if let Some(label) = unsafe { ax_attr(editor.as_ptr(), "AXTitleUIElement") } {
+        if !identity(&label, w.pid) {
+            return None;
+        }
+        for key in ["AXTitle", "AXDescription"] {
+            if let Some(value) = text(&label, key) {
+                labels.push(value);
+            }
+        }
+    }
+    if labels.iter().any(|v| {
+        v.len() > 512 || v == "AXSecureTextField" || !crate::privacy::editable_context(w, &[v])
+    }) {
+        return None;
+    }
+    Some(labels)
+}
+
 fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::Snapshot)> {
     unsafe extern "C" {
         fn skydive_editor_pid(pages: bool) -> i32;
@@ -1130,7 +1167,8 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
         ) -> u64;
     }
     let pages = unsafe { skydive_editor_pid(true) } == w.pid as i32;
-    if !pages && unsafe { skydive_editor_pid(false) } != w.pid as i32 {
+    let textedit = unsafe { skydive_editor_pid(false) } == w.pid as i32;
+    if !crate::privacy::editable_context(w, &[]) {
         return None;
     }
     let root = check_scope(w, focus).ok()?;
@@ -1141,11 +1179,12 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
         Err(-25205) => pages,
         _ => false,
     };
-    if !unsaved
-        || !matches!(
-            unsafe { ax_attr_result(root.as_ptr(), "AXURL") },
-            Err(-25212 | -25205)
-        )
+    if (textedit || pages)
+        && (!unsaved
+            || !matches!(
+                unsafe { ax_attr_result(root.as_ptr(), "AXURL") },
+                Err(-25212 | -25205)
+            ))
     {
         return None;
     }
@@ -1156,7 +1195,10 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
     let editor = unsafe { ax_attr(app.as_ptr(), "AXFocusedUIElement") }?;
     if !prepare_ax(editor.as_ptr())
         || !identity(&editor, w.pid)
-        || text(&editor, "AXRole").as_deref() != Some("AXTextArea")
+        || !matches!(
+            text(&editor, "AXRole").as_deref(),
+            Some("AXTextArea" | "AXTextField" | "AXSearchField" | "AXComboBox")
+        )
         || text(&editor, "AXSubrole").as_deref() == Some("AXSecureTextField")
         || !unsafe { ax_attr(editor.as_ptr(), "AXWindow") }
             .is_some_and(|parent| same_node(&parent, &root))
@@ -1164,6 +1206,24 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
             == Some(false)
     {
         return None;
+    }
+    let metadata = field_metadata(&editor, w)?;
+    if !textedit && !pages {
+        let enabled = match unsafe { ax_attr_result(editor.as_ptr(), "AXEnabled") } {
+            Ok(flag) => (unsafe { cf_to_bool(flag.as_ptr()) }) == Some(true),
+            // Native NSTextView can omit AXEnabled. Require the writable
+            // selection pattern as well as actual keyboard focus at dispatch.
+            Err(AX_ERROR_ATTRIBUTE_UNSUPPORTED) => writable(&editor, "AXSelectedText").is_ok(),
+            _ => false,
+        };
+        if !enabled
+            || (focus
+                && unsafe {
+                    ax_attr(editor.as_ptr(), "AXFocused").and_then(|v| cf_to_bool(v.as_ptr()))
+                } != Some(true))
+        {
+            return None;
+        }
     }
     if pages {
         // A blank sidebar or header cannot stand in for the document body.
@@ -1176,7 +1236,19 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
             return None;
         }
     }
-    writable(&editor, "AXSelectedText").ok()?;
+    if writable(&editor, "AXSelectedText").is_err()
+        && (pages
+            || textedit
+            || !matches!(
+                text(&editor, "AXRole").as_deref(),
+                Some("AXTextField" | "AXTextArea" | "AXSearchField")
+            )
+            || writable(&editor, "AXValue").is_err()
+            || writable(&editor, "AXSelectedTextRange").is_err())
+    {
+        return None;
+    }
+
     let mut range = Selection::default();
     let p = editor.as_ptr();
     let snapshot = unsafe {
@@ -1205,6 +1277,9 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
                 return None;
             }
             token.hash(&mut key);
+        }
+        if !textedit && !pages {
+            metadata.hash(&mut key);
         }
         (w.pid, CFHash(root.as_ptr()), CFHash(p)).hash(&mut key);
         crate::buffer::Snapshot {
@@ -1293,10 +1368,34 @@ fn edit_buffer(
     if op.before != before || !op.allowed(w) {
         return Err(CHANGED);
     }
-    let value =
-        cf_str(&String::from_utf16(&op.replacement).map_err(|_| BLOCKED)?).ok_or(BLOCKED)?;
-    let key = writable(&node, "AXSelectedText")?;
-    if before.selection != op.range {
+    // Web text boxes may advertise AXSelectedText but ignore its setter.
+    // Choose exactly one write method from the field capabilities up front.
+    let scalar = matches!(
+        text(&node, "AXRole").as_deref(),
+        Some("AXTextField" | "AXSearchField")
+    ) || text(&node, "AXDOMIdentifier").is_some()
+        || unsafe { ax_attr(node.as_ptr(), "AXDOMClassList") }.is_some();
+    let selected = if scalar
+        && writable(&node, "AXValue").is_ok()
+        && writable(&node, "AXSelectedTextRange").is_ok()
+    {
+        None
+    } else {
+        writable(&node, "AXSelectedText").ok()
+    };
+    let whole = selected.is_none();
+    let key = match selected {
+        Some(key) => key,
+        None => writable(&node, "AXValue")?,
+    };
+    let expected = op.expected();
+    let data = if whole {
+        &expected.text
+    } else {
+        &op.replacement
+    };
+    let value = cf_str(&String::from_utf16(data).map_err(|_| BLOCKED)?).ok_or(BLOCKED)?;
+    if !whole && before.selection != op.range {
         let range = Selection {
             start: op.range.0 as isize,
             length: (op.range.1 - op.range.0) as isize,
@@ -1315,7 +1414,7 @@ fn edit_buffer(
     };
     if !same_node(&node, &fresh)
         || !before.matches(&current)
-        || current.selection != op.range
+        || current.selection != if whole { before.selection } else { op.range }
         || !active()
     {
         return Ok(None);
@@ -1323,9 +1422,61 @@ fn edit_buffer(
     unsafe {
         AXUIElementSetAttributeValue(node.as_ptr(), key.as_ptr(), value.as_ptr());
     }
-    Ok(read_buffer(w, true)
-        .as_ref()
-        .and_then(|after| op.verified(after)))
+    let deadline = Instant::now() + Duration::from_millis(700);
+    if whole {
+        let (next, after) = loop {
+            let Some((next, after)) = buffer_node(w, true) else {
+                return Ok(None);
+            };
+            if !same_node(&node, &next) || !active() {
+                return Ok(None);
+            }
+            if expected.matches(&after) {
+                break (next, after);
+            }
+            if !before.matches(&after) || Instant::now() >= deadline {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(35));
+        };
+        if expected.selection != after.selection {
+            let caret = Selection {
+                start: expected.selection.0 as isize,
+                length: 0,
+            };
+            let Some(value) = (unsafe {
+                CfOwned::from_create(AXValueCreate(CF_RANGE, (&raw const caret).cast()))
+            }) else {
+                return Ok(None);
+            };
+            let Ok(range_key) = writable(&next, "AXSelectedTextRange") else {
+                return Ok(None);
+            };
+            if !active() {
+                return Ok(None);
+            }
+            unsafe {
+                AXUIElementSetAttributeValue(next.as_ptr(), range_key.as_ptr(), value.as_ptr());
+            }
+        }
+    }
+    // Some remote AX providers publish the new value asynchronously.
+    // Only re-read. Never issue the replacement a second time.
+    loop {
+        let Some((again, after)) = buffer_node(w, true) else {
+            return Ok(None);
+        };
+        if !same_node(&node, &again) || !active() {
+            return Ok(None);
+        }
+        if let Some(result) = op.verified(&after) {
+            return Ok(Some(result));
+        }
+        if Instant::now() >= deadline || !expected.matches(&after) && !before.matches(&after) {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(35));
+    }
 }
 
 #[cfg(test)]

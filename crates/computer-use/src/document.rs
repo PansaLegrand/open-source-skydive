@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 /// A tab can be a new document without being a new window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DocumentId {
+    /// Zero only for inventoried, non-actionable background tabs.
     pub window: u64,
     /// Stable across focus changes and unique within the application instance.
     pub document: u64,
@@ -72,7 +73,12 @@ fn index(snapshot: &DocumentSnapshot) -> Result<BTreeMap<u64, &Editor>, Document
     }
     let mut entries = BTreeMap::new();
     for editor in &snapshot.editors {
-        if editor.id.window == 0 || editor.id.document == 0 {
+        if editor.id.document == 0
+            || (editor.id.window == 0
+                && (editor.editable
+                    || editor.origin != Origin::Unknown
+                    || snapshot.focused_editor == Some(editor.id)))
+        {
             return Err(DocumentIssue::Incomplete);
         }
         if entries.insert(editor.id.document, editor).is_some() {
@@ -122,7 +128,11 @@ pub fn verify_blank_document(
         {
             return Err(DocumentIssue::Stale);
         }
-        if observed.id != prior.id
+        // A previously visible sibling can become a hidden tab. Compare
+        // its stable document ID and complete fingerprint independently.
+        if (observed.id.window != 0
+            && prior.id.window != 0
+            && observed.id.window != prior.id.window)
             || observed.version != prior.version
             || observed.unsaved != prior.unsaved
             || observed.blank != prior.blank
@@ -139,7 +149,12 @@ pub fn verify_blank_document(
     if new.origin != Origin::CreatedBy(attempt.operation) {
         return Err(DocumentIssue::Unattributed);
     }
-    if !new.blank || !new.editable || !new.unsaved || after.focused_editor != Some(new.id) {
+    if new.id.window == 0
+        || !new.blank
+        || !new.editable
+        || !new.unsaved
+        || after.focused_editor != Some(new.id)
+    {
         return Err(DocumentIssue::WrongEditor);
     }
     Ok(new.id)
@@ -294,6 +309,27 @@ mod tests {
         assert_eq!(app.check(&before), Err(DocumentIssue::PriorWorkChanged));
     }
 
+    #[test]
+    fn saved_siblings_and_hidden_tabs_are_verified_by_document_id() {
+        let mut app = FakeDesktop::warm();
+        app.state.editors[0].unsaved = false;
+        app.state.editors[0].blank = false;
+        app.state.editors[0].editable = false;
+        let before = app.state.clone();
+        let tab = editor(SOURCE.window, 3);
+        app.state.editors[0].id.window = 0;
+        app.log.push(Action::New);
+        app.observe(Some(tab));
+        assert_eq!(app.check(&before), Ok(tab.id));
+        app.state.editors[0].unsaved = true;
+        assert_eq!(app.check(&before), Err(DocumentIssue::PriorWorkChanged));
+        app.state.editors[0].unsaved = false;
+        app.state.editors[0].version += 1;
+        assert_eq!(app.check(&before), Err(DocumentIssue::PriorWorkChanged));
+        app.state.editors[0].version -= 1;
+        app.state.editors[2].id.window = 0;
+        assert_eq!(app.check(&before), Err(DocumentIssue::Incomplete));
+    }
     #[test]
     fn incomplete_stale_or_wrong_scope_cannot_prove_safety() {
         let mut app = FakeDesktop::warm();

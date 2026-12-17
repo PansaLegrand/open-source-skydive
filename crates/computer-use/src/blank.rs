@@ -81,7 +81,7 @@ fn pages() -> &'static std::path::Path {
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
-    fn skydive_pages_inventory(pid: i32, buffer: *mut u64, capacity: i32) -> i32;
+    fn skydive_pages_inventory(pid: i32, buffer: *mut u64, capacity: i32, foreground: bool) -> i32;
     fn skydive_pages_blank(
         pid: i32,
         prior: *const u64,
@@ -94,9 +94,13 @@ unsafe extern "C" {
 
 #[cfg(target_os = "macos")]
 fn inventory(pid: u32) -> Option<Vec<Editor>> {
+    pages_inventory(pid, true)
+}
+#[cfg(target_os = "macos")]
+fn pages_inventory(pid: u32, foreground: bool) -> Option<Vec<Editor>> {
     let mut raw = [0u64; 32];
     // Four fixed words per document, no names, IDs or raw body text leave Swift.
-    let len = unsafe { skydive_pages_inventory(pid as i32, raw.as_mut_ptr(), 32) };
+    let len = unsafe { skydive_pages_inventory(pid as i32, raw.as_mut_ptr(), 32, foreground) };
     if !(0..=8).contains(&len) {
         return None;
     }
@@ -105,12 +109,12 @@ fn inventory(pid: u32) -> Option<Vec<Editor>> {
         .iter()
         .take(len as usize)
         .map(|&[document, window, version, blank]| {
-            (document != 0 && window != 0 && blank <= 1).then_some(Editor {
+            (document != 0 && blank <= 3).then_some(Editor {
                 id: DocumentId { document, window },
                 version,
                 origin: Origin::Unknown,
-                blank: blank == 1,
-                unsaved: true,
+                blank: blank & 1 != 0,
+                unsaved: blank & 2 == 0,
                 editable: false,
             })
         })
@@ -125,6 +129,11 @@ fn inventory(_: u32) -> Option<Vec<Editor>> {
     None
 }
 
+fn trace(stage: &str) {
+    if cfg!(debug_assertions) && std::env::var_os("SKY_ASSIST_TRACE").is_some() {
+        eprintln!("blank_check={stage}");
+    }
+}
 pub struct BlankDriver<F>(pub F);
 const STALE: &str = "The editor changed or creation access is missing. Nothing was created.";
 
@@ -151,12 +160,15 @@ impl<F: Fn() -> bool> InputActuator for BlankDriver<F> {
             baseline_revision: op.revision,
         };
         let Some(id) = dispatch(op, &valid)? else {
+            trace("target_readback_missing");
             return Ok(None);
         };
         let Some(mut editors) = inventory(op.pid) else {
+            trace("inventory_unavailable");
             return Ok(None);
         };
         let Some(new) = editors.iter_mut().find(|e| e.id == id) else {
+            trace("window_or_document_changed");
             return Ok(None);
         };
         if !valid() {
@@ -170,7 +182,11 @@ impl<F: Fn() -> bool> InputActuator for BlankDriver<F> {
             editors,
             ..before.clone()
         };
-        Ok(verify_blank_document(&attempt, &before, &after).ok())
+        let outcome = verify_blank_document(&attempt, &before, &after);
+        if outcome.is_err() {
+            trace("prior_or_new_editor_mismatch");
+        }
+        Ok(outcome.ok())
     }
 }
 
@@ -196,7 +212,14 @@ fn dispatch(op: &NewBlank, current: &dyn Fn() -> bool) -> Result<Option<Document
     let expected: Vec<u64> = op
         .prior
         .iter()
-        .flat_map(|e| [e.id.document, e.id.window, e.version, u64::from(e.blank)])
+        .flat_map(|e| {
+            [
+                e.id.document,
+                e.id.window,
+                e.version,
+                u64::from(e.blank) | (u64::from(!e.unsaved) << 1),
+            ]
+        })
         .collect();
     // SAFETY: no retained pointers, synchronous callback before the only mutation.
     match unsafe {
@@ -211,25 +234,33 @@ fn dispatch(op: &NewBlank, current: &dyn Fn() -> bool) -> Result<Option<Document
     } {
         0 => return Err(STALE),
         2 if token != 0 => {}
-        _ => return Ok(None),
+        _ => {
+            trace("create_reply_unverified");
+            return Ok(None);
+        }
     }
     let focused = || {
         crate::list_windows()
             .into_iter()
             .find(|w| w.pid == pid && w.is_focused)
     };
-    Ok(focused()
-        .filter(|w| {
-            // Pages exposes an AXPage with a focused body editor. Check
-            // it against this window's independently read unsaved body.
-            crate::macos::actions::verify_pages_body(w, &current).is_some()
-                && focused().as_ref() == Some(w)
+    let start = Instant::now();
+    while current() && start.elapsed() < Duration::from_secs(3) {
+        if let Some(w) = focused() {
+            if crate::macos::actions::verify_pages_body(&w, &current).is_some()
+                && focused().as_ref() == Some(&w)
                 && current()
-        })
-        .map(|w| DocumentId {
-            window: w.id,
-            document: token,
-        }))
+            {
+                return Ok(Some(DocumentId {
+                    window: w.id,
+                    document: token,
+                }));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(65));
+    }
+    trace("body_unavailable");
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -289,4 +320,65 @@ fn pages_body_readback() {
         crate::frontmost_bundle_pid(pages()) == Some(op.pid)
     })
     .expect("No matching, settable body");
+}
+
+/// Read-only development observer. It never issues New or controls focus.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "Run only with two disposable Pages documents and a separate launcher"]
+fn pages_warm_observer() {
+    unsafe extern "C" {
+        fn skydive_editor_pid(pages: bool) -> i32;
+    }
+    assert!(std::env::var_os("CI").is_none());
+    let pid = u32::try_from(unsafe { skydive_editor_pid(true) })
+        .ok()
+        .filter(|n| *n != 0)
+        .expect("Start Pages first");
+    let before = pages_inventory(pid, false).expect("Pages inventory unavailable");
+    assert_eq!(before.len(), 2, "Requires exactly two prior documents");
+    assert!(
+        before.iter().all(|d| d.blank),
+        "Use blank disposable documents"
+    );
+    println!(
+        "warm_baseline=2 saved={} hidden={}",
+        before.iter().filter(|e| !e.unsaved).count(),
+        before.iter().filter(|e| e.id.window == 0).count()
+    );
+    let start = Instant::now();
+    let mut verified = None;
+    while start.elapsed() < Duration::from_secs(300) {
+        std::thread::sleep(Duration::from_millis(550));
+        assert_eq!(unsafe { skydive_editor_pid(true) }, pid as i32);
+        let Some(after) = pages_inventory(pid, false) else {
+            continue;
+        };
+        for prior in &before {
+            assert!(
+                after.iter().any(|e| e.id.document == prior.id.document
+                    && e.version == prior.version
+                    && e.blank == prior.blank
+                    && e.unsaved == prior.unsaved),
+                "Prior work changed"
+            );
+        }
+        if after.len() == 2 {
+            assert!(verified.is_none(), "New document disappeared");
+            continue;
+        }
+        assert_eq!(after.len(), 3);
+        let new = after
+            .iter()
+            .find(|e| before.iter().all(|p| p.id.document != e.id.document))
+            .unwrap();
+        assert!(new.unsaved && new.blank && new.id.window != 0);
+        if let Some(id) = verified {
+            assert_eq!(id, new.id);
+            println!("warm_after=3 added=1 preserved=2 unsaved_blank=true");
+            return;
+        }
+        verified = Some(new.id);
+    }
+    panic!("No verified new document during observation");
 }

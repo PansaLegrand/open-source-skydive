@@ -52,7 +52,7 @@ Keep live LLM work on Kie.ai during core qualification. The provider comparisons
 
 ## Core parity and latency
 
-Keep Stages 1–5 frozen until A–D pass. Current work targets the [physical workload](benchmarks/core/README.md) and the [parity checks](docs/benchmarks.md#proposal-time-consent). Test final spoken requests and typed requests against identical post-proposal approval, edit, interruption and readback cases. The [Kie latency trial](docs/benchmarks.md#kie-latency-and-target-tracking) passed six synthetic decisions on Astra low with long delays. Keep the default unchanged. [ ] Repeat on held-out windows with moving controls and measure end-to-end p95 against the two-second goal.
+Keep Stages 1–5 frozen until A–D pass. [Current implementation checks](docs/benchmarks.md#general-desktop-primitives) cover focused text fields, file batches, early frame review and Pages startup. [ ] Measure first-mark latency, test New Outlook and other WebView2 editors on Windows, and complete spoken B10 and the Finder takeover trial. No physical trial credit comes from these developer checks. Current work targets the [physical workload](benchmarks/core/README.md) and the [parity checks](docs/benchmarks.md#proposal-time-consent). Test final spoken requests and typed requests against identical post-proposal approval, edit, interruption and readback cases. The [Kie latency trial](docs/benchmarks.md#kie-latency-and-target-tracking) passed six synthetic decisions on Astra low with long delays. Keep the default unchanged. [ ] Repeat on held-out windows with moving controls and measure end-to-end p95 against the two-second goal.
 
 ## Next commits in order
 
@@ -162,7 +162,7 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 ## TODOs for human and hardware review
 
-- [ ] **Core parity trials.** Use a [fresh test workspace in the current login](docs/desktop-preview.md#testing-in-your-current-login). One typed cold Pages request and an unsaved TextEdit agenda passed in development. A warm Pages attempt remained uncertain. Verify multiple prior documents, Safari Settings, live Pages ranges, Mail without delivery, two-file recovery and physical takeover against the [paired tasks](benchmarks/core/tasks.mjs). Twenty-five of the 125 Mac assignments require Word or PowerPoint. This host lacks those apps. The other 100 still need independent observers and appropriate setup.
+- [ ] **Core parity trials.** Use a [fresh test workspace in the current login](docs/desktop-preview.md#testing-in-your-current-login). One typed cold Pages request and an unsaved TextEdit agenda passed in development. Typed warm creation passed with two prior tabs and with a saved sibling after an earlier refusal and uncertain readback. [Repeat the live checks](docs/desktop-preview.md#spoken-and-physical-checks) with speech, nonempty prior work and physical takeover. Verify Safari Settings, live Pages ranges, Mail without delivery and batch recovery against the [paired tasks](benchmarks/core/tasks.mjs). Twenty-five of the 125 Mac assignments require Word or PowerPoint. This host lacks those apps. The other 100 still need independent observers and appropriate setup.
 - [ ] **Windows qualification.** Hosted Windows CI passed with the formatting fix on 7fcd4f3. On a physical Windows 11 device test submenu ownership, UIA tab changes, cold Notepad redirection, Word and classic Outlook. [Test evidence](docs/benchmarks.md#core-parity-across-applications) remains separate from the 250 real observations.
 
 
@@ -298,7 +298,7 @@ Ship a signed and notarized Mac app and signed Windows installer with one clear 
 | Stage | Code available for testing | Outstanding qualification |
 |---|---|---|
 | 1 | Local voice output, sound interruption, multilingual Whisper and opt-in frame change streams | Human barge-in, echo, spoken redirection, p95 timing, Windows hardware and realtime adapters |
-| 2 | Native single-file move card, protected receipt, recovery and Undo, private handoff | General supervised transactions, private data isolation and full B09 recovery |
+| 2 | Native file move review for 1–32 files, protected receipt, recovery and Undo, private handoff | General supervised transactions, private data isolation and full B09 recovery |
 | 3 | OS credential storage, verified download, managed local worker and gated signing scripts | Real local model, distribution identities, notarization, clean installation and rollback |
 | 4 | [Independent scorer](benchmarks/leaderboard/README.md) and stricter paired ledger | Actual evaluator runs, independent reproduction and publication |
 | 5 | One-tab DOM excerpt, loopback MCP resource reader and local Skill templates | Real extension installations, verified DOM actions, broader MCP tools and multi-step reusable routines |

@@ -661,6 +661,7 @@ impl Host {
                             | WindowTool::Toggle { .. }
                             | WindowTool::SelectTab { .. }
                     ) {
+                        s.reviews.file_undo = None;
                         s.reviews.undo = undo_after;
                     }
                     let receipt = format!("Verified {caption}.");

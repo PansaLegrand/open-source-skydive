@@ -989,18 +989,18 @@ test(journeys.retireReview,async t=>{
   }
 });
 
-test("A spoken pair move submits only the current turn to native file review",async t=>{
+test("A spoken file move submits only the current turn to native file review",async t=>{
   const f=await fixture(t);
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
-  await f.speak("Move the two draft files into Review and then undo.");
+  await f.speak("Move the fifteen screenshots into Review.");
   await f.button("Plan in Reports").click();
   await eventually(()=>f.plans.length===1);
-  await f.deliver(0,{plan:{kind:"move_pair",folder:"Review",undo:true}});
+  await f.deliver(0,{plan:{kind:"move_files",folder:"Review",count:15}});
   assert.equal(f.effects.length,0);
-  await f.button("Choose two files").click();
+  await f.button("Choose files").click();
   await eventually(()=>f.effects.length===1);
-  assert.deepEqual(f.effects,[{command:"organize_file",args:{expected:f.plans[0].id,choice:"pair"}}]);
+  assert.deepEqual(f.effects,[{command:"organize_file",args:{expected:f.plans[0].id,choice:"proposed"}}]);
 });
 test("An excerpt can open a separate destination review without another planner call",async t=>{
   for(const [label,destination] of [["Mail","mail"],["Pages","pages"],["TextEdit","note"]]){
@@ -1026,4 +1026,31 @@ test("an explicitly open composer can type with the native symbol installed", as
   assert.equal(f.plans[0].args.image,null);
   await f.deliver(0,{plan:{kind:"answer",text:"Trial stopped."}});
   assert.equal(f.effects.length,0);
+});
+
+test("local sparse review can request labels without authorizing a frame",async t=>{
+  for (const image of [true,false]){
+    const f=await fixture(t);
+    await f.submit("Show me the layout.");
+    const id=f.plans[0].id;
+    await f.deliver(0,{plan:{kind:"read_window",source:"frame"},review:{kind:"frame",local_scope:"task",target:"Canvas",detail:"Nothing shared."}});
+    assert.equal(f.plans.length,1);
+    await f.button(image?"Share one image":"Continue without image").click();
+    await eventually(()=>f.plans.length===2);
+    assert.equal(f.plans[1].args.reviewTurn,id);
+    assert.equal(f.plans[1].args.labelsOnly,image?undefined:true);
+    assert.equal(f.plans[1].args.image,null);
+    await f.deliver(1,{plan:{kind:"answer",text:"Result."}});
+    assert.equal(f.effects.length+f.starts.length,0);
+  }
+});
+
+test("Undo after a file move uses a new host review, not a window shortcut",async t=>{
+  const f=await fixture(t);
+  await f.submit("Undo");
+  await f.deliver(0,{plan:{kind:"window_action",tool:{operation:"undo"}},automatic:"file_review"});
+  assert.equal(f.effects.length+f.starts.length,0);
+  await f.button("Review Undo").click();
+  await eventually(()=>f.effects.length===1);
+  assert.deepEqual(f.effects[0],{command:"organize_file",args:{expected:f.plans[0].id,choice:"proposed"}});
 });
