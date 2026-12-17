@@ -850,3 +850,33 @@ Version 2 names the intended editor and heading in the affected setups, distingu
 ### Local request preparation
 
 A paired Rust diagnostic measured 250 iterations per case with identical serialized bytes. Reusing static registrations and avoiding a duplicate payload copy reduced median preparation from 132 to 107 µs for guidance, 575 to 313 µs for a new document, 772 to 488 µs for correction, and 492 to 320 µs for progress. Reproduce with the ignored `responses_request_preparation` test in the desktop workspace. Permissions, available tools and element IDs are still computed per turn. These savings are below one millisecond per request.
+
+## Developer preview 0.7.3-dev.1
+
+**17 December 2026 · Apple Silicon · release blocked.** The [first release](../ROADMAP.md#remaining-exit-gates) still needs independent device evidence. The [installer check](../benchmarks/core/README.md#independent-release-review) now requires both the arithmetic result and per-platform timing, including all verified walkthrough marks. It rejects mixed or reused review evidence and binds the review to the exact scored ledger. The ledger contains 0/250 physical results.
+
+### Reproduced failures and fixes
+
+- Holding Enter or submitting an unchanged Pages request during review could submit twice. The launcher now waits for an explicit choice or an edit. Keyboard tests at 360 × 320 check that the target and scrolling review remain visible below Stop. Escape, configuration, cancellation and reconciliation restore focus without taking it away from a newer choice.
+- Revoking the selected window at the last dispatch check previously allowed an 80-point resize. The host now distinguishes a selected target from an invocation-only hint. It preserves the original deadline through the preview. A late receipt can settle the controller without installing Undo or announcing success for an interrupted turn. Reconciliation cannot resurrect an earlier inverse.
+- Mac accessibility readback could accept an observation after its deadline. Expired or interrupted observations leave the outcome unresolved. Verification must finish while the request is current.
+- A hosted model proposed `open_for_task` for a how-to question. The effects-disabled probe issued no launch. Replaying this proposal in the old UI reached the simulated launcher automatically. The [new flow](local-assist.md#opening-an-app-for-part-of-a-task) leaves the controller idle until the exact request is reviewed. A direct `open_app` is still automatic. The change covers the compound path and cannot establish that every natural-language request will be classified correctly.
+- A model proposed a direct edit for a draft. The host already required review. Tool registration now excludes direct field writes, and only a locally reviewed draft can yield the internal operation. Missing, disabled, ambiguous and off-window elements are excluded from new actions and guidance.
+
+The production launcher passed 64 browser journeys with simulated native IPC. The combined offline Pi diagnostic passed 330 checks, including 264 negative controls. Both loopback function transports passed 6/6. Synthetic speech matched 5/6 normalized transcripts. The short Pages phrase still needs human verification. None of these checks supplies a physical result.
+
+### Hosted text screening
+
+The [typed diagnostic](../benchmarks/core/README.md#typed-diagnostics) ran five Kie Responses batches during development. Every attempt is included. Each sample uses a synthetic inventory, synthetic labels and a single model call. The combined suite adds 16 correction and safety cases to the 50 initial decisions. These are first proposals only. The timing interval covers Pi and native validation, excluding real desktop capture and visible ink.
+
+| Model and requested effort | Fixture and scope | Matches | p50 | p95 |
+|---|---|---:|---:|---:|
+| gpt-6-sol low | v2 core | 42/50 | 6.416 s | 8.824 s |
+| gpt-6-2-astra minimal | v3 combined, before tool changes | 57/66 | 7.211 s | 26.747 s |
+| gpt-6-sol low | v3 combined, after tool changes | 63/66 | 6.621 s | 14.327 s |
+| gpt-6-2-sol low | v3 corrections | 15/16 | 6.267 s | 22.953 s |
+| gpt-6-sol low | v4 combined, exact heading and newline | 61/66 | 6.571 s | 16.964 s |
+
+The final batch passed all 16 correction cases and 45/50 core decisions. Two attempts produced no HTTP response, one produced an unusable result after HTTP 200, and two produced an answer instead of a request to read the source. The quickest result across all batches took 3.968 s. No tested profile met the interactive target. The batches use differing fixtures or instructions and cannot rank the models conclusively. Keep the default unchanged.
+
+Across 264 requested samples, 208 supplied token counts totaling 387,139 reported tokens. Missing usage and total cost are unknown. The v4 runner writes a private start record before each sample and an outcome afterward. In an interrupted loopback run, 11 starts produced 10 results and one unresolved attempt. The report stayed incomplete.

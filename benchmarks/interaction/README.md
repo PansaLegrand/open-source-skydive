@@ -8,6 +8,10 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 
 | User behavior | What must hold |
 |---|---|
+| Hold Enter while a typed request is pending | One proposal. Keyboard Stop retires it. A late answer cannot reopen the review or steal focus from another control. |
+| Press Enter again on an unchanged Pages request at review | Keep the existing choice. Cancel returns to the draft. Only a new explicit approval can continue an edited request. |
+| Open Settings by keyboard without a microphone or model | Keep a visible focus ring in forced colors. Escape clears the key form. Connecting through simulated IPC returns to the unsent draft. |
+| Read a long proposed edit in a 360 × 320 viewport | Tab to the text, scroll to the last line with End, inspect the named decision and cancel with Escape. Keep Stop visible above the payload. |
 | Type `open a new doc in pages` against cold and warm simulated inventories | One review and one native creation request. A repeated click cannot create a second draft. Preserve both warm documents. |
 | Find the second report and correct to Blue after the list reverses | Show Beige in row two and Blue in row four without selecting either. Stop the first selection preview. A late completion must leave the fresh preview intact. |
 | Request a wider TextEdit window from Finder, then Undo | The host offers one local window change. Approve the named target without picking a window or supplying its ID. Preview the resize, then restore the original frame and preserve text. |
@@ -30,6 +34,7 @@ Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chr
 | Ask for two changes | Automatic second start only after verified readback. |
 | Double-click submit | No duplicate request and no action after Stop. |
 | Ask to open an app | One launch and no confirmation dialog. |
+| A question or compound task yields a proposed launch | Require the host’s review flag and a single **Open** choice bound to the unchanged request. Reject automatic, stale and repeated clicks. Sharing the opened window requires a separate decision. |
 | Ask for guidance | No execution request. |
 | Missing native dispatch eligibility | No action even with a valid-looking proposal. |
 | Stop before the first action settles | A stale completion cannot continue. |

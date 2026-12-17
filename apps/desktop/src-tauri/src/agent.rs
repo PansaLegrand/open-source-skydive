@@ -624,5 +624,5 @@ fn uploaded_jpegs_never_inherit_observation_badges() {
     assert_eq!(Image::Scoped(bytes, &marks).badges(), marks);
 }
 
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 mod typed;

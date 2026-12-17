@@ -6,7 +6,7 @@ import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile, testBinary } from "./planner.mjs";
-import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview, piTransport } from "./results.mjs";
+import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview, piTransport, typedDiagnostic } from "./results.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 process.chdir(root);
@@ -78,6 +78,8 @@ const manifest = ["--manifest-path", "apps/desktop/src-tauri/Cargo.toml"];
 run("javascript", "offline", process.execPath, [process.env.npm_execpath,"test"], javascript);
 run("core", "offline", "cargo", ["test","--locked"], output => rust(output, required.core));
 run("desktop", "offline", "cargo", ["test","--locked", ...manifest], output => rust(output, required.desktop));
+run("typed","offline planner with synthetic inputs",process.execPath,
+  ["benchmarks/core/typed/run.mjs","--suite","combined"], output=>typedDiagnostic(output, report.commit));
 run("webview", "effects disabled", process.execPath, [process.env.npm_execpath,"run","test:desktop"],
   webview);
 run("pi", "WebView, loopback Responses", process.execPath, ["benchmarks/pi/run.mjs"], piTransport);

@@ -68,6 +68,9 @@ enum InterruptAt {
     FocusPreview,
     FocusReceipt,
     ScopeChange,
+    ScopeLost,
+    ScopeLostAfterWrite,
+    TakeoverAfterWrite,
     AwaitingReceipt,
 }
 
@@ -175,15 +178,11 @@ impl Trial {
 
     fn perform(&mut self, reply: ProposalReply, interrupt: InterruptAt) -> Answer<String> {
         assert_eq!(reply.automatic, Some(routine::Automatic::Window));
-        let guard = Guard::new();
-        let generation = guard.gate.generation();
-        let (intent, token, scope, activation) = {
+        let (intent, token, scope, activation, guard) = {
             let mut s = lock_session(&self.rt);
-            let activation = s
-                .reviews
-                .pending_tool
-                .as_ref()
-                .and_then(|p| p.activation.clone());
+            let pending = s.reviews.pending_tool.as_ref();
+            let guard = Guard::new(pending);
+            let activation = pending.and_then(|p| p.activation.clone());
             let intent = s.take_tool(reply.id, None)?;
             assert!(s.take_tool(reply.id, None).is_err());
             let scope = s.scope().unwrap();
@@ -192,8 +191,9 @@ impl Trial {
                 guard: guard.clone(),
                 token,
             });
-            (intent, token, scope, activation)
+            (intent, token, scope, activation, guard)
         };
+        let generation = guard.gate.generation();
         if let Some((proof, priority)) = activation {
             self.desktop
                 .backend
@@ -248,6 +248,7 @@ impl Trial {
                 .unwrap()
                 .revision = s.execution.revision + 1;
             dispatch::Step {
+                target: dispatch::Target::bind(&s, window.clone(), None)?,
                 intent,
                 action: SemanticAction { window, op },
                 caption,
@@ -264,6 +265,11 @@ impl Trial {
             lock_session(&self.rt).target.selected_window =
                 Some(Scope::from(&self.desktop.backend.observations[2].window));
         }
+        if interrupt == InterruptAt::ScopeLost {
+            let mut s = lock_session(&self.rt);
+            s.target.selected_window = None;
+            s.target.last_observation = None;
+        }
         let result = step.dispatch(
             &self.rt,
             token,
@@ -273,6 +279,14 @@ impl Trial {
             |permit, active| {
                 assert!(active());
                 let receipt = self.desktop.execute(permit);
+                if interrupt == InterruptAt::ScopeLostAfterWrite {
+                    let mut s = lock_session(&self.rt);
+                    s.target.selected_window = None;
+                    s.target.last_observation = None;
+                }
+                if interrupt == InterruptAt::TakeoverAfterWrite {
+                    guard.gate.interrupt(Interrupt::Mouse);
+                }
                 if interrupt == InterruptAt::AwaitingReceipt {
                     let mut s = lock_session(&self.rt);
                     s.stop_all();
@@ -518,4 +532,65 @@ async fn preview_takeover_late_stop_and_missing_focus_receipt_never_issue_resize
         assert_eq!(s.controller_status().1.is_some(), case == 2);
         assert!(s.reviews.undo.is_none());
     }
+}
+
+#[tokio::test]
+async fn losing_selected_scope_is_not_an_invocation_only_grant() {
+    let mut trial = Trial::new();
+    trial.choose(1);
+    let before = trial.desktop.windows();
+    let result = trial.act(
+        "Wider",
+        WindowTool::Wider { app: None },
+        InterruptAt::ScopeLost,
+    );
+    assert_eq!(result, Err(CHANGED));
+    assert!(trial.desktop.issued.is_empty());
+    assert_eq!(trial.desktop.windows(), before);
+}
+
+#[tokio::test]
+async fn a_retired_receipt_cannot_publish_a_success_or_an_inverse() {
+    for interrupt in [
+        InterruptAt::TakeoverAfterWrite,
+        InterruptAt::ScopeLostAfterWrite,
+    ] {
+        let mut trial = Trial::new();
+        trial.choose(1);
+        let result = trial.act("Wider", WindowTool::Wider { app: None }, interrupt);
+        assert_eq!(trial.desktop.issued.len(), 1);
+        assert_eq!(trial.desktop.windows()[1].bounds.width, 660.);
+        assert!(result.is_err(), "reported stale result {result:?}");
+        let s = lock_session(&trial.rt);
+        assert!(s.reviews.undo.is_none());
+        assert_eq!(s.controller_status(), ("idle", None));
+        assert!(!s.history.last().unwrap().content.contains("Verified"));
+    }
+}
+
+#[tokio::test]
+async fn reconciling_a_missing_result_cannot_revive_an_earlier_undo() {
+    let mut trial = Trial::new();
+    trial.choose(1);
+    let widen = WindowTool::Wider { app: None };
+    trial
+        .act("Wider", widen.clone(), InterruptAt::None)
+        .unwrap();
+    assert!(lock_session(&trial.rt).reviews.undo.is_some());
+    trial.desktop.lose_readback = true;
+    assert!(trial.act("Wider again", widen, InterruptAt::None).is_err());
+    let id = *trial.desktop.issued.last().unwrap();
+    {
+        let mut s = lock_session(&trial.rt);
+        assert_eq!(s.controller_status(), ("pending_reconciliation", Some(id)));
+        s.reconcile(id).unwrap();
+    }
+    // The person returns to the earlier width independently. Geometry
+    // matching the first receipt cannot restore authority consumed by a later change.
+    trial.desktop.lose_readback = false;
+    trial.desktop.backend.observations[1].window.bounds.width = 660.;
+    let result = trial.act("Undo", WindowTool::Undo, InterruptAt::None);
+    assert!(result.is_err(), "replayed a stale inverse {result:?}");
+    assert_eq!(trial.desktop.issued.len(), 2);
+    assert_eq!(trial.desktop.windows()[1].bounds.width, 660.);
 }

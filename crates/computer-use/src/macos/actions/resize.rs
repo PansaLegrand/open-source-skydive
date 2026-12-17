@@ -35,24 +35,29 @@ pub(super) fn set_width(
         return Err(CHANGED);
     }
     post(&root, &key, &value, current, || {
-        let w = list_windows(std::process::id())
-            .into_iter()
-            .find(|w| w.id == window.id && w.pid == window.pid && w.title == window.title)?;
+        let w = list_windows(std::process::id()).into_iter().find(|w| {
+            w.is_focused
+                && w.id == window.id
+                && w.pid == window.pid
+                && w.app_name == window.app_name
+                && w.title == window.title
+        })?;
         let readback = ax_root(&w)?;
         if !same_node(&root, &readback) {
             return None;
         }
         let bounds = unsafe { ax_bounds(readback.as_ptr()) }?;
-        if w.bounds != bounds {
-            return None;
-        }
-        Some(
-            bounds
-                == Rect {
-                    width: size.width,
-                    ..before
-                },
-        )
+        let expected = Rect {
+            width: size.width,
+            ..before
+        };
+        // CoreGraphics and AX can publish the new geometry in different
+        // frames. A clamped or unchanged width remains inconclusive.
+        Some(if w.bounds == expected && bounds == expected {
+            Attribute::Applied
+        } else {
+            Attribute::Pending
+        })
     })
 }
 

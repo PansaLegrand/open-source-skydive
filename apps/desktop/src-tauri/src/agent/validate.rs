@@ -178,7 +178,14 @@ pub fn validate_with_context(
             return Ok(plan);
         }
     }
-    let known = |id: &str| observation.is_some_and(|obs| unique_element(obs, id).is_some());
+    let known = |id: &str| {
+        observation.is_some_and(|obs| {
+            obs.semantic_available
+                && unique_element(obs, id).is_some_and(|el| {
+                    el.enabled && el.bounds.is_valid() && el.bounds.intersects(obs.window.bounds)
+                })
+        })
+    };
 
     let validated = match plan {
         Plan::MoveFiles { folder, count } => {

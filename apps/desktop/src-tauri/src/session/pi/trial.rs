@@ -43,26 +43,60 @@ pub(crate) fn usage(value: &serde_json::Value) {
     }
 }
 
+// The test harness runs one request at a time per child process. Report
+// only aggregate metering and transport codes, never provider content.
+#[cfg(test)]
+pub(crate) fn typed_start(effort: Option<&str>) -> Answer<()> {
+    TRIAL.set(Mutex::new(None)).map_err(|_| FAILED)?;
+    if let Some(value) = effort {
+        EFFORT
+            .set(match value {
+                "low" => "low",
+                "minimal" => "minimal",
+                _ => return Err(FAILED),
+            })
+            .map_err(|_| FAILED)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn typed_receipt() -> serde_json::Value {
+    let take = |c: &AtomicUsize| c.swap(0, Ordering::Relaxed);
+    let status = take(&STATUS);
+    let measured = take(&METERED);
+    let tokens = take(&TOKENS);
+    serde_json::json!({"status":(status!=0).then_some(status),
+        "tokens":(measured==1).then_some(tokens), "heartbeats":take(&HEARTBEATS)})
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Suite {
+    Full,
+    Pair,
+    Pages,
+    Report,
+}
+
 struct Trial {
     settings: Settings,
     native_tools: bool,
     image: String,
     calls: AtomicUsize,
-    limit: usize,
-    report: bool,
+    suite: Suite,
     show: bool,
 }
 
 // Called before main drops provider variables, and only with the explicit
 // benchmark switch. Normal smoke and ordinary launches cannot enter this mode.
 pub(crate) fn prepare(live: bool, report: bool) -> Answer<()> {
-    let limit = if report {
-        4
+    let suite = if report {
+        Suite::Report
     } else {
-        match std::env::var("SKY_PI_TRIAL_LIMIT").as_deref() {
-            Ok("8") => 8,
-            Ok("2") => 2,
-            Ok("1") => 1,
+        match std::env::var("SKY_PI_TRIAL_SCOPE").as_deref() {
+            Ok("full") => Suite::Full,
+            Ok("pair") => Suite::Pair,
+            Ok("pages") => Suite::Pages,
             _ => return Err(FAILED),
         }
     };
@@ -116,8 +150,7 @@ pub(crate) fn prepare(live: bool, report: bool) -> Answer<()> {
         .set(Mutex::new(Some(Trial {
             native_tools: live || settings.model == "loopback-functions",
             settings,
-            limit,
-            report,
+            suite,
             show: !live && std::env::var("SKY_SHOW_REPORT").as_deref() == Ok("1"),
             image,
             calls: AtomicUsize::new(0),
@@ -297,9 +330,9 @@ impl Trial {
         let ask = |query: String, menu: agent::Menu, _| {
             let (context, frame) = (&context, frame.as_ref());
             async move {
-                // Charge at most one attempt per turn or three for the two inspections.
+                // Detect duplicate inference. The conditional case has two explicit inspections.
                 let n = self.calls.load(Ordering::Relaxed);
-                if n >= self.limit || n - start >= if controls { 3 } else { 1 } {
+                if n - start >= if controls { 3 } else { 1 } {
                     return Err(FAILED);
                 }
                 self.calls.fetch_add(1, Ordering::Relaxed);
@@ -397,12 +430,12 @@ pub(super) async fn run(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
     let Some(trial) = state.lock().map_err(|_| FAILED)?.take() else {
         return Ok(());
     };
-    if trial.report {
+    if trial.suite == Suite::Report {
         return super::report::run(rt, app, id, trial.settings, trial.show).await;
     }
     let mut history = Vec::new();
     let mut passed = 0;
-    let pair = trial.limit == 2;
+    let pair = trial.suite == Suite::Pair;
     if pair {
         history.push(Turn {
             role: "user".into(),
@@ -413,7 +446,7 @@ pub(super) async fn run(rt: &Runtime, app: &AppHandle, id: u64) -> Answer<()> {
             content: "Guided observed Red Report. The same item now has ID row3.".into(),
         });
     }
-    let cases = if trial.limit == 1 {
+    let cases = if trial.suite == Suite::Pages {
         &[Case::Pages][..]
     } else if pair {
         &[Case::Correct, Case::Select][..]

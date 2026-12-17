@@ -4,6 +4,8 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { journeys } from "./cases.mjs";
 import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typed-desktop.mjs";
+import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
+import { launchReview } from "./launch-review.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
@@ -39,7 +41,7 @@ async function eventually(condition) {
 async function fixture(t, permission=true, previous=null, symbol=false, desktop=null) {
   const page = await browser.newPage({viewport:{width:610,height:720}});
   page.setDefaultTimeout(3500);
-  const errors=[], plans=[], starts=[], permissions=[], effects=[];
+  const errors=[], plans=[], starts=[], permissions=[], effects=[], launches=[];
   const state={turn_id:1, selected_window:permission && !previous && !desktop ? win : null, previous_window:previous, model:"Offline test planner", planner_connected:true,
     capabilities:{platform:"macos",accessibility:permission,global_stop:permission,screen_capture:permission,overlay:true,window_listing:true},
     voice_engine:"Whisper Base",listening:false, assisting:false, controller_state:"idle", active_mark_count:0};
@@ -74,6 +76,14 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
       case "expand_launcher": return;
       case "shell_ready": return {symbol, open:true};
       case "is_smoke": return false;
+      case "configure":
+        if (!desktop?.configure) {
+          errors.push("Unexpected configuration");
+          throw Error("Unexpected configuration");
+        }
+        Object.assign(state,desktop.configure(args.config));
+        retire();
+        return {...state};
       case "session_status": return {...state};
       case "live_status": return {active:false,configured:false};
       case "list_desktop_windows": return permission ? desktop?.windows ?? [win] : [];
@@ -180,8 +190,11 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
       }
       case "apply_proposal": {
         if (args.id!==state.turn_id) errors.push("Stale launch");
+        launches.push(args);
         effects.push(args.id);
         const step=plans.find(p=>p.id===args.id);
+        if (step?.answer?.plan.kind!=="open_for_task" && Object.keys(args).join()!=="id")
+          errors.push("A simple launch sent additional data");
         const draft=desktop ? desktop.apply(step) : state.nextDraft;
         if (step?.answer?.automatic==="blank" && draft) {
           state.previous_window=draft;
@@ -272,11 +285,15 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
     else await button("Share text only").waitFor();
     return turn;
   }
-  return {state,page,plans,starts,permissions,effects,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,eventually,
+  return {state,page,plans,starts,permissions,effects,launches,audio,edits,choices,pi,notify,input,button,submit,deliver,request,complete,retire,speak,eventually,
     stopped:async()=>eventually(()=>stops>0)};
 }
 
 const desktopFixture=(t,desktop)=>fixture(t,true,null,false,desktop);
+test(journeys.keyboardReview,t=>keyboardReview(t,fixture));
+test(journeys.keyboardStop,t=>keyboardStop(t,fixture));
+test(journeys.keyboardSetup,t=>keyboardSetup(t,fixture));
+test(journeys.keyboardPayload,t=>keyboardPayload(t,fixture));
 test(journeys.typedColdPages,t=>typedBlank(t,desktopFixture,false));
 test(journeys.typedWarmPages,t=>typedBlank(t,desktopFixture,true));
 test(journeys.typedCorrection,t=>typedCorrection(t,desktopFixture));
@@ -367,12 +384,14 @@ test(journeys.doubleClick,async t=>{
   assert.equal(f.starts.length,0);
 });
 
+test(journeys.launchReview,t=>launchReview(t,fixture));
 test(journeys.launch,async t=>{
   const f=await fixture(t);
   await f.submit("Bring up my browser");
   await f.deliver(0,{plan:{kind:"open_app",app:"Browser"},automatic:"launch"});
   await eventually(()=>f.effects.length===1);
   assert.deepEqual(f.effects,[f.plans[0].id]);
+  assert.deepEqual(f.launches,[{id:f.plans[0].id}]);
   assert.equal(await f.page.locator("#review").isVisible(),false);
 });
 
@@ -441,9 +460,12 @@ test(journeys.unknown,async t=>{
   f.state.pending_reconciliation_id=92;
   await f.complete(f.starts[0],"error");
   assert.equal(await f.input.isEnabled(),false);
-  await f.page.locator("#reconcile-confirm").click();
+  const confirm=f.page.locator("#reconcile-confirm");
+  assert.equal(await confirm.getAttribute("aria-describedby"),"reconcile-text");
+  await confirm.click();
   await f.page.locator("#reconcile").waitFor({state:"hidden"});
   assert.equal(await f.input.isEnabled(),true);
+  assert.equal(await f.input.evaluate(el=>el===document.activeElement),true);
   assert.equal(f.starts.length,1);
   assert.equal(f.plans.length,1);
 });

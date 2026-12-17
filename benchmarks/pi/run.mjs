@@ -30,7 +30,7 @@ const toolMode = functions || chat || live;
 if (pages && pair) throw Error("Choose just one test scope.");
 if (model !== undefined && (!live || !/^[a-z0-9.-]{1,64}$/i.test(model)))
   throw Error("A model override requires --live and one valid model ID.");
-const limit = pages ? 1 : pair ? 2 : 8;
+const expectedCalls = pages ? 1 : pair ? 2 : 8;
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -72,7 +72,7 @@ const server = createServer(async (req, res) => {
       req.url !== (chat ? "/chat/completions" : "/responses") ||
       req.method !== "POST" ||
       req.headers.authorization ||
-      count > limit ||
+      count > expectedCalls ||
       i >= replies.length
     )
       throw Error();
@@ -211,7 +211,7 @@ const measure = process.platform === "darwin" && !live;
 try {
   const mode = live ? "--pi-trial-live" : "--pi-trial-local";
   const child = spawn(measure ? "/usr/bin/time" : bin, measure ? ["-l", bin, mode] : [mode], {
-    env: { ...env, ...profile, ...(effort ? { SKY_PI_EFFORT: effort } : {}), SKY_TEST_JPEG: image, SKY_PI_TRIAL_LIMIT: String(limit) },
+    env: { ...env, ...profile, ...(effort ? { SKY_PI_EFFORT: effort } : {}), SKY_TEST_JPEG: image, SKY_PI_TRIAL_SCOPE: pages ? "pages" : pair ? "pair" : "full" },
     stdio: ["ignore", "pipe", measure ? "pipe" : "ignore"],
     timeout: live ? 500_000 : 90_000,
   });
@@ -254,12 +254,12 @@ const ok =
   output.includes("pi_resume=verified") &&
   output.includes("practice smoke passed=true") &&
   totals?.[1] === (pages ? "1" : pair ? "2" : "6") &&
-  totals[2] === String(limit) &&
+  totals[2] === String(expectedCalls) &&
   cases.every((c) => c.ok) &&
   cases.map((c) => c.name).join() ===
     (pages ? "pages" : pair ? "correct,select" : "pages,find,correct,select,controls,vision") &&
   cases.map((c) => c.calls).join() === (pages ? "1" : pair ? "1,1" : "1,1,1,1,3,1") &&
-  (live || (count === limit && heartbeats === (toolMode ? 0 : limit) && !invalid));
+  (live || (count === expectedCalls && heartbeats === (toolMode ? 0 : expectedCalls) && !invalid));
 const report = {
   commit,
   modified,

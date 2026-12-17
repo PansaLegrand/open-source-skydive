@@ -188,7 +188,7 @@ fn reversible_control_resolution_and_guide_hints_stay_strict() {
 }
 #[test]
 fn new_speech_revokes_an_already_resumed_generation() {
-    let g = Guard::new();
+    let g = Guard::new(None);
     let first = g.gate.interrupt(Interrupt::Speech);
     assert!(g.gate.resume(first));
     let next = g.gate.interrupt(Interrupt::Speech);
@@ -222,7 +222,7 @@ fn input_and_missing_monitor_block_the_effect() {
 fn cancellation_precedes_a_delayed_worker_for_100_trials() {
     let mut controller = Controller::default();
     for id in 1..=100 {
-        let g = Guard::new();
+        let g = Guard::new(None);
         let gate = g.gate.generation();
         let view = View {
             window: 5,
@@ -251,4 +251,50 @@ fn cancellation_precedes_a_delayed_worker_for_100_trials() {
             Decision::Cancelled
         );
     }
+}
+
+#[test]
+fn consuming_the_review_cannot_extend_its_lifetime() {
+    let mut pending = PendingTool {
+        tool: WindowTool::Wider { app: None },
+        activation: None,
+        expires: Instant::now() + Duration::from_secs(2),
+    };
+    assert_eq!(Guard::new(Some(&pending)).expires, pending.expires);
+    let w = WindowInfo {
+        pid: std::process::id() + 1,
+        ..target()
+    };
+    let dest = native::focus::Focus::bind(&w, std::slice::from_ref(&w)).unwrap();
+    let reviewed = dest.expires_at();
+    pending.activation = Some((dest, Priority::Synthetic(true)));
+    pending.expires = reviewed + Duration::from_secs(2);
+    assert_eq!(Guard::new(Some(&pending)).expires, reviewed);
+    pending.expires = Instant::now();
+    assert!(!Guard::new(Some(&pending)).active());
+}
+
+#[test]
+fn an_invocation_without_observation_needs_its_exact_original_candidate() {
+    let mut s = Session::new();
+    let w = target();
+    let candidate =
+        focus::Candidate::capture(std::slice::from_ref(&w), 77, Instant::now()).unwrap();
+    assert!(dispatch::Target::bind(&s, w.clone(), None).is_err());
+    assert!(dispatch::Target::bind(
+        &s,
+        WindowInfo {
+            id: 34,
+            ..w.clone()
+        },
+        Some(&candidate)
+    )
+    .is_err());
+    s.target.candidate = Some(candidate);
+    let intent = WindowTool::Wider { app: None };
+    let turn = s.suggest(intent.clone()).unwrap().0;
+    let approved = s.accept_suggestion(turn, &intent).unwrap();
+    assert!(dispatch::Target::bind(&s, w, Some(&approved)).is_ok());
+    assert!(s.accept_suggestion(turn, &intent).is_err());
+    assert!(s.scope().is_none());
 }

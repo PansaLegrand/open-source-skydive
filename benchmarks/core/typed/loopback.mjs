@@ -21,6 +21,12 @@ export async function loopback() {
       const body = JSON.parse(raw);
       assert(body.stream && body.tool_choice === "required" && !body.parallel_tool_calls);
       assert(!raw.includes("NEVER_SHARE_FIELD_VALUE") && !raw.includes("input_image"));
+      const history = fixture.history ?? [];
+      assert.equal(body.input.length, history.length + 2);
+      for (const [i, turn] of history.entries()) {
+        assert.equal(body.input[i + 1].role, turn.role);
+        assert.equal(body.input[i + 1].content[0].text, turn.content);
+      }
       const parts = body.input.at(-1).content;
       assert(parts.length === 1 && parts[0].text.endsWith("User request: " + fixture.text));
       assert(body.tools.some((t) => t.name === fixture.expected.kind));

@@ -235,13 +235,16 @@ pub(super) fn finish(
         match &plan {
             Plan::OpenForTask { app } => {
                 let worker = launch_waiter.ok_or("Missing Pi launch follow-up.")?;
-                s.arm_launch(id, app.clone())?;
-                s.execution.launch_task = Some(continuation::LaunchTask::new(
-                    id,
-                    &task,
-                    request_date,
-                    worker,
-                ));
+                if continuing
+                    || advancing
+                    || has_image
+                    || grounded
+                    || reading
+                    || (voice_only && !voice_task)
+                {
+                    return Err("This request cannot open a new application.");
+                }
+                s.offer_launch(id, &task, app, request_date, worker)?;
             }
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
             Plan::CreateDocument { app, body } => {
@@ -398,6 +401,7 @@ pub(super) fn finish(
     let overlay_shown = !smoke_requested()
         && (grounded && !marks.is_empty() || marks.iter().any(|m| m.element_id.is_some()));
     Ok(ProposalReply {
+        launch_review: matches!(plan, Plan::OpenForTask { .. }),
         local_choices: local_choices && consent_card.is_none(),
         review: consent_card,
         id,

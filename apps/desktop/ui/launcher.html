@@ -36,7 +36,7 @@
           </button>
           <button id="submit" type="submit" aria-label="Send request" title="Send request">↑</button>
         </form>
-        <button id="stop" type="button" class="danger" hidden>■ Stop</button>
+        <button id="stop" type="button" class="danger" aria-keyshortcuts="Escape" hidden>■ Stop</button>
         <strong id="mode" role="status">Skydive</strong>
         <button
           type="button"
@@ -255,7 +255,7 @@
           Skydive could not verify the last change. Check the app before continuing.
         </p>
         <div class="row">
-          <button id="reconcile-confirm" class="primary">
+          <button id="reconcile-confirm" class="primary" aria-describedby="reconcile-text">
             I checked it · Resume
           </button>
         </div>
@@ -335,10 +335,10 @@
         <button id="remove">Remove image</button>
       </section>
 
-      <section id="review" hidden>
+      <section id="review" aria-labelledby="heading" hidden>
         <h2 id="heading"></h2>
         <ol id="checked-controls" aria-label="Verified control states" hidden></ol>
-        <div id="body"></div>
+        <div id="body" role="group" aria-labelledby="heading" tabindex="0"></div>
         <textarea id="message-draft" rows="8" aria-label="Unsent message" spellcheck="false"
           autocomplete="off" autocorrect="off" hidden></textarea>
         <p id="details"></p>

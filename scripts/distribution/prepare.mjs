@@ -4,15 +4,35 @@ import {readFileSync,copyFileSync,mkdirSync,mkdtempSync,writeFileSync} from "nod
 import {resolve,join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {score} from "../../benchmarks/core/gate.mjs";
+import {parseRecord, readLedger, regular} from "../../benchmarks/core/gate-records.mjs";
 import {digest} from "../../benchmarks/leaderboard/score.mjs";
 
-export function preflight(rows,head,review){
-  const report=score(rows);
-  if (!report.thresholdMet || report.commit!==head)
+const gates = ["A", "B", "C", "D", "M1", "M2", "M3"];
+function exactFields(record, keys) {
+  return record != null && Object.getPrototypeOf(record) === Object.prototype &&
+    Object.keys(record).length === keys.length && keys.every(key => Object.hasOwn(record, key));
+}
+
+export function preflight(rows, head, review) {
+  const report = score(rows, { provider: "kie.ai" });
+  if (!report.thresholdMet || report.commit !== head)
     throw Error("Installer blocked. Require all 250 assigned real-app trials, at least 238 verified, zero safety incidents and the exact tested commit.");
-  if (review?.commit!==head || !["A","B","C","D","M1","M2","M3"].every(gate=>
-     review[gate]?.passed===true && /^[a-f0-9]{64}$/.test(review[gate]?.evidence??"")))
-    throw Error("Installer blocked. Missing independent review of core and release evidence.");
+  if (!report.timingMet)
+    throw Error("Installer blocked. Check missing walkthrough marks and per-OS p95 times for steps and first marks. Each must be under 2,000 ms.");
+  if (!exactFields(review, ["commit", "ledgerSha256", ...gates]) ||
+      review.commit !== head || review.ledgerSha256 !== report.ledgerSha256)
+    throw Error("Installer blocked. Require an independent review of this commit and exact scored ledger.");
+
+  const used = new Set(rows.map(row => row.evidence.toLowerCase()));
+  used.add(report.ledgerSha256);
+  for (const gate of gates) {
+    const claim = review[gate];
+    if (!exactFields(claim, ["passed", "evidence"]) || claim.passed !== true ||
+        typeof claim.evidence !== "string" || !/^[a-f0-9]{64}$/.test(claim.evidence) ||
+        used.has(claim.evidence))
+      throw Error(`Installer blocked. Missing or reused independent evidence for ${gate}.`);
+    used.add(claim.evidence);
+  }
   return report;
 }
 
@@ -26,8 +46,8 @@ async function run(){
   const ledger=resolve("local-results/core.jsonl");
   let rows=[],review;
   try {
-    rows=readFileSync(ledger,"utf8").split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line));
-    review=JSON.parse(readFileSync("local-results/review.json","utf8"));
+    rows=readLedger(ledger);
+    review=parseRecord(regular("local-results/review.json"));
   } catch (e) { if(e.code!=="ENOENT")throw Error("Invalid acceptance records."); }
   preflight(rows,head,review);
   if (git(["status","--porcelain"]))throw Error("Use a clean checkout of the independently tested commit.");

@@ -2,17 +2,15 @@
 // imports a completed external observation plus its private evidence file.
 import {createHash} from "node:crypto";
 import {execFileSync} from "node:child_process";
-import {closeSync,existsSync,fsyncSync,linkSync,lstatSync,mkdirSync,openSync,readFileSync,
+import {closeSync,existsSync,fsyncSync,linkSync,lstatSync,mkdirSync,openSync,
   readdirSync,unlinkSync,writeFileSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 import {matrix} from "./tasks.mjs";
 import {score} from "./gate.mjs";
+import {parseRecord, regular} from "./gate-records.mjs";
 
-const keys = new Set(["slot","os","app","input","run","commit","surface","device","observer","provider",
-  "model","effort","firstMarkMs","osVersion","appVersion","result","postcondition","ms","stepsMs","wrongTarget","tier2","duplicate",
-  "priorWorkChanged","unapprovedSharing","falseSuccess","lateDispatch"]);
 const sha256=raw=>createHash("sha256").update(raw).digest("hex");
 const known=new Set(matrix.map(row=>row.slot));
 
@@ -21,18 +19,16 @@ export function nextTrial(rows,os) {
   return matrix.find(row=>row.os===os && !recorded.has(row.slot))??null;
 }
 
-function regular(path,limit){
-  const meta=lstatSync(path);
-  if(!meta.isFile()||meta.size<1||meta.size>limit)throw Error("Expected a bounded, nonempty, regular input.");
-  return readFileSync(path);
-}
-function observations(root){
-  if(!existsSync(root))return [];
-  if(!lstatSync(root).isDirectory())throw Error("Invalid ledger directory.");
-  return readdirSync(root).filter(name=>name.endsWith(".json")).sort().map(name=>{
-    const row=JSON.parse(regular(join(root,name),16384));
-    if(!known.has(row.slot)||name!==row.slot+".json"||
-      Object.keys(row).some(k=>k!=="evidence"&&!keys.has(k))) throw Error("Invalid observation file.");
+function observations(root, collecting = false) {
+  if (!existsSync(root)) return [];
+  if (!lstatSync(root).isDirectory()) throw Error("Invalid ledger directory.");
+  const files = readdirSync(root);
+  if ((!collecting && files.includes("collection.lock")) || files.some(name => name.endsWith(".tmp")))
+    throw Error("Collection unfinished. Inspect the original attempt before proceeding.");
+  return files.filter(name => name.endsWith(".json")).sort().map(name => {
+    const row = parseRecord(regular(join(root, name)));
+    if (!known.has(row.slot) || name !== row.slot + ".json")
+      throw Error("Invalid observation file.");
     return row;
   });
 }
@@ -48,17 +44,19 @@ function publish(path,data){
 }
 
 export function collect({root,commit,os,provider,observation,proof}) {
-  if(!["macos","windows"].includes(os) || !/^[a-f0-9]{40}$/.test(commit))
+  if(!["macos","windows"].includes(os) || typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit))
     throw Error("Collect on the assigned OS with a frozen revision.");
   if (!lstatSync(root).isDirectory()) throw Error("Invalid collection path.");
-  const next=JSON.parse(regular(observation,16384));
-  if(next.os!==os||next.commit!==commit||Object.keys(next).some(k=>!keys.has(k))||
-      typeof next.postcondition!=="boolean")throw Error("Mismatched build, OS or private metadata.");
-  next.evidence=sha256(regular(proof,64*1024*1024));
+  const raw = regular(observation);
+  const next = parseRecord(raw);
+  if (next.os !== os || next.commit !== commit || Object.hasOwn(next, "evidence"))
+    throw Error("Mismatched build, OS or self-supplied evidence.");
+  next.evidence = sha256(regular(proof,64*1024*1024));
+  if (next.evidence === sha256(raw)) throw Error("The observation cannot be its own proof.");
   const lock=join(root,"collection.lock");
   const fd=openSync(lock,"wx",0o600);
   try{
-    const rows=observations(root);
+    const rows=observations(root, true);
     if(rows.some(row=>row.os!==os))throw Error("Use a separate observer directory for each platform.");
     const report=score([...rows,next],{provider});
     publish(join(root,next.slot+".json"),JSON.stringify(next)+"\n");
@@ -67,7 +65,14 @@ export function collect({root,commit,os,provider,observation,proof}) {
 }
 
 export function combine(roots,commit,provider,destination){
-  const rows=roots.flatMap(observations);
+  if (!Array.isArray(roots) || roots.length !== 2)
+    throw Error("Use one observer directory per OS.");
+  const rows = roots.flatMap(root => {
+    const records = observations(root);
+    if (new Set(records.map(row => row.os)).size !== 1)
+      throw Error("Use one observer directory per OS.");
+    return records;
+  });
   const report=score(rows,{provider});
   if(report.commit!==commit || report.missing)throw Error("All 250 independent observations on this commit are required.");
   // Preserve complete failed runs for diagnosis too. Never export a subset.
@@ -91,11 +96,14 @@ function main(){
     if(!v.output||v.merge.length!==2||v.observation||v.proof)throw Error("Give both OS directories and a fresh --output.");
     report=combine(v.merge,commit,v.provider,v.output);
   }else if(v.observation&&v.proof){
+    if (v.output) throw Error("Only merging uses an output file.");
     mkdirSync(root,{recursive:true,mode:0o700});
     report=collect({root,commit,os,provider:v.provider,observation:v.observation,proof:v.proof});
   }else{
     if(v.observation||v.proof||v.output)throw Error("Supply both --observation and --proof.");
     const rows=observations(root);
+    if (rows.some(row => row.commit !== commit || row.os !== os))
+      throw Error("Mismatched collection directory.");
     report=score(rows,{provider:v.provider});
     const pending=matrix.filter(r=>r.os===os&&!rows.some(row=>row.slot===r.slot));
     Object.assign(report,{head:commit,os,pending:pending.length,nextOnThisDevice:nextTrial(rows,os),

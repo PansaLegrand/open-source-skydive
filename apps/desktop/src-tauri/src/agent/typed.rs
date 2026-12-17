@@ -10,6 +10,8 @@ struct Input {
     task: String,
     os: String,
     menu: Menu,
+    #[serde(default)]
+    history: Vec<Turn>,
     window: Option<String>,
     elements: Vec<(String, String, String)>,
 }
@@ -101,7 +103,7 @@ impl Input {
         plan_with_menu(
             settings,
             &self.task,
-            &[],
+            &self.history,
             &ctx,
             frame.as_ref(),
             None,
@@ -116,15 +118,16 @@ impl Input {
 #[tokio::test]
 #[ignore = "Run via npm run bench:core:typed with disposable observations"]
 async fn first_decisions() {
-    let budget: usize = std::env::var("SKY_TYPED_LIMIT").unwrap().parse().unwrap();
+    use crate::session::pi::trial;
     assert!(std::env::var_os("SKY_LLM_BASE").is_some());
     let settings = Settings::from_env();
     assert_eq!(settings.protocol, Protocol::Responses);
     let url = trusted_root(&settings.base).unwrap();
-    if std::env::var("SKY_TYPED_MODE").as_deref() == Ok("live") {
+    let live = std::env::var("SKY_TYPED_MODE").as_deref() == Ok("live");
+    let effort = std::env::var("SKY_TYPED_EFFORT").ok();
+    if live {
         assert!(
-            budget <= 50
-                && std::env::var_os("CI").is_none()
+            std::env::var_os("CI").is_none()
                 && !settings.key.is_empty()
                 && url.scheme() == "https"
                 && url
@@ -133,21 +136,32 @@ async fn first_decisions() {
         );
     } else {
         assert!(
-            budget <= 250
+            effort.is_none()
                 && url.scheme() == "http"
                 && url.host_str() == Some("127.0.0.1")
                 && settings.key.is_empty()
         );
     }
-    assert!(settings.ready() && budget > 0);
-    for line in io::stdin().lock().lines().take(budget) {
+    assert!(settings.ready());
+    trial::typed_start(effort.as_deref()).unwrap();
+    for line in io::stdin().lock().lines() {
         let raw = line.unwrap();
         assert!(raw.len() < 16384);
         let req: Input = serde_json::from_str(&raw).expect("Invalid synthetic turn");
         // Errors contain no evidence of a usable decision. Never print raw
         // provider diagnostics. The runner drops all payloads after scoring.
-        let result = req.propose(&settings).await.ok();
-        println!("TYPED {}", serde_json::to_string(&result).unwrap());
+        let result = req.propose(&settings).await;
+        let mut receipt = trial::typed_receipt();
+        let failure = match &result {
+            Ok(_) => None,
+            Err(e) if *e == chat::INTERRUPTED => Some("incomplete_stream"),
+            Err(_) if receipt["status"].is_null() => Some("before_response"),
+            Err(_) if receipt["status"] != 200 => Some("http"),
+            Err(_) => Some("invalid_result"),
+        };
+        receipt["failure"] = json!(failure);
+        receipt["plan"] = json!(result.ok());
+        println!("TYPED {receipt}");
         io::stdout().flush().unwrap();
     }
 }

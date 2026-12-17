@@ -1,4 +1,5 @@
 // Evidence is parsed only from fixed test programs. Never archive their output.
+import { cases as coreTasks, corrections } from "../core/typed/cases.mjs";
 import { journeys } from "../interaction/cases.mjs";
 
 export const schema = 1;
@@ -20,6 +21,14 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::continuation::tests::a_question_misclassified_as_a_compound_launch_cannot_arm_by_itself",
+    "session::assist::typed_replay::losing_selected_scope_is_not_an_invocation_only_grant",
+    "session::assist::typed_replay::a_retired_receipt_cannot_publish_a_success_or_an_inverse",
+    "session::assist::typed_replay::reconciling_a_missing_result_cannot_revive_an_earlier_undo",
+    "session::assist::tests::consuming_the_review_cannot_extend_its_lifetime",
+    "agent::registry::desktop::the_draft_function_requires_an_observed_opaque_buffer",
+    "agent::registry::desktop::scoped_actions_never_offer_an_ambiguous_disabled_or_offscreen_id",
+    "agent::tests::arguments::offscreen_or_disabled_guides_never_seed_a_followup",
     "session::assist::typed_replay::typed_correction_reorder_takeover_then_selection_and_scoped_undo",
     "session::assist::typed_replay::preview_takeover_late_stop_and_missing_focus_receipt_never_issue_resize",
     "session::assist::typed_replay::changed_or_superseded_review_never_redirects_the_old_window",
@@ -98,6 +107,28 @@ export function webview(output) {
   if (lines.length !== 1 || !pair || !output.split(/\r?\n/).includes("pi_resume=verified") || !output.includes("Verified window isolation, dry-run launch routing"))
     return {ok:false};
   return {ok:true, piMatched:7, piResumed:true, referenceUs:Number(pair[1]), workerUs:Number(pair[2])};
+}
+
+// Require a completed offline sample in every mode. A live provider run
+// measures different evidence and cannot substitute for these controls.
+export function typedDiagnostic(output, commit) {
+  const lines = output.split(/\r?\n/).filter(line => line.startsWith("{"));
+  if (lines.length !== 1) return {ok:false};
+  let report;
+  try {
+    report = JSON.parse(lines[0].slice(0,lines[0].lastIndexOf("}")+1));
+  } catch { return {ok:false}; }
+  const perMode = coreTasks.length + corrections.length;
+  const modes = ["expected","wrong-id","unknown-tool","truncated","stop"];
+  const expected = perMode * modes.length;
+  if (report?.formatVersion !== 2 || report.head !== commit || report.live !== false ||
+      report.input !== "typed" || report.surface !== "synthetic" || report.suite !== "combined" ||
+      report.model !== "test" || report.complete !== true || report.pending !== 0 ||
+      report.metered !== 0 || report.reportedTokens !== null ||
+      !["requested","started","attempts","matched"].every(k=>report[k]===expected) ||
+      Object.keys(report.checks??{}).length!==modes.length ||
+      !modes.every(mode=>report.checks[mode]===perMode)) return {ok:false};
+  return {ok:true,passed:expected, cases:modes};
 }
 
 export function piTransport(output) {

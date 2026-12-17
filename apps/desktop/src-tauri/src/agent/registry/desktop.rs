@@ -120,11 +120,13 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
         "window_action" | "window_step" => {
             let mut resize = json!({"operation":{"type":"string","enum":["wider","narrower"]}});
             if name == "window_action" {
-                resize["app"] = nullable;
+                resize["app"] = json!({
+                    "type":["string","null"],
+                    "description":"Use the exact installed name only if the current user names that application. For a pronoun or current window use null. Never copy the selected app name by default."
+                });
             }
             json!({"tool":{"anyOf":[
                 object(resize),
-                object(json!({"operation":{"type":"string","enum":["select_tab","toggle","scroll_down","scroll_up"]},"element_id":string})),
                 object(json!({"operation":{"type":"string","enum":["undo","undo_resize"]}}))
             ]}})
         }
@@ -143,6 +145,63 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
     Ok(entry)
 }
 
+// Use the same exact, role-compatible ID sets for terminal and
+// intermediate actions. No subsequent step inherits this inventory.
+fn element_actions(available: &[&crate::native::UiElement]) -> Vec<Value> {
+    use crate::native::{control_kind, has_binary_control_shape, ControlKind};
+    let mut out = Vec::new();
+    let mut add = |ops: &[&str], ids: Vec<&String>| {
+        if !ids.is_empty() {
+            out.push(object(json!({
+                "operation":{"type":"string","enum":ops},
+                "element_id":{"type":"string","enum":ids}
+            })));
+        }
+    };
+    add(
+        &["select_row"],
+        available
+            .iter()
+            .filter(|e| e.role == "AXRow")
+            .map(|e| &e.id)
+            .take(128)
+            .collect(),
+    );
+    add(
+        &["press"],
+        available
+            .iter()
+            .filter(|e| crate::native::press::eligible(e))
+            .map(|e| &e.id)
+            .collect(),
+    );
+    add(
+        &["scroll_down", "scroll_up"],
+        available
+            .iter()
+            .filter(|e| {
+                matches!(e.role.as_str(), "AXScrollBar" | "ScrollBar")
+                    && e.bounds.height > e.bounds.width
+            })
+            .map(|e| &e.id)
+            .collect(),
+    );
+    for (kind, op) in [
+        (ControlKind::Toggle, "toggle"),
+        (ControlKind::Select, "select_tab"),
+    ] {
+        add(
+            &[op],
+            available
+                .iter()
+                .filter(|e| has_binary_control_shape(e) && control_kind(&e.role) == Some(kind))
+                .map(|e| &e.id)
+                .collect(),
+        );
+    }
+    out
+}
+
 // Offer only unread binary controls. A checked turn can change at most
 // the last inspected ID, even when the original window had many controls.
 // Native evidence and role checks still run independently after decoding.
@@ -157,17 +216,33 @@ pub(crate) fn restrict(
     let elements = obs
         .filter(|o| o.semantic_available)
         .map_or(&[][..], |o| o.elements.as_slice());
-    let unread: Vec<_> = elements
+    let mut seen = std::collections::HashSet::new();
+    let duplicates = elements
+        .iter()
+        .filter_map(|e| (!seen.insert(&e.id)).then_some(&e.id))
+        .collect::<std::collections::HashSet<_>>();
+    let available = elements
+        .iter()
+        .filter(|e| {
+            e.enabled
+                && !e.id.trim().is_empty()
+                && !duplicates.contains(&e.id)
+                && e.bounds.is_valid()
+                && obs.is_some_and(|o| e.bounds.intersects(o.window.bounds))
+        })
+        .collect::<Vec<_>>();
+    let unread: Vec<_> = available
         .iter()
         .filter(|e| has_binary_control_shape(e) && !checked.contains(&e.id))
         .map(|e| &e.id)
         .collect();
-    // The next-step and final-step tools use the same current IDs. Scan
-    // this observation once, and only if either tool is available.
-    let rows = std::cell::OnceCell::new();
-    let menus = std::cell::OnceCell::new();
+    // Only the native consent path may materialize an EditText operation.
+    // The model can request review with edit_draft, including on sparse editors.
+    let actions = std::cell::OnceCell::new();
     tools.retain_mut(|schema| match schema["name"].as_str() {
         Some("read_window")=>obs.is_some(),
+        Some("guide_element")=> !available.is_empty(),
+        Some("clarify")=> available.len()>=2,
         Some("edit_draft")=>{
             if revise {
                 schema["parameters"]["properties"]["mode"]["enum"].as_array_mut().expect("static edit schema").push(json!("revise_last"));
@@ -180,7 +255,7 @@ pub(crate) fn restrict(
         }
         Some("window_action" | "window_step") if !checked.is_empty() => {
             let id = checked.last().unwrap();
-            let Some(el) = elements.iter().find(|e| &e.id == id && has_binary_control_shape(e)) else {
+            let Some(el) = available.iter().find(|e| &e.id == id && has_binary_control_shape(e)) else {
                 return false;
             };
             let op = match control_kind(&el.role) {
@@ -208,24 +283,12 @@ pub(crate) fn restrict(
             if final_step && !allow_named_width {
                 options[0]["properties"]["app"] = json!({"type":"null"});
             }
-            let rows = rows.get_or_init(|| elements.iter()
-                .filter(|e| e.enabled && e.role=="AXRow" && !e.id.is_empty())
-                .map(|e| &e.id).take(128).collect::<Vec<_>>());
-            if !rows.is_empty(){
-                options.push(object(json!({"operation":{"type":"string","enum":["select_row"]},"element_id":{"type":"string","enum":rows}})));
+            let scoped=actions.get_or_init(|| element_actions(&available));
+            if !final_step {
+                // Undo is a terminal, separate request.
+                options.truncate(1);
             }
-            let menus = menus.get_or_init(|| elements.iter()
-                .filter(|e| crate::native::press::eligible(e))
-                .map(|e| &e.id).collect::<Vec<_>>());
-            if !menus.is_empty(){
-                options.push(object(json!({"operation":{"type":"string","enum":["press"]},"element_id":{"type":"string","enum":menus}})));
-            }
-            if let Some(buffer)=elements.iter().find(|e|final_step && e.role=="DraftBuffer" && e.enabled){
-                options.push(object(json!({
-                    "operation":{"type":"string","enum":["edit_text"]},"element_id":{"type":"string","enum":[buffer.id]},
-                    "mode":{"type":"string","enum":["insert","append","prepend","replace_selection"]},"text":{"type":"string"}
-                })));
-            }
+            options.extend(scoped.iter().cloned());
             true
         }
         _ => true,
@@ -238,6 +301,16 @@ pub(crate) fn bind(name: &str, raw: &str) -> Answer<(Value, Plan)> {
         return Err(INVALID);
     }
     let plan = (entry.executor)(raw)?;
+    if matches!(
+        plan,
+        Plan::WindowAction {
+            tool: WindowTool::EditText { .. }
+        } | Plan::WindowStep {
+            tool: WindowTool::EditText { .. }
+        }
+    ) {
+        return Err(INVALID);
+    }
     if plan.decision() != name || !entry.allows(risk(&plan)) {
         return Err(INVALID);
     }
@@ -363,8 +436,16 @@ fn the_draft_function_requires_an_observed_opaque_buffer() {
     obs.elements[0].id = "draft:1".into();
     let tools = menu.offered(Some(&obs)).unwrap();
     let action = tools.iter().find(|s| s["name"] == "window_action").unwrap();
-    assert!(action.to_string().contains("\"edit_text\""));
-    let (_,plan)=bind("window_action",r#"{"tool":{"operation":"edit_text","element_id":"draft:1","text":"Report","mode":"replace_selection"}}"#).unwrap();
+    assert!(!action.to_string().contains("\"edit_text\""));
+    assert!(tools.iter().any(|s| s["name"] == "edit_draft"));
+    let raw = r#"{"tool":{"operation":"edit_text","element_id":"draft:1","text":"Report","mode":"replace_selection"}}"#;
+    assert!(bind("window_action", raw).is_err());
+    assert!(bind("window_step", raw).is_err());
+    // Locally materialized edits still bind to the exact observed draft.
+    let plan = Plan::WindowAction {
+        tool: serde_json::from_value(serde_json::from_str::<Value>(raw).unwrap()["tool"].clone())
+            .unwrap(),
+    };
     assert!(crate::agent::validate(plan.clone(), Some(&obs), false).is_ok());
     assert!(crate::agent::validate(plan.clone(), Some(&obs), true).is_err());
     obs.elements[0].id = "draft:2".into();
@@ -428,4 +509,77 @@ fn only_an_ordinary_resize_can_name_an_app_and_the_provider_must_include_the_fie
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn scoped_actions_never_offer_an_ambiguous_disabled_or_offscreen_id() {
+    use crate::agent::{Menu, Profile};
+    let mut obs = crate::agent::tests::checkbox();
+    let base = obs.elements[0].clone();
+    obs.elements.clear();
+    for (i, role) in [
+        "AXRow",
+        "AXButton",
+        "TabItem",
+        "AXDisclosureTriangle",
+        "AXScrollBar",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut el = base.clone();
+        el.id = format!("current-{i}");
+        el.label = format!("Layout {i}");
+        el.role = role.into();
+        el.bounds.width = 10.;
+        el.bounds.height = 24.;
+        obs.elements.push(el.clone());
+        for bad in ["duplicate", "disabled", "offscreen"] {
+            let mut decoy = el.clone();
+            decoy.id = format!("stale-{i}-{bad}");
+            match bad {
+                "duplicate" => obs.elements.push(decoy.clone()),
+                "disabled" => decoy.enabled = false,
+                _ => decoy.bounds.x = 10000.,
+            }
+            obs.elements.push(decoy);
+        }
+    }
+    let menu = Menu::reference(Profile::Task);
+    for schema in menu.offered(Some(&obs)).unwrap() {
+        assert!(!schema.to_string().contains("stale-"));
+        if !matches!(
+            schema["name"].as_str(),
+            Some("window_action" | "window_step")
+        ) {
+            continue;
+        }
+        let options = schema["parameters"]["properties"]["tool"]["anyOf"]
+            .as_array()
+            .unwrap();
+        for (i, verb) in ["select_row", "press", "select_tab", "toggle", "scroll_down"]
+            .into_iter()
+            .enumerate()
+        {
+            let action = options
+                .iter()
+                .find(|op| op["properties"]["operation"]["enum"][0] == verb)
+                .unwrap();
+            // Disclosure triangles support opening or a verified toggle.
+            let ids = if verb == "press" {
+                json!(["current-1", "current-3"])
+            } else {
+                json!([format!("current-{i}")])
+            };
+            assert_eq!(action["properties"]["element_id"]["enum"], ids);
+        }
+    }
+    obs.semantic_available = false;
+    let tools = menu.offered(Some(&obs)).unwrap();
+    assert!(!tools.iter().any(|s| matches!(
+        s["name"].as_str(),
+        Some("inspect_control" | "guide_element" | "clarify")
+    )));
+    assert!(!tools.iter().any(|s| s.to_string().contains("current-")));
 }

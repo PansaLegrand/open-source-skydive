@@ -340,18 +340,23 @@ pub(super) fn edit(
         AXUIElementSetAttributeValue(node.as_ptr(), key.as_ptr(), value.as_ptr());
     }
     let deadline = Instant::now() + Duration::from_millis(700);
+    // A late value must not trigger a caret write or settle the receipt.
+    let observe = || {
+        if !live_before(deadline, active) {
+            return None;
+        }
+        let (fresh, snapshot) = buffer_node(w, true)?;
+        (same_node(&node, &fresh) && live_before(deadline, active)).then_some((fresh, snapshot))
+    };
     if whole {
         let (next, after) = loop {
-            let Some((next, after)) = buffer_node(w, true) else {
+            let Some((next, after)) = observe() else {
                 return Ok(None);
             };
-            if !same_node(&node, &next) || !active() {
-                return Ok(None);
-            }
             if expected.matches(&after) {
                 break (next, after);
             }
-            if !before.matches(&after) || Instant::now() >= deadline {
+            if !before.matches(&after) {
                 return Ok(None);
             }
             std::thread::sleep(Duration::from_millis(35));
@@ -369,7 +374,7 @@ pub(super) fn edit(
             let Ok(range_key) = writable(&next, "AXSelectedTextRange") else {
                 return Ok(None);
             };
-            if !op.allowed(w) || !active() {
+            if !op.allowed(w) || !live_before(deadline, active) {
                 return Ok(None);
             }
             unsafe {
@@ -380,16 +385,13 @@ pub(super) fn edit(
     // Some remote AX providers publish the new value asynchronously.
     // Only re-read. Never issue the replacement a second time.
     loop {
-        let Some((again, after)) = buffer_node(w, true) else {
+        let Some((_, after)) = observe() else {
             return Ok(None);
         };
-        if !same_node(&node, &again) || !active() {
-            return Ok(None);
-        }
         if let Some(result) = op.verified(&after) {
             return Ok(Some(result));
         }
-        if Instant::now() >= deadline || !expected.matches(&after) && !before.matches(&after) {
+        if !expected.matches(&after) && !before.matches(&after) {
             return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(35));

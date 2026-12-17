@@ -33,9 +33,9 @@ The product test is whether someone can speak while a window changes, correct a 
 
 For an opt-in development session, the Live adapter accepts `SKY_LIVE_URL`, `SKY_LIVE_MODEL` and `SKY_LIVE_KEY` separately from chat settings. Supply a trusted compatible WSS route without credentials in the URL. Keep configuration, payloads and raw errors out of published traces. Google lists different product-improvement terms for free and paid tiers on its [pricing table](https://aistudio.google.com/docs/models/gemini-4-live#pricing). Start with synthetic media.
 
-## Budget before buying latency
+## Tracking cost and latency
 
-Published standard USD prices per million uncached tokens, checked 15 December 2026. Confirm the route's tariff before running a paid test.
+Published standard USD prices per million uncached tokens, checked 15 December 2026. There is [no budget limit for authorized tests](../AGENT.md#testing-budget-and-scope). Confirm the route’s actual tariff before reporting costs.
 
 | Provider | Audio in / out | Image or video in | Text in / out |
 |---|---:|---:|---:|

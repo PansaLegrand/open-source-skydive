@@ -34,8 +34,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>open-source-skydive</string>
-<key>CFBundleShortVersionString</key><string>0.7.3</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleVersion</key><string>14</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken requests on this Mac while you are listening hands-free or using Window actions.</string>
 <key>NSAppleEventsUsageDescription</key><string>Verify unsaved Pages documents or create a reviewed Mail draft with no recipients. Skydive cannot send mail.</string>
 <key>NSMicrophoneUsageDescription</key><string>Listen for requests or interrupt spoken replies when you enable the local microphone. Only the separate voice and screen sharing feature sends audio to a service you approve.</string>
@@ -43,6 +42,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+version=$(node -p 'require("./package.json").version')
+plutil -insert CFBundleShortVersionString -string "${version%%-*}" "$app/Contents/Info.plist"
+plutil -insert SkydivePreviewVersion -string "$version" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :SkydiveReportsSHA256 string $fixture_sha" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"

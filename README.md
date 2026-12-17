@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview.** Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.1** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev1). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -119,7 +119,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Choose what to share.** Speech recognition stays on the device. **Share text only** asks for an answer. **Guide with labels** adds selected window context. **Plan in** the named window shares its visible labels, row names, control states and recent turns in addition to the app list. When starting from a suggested window, the first request omits recent turns. Use this choice for a spoken correction or action. The app-list-only option excludes window contents and history. In Settings you can opt into automatic task planning for final speech in the open composer for this session. Listening ends when planning starts.
 
-**Developer preview · 0.7.3-dev.0** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.1** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
@@ -132,7 +132,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 **Organize local files.** Ask “Move my screenshots into Review.” Choose 1–32 files and the destination folder, then confirm the exact paths. Ask “Undo” in a separate turn and review the reverse move. [Recovery and limits](docs/desktop-preview.md#moving-files)
 
-**Test using text.** `npm run bench:core:typed` exercises Pi and the native planner on 25 tasks with synthetic Mac and Windows contexts. The [offline diagnostic](benchmarks/core/README.md#typed-diagnostics) has no device authority. Run `npm run test:interaction` for the actual composer with a simulated native host.
+**Test using text.** `npm run bench:core:typed` exercises Pi and the native planner on 25 tasks with synthetic Mac and Windows contexts. Add `-- --suite combined` for corrections and negative cases. The [offline diagnostic](benchmarks/core/README.md#typed-diagnostics) has no device authority. Run `npm run test:interaction` for the actual composer with a simulated native host.
 
 **Test the live conversation.** On Mac, `npm run bench:m1:live` prepares six synthetic Finder reports and walks through cold and warm Pages creation, a spoken correction after reordering, physical takeover and TextEdit Undo. The microphone starts only when you choose it. [Test instructions](docs/desktop-preview.md#spoken-and-physical-checks) · [Timing results and open gates](docs/benchmarks.md#mac-window-timing-and-m1-regressions)
 
@@ -173,7 +173,7 @@ In isolated Chrome, Skydive can fill a local filter, scroll to results, open an 
 
 **Try the browser-to-Word demo.** Run `npm run demo:report -- --show` with Chrome. Watch Pi filter a sample archive, scroll, open the requested report and write a checked Word file. This local replay uses scripted model responses. The separate live Terra run completed in 96 seconds. [Evidence](docs/benchmarks.md#pi-chrome-to-word)
 
-When a task starts by opening an app, the original Pi conversation can resume in that window. Review the named window before sharing its labels. The follow-up can point something out, ask a question or answer. [Evidence](docs/benchmarks.md#pi-across-an-app-launch)
+A direct launch request can run immediately. When opening an app would complete only part of a task, Skydive now offers **Open** or **Cancel** before launch. The original Pi conversation can resume in the verified window. Review the named window before sharing its labels. The follow-up can point something out, ask a question or answer. [Evidence](docs/benchmarks.md#pi-across-an-app-launch)
 
 On Windows, an indirect default-browser name can now resolve through the HTTPS registration if one matching browser is installed. This is covered by synthetic tests. [Evidence](docs/benchmarks.md#windows-browser-registration)
 

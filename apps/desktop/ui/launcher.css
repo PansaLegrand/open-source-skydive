@@ -37,7 +37,7 @@ button:hover:not(:disabled), summary:hover, #more[aria-expanded="true"] {
   background: var(--wash);
 }
 button:disabled { opacity: .53; cursor: default; }
-:is(button, input, select, summary):focus-visible {
+:is(button, input, select, summary, #body):focus-visible {
   outline: 2px solid #167960;
   outline-offset: 2px;
 }
@@ -261,9 +261,12 @@ section.warn { border-color: #d68d6f; background: #fff8f3; }
   user-select: text;
   white-space: pre-wrap;
   line-height: 1.5;
-  max-height: 240px;
+  /* Leave the focused payload below the sticky composer and Stop row. */
+  max-height: clamp(96px, 100vh - 112px, 240px);
+  scroll-margin-block: 98px 8px;
   overflow: auto;
 }
+#body:empty { display: none; }
 #checked-controls {
   list-style: none;
   padding: 9px 12px;
@@ -357,6 +360,8 @@ body[data-live="starting"] #live-stage { color: var(--danger); }
 }
 @media (forced-colors: active) {
   button { border: 1px solid ButtonText; }
+  /* Forced colors removes the focus ring drawn as a shadow on the header. */
+  #request:focus-visible { outline: 2px solid Highlight; }
   .swatch[aria-pressed="true"] { outline: 2px solid Highlight; }
 }
 

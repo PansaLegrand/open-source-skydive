@@ -38,14 +38,16 @@ export function bindSettingsPanel(
     controls();
     try {
       state.session = await invoke("configure", { config });
-      toggleSettings(false);
-      idleMessage();
     } catch (e) {
       status(e, true);
+      return;
     } finally {
       state.busy = false;
       controls();
     }
+    // Re-enable the draft before closing the form attempts to focus it.
+    toggleSettings(false);
+    idleMessage();
   }
 
   const skillsKey = "skydive.reviewed-skills.v1";

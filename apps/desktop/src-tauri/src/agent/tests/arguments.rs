@@ -381,3 +381,33 @@ fn a_named_resize_preserves_the_canonical_target_even_with_a_different_selection
         assert!(validate_with_context(plan, Some(&obs), Some(&ambiguous), false).is_err());
     }
 }
+
+#[test]
+fn offscreen_or_disabled_guides_never_seed_a_followup() {
+    let mut obs = sample_observation();
+    let id = obs.elements[0].id.clone();
+    let plans = [
+        Plan::GuideElement {
+            element_id: id.clone(),
+            label: "Format".into(),
+            instruction: "Here".into(),
+        },
+        Plan::Clarify {
+            question: "Which one?".into(),
+            candidates: vec![id, obs.elements[1].id.clone()],
+        },
+    ];
+    for plan in plans {
+        let original = obs.clone();
+        assert!(validate(plan.clone(), Some(&obs), false).is_ok());
+        obs.elements[0].enabled = false;
+        assert!(validate(plan.clone(), Some(&obs), false).is_err());
+        obs = original.clone();
+        obs.elements[0].bounds.x = 5000.;
+        assert!(validate(plan.clone(), Some(&obs), false).is_err());
+        obs = original.clone();
+        obs.semantic_available = false;
+        assert!(validate(plan, Some(&obs), false).is_err());
+        obs = original;
+    }
+}

@@ -190,12 +190,18 @@ fn guard(current: &impl Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
+enum Attribute {
+    Pending,
+    Applied,
+    Mismatch,
+}
+
 fn post(
     el: &CfOwned,
     key: &CfOwned,
     value: &CfOwned,
     current: &impl Fn() -> bool,
-    mut read: impl FnMut() -> Option<bool>,
+    read: impl FnMut() -> Option<Attribute>,
 ) -> Result<Option<u64>> {
     guard(current)?;
     // SAFETY: referenced values and attribute keys are owned for this entire,
@@ -205,17 +211,36 @@ fn post(
     {
         return Ok(None);
     }
-    let deadline = Instant::now() + Duration::from_millis(250);
-    loop {
-        let observed = read();
-        if observed == Some(true) {
-            return Ok(Some(1));
+    Ok(attribute_readback(
+        Instant::now() + Duration::from_millis(250),
+        current,
+        read,
+    ))
+}
+
+fn live_before(deadline: Instant, current: &impl Fn() -> bool) -> bool {
+    current() && Instant::now() < deadline
+}
+
+// An acknowledged setter can complete asynchronously. A timeout or a
+// sample collected across takeover proves neither success nor mismatch.
+fn attribute_readback(
+    deadline: Instant,
+    current: &impl Fn() -> bool,
+    mut read: impl FnMut() -> Option<Attribute>,
+) -> Option<u64> {
+    while live_before(deadline, current) {
+        let observed = read()?;
+        if !live_before(deadline, current) {
+            return None;
         }
-        if Instant::now() >= deadline {
-            return Ok(observed.map(u64::from));
+        match observed {
+            Attribute::Applied => return Some(1),
+            Attribute::Mismatch => return Some(0),
+            Attribute::Pending => std::thread::sleep(Duration::from_millis(20)),
         }
-        std::thread::sleep(Duration::from_millis(20));
     }
+    None
 }
 
 // Both values have millisecond precision. Equal timestamps are ambiguous.
@@ -280,5 +305,51 @@ mod tests {
         for age in [None, Some(0), Some(104), Some(320)] {
             assert_eq!(guard(&|| no_takeover(age, elapsed)), Err(STOPPED));
         }
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_timed_out_setter_cannot_claim_success_or_a_definitive_mismatch() {
+        assert_eq!(
+            attribute_readback(Instant::now(), &|| true, || Some(Attribute::Applied)),
+            None
+        );
+        assert_eq!(
+            attribute_readback(Instant::now(), &|| true, || Some(Attribute::Mismatch)),
+            None
+        );
+    }
+
+    #[test]
+    fn only_fresh_definitive_evidence_settles_an_attribute_write() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        assert_eq!(
+            attribute_readback(deadline, &|| true, || Some(Attribute::Applied)),
+            Some(1)
+        );
+        assert_eq!(
+            attribute_readback(deadline, &|| true, || Some(Attribute::Mismatch)),
+            Some(0)
+        );
+        assert_eq!(attribute_readback(deadline, &|| true, || None), None);
+    }
+
+    #[test]
+    fn takeover_during_an_attribute_query_leaves_the_effect_unresolved() {
+        let active = Cell::new(true);
+        let result = attribute_readback(
+            Instant::now() + Duration::from_secs(5),
+            &|| active.get(),
+            || {
+                active.set(false);
+                Some(Attribute::Applied)
+            },
+        );
+        assert_eq!(result, None);
     }
 }

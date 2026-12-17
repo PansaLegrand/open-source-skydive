@@ -218,6 +218,7 @@ pub async fn resolve_choice(
     s.target.active_marks = marks.clone();
     s.voice.reply_turn = Some(id);
     Ok(ProposalReply {
+        launch_review: false,
         local_choices: false,
         review: None,
         id,

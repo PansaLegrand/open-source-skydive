@@ -145,4 +145,10 @@ npm run test:desktop
 node scripts/check-contract.mjs --staged
 ~~~
 
-Run paid probes separately, only with explicit credentials and consent. Require a reproducible negative control, a late-cancellation case, a target change and a missing-result case for any additional action class. Only promote a capability when the matching [release gate](ROADMAP.md) passes.
+### Testing budget and scope
+
+**There is no budget limit for testing.** The project owner has authorized paid Kie.ai testing with the configured account and synthetic text. No spending ceiling or cumulative request cap applies to that testing. Continue matched tests as needed to establish quality, failures and latency. Choose a reproducible sample count for each run and record all attempts, including incomplete requests. Report available usage and leave unreported costs unknown.
+
+Keep hosted runs separate from offline CI. Each operator must authorize their own account and data scope. A testing budget never grants access to personal windows, files, accounts, microphones, production actions or publication. Preserve per-turn authority, interruption, timeouts, bounded concurrency and provider rate limits. Keep first attempts in the denominator and never retry a mutation to resolve uncertainty.
+
+Require a reproducible negative control, a late-cancellation case, a target change and a missing-result case for any additional action class. Only promote a capability when the matching [release gate](ROADMAP.md) passes.

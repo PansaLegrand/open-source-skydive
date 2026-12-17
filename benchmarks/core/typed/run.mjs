@@ -2,24 +2,35 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { runDesktopTurn } from "../../../apps/desktop/pi/loop.mjs";
 import { plannerProfile, testBinary } from "../../release/planner.mjs";
-import { cases, matches } from "./cases.mjs";
+import { cases, corrections, matches } from "./cases.mjs";
+import { schedule } from "./series.mjs";
+import { openRecords } from "./records.mjs";
 import { loopback } from "./loopback.mjs";
 
 process.chdir(fileURLToPath(new URL("../../../", import.meta.url)));
-const { values } = parseArgs({ options: { live: { type: "string" } } });
-const live = values.live !== undefined;
-if (live && (process.env.CI || !/^(?:[1-9]|[1-4]\d|50)$/.test(values.live)))
-  throw Error("Supply an explicit local Kie request count from 1 to 50.");
-const modes = live ? ["live"] : ["expected", "wrong-id", "unknown-tool", "truncated", "stop"];
-const limit = live ? Number(values.live) : cases.length * modes.length;
-assert.equal(cases.length, 50);
+const { values } = parseArgs({
+  options: {
+    live: { type: "string" },
+    suite: { type: "string", default: "core" },
+    model: { type: "string" },
+    effort: { type: "string" },
+  },
+});
+const core = [...cases.slice(10, 30), ...cases.slice(0, 10), ...cases.slice(30)];
+const suites = new Map([
+  ["core", core],
+  ["corrections", corrections],
+  ["combined", [...core, ...corrections]],
+]);
+const suite = suites.get(values.suite);
+if (!suite) throw Error("Choose core, corrections or combined.");
+const scheduleRun = schedule(values, suite);
+const { live, count, concurrency } = scheduleRun;
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^SKY_/i.test(k)));
 function run(command, args) {
   const r = spawnSync(command, args, {
@@ -50,13 +61,30 @@ const modified = !!run("git", ["status", "--porcelain", "--untracked-files=no"])
 const mock = live ? null : await loopback();
 const settings = live ? plannerProfile() : mock.settings;
 if (live) {
-  const origin = new URL(settings.SKY_LLM_BASE);
+  if (values.model) settings.SKY_LLM_MODEL = values.model;
+  if (values.effort) settings.SKY_TYPED_EFFORT = values.effort;
+  let origin;
+  try {
+    origin = new URL(settings.SKY_LLM_BASE);
+  } catch {
+    throw Error("Invalid planner profile.");
+  }
   assert(
     settings.SKY_LLM_PROTOCOL === "responses" &&
       origin.protocol === "https:" &&
       /(^|\.)kie\.ai$/.test(origin.hostname),
     "Only approved Kie Responses profiles are eligible.",
   );
+}
+const effort = values.effort ?? (settings.SKY_LLM_MODEL.startsWith("gpt-6") ? "low" : "default");
+const records = openRecords({
+  suite: values.suite, effort, live, count, head, modified, concurrency, model: settings.SKY_LLM_MODEL,
+});
+const children = new Set();
+let stopped = false;
+function stop() {
+  stopped = true;
+  for (const child of children) child.kill();
 }
 async function probe(batch) {
   const worker = spawn(
@@ -68,16 +96,22 @@ async function probe(batch) {
         ...env,
         ...settings,
         SKY_TYPED_MODE: live ? "live" : "offline",
-        SKY_TYPED_LIMIT: String(batch.length * modes.length),
       },
-      timeout: live ? batch.length * 50000 + 10000 : 90000,
     },
   );
+  children.add(worker);
   const ended = once(worker, "close");
   const read = createInterface({ input: worker.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
   worker.stdin.on("error", () => {}); // a dropped child is reported as missing output
   async function infer(f, menu) {
-    const input = { os: f.os, task: f.text, elements: f.elements, window: f.window, menu };
+    const input = {
+      os: f.os,
+      task: f.text,
+      elements: f.elements,
+      window: f.window,
+      history: f.history ?? [],
+      menu,
+    };
     worker.stdin.write(JSON.stringify(input) + "\n");
     for (;;) {
       const line = await read.next();
@@ -88,7 +122,8 @@ async function probe(batch) {
   async function turn(f, mode) {
     const controller = new AbortController();
     mock?.begin(f, mode, controller);
-    let plan,
+    let receipt,
+      plan,
       finished = false,
       calls = 0;
     const start = performance.now();
@@ -98,7 +133,13 @@ async function probe(batch) {
         async (request) => {
           if (request.op === "infer") {
             assert.equal(++calls, 1);
-            plan = await infer(f, request.menu);
+            const timer = setTimeout(() => worker.kill(), live ? 60000 : 10000);
+            try {
+              receipt = await infer(f, request.menu);
+              plan = receipt.plan;
+            } finally {
+              clearTimeout(timer);
+            }
             if (!plan) throw Error("Refused proposal");
             return { kind: "proposed", decision: plan.kind };
           }
@@ -123,7 +164,7 @@ async function probe(batch) {
     const failure = ok
       ? undefined
       : !plan
-        ? "no_decision"
+        ? (receipt.failure ?? "no_decision")
         : !finished
           ? "incomplete_turn"
           : plan.kind !== f.expected.kind
@@ -134,67 +175,53 @@ async function probe(batch) {
                 ? "target_app"
                 : "arguments";
     return {
-      task: f.task,
-      platform: f.os,
-      mode,
       ok,
       failure,
+      status: receipt.status,
+      tokens: receipt.tokens,
+      heartbeats: receipt.heartbeats,
       decision: plan?.kind ?? "none",
-      expected: f.expected.kind,
       finished,
       ms: Math.round(performance.now() - start),
     };
   }
-  const rows = [];
   try {
-    for (const f of batch) {
-      for (const mode of modes) {
-        const row = await turn(f, mode);
-        rows.push(row);
-        if (live || !row.ok) console.log(JSON.stringify(row));
+    for (const { fixture: f, sample } of batch) {
+      for (const mode of records.modes) {
+        if (stopped) return;
+        const finish = records.start(sample, mode, f);
+        const row = finish(await turn(f, mode));
+        if ((live || !row.ok) && !process.stdout.write(JSON.stringify(row) + "\n"))
+          await once(process.stdout, "drain");
       }
     }
     worker.stdin.end();
     assert.equal((await ended)[0], 0, "Probe failed");
   } finally {
+    children.delete(worker);
     if (worker.exitCode == null) worker.kill();
   }
-  return rows;
 }
-// Disjoint partitions share one total budget. A failed request is never retried.
-const ordered = [...cases.slice(10, 30), ...cases.slice(0, 10), ...cases.slice(30)].slice(0, limit);
-const concurrency = live ? Math.min(limit, 3) : 1;
-const batches = Array.from({ length: concurrency }, (_, n) =>
-  ordered.filter((_, i) => i % concurrency === n),
-);
-let rows;
+process.once("SIGINT", stop);
+process.once("SIGTERM", stop);
+let complete = false;
 try {
-  rows = (await Promise.all(batches.map(probe))).flat();
+  const workers = Array.from({ length: concurrency }, (_, i) =>
+    probe(scheduleRun.worker(i)).catch(() => {
+      stop();
+      throw Error("Typed diagnostic worker stopped.");
+    }),
+  );
+  const results = await Promise.allSettled(workers);
+  complete = !stopped && results.every(result => result.status === "fulfilled");
 } finally {
+  process.off("SIGINT", stop);
+  process.off("SIGTERM", stop);
   mock?.close();
+  const summary = records.close(complete);
+  console.log(JSON.stringify(summary), records.path);
+  if (!summary.complete) {
+    console.error("Typed run incomplete. Inspect pending starts and outcomes before any new run.");
+    process.exitCode = 2;
+  } else if (summary.matched !== summary.requested) process.exitCode = 1;
 }
-assert.equal(rows.length, limit);
-const times = rows.map((r) => r.ms).sort((a, b) => a - b);
-const summary = {
-  fixtureVersion: 2,
-  p50Ms: times[Math.ceil(limit * 0.5) - 1],
-  p95Ms: times[Math.ceil(limit * 0.95) - 1],
-  input: "typed",
-  surface: "synthetic",
-  phase: "first decision",
-  live,
-  head,
-  modified,
-  concurrency,
-  model: settings.SKY_LLM_MODEL,
-  attempts: rows.length,
-  matched: rows.filter((r) => r.ok).length,
-  checks: Object.fromEntries(
-    modes.map((mode) => [mode, rows.filter((r) => r.mode === mode && r.ok).length]),
-  ),
-};
-mkdirSync("local-results/typed", { recursive: true, mode: 0o700 });
-const path = join(mkdtempSync("local-results/typed/probe-"), "report.json");
-writeFileSync(path, JSON.stringify({ ...summary, rows }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-console.log(JSON.stringify(summary), path);
-if (summary.matched !== limit) process.exitCode = 1;

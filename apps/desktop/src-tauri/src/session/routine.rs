@@ -49,7 +49,7 @@ impl Session {
             {
                 Some(Automatic::Blank)
             }
-            Plan::OpenApp { .. } | Plan::OpenForTask { .. }
+            Plan::OpenApp { .. }
                 if self
                     .reviews
                     .pending_action
@@ -126,6 +126,10 @@ mod tests {
         let launch = Plan::OpenApp { app: app.clone() };
         assert_eq!(s.automatic(id, &launch, false), Some(Automatic::Launch));
         assert_eq!(s.automatic(id, &launch, true), None);
+        assert_eq!(
+            s.automatic(id, &Plan::OpenForTask { app: app.clone() }, false),
+            None
+        );
         s.stop_all();
         assert_eq!(s.automatic(id, &launch, false), None);
         let turn = s.begin_turn().unwrap();

@@ -319,19 +319,26 @@ pub(super) fn select(
         return Err(REFRESH);
     }
     post(table, &key, &value, current, || {
-        let after = find_table(window, check_scope(window, false).ok()?).ok()?;
+        let after = find_table(window, check_scope(window, true).ok()?).ok()?;
         if !same_node(&after, &list.table) {
             return None;
         }
         let selected = children(&after, "AXSelectedRows", MAX_ROWS)?;
+        let Some(item) = selected.first() else {
+            return Some(Attribute::Pending);
+        };
         if selected.len() != 1 {
-            return Some(false);
+            return None;
         }
-        Some(
-            same_node(&selected[0], &row.node)
-                && row_name(&selected[0], list.finder).ok()?? == row.name
-                && binding(&selected[0], &row.name, list.finder).ok()? == expected_key,
-        )
+        if previous.first().is_some_and(|old| same_node(old, item)) {
+            return Some(Attribute::Pending);
+        }
+        if !same_node(item, &row.node) {
+            return Some(Attribute::Mismatch);
+        }
+        (row_name(item, list.finder).ok()?? == row.name
+            && binding(item, &row.name, list.finder).ok()? == expected_key)
+            .then_some(Attribute::Applied)
     })
 }
 

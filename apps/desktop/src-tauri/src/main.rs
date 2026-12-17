@@ -222,7 +222,7 @@ fn main() {
     let runtime = session::build_runtime();
     for name in [
         "SKY_TEST_JPEG",
-        "SKY_PI_TRIAL_LIMIT",
+        "SKY_PI_TRIAL_SCOPE",
         "SKY_PI_EFFORT",
         "SKY_SHOW_REPORT",
         "SKY_LLM_BASE",

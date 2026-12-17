@@ -33,7 +33,7 @@ pub(super) fn issue(
         let mut s = lock_session(rt);
         if !s.current(turn)
             || s.execution.issuing
-            || s.scope() != Some(scope)
+            || !dispatch::selected_window(&s, destination.window())
             || !guard.valid(generation)
             || !uninterrupted()
             || !guard.gate.resume(generation)
@@ -76,7 +76,7 @@ pub(super) fn issue(
             "Could not verify focus. Inspect the window before continuing. No resize sent.",
         );
     }
-    if !s.current(turn) || s.scope() != Some(scope) || !active() {
+    if !s.current(turn) || !dispatch::selected_window(&s, destination.window()) || !active() {
         return Err(STOPPED);
     }
     Ok(())
@@ -92,8 +92,8 @@ impl Host {
         let active = || priority.current();
         let windows = native::list_windows();
         dest.recheck(&windows)?;
-        if !same_target(dest.window(), &self.target)
-            || self.target.bounds != dest.window().bounds
+        if !same_target(dest.window(), &self.target.window)
+            || self.target.window.bounds != dest.window().bounds
             || !self.guard.valid(g)
             || !active()
         {
@@ -110,15 +110,15 @@ impl Host {
         tell(&self.app, self.token, "preview", &caption);
         let mark = OverlayMark {
             revision: self.token,
-            window_id: self.target.id,
+            window_id: self.target.window.id,
             element_id: None,
             label: "Move the pointer to stop".into(),
             instruction: caption,
-            bounds: self.target.bounds,
+            bounds: self.target.window.bounds,
             color: self.color.clone(),
             badge: None,
         };
-        let owner = overlay::show_while(&self.app, self.target.bounds, vec![mark], || {
+        let owner = overlay::show_while(&self.app, self.target.window.bounds, vec![mark], || {
             self.guard.valid(g)
         })
         .map_err(|_| "Cannot preview window focus.")?;

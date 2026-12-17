@@ -107,6 +107,11 @@ impl Focus {
         &self.target
     }
 
+    /// The host can narrow a subsequent operation to this exact deadline.
+    pub fn expires_at(&self) -> Instant {
+        self.until
+    }
+
     pub fn recheck(&self, windows: &[WindowInfo]) -> Result<()> {
         let target = &self.target;
         let app = target.app_name.trim().to_lowercase();

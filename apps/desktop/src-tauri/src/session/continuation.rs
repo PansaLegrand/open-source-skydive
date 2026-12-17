@@ -5,7 +5,15 @@ use super::*;
 const EXPIRED: &str = "This launch review expired or changed. Choose the window again.";
 const LIMIT: Duration = Duration::from_secs(60);
 
+struct LaunchReview {
+    app: String,
+    expires: Instant,
+    scope: Option<Scope>,
+    planner: std::sync::Weak<Settings>,
+}
+
 pub(super) struct LaunchTask {
+    review: Option<LaunchReview>,
     turn: u64,
     request: String,
     pub(super) request_date: Option<time::Date>,
@@ -21,6 +29,7 @@ impl LaunchTask {
         worker: pi::Paused,
     ) -> Self {
         Self {
+            review: None,
             turn,
             request: request.into(),
             request_date,
@@ -31,6 +40,73 @@ impl LaunchTask {
 }
 
 impl Session {
+    // An app-first proposal can complete only the launch. Keep the Pi worker
+    // paused and leave the controller idle until this smaller goal is chosen.
+    pub(super) fn offer_launch(
+        &mut self,
+        id: u64,
+        request: &str,
+        app: &str,
+        date: Option<time::Date>,
+        worker: pi::Paused,
+    ) -> Answer<()> {
+        if !self.current(id)
+            || self.execution.issuing
+            || self.execution.launch_task.is_some()
+            || self.reviews.pending_action.is_some()
+            || self.controller.state() != ControllerState::Idle
+        {
+            return Err(EXPIRED);
+        }
+        let mut task = LaunchTask::new(id, request, date, worker);
+        task.review = Some(LaunchReview {
+            app: launcher::validate_name(app)?,
+            expires: Instant::now() + Duration::from_secs(30),
+            scope: self.scope(),
+            planner: Arc::downgrade(&self.settings),
+        });
+        self.execution.launch_task = Some(task);
+        Ok(())
+    }
+
+    pub(super) fn check_launch_review(
+        &mut self,
+        id: u64,
+        reviewed_task: Option<&str>,
+    ) -> Answer<()> {
+        if !self.current(id) || self.execution.issuing {
+            return Err(EXPIRED);
+        }
+        let Some(task) = self.execution.launch_task.as_ref() else {
+            // A direct launch or a separate B10 fallback already has its own ticket.
+            return if reviewed_task.is_none() {
+                Ok(())
+            } else {
+                Err(EXPIRED)
+            };
+        };
+        if task.turn != id || task.review.is_none() {
+            return Err(EXPIRED);
+        }
+        let mut task = self.execution.launch_task.take().ok_or(EXPIRED)?;
+        let review = task.review.take().ok_or(EXPIRED)?;
+        if reviewed_task != Some(task.request.as_str())
+            || Instant::now() >= review.expires
+            || self.scope() != review.scope
+            || !review.planner.ptr_eq(&Arc::downgrade(&self.settings))
+            || self.target.capture.is_some()
+            || self.voice.handsfree.is_some()
+            || self.voice.live.is_some()
+            || self.execution.in_flight.is_some()
+            || self.controller.state() != ControllerState::Idle
+        {
+            return Err(EXPIRED);
+        }
+        self.arm_launch(id, review.app)?;
+        self.execution.launch_task = Some(task);
+        Ok(())
+    }
+
     pub(super) fn settle_launch_task(
         &mut self,
         id: u64,
@@ -41,7 +117,7 @@ impl Session {
             return;
         }
         if let Some(task) = self.execution.launch_task.as_mut().filter(|t| t.turn == id) {
-            if outcome == Decision::Verified {
+            if task.review.is_none() && outcome == Decision::Verified {
                 if let Some(window) = window {
                     task.target = Some((window, Instant::now() + LIMIT));
                     return;
@@ -295,6 +371,59 @@ mod tests {
         ));
         (s, id)
     }
+    #[test]
+    fn a_question_misclassified_as_a_compound_launch_cannot_arm_by_itself() {
+        let question = "How would I open a new document in an editor?";
+        for case in 0..7 {
+            let mut s = Session::new();
+            let id = s.begin_turn().unwrap();
+            let (worker, mut rx) = pi::test_pause();
+            s.offer_launch(id, question, "Editor", None, worker)
+                .unwrap();
+            assert_eq!(s.controller.state(), ControllerState::Idle);
+            assert!(s.reviews.pending_action.is_none() && s.continuation_window().is_none());
+            let echo = match case {
+                0 => None,
+                1 => Some("A different task"),
+                2 => {
+                    s.stop_all();
+                    Some(question)
+                }
+                3 => {
+                    s.target.selected_window = Some(Scope { id: 4, pid: 5 });
+                    Some(question)
+                }
+                4 => {
+                    s.settings = Arc::new(Settings::default());
+                    Some(question)
+                }
+                5 => {
+                    s.execution
+                        .launch_task
+                        .as_mut()
+                        .unwrap()
+                        .review
+                        .as_mut()
+                        .unwrap()
+                        .expires = Instant::now();
+                    Some(question)
+                }
+                _ => Some(question),
+            };
+            let accepted = s.check_launch_review(id, echo).is_ok();
+            assert_eq!(accepted, case == 6);
+            assert_eq!(s.reviews.pending_action.is_some(), accepted);
+            assert!(s.check_launch_review(id, Some(question)).is_err());
+            if !accepted {
+                assert!(matches!(
+                    rx.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                ));
+                assert_eq!(s.controller.state(), ControllerState::Idle);
+            }
+        }
+    }
+
     #[test]
     fn only_verified_launch_and_one_exact_review_can_continue() {
         for outcome in [

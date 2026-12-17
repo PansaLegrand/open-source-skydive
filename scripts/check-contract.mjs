@@ -58,6 +58,7 @@ for (const command of ["test", "bench:billing"]) {
 const version = json(app + "/tauri.conf.json").version;
 assert.equal(json("package.json").version, version, "Version mismatch");
 assert.equal(json("package-lock.json").version, version);
+assert.equal(json("package-lock.json").packages[""].version, version);
 assert(read(app + "/Cargo.toml").includes('version = "' + version + '"'));
 assert(read("README.md").includes(version));
 
@@ -67,7 +68,10 @@ assert(
   "Keep anti-drift and scale rules in AGENT.md",
 );
 checkSources(process.argv.includes("--staged") ? "staged" : process.argv.includes("--head") ? "head" : null);
-assert.match(read(rust + "/session.rs"), /\.authorize\(/);
+for (const module of ["launch", "assist/dispatch", "assist/activation"]) {
+  assert.match(read(rust + "/session/" + module + ".rs"), /\.authorize\(/,
+    module + " must check controller authority at dispatch");
+}
 assert(
   !read(rust + "/live.rs").includes("launcher::"),
   "Live guidance must not dispatch app launches",

@@ -86,6 +86,6 @@ The optional local worker requires a separately provisioned, trusted llama.cpp s
 
 ## Build and release gates
 
-`npm run release:check` reads the [paired ledger](../benchmarks/core/README.md) and a separately reviewed `local-results/review.json`. Its `commit` must match HEAD. Each of `A`, `B`, `C`, `D`, `M1`, `M2` and `M3` must contain a true `passed` value and the SHA-256 `evidence` digest of its independent record. Review the underlying records manually. The script cannot authenticate the reviewers.
+`npm run release:check` reads the [paired ledger](../benchmarks/core/README.md) and a separately reviewed `local-results/review.json`. Its `commit` must match HEAD and `ledgerSha256` must match the complete scored ledger. Each OS must independently pass the [timing and independent review checks](../benchmarks/core/README.md#independent-release-review). Each of `A`, `B`, `C`, `D`, `M1`, `M2` and `M3` must contain a true `passed` value and the SHA-256 `evidence` digest of its independent record. Review the underlying records manually. The script cannot authenticate the reviewers.
 
 After qualification, `npm run release:sign` builds from a clean checkout. macOS uses `SKY_MAC_IDENTITY` and `SKY_NOTARY_PROFILE` and submits the signed disk image to Apple's notary service. Windows uses Inno Setup, SignTool, `SKY_WINDOWS_THUMBPRINT` and `SKY_TIMESTAMP_URL`. Run only when the release and external signing services are authorized. The checksums identify candidates for clean-machine testing. Verify rollback, removal and first use before distribution.

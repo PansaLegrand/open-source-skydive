@@ -51,7 +51,7 @@ const state = {
   proposalId: null,
   documentReview: null,
   speechReview: null,
-  windowReview: false,
+  scopeReview: null,
   busy: false,
   live: { supported: false, configured: false, active: false },
   livePhase: "idle",
@@ -358,7 +358,7 @@ function renderStatus() {
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
   $("sharing").hidden =
-    state.windowReview ||
+    ["window", "launch", "continuation"].includes(state.scopeReview) ||
     state.session.private ||
     !state.session.planner_connected ||
     (hasVoice() && !state.planning);
@@ -383,11 +383,13 @@ function renderStatus() {
   $("reconcile").hidden = reconId == null;
   if (reconId != null) {
     $("reconcile-confirm").onclick = async () => {
+      const origin = document.activeElement;
       try {
         state.session = await invoke("reconcile_ack", { id: reconId });
         renderStatus();
         controls();
         resize();
+        if (origin === $("reconcile-confirm")) restoreDraftFocus(origin);
         status("Reconciliation recorded. Ready for the next instruction.");
       } catch (e) {
         status(e, true);
@@ -400,6 +402,24 @@ function renderStatus() {
 
 function idleMessage() {
   status(state.image ? "Review this image before sharing it." : "");
+}
+
+// A local Stop or reconciliation can remove the focused control. Never
+// reclaim focus from a newer choice or from an app outside the composer.
+function restoreDraftFocus(origin) {
+  if (
+    state.hiddenComposer ||
+    state.voiceDraft ||
+    hasVoice() ||
+    !document.hasFocus() ||
+    document.hidden ||
+    $("request").disabled ||
+    !$("config").hidden ||
+    !$("options").hidden ||
+    (document.activeElement !== origin && document.activeElement !== document.body)
+  )
+    return;
+  $("request").focus();
 }
 
 function controls() {
@@ -480,15 +500,17 @@ function controls() {
   for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
   const listening = !!hasVoice() && !state.typedDraft && !state.planning;
   const uneditedSpeech = listening || (!!state.voiceDraft && !state.planning);
-  $("submit").disabled = state.switchingToVoice || locked || uneditedSpeech || !!state.documentReview;
+  const deciding = !!state.documentReview || !!state.scopeReview;
+  $("submit").disabled = state.switchingToVoice || locked || uneditedSpeech || deciding;
   $("disconnect").disabled = state.busy || state.issuing;
   $("connect").disabled = state.busy || state.issuing;
   for (const key of ["install-voice", "start-local", "save-profile", "restore-profile", "forget-profile"])
     $(key).disabled = state.busy || state.issuing || state.planning;
   $("submit").textContent = state.planning ? "Stop" : "↑";
   $("submit").setAttribute("aria-label", state.planning ? "Stop" : "Send request");
-  $("submit").title =
-    listening && !state.voiceDraft
+  $("submit").title = deciding
+    ? "Choose a review option or edit your request"
+    : listening && !state.voiceDraft
       ? "Listening for a complete request"
       : uneditedSpeech
         ? "Edit the transcript to start a new request"
@@ -554,6 +576,8 @@ async function stopAll(
   message = "Stopped. Live overlay and pending proposals cleared.",
   editingTurn = null,
 ) {
+  const origin = document.activeElement;
+  const leavingReview = origin === $("stop") || $("review").contains(origin);
   speaker.cancel();
   voice.revoke();
   if (assist.cancelAssist()) message = "Stopped. Inspect the window for any change already issued.";
@@ -577,6 +601,7 @@ async function stopAll(
   renderStatus();
   controls();
   resize();
+  if (leavingReview) restoreDraftFocus(origin);
   if (message)
     status(state.issuing ? "Stopped pending work. Check the result of any action already sent." : message);
   return true;
@@ -588,6 +613,7 @@ async function submit() {
     state.switchingToVoice ||
     state.assisting ||
     state.documentReview ||
+    state.scopeReview ||
     !$("interim").hidden ||
     !$("assist-panel").hidden
   )
@@ -700,7 +726,7 @@ async function requestPlan(
       if (next.turn_id === reply.id) {
         if (review?.kind === "window" && reply.automatic === "window")
           $("sharing").textContent = "Local window change · no image or control labels sent";
-        await showProposal(reply);
+        await showProposal(reply, task);
       }
     }
   } catch (e) {
@@ -720,6 +746,10 @@ async function requestPlan(
   }
 }
 
+// Holding Enter must not cycle the form from Send to Stop and back to Send.
+$("command").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.repeat) event.preventDefault();
+});
 $("command").onsubmit = async (e) => {
   e.preventDefault();
   const draft = $("request").value;
@@ -767,7 +797,11 @@ $("practice").onclick = async () => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("stop").hidden) return void (state.livePhase === "idle" ? stopAll() : endLive());
-  if (!$("options").hidden) return menu(false);
+  if (!$("options").hidden) {
+    menu(false);
+    $("more").focus();
+    return;
+  }
   if (state.livePhase !== "idle") return void endLive();
   if (!$("config").hidden) {
     toggleSettings(false);

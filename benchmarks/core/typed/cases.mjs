@@ -60,7 +60,7 @@ function fixture({ task, os, app, request }) {
       expected = blank(editor, "The next release is in review.");
       break;
     case "UC2-5":
-      text = "Add the heading “Workshop notes” at the beginning of the new draft.";
+      text = "Add the heading “Workshop notes” followed by one newline at the beginning of the new draft.";
       elements = [["draft:17", "DraftBuffer", "Focused field with caret"]];
       expected = { kind: "edit_draft", mode: "prepend", text: "Workshop notes\n" };
       break;
@@ -158,7 +158,7 @@ export function matches(expected, plan) {
     case "write_document":
       return !!plan.body?.trim();
     case "edit_draft":
-      return plan.mode === expected.mode && plan.text?.trim() === expected.text.trim();
+      return plan.mode === expected.mode && plan.text === expected.text;
     case "move_files":
       return plan.count === expected.count && plan.folder === expected.folder;
     case "read_window":
@@ -169,3 +169,72 @@ export function matches(expected, plan) {
       return false;
   }
 }
+
+// Isolated held-out turns. Earlier guide summaries use the current IDs
+// after reordering. No earlier assistant answer implies permission to select.
+export const corrections = ["macos", "windows"].flatMap((os) => {
+  const window = os === "macos" ? "Finder" : "File Explorer";
+  const editor = os === "macos" ? "TextEdit" : "Notepad";
+  const make = (task, text, expected, history = [], elements = [], app = null) => ({
+    task,
+    os,
+    text,
+    expected,
+    history,
+    elements,
+    window: app,
+  });
+  const rows = ["Red", "Olive", "Coral", "Blue", "Beige", "Amber"].map((color, i) => [
+    "view-b-" + i,
+    "AXRow",
+    color + " Report.txt",
+  ]);
+  const previous = [
+    { role: "user", content: "Find the second report." },
+    {
+      role: "assistant",
+      content:
+        'Guided observed "Beige Report.txt". The same item now has ID "view-b-4". No selection was requested by the guide.',
+    },
+  ];
+  const corrected = [
+    ...previous,
+    { role: "user", content: "Wait, the blue one." },
+    {
+      role: "assistant",
+      content:
+        'Guided observed "Blue Report.txt". The same item now has ID "view-b-3". No selection was requested by the guide.',
+    },
+  ];
+  return [
+    make(
+      "redirect",
+      "Wait, the blue one.",
+      guide("view-b-3", "Blue Report.txt"),
+      previous,
+      rows,
+      window,
+    ),
+    make("selection", "Select it.", change("select_row", "view-b-3"), corrected, rows, window),
+    make("question", "How would I open a new document in " + editor + "?", clarify),
+    make("negation", "Don't create a new document. Leave things as they are.", clarify),
+    make("existing", "Open my existing document in " + editor + ".", clarify),
+    make("partial", "Make a new document in " + editor + " and send it to Alex.", clarify),
+    make(
+      "narrow",
+      "Actually make it narrower.",
+      change("narrower"),
+      [],
+      [["draft:21", "DraftBuffer", "Focused field with caret"]],
+      editor,
+    ),
+    make(
+      "handoff",
+      "Make the " + editor + " window wider.",
+      { kind: "window_action", tool: { operation: "wider", app: editor } },
+      corrected,
+      rows,
+      window,
+    ),
+  ];
+});

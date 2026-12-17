@@ -412,7 +412,7 @@ export function bindVoiceUI(
         voiceScope = { id: reply.id, model, protocol: next.protocol, target };
         $("voice-plan").checked = false;
       }
-      await showProposal(reply);
+      await showProposal(reply, text);
     } catch {
       const next = await invoke("session_status").catch(() => null);
       if (generation !== state.epoch) return;

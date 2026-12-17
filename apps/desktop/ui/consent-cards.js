@@ -24,7 +24,7 @@ export function createReview({ state, $ }, clearPreview) {
     $("draft-title").value = "";
     state.documentReview = null;
     state.speechReview = null;
-    state.windowReview = false;
+    state.scopeReview = null;
     clearPreview();
     $("review").hidden = true;
     $("ring").hidden = true;
@@ -39,6 +39,7 @@ export function createReview({ state, $ }, clearPreview) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = title;
+    b.setAttribute("aria-describedby", "heading details");
     if (primary) b.className = "primary";
     b.onclick = handler;
     $("actions").append(b);
@@ -57,11 +58,13 @@ export function bindConsentCards(
 
   // A verified launch grants no disclosure. A separate turn-bound choice
   // shares only this request and the exact window named by the native host.
-  function showContinuation(id, draft) {
+  function showContinuation(id, draft, task = state.voiceDraft || draft.trim()) {
     const win = state.session.continuation_window;
     if (!win || state.session.turn_id !== id || draft !== $("request").value) return false;
     cleanReview();
+    state.scopeReview = "continuation";
     state.proposalId = id;
+    $("sharing").hidden = true;
     $("review").hidden = false;
     $("heading").textContent = "Continue in " + windowTitle(win) + "?";
     $("body").textContent = draft;
@@ -83,7 +86,6 @@ export function bindConsentCards(
           state.busy
         )
           return;
-        const task = state.voiceDraft || draft.trim();
         cleanReview();
         return requestPlan(task, ++state.epoch, id);
       },
@@ -94,7 +96,7 @@ export function bindConsentCards(
     return true;
   }
 
-  async function applyLaunch(id, forTask = false, appName = "", blank = false) {
+  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null } = {}) {
     if (state.issuing || state.busy || id !== state.proposalId) return;
     const draft = $("request").value;
     const generation = state.epoch;
@@ -110,7 +112,7 @@ export function bindConsentCards(
           : "Requesting the app launch…",
     );
     try {
-      const result = await invoke("apply_proposal", { id });
+      const result = await invoke("apply_proposal", reviewedTask === null ? { id } : { id, reviewedTask });
       const next = await invoke("session_status");
       if (generation !== state.epoch || next.turn_id !== id) return;
       state.session = next;
@@ -120,8 +122,8 @@ export function bindConsentCards(
         state.typedDraft = false;
       }
       renderStatus();
-      if (!forTask) status(result);
-      else if (!showContinuation(id, draft))
+      if (reviewedTask === null) status(result);
+      else if (!showContinuation(id, draft, reviewedTask))
         status(result + " I couldn’t verify a unique window to continue. Select it in More.");
     } catch (e) {
       const next = await invoke("session_status").catch(() => null);
@@ -318,19 +320,59 @@ export function bindConsentCards(
     }
   }
 
-  function showOpenOnly(id, app, draft) {
+  function showOpenOnly(id, app, draft, reviewedTask = null) {
     cleanReview();
+    const generation = state.epoch;
+    const original = $("request").value;
+    const compound = reviewedTask !== null;
+    state.scopeReview = "launch";
     state.proposalId = id;
+    $("sharing").hidden = true;
     $("review").hidden = false;
     $("heading").textContent = "Open " + app + " only?";
-    $("body").textContent =
-      "I can open " +
-      app +
-      ". I can’t create a document inside it yet. To save a separate file, try “Create a blank Word document”.";
-    if (draft) $("body").textContent += "\n\nDraft for manual use\n" + draft;
-    choice("Open " + app + " only", () => applyLaunch(id), true);
-    choice("Cancel", () => stopAll("Cancelled. Nothing was opened."));
-    status("Nothing has been opened.");
+    if (compound) {
+      $("body").textContent = reviewedTask;
+      $("details").textContent =
+        "This step only opens " + app + ". Sharing the next window is a separate choice.";
+    } else {
+      $("body").textContent =
+        "I can open " +
+        app +
+        ". I can’t create a document inside it yet. To save a separate file, try “Create a blank Word document”.";
+      if (draft) $("body").textContent += "\n\nDraft for manual use\n" + draft;
+    }
+    // The subsequent disclosure can reuse the launch turn. Its buttons
+    // must never revive the launch choice that was already consumed.
+    const current = (button) =>
+      button.parentElement === $("actions") &&
+      state.scopeReview === "launch" &&
+      state.epoch === generation &&
+      state.proposalId === id &&
+      state.session.turn_id === id &&
+      $("request").value === original;
+    const open = choice(
+      "Open " + app + (compound ? "" : " only"),
+      () => {
+        if (
+          !current(open) ||
+          state.hiddenComposer ||
+          state.planning ||
+          state.assisting ||
+          state.image ||
+          state.session.private ||
+          state.session.pending_reconciliation_id != null ||
+          state.livePhase !== "idle" ||
+          (compound && hasVoice())
+        )
+          return;
+        return applyLaunch(id, { appName: app, reviewedTask });
+      },
+      true,
+    );
+    const cancel = choice("Cancel", () => current(cancel) && stopAll("Cancelled. Nothing was opened."));
+    status(
+      compound ? "Nothing has been opened. This choice expires in 30 seconds." : "Nothing has been opened.",
+    );
     controls();
     resize();
   }
@@ -443,10 +485,8 @@ export function bindConsentCards(
     $("body").textContent =
       card.kind === "frame" && plan.kind === "answer" ? plan.text + "\n\n" + card.detail : card.detail;
     $("details").textContent = details;
-    if (card.kind === "window") {
-      state.windowReview = true;
-      $("sharing").hidden = true;
-    }
+    state.scopeReview = card.kind;
+    if (card.kind === "window") $("sharing").hidden = true;
     const proceed = (labelsOnly) => {
       if (
         state.planning ||
@@ -483,7 +523,7 @@ export function bindConsentCards(
     resize();
   }
 
-  function showProposal(reply) {
+  function showProposal(reply, originalTask = null) {
     cleanReview();
     showChecks(reply.checks);
     const { id, plan, marks, overlay_shown, assist_hint } = reply;
@@ -710,11 +750,21 @@ export function bindConsentCards(
       status("No window action has run.");
     } else if (plan.kind === "create_document") {
       if (reply.automatic === "blank" && !state.image && !hasVoice() && state.session.turn_id === id)
-        return applyLaunch(id, false, plan.app, true);
+        return applyLaunch(id, { appName: plan.app, blank: true });
       return showOpenOnly(id, plan.app, plan.body);
     } else if (plan.kind === "open_app" || plan.kind === "open_for_task") {
-      if (reply.automatic === "launch" && !state.image && !hasVoice() && state.session.turn_id === id)
-        return applyLaunch(id, plan.kind === "open_for_task", plan.app);
+      if (!state.image && !hasVoice() && state.session.turn_id === id) {
+        if (plan.kind === "open_app" && reply.automatic === "launch" && !reply.launch_review)
+          return applyLaunch(id, { appName: plan.app });
+        if (
+          plan.kind === "open_for_task" &&
+          reply.launch_review === true &&
+          reply.automatic == null &&
+          originalTask &&
+          originalTask === (state.voiceDraft || $("request").value.trim())
+        )
+          return showOpenOnly(id, plan.app, null, originalTask);
+      }
       heading.textContent = "Launch unavailable";
       status("No app was opened.", true);
     } else {

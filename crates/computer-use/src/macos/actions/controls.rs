@@ -233,7 +233,10 @@ pub(super) fn invoke_element(
     // unchanged value after an asynchronous press cannot settle the receipt.
     let deadline = Instant::now() + Duration::from_millis(450);
     Ok(press_readback(expected_after, deadline, || {
-        let after = match find_control(window, expected_id, false) {
+        if !current() {
+            return None;
+        }
+        let after = match find_control(window, expected_id, true) {
             Ok(control) => control,
             Err(_) => {
                 if trace {
@@ -248,7 +251,7 @@ pub(super) fn invoke_element(
             }
             return None;
         }
-        Some(after.state)
+        current().then_some(after.state)
     }))
 }
 

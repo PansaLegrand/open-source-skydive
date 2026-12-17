@@ -14,6 +14,12 @@ For a spoken resize, say “make it wider”, then choose **Plan task with app l
 
 For a question like “Why is format unavailable?”, click the symbol to review the words. **Share text only** asks the configured planner for a text answer. To request a visual guide, first select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. No image or audio is sent by either button. Cancel sends nothing.
 
+## Opening an app for part of a task
+
+A direct request like “Open Calculator” can launch the app. If the planner proposes opening an app as one step of a larger request, Skydive shows the original task and a choice to open the app or cancel. Choosing Open permits that launch once. The host still checks the resulting window. **Continue with labels** requests a separate read-only follow-up. Cancel if you only wanted instructions.
+
+During review, holding Enter or submitting the unchanged request cannot start another launch or creation. Tab to the review to scroll long content, then choose an action. Escape or Stop retires pending work. If a change may already have happened, inspect it before reconciling.
+
 ## Try the previous window
 
 For tasks that need labels, use **Use labels from** beside the original window title in the composer. No need to open the window list first. Inspect the sharing line before submitting. **Remove window** clears the target while keeping your draft. The button appears for up to 30 seconds. If the window changes or the launcher loses focus, reopen the symbol from the intended app. **More** still lets you select a specific window.

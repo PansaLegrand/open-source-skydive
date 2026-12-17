@@ -90,3 +90,18 @@ test("Pi transport rejects incomplete, duplicate, mismatched or billable receipt
   assert.equal(piTransport(lines(report).repeat(2)).ok,false);
   assert.equal(piTransport(JSON.stringify(report)).ok,false);
 });
+
+test("typed checks require all controls on this revision and never grant live credit", async()=>{
+  const {typedDiagnostic}=await import("./results.mjs");
+  const head="3".repeat(40);
+  const checks=Object.fromEntries(["expected","wrong-id","unknown-tool","truncated","stop"].map(mode=>[mode,66]));
+  const receipt={formatVersion:2,head,checks,complete:true,requested:330,started:330,pending:0,
+    attempts:330,matched:330,metered:0,reportedTokens:null,input:"typed",surface:"synthetic",
+    live:false,model:"test",suite:"combined"};
+  const line=(data)=>JSON.stringify(data)+" local-results/typed/test/report.json\r\n";
+  assert.equal(typedDiagnostic(line(receipt),head).passed,330);
+  for(const change of [{head:"4".repeat(40)},{live:true},{pending:1},{complete:false},{matched:329},
+    {metered:1},{model:"alternate"},{checks:{...checks,stop:65}},{checks:undefined}])
+    assert.equal(typedDiagnostic(line({...receipt,...change}),head).ok,false);
+  assert.equal(typedDiagnostic(line(receipt)+line(receipt),head).ok,false);
+});

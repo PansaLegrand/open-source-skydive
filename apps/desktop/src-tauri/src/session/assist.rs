@@ -238,19 +238,29 @@ fn prepare_row(
 struct Guard {
     alive: Arc<AtomicBool>,
     gate: InterruptGate,
-    started: Instant,
+    expires: Instant,
 }
 impl Guard {
-    fn new() -> Self {
+    fn new(pending: Option<&PendingTool>) -> Self {
+        // Taking the pending tool consumes its slot. A slow handoff or
+        // preview must not give the underlying approval a new lifetime.
+        let limit = Instant::now() + MAX_ACTION_TIME;
+        let expires = pending.map_or(limit, |pending| {
+            let deadline = limit.min(pending.expires);
+            pending
+                .activation
+                .as_ref()
+                .map_or(deadline, |(dest, _)| deadline.min(dest.expires_at()))
+        });
         Self {
             alive: Arc::new(AtomicBool::new(true)),
             gate: InterruptGate::default(),
-            started: Instant::now(),
+            expires,
         }
     }
 
     fn active(&self) -> bool {
-        self.alive.load(Ordering::Acquire) && self.started.elapsed() < MAX_ACTION_TIME
+        self.alive.load(Ordering::Acquire) && Instant::now() < self.expires
     }
     fn cancel(&self) {
         self.alive.store(false, Ordering::Release);
@@ -278,7 +288,7 @@ struct Host {
     token: u64,
     proposal_turn: u64,
     follow_up: Option<window_task::Task>,
-    target: WindowInfo,
+    target: dispatch::Target,
     handoff: Option<(focus::Candidate, WebviewWindow)>,
     activation: Option<(native::focus::Focus, Priority)>,
 
@@ -296,9 +306,9 @@ fn tell(app: &AppHandle, token: u64, phase: &str, message: &str) {
 impl Host {
     fn window(&self) -> Answer<WindowInfo> {
         Desktop
-            .resolve_window(Scope::from(&self.target))
+            .resolve_window(Scope::from(&self.target.window))
             .ok()
-            .filter(|w| same_target(w, &self.target))
+            .filter(|w| same_target(w, &self.target.window))
             .ok_or(CHANGED)
     }
     fn wait_focus(&self, g: u64) -> Answer<WindowInfo> {
@@ -620,6 +630,7 @@ impl Host {
                 SemanticOp::Resize { .. } => {}
             }
             dispatch::Step {
+                target: self.target.clone(),
                 intent,
                 action: SemanticAction { window: fresh, op },
                 caption,
@@ -720,11 +731,9 @@ pub async fn start_assist(
     if s.execution.window_task.is_some() && shortcut.is_some() {
         return Err(STOPPED);
     }
-    let activation = s
-        .reviews
-        .pending_tool
-        .as_ref()
-        .and_then(|p| p.activation.clone());
+    let pending = s.reviews.pending_tool.as_ref();
+    let guard = Guard::new(pending);
+    let activation = pending.and_then(|p| p.activation.clone());
     let typed = s.take_tool(expected_turn, shortcut)?;
     if typed.width_app().is_some()
         || (activation.is_some()
@@ -767,8 +776,9 @@ pub async fn start_assist(
     } else {
         None
     };
+    let target =
+        dispatch::Target::bind(&s, target, handoff.as_ref().map(|(candidate, _)| candidate))?;
     let token = s.begin_assist_turn(expected_turn)?;
-    let guard = Guard::new();
     let host = Host {
         app: app.clone(),
         rt: Arc::clone(state),

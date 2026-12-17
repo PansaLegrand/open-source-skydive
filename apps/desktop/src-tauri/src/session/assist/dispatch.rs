@@ -2,7 +2,47 @@
 //! independent readback. The session lock is never held during actuation.
 use super::*;
 
+/// A window selected for observation and a one-off invocation are different
+/// grants. Dropping the selection must never turn one into the other.
+#[derive(Clone)]
+pub(super) struct Target {
+    pub(super) window: WindowInfo,
+    selected: bool,
+}
+
+pub(super) fn selected_window(s: &Session, window: &WindowInfo) -> bool {
+    s.scope() == Some(Scope::from(window))
+        && s.target
+            .last_observation
+            .as_ref()
+            .is_some_and(|o| same_target(&o.window, window))
+}
+
+impl Target {
+    pub(super) fn bind(
+        s: &Session,
+        window: WindowInfo,
+        candidate: Option<&focus::Candidate>,
+    ) -> Answer<Self> {
+        let selected = s.scope().is_some();
+        if !selected && !candidate.is_some_and(|c| c.window() == &window) {
+            return Err(CHANGED);
+        }
+        let target = Self { window, selected };
+        target.current(s).then_some(target).ok_or(CHANGED)
+    }
+
+    fn current(&self, s: &Session) -> bool {
+        if self.selected {
+            selected_window(s, &self.window)
+        } else {
+            s.scope().is_none() && s.target.last_observation.is_none()
+        }
+    }
+}
+
 pub(super) struct Step {
+    pub(super) target: Target,
     pub(super) intent: WindowTool,
     pub(super) action: SemanticAction,
     pub(super) caption: String,
@@ -21,6 +61,7 @@ impl Step {
         actuate: impl FnOnce(ActionPermit<SemanticAction>, &dyn Fn() -> bool) -> Answer<Option<u64>>,
     ) -> Answer<String> {
         let Self {
+            target,
             intent,
             action,
             caption,
@@ -31,7 +72,10 @@ impl Step {
         let editor = matches!(action.op, SemanticOp::Edit(_)).then(|| action.window.clone());
         let (id, view, permit) = {
             let mut s = lock_session(rt);
-            if !action.window.is_focused || s.scope().is_some_and(|selected| selected != scope) {
+            if !action.window.is_focused
+                || !same_target(&target.window, &action.window)
+                || !target.current(&s)
+            {
                 return Err(CHANGED);
             }
             if !s.current(token) || s.execution.issuing || !safe() || !guard.gate.resume(g) {
@@ -58,7 +102,8 @@ impl Step {
         };
         let _issue = IssuingGuard { rt: rt.clone() };
         trace("permitted", token);
-        let readback = actuate(permit, &|| safe() && guard.gate.can_dispatch(g));
+        let active = || guard.gate.can_dispatch(g) && safe();
+        let readback = actuate(permit, &active);
         let editor_window =
             if let Some(w) = editor.filter(|_| matches!(readback, Ok(Some(1))) && safe()) {
                 Desktop
@@ -76,11 +121,17 @@ impl Step {
         };
         let decision = s.controller.observe(id, after, readback.unwrap_or(Some(0)));
         trace(decision.as_str(), token);
+        // Err means the driver did not attempt an effect. Any attempted
+        // write supersedes the prior inverse, even if this receipt is lost.
         readback?;
+        s.reviews.file_undo = None;
+        s.reviews.undo = None;
         match decision {
             Decision::Verified => {
-                if !s.current(token) {
-                    return Err(STOPPED);
+                // A valid late receipt settles the old controller ticket,
+                // but cannot revive the task, publish success or install Undo.
+                if !s.current(token) || !target.current(&s) || !active() {
+                    return Err("Interrupted after dispatch. Inspect the original window before continuing.");
                 }
                 if let Some(fresh) = editor_window {
                     if let Some(obs) = s
@@ -93,22 +144,7 @@ impl Step {
                         obs.elements.clear();
                     }
                 }
-                if matches!(
-                    intent,
-                    WindowTool::Press { .. }
-                        | WindowTool::EditText { .. }
-                        | WindowTool::ScrollDown { .. }
-                        | WindowTool::ScrollUp { .. }
-                        | WindowTool::Wider { app: None }
-                        | WindowTool::Narrower { app: None }
-                        | WindowTool::Undo
-                        | WindowTool::UndoResize
-                        | WindowTool::Toggle { .. }
-                        | WindowTool::SelectTab { .. }
-                ) {
-                    s.reviews.file_undo = None;
-                    s.reviews.undo = undo_after;
-                }
+                s.reviews.undo = undo_after;
                 let receipt = format!("Verified {caption}.");
                 if let Some(task) = follow_up.filter(|_| safe()) {
                     s.advance_verified(token, task, intent, decision, &receipt);

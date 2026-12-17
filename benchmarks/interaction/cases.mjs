@@ -1,5 +1,9 @@
 // Stable case names are also the release evidence contract.
 export const journeys = Object.freeze({
+  "keyboardReview": "Keyboard review keeps the original request and returns to it on cancellation",
+  "keyboardStop": "Holding Enter never retries the request and keyboard Stop retires the late plan",
+  "keyboardSetup": "Keyboard setup preserves the draft and visible focus in high contrast",
+  "keyboardPayload": "A long reviewed edit is readable and cancellable from the keyboard in a compact window",
   "typedColdPages": "Typed B10 opens one reviewed blank in a simulated cold editor",
   "typedWarmPages": "Typed B10 preserves both existing documents in a simulated warm editor",
   "typedCorrection": "Typed M1 corrects a reordered row, stops one preview and undoes a resize after window consent",
@@ -33,6 +37,7 @@ export const journeys = Object.freeze({
   "single": "one ordinary window action runs without a prompt or follow-up",
   "sequence": "two actions run without prompts and only after verified readback",
   "launch": "an exact app launch runs once without confirmation",
+  "launchReview": "a compound launch needs one original-task review before a separate window disclosure",
   "guide": "pointing is read-only even when the target is actionable",
   "unbound": "a proposal without native dispatch eligibility cannot run",
   "doubleClick": "double click never schedules a duplicate and Stop wins",
