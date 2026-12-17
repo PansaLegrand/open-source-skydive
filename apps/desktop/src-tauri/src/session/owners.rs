@@ -29,6 +29,8 @@ pub(crate) struct TurnExecution {
     pub(super) window_task: Option<window_task::Progress>,
     pub(super) in_flight: Option<(u64, AbortHandle)>,
     pub(super) pi: Option<pi::Waiting>,
+    pub(super) agent: Option<pi::Paused>,
+    pub(super) goal: pi::goal::Goal,
     pub(super) assist: Option<assist::Run>,
     pub(crate) feedback: Option<(Instant, bool)>,
     // A static device error only, never a transcript or raw OS message.
@@ -82,6 +84,8 @@ impl VoiceDuplexState {
 impl TurnExecution {
     pub(super) fn abort(&mut self) {
         self.pi = None;
+        self.agent = None;
+        self.goal = Default::default();
         if let Some((_, handle)) = self.in_flight.take() {
             handle.abort();
         }

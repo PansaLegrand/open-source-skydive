@@ -101,7 +101,7 @@ export async function runLauncherSmoke(
         if (command === "prepare_document_copy")
           return { kind, name: "Quarter <One>." + kind, count: 3, affected: 2 };
         if (failSave) throw "Save cancelled.";
-        if (snapshot.speech_card?.route.title) return snapshot.speech_card.route.title + ".docx";
+        if (snapshot.authorizedTitle) return snapshot.authorizedTitle + ".docx";
         return kind === "pptx" ? "Quarter <One>-edited.pptx" : "Untitled.docx";
       },
     };
@@ -180,7 +180,7 @@ export async function runLauncherSmoke(
       turn_id: spoken.id,
       listening: true,
       voice_engine: "Whisper Base",
-      speech_card: { turn: spoken.id, text: write, route: spoken },
+      speech_card: { turn: spoken.id, text: write, route: { kind:"ask" } },
     };
     state.hiddenComposer = true;
     await speechUpdate({ payload: { phase: "resolved", turn: spoken.id } });
@@ -188,12 +188,18 @@ export async function runLauncherSmoke(
       throw Error("A spoken file request opened a picker or took focus.");
     $("request").blur();
     await showComposer("type");
+    if (!hasVoice() || primary()?.textContent === "Save document…")
+      throw Error("Speech alone offered a document action.");
+    replay.snapshot = { ...replay.snapshot, listening:false, speech_card:null, authorizedTitle:spoken.title };
+    state.session = replay.snapshot;
+    // Only a completed planner proposal, never the transcript, can offer a file operation.
+    await showProposal({id:spoken.id,plan:{kind:"write_document",title:spoken.title,body:spoken.to},marks:[]},write);
     if (
       document.activeElement === $("request") ||
       $("heard").hidden ||
       $("transcript").textContent !== write ||
       primary()?.textContent !== "Save document…" ||
-      !hasVoice() ||
+      hasVoice() ||
       $("body").textContent !== "Meeting Notes\nReview the July metrics." ||
       !$("details").textContent.includes("Meeting Notes.docx")
     )
@@ -212,9 +218,12 @@ export async function runLauncherSmoke(
       ...replay.snapshot,
       turn_id: cancelled.id,
       listening: true,
-      speech_card: { turn: cancelled.id, text: blank, route: cancelled },
+      speech_card: { turn: cancelled.id, text: blank, route: { kind:"ask" } },
     };
     await speechUpdate({ payload: { phase: "resolved", turn: cancelled.id } });
+    replay.snapshot = { ...replay.snapshot, listening:false, speech_card:null, authorizedTitle:null };
+    state.session = replay.snapshot;
+    await showProposal({id:cancelled.id,plan:{kind:"write_document",title:null,body:""},marks:[]},blank);
     failSave = true;
     await primary().onclick();
     await submit(true);
@@ -445,8 +454,11 @@ export async function runLauncherSmoke(
   await showComposer("type");
   if ($("actions").firstElementChild?.textContent !== "Share text only")
     throw Error("Opening the symbol did not restore the disclosure choice.");
-  card("open a new doc in Pages", { kind: "offer", id: turn + 1, app: "Pages" });
+  card("open a new doc in Pages", { kind: "ask" });
   await speech("resolved");
+  if ($("actions").firstElementChild?.textContent === "Open Pages only")
+    throw Error("A transcript bypassed the agent.");
+  await showProposal({id:turn,plan:{kind:"create_document",app:"Pages"},marks:[]}, "open a new doc in Pages");
   if ($("actions").firstElementChild?.textContent !== "Open Pages only")
     throw Error("The native launch fallback was not reviewable.");
   card("Why is Format unavailable?", { kind: "ask" });
@@ -746,7 +758,7 @@ export async function runLauncherSmoke(
     $("request").value !== original ||
     $("actions").firstElementChild?.textContent !== "Open Pages only" ||
     $("actions").lastElementChild?.textContent !== "Cancel" ||
-    !$("body").textContent.includes("can’t create")
+    !$("body").textContent.includes("Document creation unavailable")
   )
     throw Error("B10.02 compound request was not preserved as a choice.");
   const offer = state.proposalId;

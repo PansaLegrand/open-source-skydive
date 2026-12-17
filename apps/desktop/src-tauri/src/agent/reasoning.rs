@@ -79,9 +79,7 @@ impl Evidence {
     }
     pub fn allow(&self, id: &str) -> Answer<()> {
         if self.0.len() >= MAX_READS || self.0.iter().any(|r| r.element.id == id) {
-            return Err(
-                "I couldn’t resolve the request in three distinct checks. Nothing changed.",
-            );
+            return Err("Control inspection limit reached. No change issued.");
         }
         Ok(())
     }
@@ -189,9 +187,7 @@ where
             return Ok((step, facts));
         };
         if facts.0.len() >= MAX_READS || facts.0.iter().any(|r| r.element.id == element_id) {
-            return Err(
-                "I couldn’t resolve the request in three distinct checks. Nothing changed.",
-            );
+            return Err("Control inspection limit reached. No change issued.");
         }
         let result = read(element_id.clone()).await?;
         if !current() {

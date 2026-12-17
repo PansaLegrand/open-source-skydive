@@ -13,11 +13,15 @@ export async function editorRecovery(t, fixture) {
       await f.eventually(() => f.state.listening);
       await f.speak(task, true);
     } else await f.submit(task);
-    await f.deliver(0, blocked(denied));
+    const first = blocked(denied);
+    first.review.explanation = "Model explanation · <example>";
+    await f.deliver(0, first);
     await f.button("Review Accessibility").waitFor();
     const body = await f.page.locator("#body").innerText();
-    assert.match(body, /Accessibility/);
-    assert.match(body, /Input Monitoring/);
+    assert.match(body, /Model explanation · <example>/);
+    assert.equal(await f.page.locator("#body example").count(),0);
+    assert.match(await f.page.locator("#details").innerText(), /Accessibility/);
+    assert.match(await f.page.locator("#details").innerText(), /Input Monitoring/);
     assert.doesNotMatch(body, /Word|can’t create/);
     assert.equal(await f.page.locator("#request").inputValue(), task);
     assert.deepEqual(f.permissions, []);

@@ -77,7 +77,7 @@ impl Pipe {
         }
         let child = cmd
             .spawn()
-            .map_err(|_| "I couldn’t open a separate Chrome window.")?;
+            .map_err(|_| "Separate Chrome window unavailable.")?;
         let mut this = Self {
             child,
             _profile: profile,

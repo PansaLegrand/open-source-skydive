@@ -87,11 +87,12 @@ fn only_the_original_review_can_start_and_only_once() {
 }
 
 use agent::{
-    browser::{Choice, View as ModelView},
     functions::Function,
+    toolbox::{Choice, View as ModelView},
 };
-use conversation::{Planner, SessionRun};
+use conversation::SessionRun;
 use native::browser::search::Action;
+use pi::tools::Planner;
 use pi::{Call, Reply};
 #[cfg(target_os = "macos")]
 use std::io::{BufRead, BufReader, Write};
@@ -126,6 +127,10 @@ impl Worker {
 impl Channel for Worker {
     async fn request(&mut self, reply: Option<Reply>) -> Answer<Call> {
         if let Some(r) = reply {
+            #[cfg(debug_assertions)]
+            if matches!(r, Reply::Summary) {
+                eprintln!("answer meter {}", pi::trial::typed_receipt());
+            }
             if let Reply::Function { name, .. } = &r {
                 eprintln!("model decision {name}");
                 #[cfg(debug_assertions)]
@@ -281,7 +286,7 @@ struct ModelDouble<'a> {
 }
 impl Planner for ModelDouble<'_> {
     async fn decide(&self, v: ModelView<'_>) -> Answer<Function<Choice>> {
-        let n = v.verified.len();
+        let n = v.receipts.len();
         if n == 2 {
             match self.fault {
                 Fault::NoModel => return Err("model offline"),
@@ -292,7 +297,7 @@ impl Planner for ModelDouble<'_> {
                 _ => {}
             }
         }
-        let name = self.calls.get(n).ok_or(STALE)?;
+        let name = self.calls.get(n).copied().unwrap_or("answer");
         v.synthetic(name, if self.fault == Fault::Replay { 0 } else { n })
     }
 }
@@ -310,7 +315,7 @@ async fn model_can_choose_different_paths_reobserve_or_stop_without_automatic_fa
         "fill_field",
         "submit_form",
     ];
-    let stop = ["open_window", "navigate", "stop"];
+    let stop = ["open_window", "navigate", "answer"];
     let log = [OpenWindow, Navigate, FillField, SubmitForm];
     for (fault, calls, expected, success) in [
         (None, short.as_slice(), log.as_slice(), true),
@@ -367,7 +372,11 @@ async fn model_can_choose_different_paths_reobserve_or_stop_without_automatic_fa
             uninterrupted: move || !takeover.load(std::sync::atomic::Ordering::SeqCst),
         };
         let result = session.run(driver.clone(), &mut worker, &model).await;
-        assert_eq!(result.is_ok(), success, "{result:?}");
+        assert_eq!(
+            result.as_ref().is_ok_and(|r| r.verified),
+            success,
+            "{result:?}"
+        );
         assert_eq!(driver.lock().unwrap().log, expected);
         if fault == Missing {
             let mut s = lock_session(&rt);
@@ -387,7 +396,7 @@ pub(in crate::session) async fn headless(
     id: u64,
     task: &str,
     worker: &mut Worker,
-) -> Answer<String> {
+) -> Answer<pi::tools::Report> {
     assert_eq!(task, TASK);
     let (goal, cfg) = {
         let mut s = lock_session(rt);

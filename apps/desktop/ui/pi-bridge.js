@@ -35,7 +35,7 @@ export function runPi(start, exchange, signal) {
   });
 }
 
-export async function connectPi(listen, invoke, onBrowserProgress = () => {}) {
+export async function connectPi(listen, invoke, onProgress = () => {}) {
   let active,
     latest = 0;
   await listen("pi:retire", ({ payload: ticket }) => {
@@ -44,6 +44,7 @@ export async function connectPi(listen, invoke, onBrowserProgress = () => {}) {
   await listen("pi:start", ({ payload }) => {
     const { ticket, task, canInspect, canStep, scope, functions } = payload;
     let turn = payload.turn;
+    let usingTools = functions === "tools" || functions === "browser";
     if (!Number.isSafeInteger(ticket) || ticket <= latest) return;
     latest = ticket;
     active?.controller.abort();
@@ -51,10 +52,20 @@ export async function connectPi(listen, invoke, onBrowserProgress = () => {}) {
     active = { ticket, controller };
     let seq = 0;
     const exchange = async (call) => {
-      if (functions === "browser" && call.op === "model" && !controller.signal.aborted)
-        onBrowserProgress(turn, call.results.length);
+      if (usingTools && call.op === "model" && !controller.signal.aborted)
+        onProgress(turn, call.results.length, null, ticket);
       const reply = await invoke("pi_exchange", { turn, ticket, seq: seq++, call });
+      if (usingTools && call.op === "model" && reply.kind === "function" && typeof reply.args?.activity === "string" && !controller.signal.aborted)
+        onProgress(turn, call.results.length, reply.args.activity, ticket);
       if (call.op === "await_step" && reply.kind === "verified") turn = reply.turn;
+      if (call.op === "await_goal" && reply.kind === "granted") {
+        turn = reply.turn;
+        usingTools = false;
+      }
+      if (call.op === "await_tools" && reply.kind === "granted") {
+        turn = reply.turn;
+        usingTools = true;
+      }
       return reply;
     };
     runPi({ task, canInspect, canStep, scope, functions }, exchange, controller.signal)
@@ -65,4 +76,38 @@ export async function connectPi(listen, invoke, onBrowserProgress = () => {}) {
         if (active?.ticket === ticket) active = null;
       });
   });
+}
+
+// A local log of public progress labels. Neither the label nor the number
+// of completed calls is evidence of success. Only the native receipt is.
+export function taskActivity({ $, state, resize, status }) {
+  const panel = $("activity");
+  const log = $("activity-steps");
+  let ticket = null;
+  function clear() {
+    ticket = null;
+    panel.hidden = true;
+    panel.open = false;
+    log.replaceChildren();
+  }
+  panel.ontoggle = () => resize();
+  function update(turn, count, label, worker) {
+    if (!state.issuing || state.session.turn_id !== turn || state.session.private) return;
+    if (ticket !== worker) {
+      clear();
+      ticket = worker;
+    }
+    if (label) {
+      const item = document.createElement("li");
+      item.dir = "auto";
+      item.textContent = label;
+      log.append(item);
+      $("activity-heading").textContent = "Activity · " + log.childElementCount;
+      panel.hidden = false;
+      log.scrollTop = log.scrollHeight;
+    }
+    status(label || (count ? "Checking the result…" : "Planning the next step…"));
+    resize();
+  }
+  return { clear, update };
 }

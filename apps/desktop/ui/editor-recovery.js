@@ -40,19 +40,20 @@ export function showEditorRecovery(reply, originalTask, ui) {
       return stopAll("The editor is unavailable. Your request is still here.");
   }
   if (!reason || (permissions.length && state.session.capabilities.platform !== "macos"))
-    return stopAll("I couldn’t verify access to the editor.");
+    return stopAll("Editor access unverified.");
 
   state.scopeReview = "editor_access";
   state.proposalId = id;
   $("sharing").hidden = true;
   $("review").hidden = false;
   $("heading").textContent = permissions.length ? "Access needed to create in " + app : "Check " + app;
-  $("body").textContent = reason + (plan.body ? "\n\nDraft\n" + plan.body : "");
+  const note = typeof review.explanation === "string" ? review.explanation : "";
+  $("body").textContent = (note || reason) + (plan.body ? "\n\nDraft\n" + plan.body : "");
   const running = problem.kind === "pages_automation";
-  $("details").textContent = (running
+  $("details").textContent = (note ? reason + " " : "") + (running
     ? app + " is running. No document was created. Dismiss the file picker if open. "
     : "Nothing opened or changed. ") +
-    "Rechecking creates one unsaved document if access is ready. No new model request.";
+    "Rechecking is local. Once ready, the agent uses the approved editor and operation states to create one unsaved document.";
   const current = () =>
     generation === state.epoch && state.scopeReview === "editor_access" &&
     state.proposalId === id && id === state.session.turn_id &&

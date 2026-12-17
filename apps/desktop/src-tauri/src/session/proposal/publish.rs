@@ -244,6 +244,7 @@ pub(super) fn finish(
             let mut card = consent::stage(&mut s, id, &task, &plan, offer, binding)?;
             if let Some(reason) = blocked {
                 card.blocker = Some(reason);
+                card.explanation = launch_waiter.as_ref().and_then(|w| w.note.clone());
                 s.reviews
                     .consent
                     .as_mut()
@@ -337,6 +338,7 @@ pub(super) fn finish(
                     return Err("Ask for the search separately without an image.");
                 }
                 search::stage(&mut s, id, &task, host, query)?;
+                s.execution.agent = launch_waiter;
             }
             Plan::OpenForTask { app } => {
                 let worker = launch_waiter.ok_or("Missing Pi launch follow-up.")?;
@@ -351,13 +353,17 @@ pub(super) fn finish(
                 }
                 s.offer_launch(id, &task, app, request_date, worker)?;
             }
-            Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
+            Plan::OpenApp { app } => {
+                s.arm_launch(id, app.clone())?;
+                s.execution.agent = launch_waiter;
+            }
             Plan::CreateDocument { app, body } => {
+                if launch_waiter.is_some() {
+                    s.execution.agent = launch_waiter;
+                }
                 if let Some(Ok(open)) = blank {
                     s.reviews.blank = Some(document::Job {
-                        #[cfg(target_os = "macos")]
                         request: task.clone(),
-                        #[cfg(target_os = "macos")]
                         app: app.clone(),
                         turn: id,
                         open,

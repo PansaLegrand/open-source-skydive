@@ -8,10 +8,9 @@ pub use chrome::Chrome;
 
 type Result<T> = std::result::Result<T, &'static str>;
 pub const INVALID: &str = "Name the public site and the exact words to search for in your request.";
-pub const CHANGED: &str = "The search page changed or lost focus. I stopped here.";
-pub const NO_FIELD: &str =
-    "I couldn’t identify one safe search box. You can continue in the browser.";
-pub const UNKNOWN: &str = "I couldn’t verify the results. Check the browser before trying again.";
+pub const CHANGED: &str = "Search interrupted. Page changed or lost focus.";
+pub const NO_FIELD: &str = "No unique, eligible search field. Check the browser.";
+pub const UNKNOWN: &str = "Results unverified. Check the browser before trying again.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Goal {

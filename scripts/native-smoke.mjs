@@ -20,6 +20,7 @@ const child = spawnSync(bin, ["--smoke-test"], {
 if (
   child.status !== 0 ||
   !child.stdout?.includes("pi_resume=verified") ||
+  !child.stdout?.includes("pi_scope=verified") ||
   !child.stdout?.includes("pi_comparison=7/7 ") ||
   !child.stdout?.includes("practice smoke passed=true")
 ) {
@@ -35,6 +36,7 @@ if (
   process.exit(1);
 }
 console.log("pi_resume=verified");
+console.log("pi_scope=verified");
 console.log(child.stdout.split("\n").find(line => line.startsWith("pi_comparison=")));
 console.log(
   "Verified window isolation, dry-run launch routing, guide, stop, correction, format and undo.",

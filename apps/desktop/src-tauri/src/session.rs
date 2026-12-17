@@ -879,14 +879,12 @@ pub async fn apply_proposal(
     if lock_session(&state).reviews.search.is_some() {
         return search::apply(app, Arc::clone(&state), id, reviewed_task)
             .await
-            .map(document::Applied::Done);
+            .map(document::Applied::Agent);
     }
     if reviewed_task.is_none() && lock_session(&state).reviews.blank.is_some() {
-        return document::create_blank(Arc::clone(&state), id).await;
+        return document::create_blank(app, Arc::clone(&state), id).await;
     }
-    execute_launch(&app, &state, id, reviewed_task)
-        .await
-        .map(document::Applied::Done)
+    execute_launch(&app, &state, id, reviewed_task).await
 }
 
 pub fn shutdown(rt: &Runtime) {

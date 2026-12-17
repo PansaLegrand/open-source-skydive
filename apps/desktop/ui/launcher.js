@@ -1,4 +1,4 @@
-import { connectPi } from "./pi-bridge.js";
+import { connectPi, taskActivity } from "./pi-bridge.js";
 import { bindAssistPanel } from "./assist-panel.js";
 import { bindLivePanel } from "./live-panel.js";
 import { bindSourcesPanel, windowTitle } from "./sources-panel.js";
@@ -73,6 +73,7 @@ const hasVoice = () =>
   state.session.listening || state.session.starting_voice || state.session.stopping_voice;
 
 const ui = { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll };
+const activity = taskActivity(ui);
 const speaker = bindSpeaker(ui);
 const review = createReview(ui, clearPreview);
 const { cleanReview } = review;
@@ -257,6 +258,7 @@ function resize() {
     !$("assist-panel").hidden ||
     !$("config").hidden ||
     !$("review").hidden ||
+    $("activity").open ||
     !$("reconcile").hidden ||
     !!state.image ||
     state.livePhase !== "idle";
@@ -386,7 +388,7 @@ function renderStatus() {
   else
     $("sharing").textContent =
       model + " receives your request, local date, platform, installed app names and default browser. " +
-      "Typing also shares " + ["recent turns", ...typed].join(", ") + ". Routine actions run automatically.";
+      "Typing also shares " + ["recent turns", ...typed].join(", ") + ". The model receives action results, capability and control states. Routine actions run automatically.";
 
   const reconId = state.session.pending_reconciliation_id;
   $("reconcile").hidden = reconId == null;
@@ -462,12 +464,10 @@ function controls() {
   $("mic").title = micLabel;
   $("mic").setAttribute("aria-label", micLabel);
   $("voice-help").textContent = engine
-    ? "Click the microphone and say “Open Calculator” as soon as Listening appears. Pause when you finish."
+    ? "Click the microphone, describe your goal and pause when you finish."
     : noVoice();
   $("guide-help").textContent =
-    state.session.capabilities.platform === "windows"
-      ? "Choose a window and try “wider”, then “undo resize”."
-      : "In Finder’s list view, choose a window with reports. Try “Find the second report”, then “Wait, the blue one”.";
+    "Ask for guidance to keep the window unchanged. To make a change, describe the outcome you want.";
   if (stopping) $("mode").textContent = "Stopping microphone…";
   else if (state.session.listening && state.speechReview && !state.planning)
     $("mode").textContent = "Mic on · Review your request";
@@ -601,6 +601,7 @@ async function stopAll(
   if (assist.cancelAssist()) message = "Stopped. Inspect the window for any change already issued.";
   const id = ++state.epoch;
   state.planning = false;
+  activity.clear();
   cleanReview();
   clearImage();
   resize();
@@ -685,10 +686,15 @@ async function requestPlan(
   excerptTurn = null,
   review = null,
   continueActions = false,
+  resumeGoal = null,
 ) {
+  if (resumeGoal === null && !review && continueTurn === null && taskTurn === null) activity.clear();
   state.planning = true;
   controls();
-  if (excerptTurn !== null || review?.kind === "excerpt") {
+  if (resumeGoal !== null) {
+    $("sharing").hidden = false;
+    $("sharing").textContent = "Original request · verified steps · app inventory";
+  } else if (excerptTurn !== null || review?.kind === "excerpt") {
     $("sharing").hidden = false;
     $("sharing").textContent = "Planner input · excerpt, reviewed request and local task date only";
   } else if (review) {
@@ -713,7 +719,7 @@ async function requestPlan(
       "Planner input · original request, task date and approved window labels, title, layout and cursor";
   }
   status(
-    review
+    resumeGoal !== null ? "Step verified. Working on the remaining request…" : review
       ? "Checking your approved step…"
       : taskTurn !== null
         ? "Step verified. Checking the window for the next action…"
@@ -731,6 +737,7 @@ async function requestPlan(
       ...(review ? { reviewTurn: review.id, ...(review.labelsOnly ? { labelsOnly: true } : {}) } : {}),
       continueTurn,
       ...(continueActions ? { continueActions: true } : {}),
+      ...(resumeGoal !== null ? { resumeGoal } : {}),
       taskTurn,
       ...(excerptTurn === null ? {} : { excerptTurn }),
       expectedTurn: state.session.turn_id,
@@ -853,12 +860,11 @@ async function init() {
       status(payload, true);
       resize();
     });
-    await connectPi(listen, nativeInvoke, (turn, count) => {
-      if (!state.issuing || state.session.turn_id !== turn) return;
-      const progress = count ? count + (count === 1 ? " browser step checked. " : " browser steps checked. ") : "";
-      status(progress + "Checking your request… Move the pointer or press Stop to interrupt.");
+    await connectPi(listen, nativeInvoke, activity.update);
+    await listen("handsfree:update", (event) => {
+      if (event.payload?.phase === "onset") activity.clear();
+      return speechUpdate(event);
     });
-    await listen("handsfree:update", speechUpdate);
     await listen("handsfree:activity", voice.activityUpdate);
     await listen("assist:update", assist.assistUpdate);
     await listen("live:update", liveUpdate);
@@ -874,6 +880,7 @@ async function init() {
     });
     await listen("session:stopped", async (event) => {
       speaker.cancel();
+      activity.clear();
       voice.revoke();
       const reason = event.payload?.reason;
       assist.cancelAssist();

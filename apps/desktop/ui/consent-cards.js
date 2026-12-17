@@ -2,7 +2,6 @@ import { showSearchReview } from "./search-review.js";
 import { showEditorRecovery } from "./editor-recovery.js";
 import { alignHint } from "./align.js";
 import { clearSourceEvidence, showAnswer } from "./answer-review.js";
-import { currentSpeechCard } from "./voice-ui.js";
 import { windowTitle } from "./sources-panel.js";
 
 // All disclosure surfaces retire the same proposal and button set.
@@ -135,16 +134,30 @@ export function bindConsentCards(
         renderStatus();
         return showProposal(result, state.voiceDraft || draft.trim());
       }
+      if (result?.more === true && result.verified === true && draft === $("request").value &&
+          !state.image && !hasVoice() && !state.session.private && next.pending_reconciliation_id == null) {
+        state.issuing = false;
+        renderStatus();
+        return requestPlan(state.voiceDraft || draft.trim(), ++state.epoch, null, null, null, null, false, id);
+      }
       if (blank && next.previous_window?.created && $("request").value === draft) {
         $("request").value = "";
         state.voiceDraft = "";
         state.typedDraft = false;
       }
       renderStatus();
-      if (launchOnly) status(result + " No document was requested in this step.");
+      if (typeof result?.verified === "boolean" && typeof result.text === "string") {
+        $("review").hidden = false;
+        $("heading").textContent = result.verified ? "Action verified" : "Task paused";
+        $("body").textContent = result.text;
+        if (!result.text) $("details").textContent = "Native result verified. Model reply unavailable.";
+        status("");
+        return;
+      }
+      if (launchOnly) status(result);
       else if (search || reviewedTask === null) status(result);
       else if (!showContinuation(id, draft, reviewedTask))
-        status(result + " I couldn’t verify a unique window to continue. Select it in More.");
+        status(result + " · No unique follow-up window. Choose one in More.");
     } catch (e) {
       const next = await invoke("session_status").catch(() => null);
       if (generation !== state.epoch) return;
@@ -191,7 +204,7 @@ export function bindConsentCards(
   function showDocumentReview(route, source = null) {
     const { id, from, to, title } = route;
     if (
-      !Number.isSafeInteger(id) ||
+      hasVoice() || !Number.isSafeInteger(id) ||
       id !== state.session.turn_id ||
       typeof from !== "string" ||
       typeof to !== "string"
@@ -206,7 +219,6 @@ export function bindConsentCards(
     state.proposalId = id;
     const review = {
       request: $("request").value,
-      spoken: !!state.voiceDraft && !source && !!currentSpeechCard(state.session),
     };
     state.documentReview = review;
     $("context").hidden = true;
@@ -244,8 +256,7 @@ export function bindConsentCards(
       action = "Save a copy…";
     }
     status(
-      (hasVoice() ? "Opening the picker stops listening. " : "") +
-        (chooseSource
+      (chooseSource
           ? "Review the matches before saving a copy."
           : source
             ? "The original will stay unchanged."
@@ -271,7 +282,7 @@ export function bindConsentCards(
 
   async function pickDocument(route, review, chooseSource) {
     const { id } = route;
-    const { request, spoken } = review;
+    const { request } = review;
     // Consume this exact button before awaiting IPC. Even if the preparation
     // keeps the same turn, the subsequent Save requires a fresh review click.
     const generation = ++state.epoch;
@@ -289,16 +300,9 @@ export function bindConsentCards(
     try {
       const before = await invoke("session_status");
       if (!current() || state.hiddenComposer) return;
-      const card = currentSpeechCard(before);
-      if (
-        before.turn_id !== id ||
-        (spoken &&
-          (card?.text !== request ||
-            card.route.kind !== "document" ||
-            card.route.from !== route.from ||
-            card.route.to !== route.to ||
-            card.route.title !== route.title))
-      ) {
+      // Only the native proposal can bind a file operation. A live
+      // transcript, even one with the same words, is never authority.
+      if (before.turn_id !== id || before.listening || before.starting_voice || before.stopping_voice) {
         if (before.turn_id >= id) state.session = before;
         return status("This file request changed. No picker was opened.", true);
       }
@@ -327,11 +331,11 @@ export function bindConsentCards(
         (info.kind === "pptx" &&
           (!Number.isSafeInteger(info.affected) || info.affected < 1 || info.affected > info.count))
       )
-        return status("I couldn’t verify the matches. No copy was saved.", true);
+        return status("Matches unverified. No copy saved.", true);
       showDocumentReview(route, info);
     } catch {
       if (current())
-        status("I couldn’t confirm the result. Check the selected location before retrying.", true);
+        status("Result unverified. Check the selected location before retrying.", true);
     } finally {
       state.issuing = false;
       renderStatus();
@@ -355,7 +359,7 @@ export function bindConsentCards(
       $("details").textContent =
         "This step only opens " + app + ". Sharing the next window is a separate choice.";
     } else {
-      $("body").textContent = "I can’t create a new document in " + app + " with the current setup.";
+      $("body").textContent = "Document creation unavailable · " + app;
       $("details").textContent = "Opening the app alone leaves the document request unfinished.";
       if (draft) $("body").textContent += "\n\nDraft for manual use\n" + draft;
     }
@@ -478,7 +482,7 @@ export function bindConsentCards(
       create: [
         "Create in " + card.target + "?",
         "Create document",
-        "Only a new unsaved document. Prior drafts are checked locally. No save or send.",
+        "One unsaved document. The model receives your request, editor name and step results. Prior documents stay local. No save or send.",
       ],
       edit: [
         "Edit " + card.target + "?",
@@ -553,7 +557,7 @@ export function bindConsentCards(
     // A named app is only a proposal. The host must bind the reviewed
     // window and return an ordinary scoped tool before the preview.
     if (plan.kind === "window_action" && plan.tool?.app != null && reply.automatic === "window") {
-      return stopAll("I couldn’t verify the window change. Your request is still here.");
+      return stopAll("Unable to verify the window change. Request preserved.");
     }
     if (reply.review?.blocker)
       return showEditorRecovery(reply, originalTask, {
@@ -810,7 +814,7 @@ export function bindConsentCards(
         resize();
         return;
       }
-      status("You can edit your request and try again.");
+      status("");
     }
 
     choice("Clear", () => stopAll());
@@ -856,5 +860,5 @@ export function bindConsentCards(
   $("undo-local").onclick = () => organize("undo");
   $("check-local").onclick = () => organize("check");
 
-  return { showProposal, showOpenOnly, showDocumentReview, showPermission, applyLaunch, showContinuation };
+  return { showProposal, showPermission, applyLaunch, showContinuation };
 }

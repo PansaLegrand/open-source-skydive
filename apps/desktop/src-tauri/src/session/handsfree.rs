@@ -315,17 +315,6 @@ fn present(app: &AppHandle, rt: &Runtime, turn: u64, text: String, route: goal::
     }
 }
 
-pub(super) fn result(
-    app: &AppHandle,
-    rt: &Runtime,
-    turn: u64,
-    text: String,
-    result: Answer<String>,
-) {
-    let message = result.unwrap_or_else(str::to_owned);
-    present(app, rt, turn, text, goal::Route::Reply { message });
-}
-
 // The listener never waits for a WebView or an OS launch. Receipt ownership
 // and the generation checks remain with the same native session as typed input.
 fn timely(arrived: Instant) -> bool {
@@ -339,7 +328,15 @@ async fn dispatch(app: AppHandle, rt: Runtime, update: Update, arrived: Instant)
     match goal::speech_route(&text) {
         Ok(goal::Route::Ask) => present(&app, &rt, turn, text, goal::Route::Ask),
         Ok(_) => {} // Local interruption was latched at the speech callback.
-        Err(reason) => result(&app, &rt, turn, text, Err(reason)),
+        Err(reason) => present(
+            &app,
+            &rt,
+            turn,
+            text,
+            goal::Route::InputError {
+                message: reason.into(),
+            },
+        ),
     }
 }
 
@@ -419,10 +416,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
             run.pending = None;
             run.transcribing = false;
             session.target.guided = None;
-            (
-                "listening",
-                "I couldn’t make out a complete command. Please repeat.".into(),
-            )
+            ("listening", "Incomplete speech. Listening…".into())
         }
         CommandEvent::Partial(text) => {
             if run.transcribing || packet.arrived.elapsed() > Duration::from_millis(500) {

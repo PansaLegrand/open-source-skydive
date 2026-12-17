@@ -234,7 +234,7 @@ async fn hosted_search(headless: bool) {
     )
     .await
     .unwrap();
-    let plan = agent::handoff::resolve(&settings, task, &ctx, &menu, plan)
+    let plan = agent::feedback::replay(&settings, task, &ctx, &menu, plan)
         .await
         .unwrap();
     assert_eq!(
@@ -268,7 +268,7 @@ async fn hosted_search(headless: bool) {
         "search result {result:?} total {}ms",
         start.elapsed().as_millis()
     );
-    assert!(result.is_ok());
+    assert!(result.as_ref().is_ok_and(|r| r.verified));
     assert!(
         search::execute(&rt, reply.id, Some(task.into()), &mut worker)
             .await

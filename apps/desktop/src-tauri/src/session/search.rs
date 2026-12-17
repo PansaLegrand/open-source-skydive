@@ -66,14 +66,14 @@ fn take(s: &mut Session, id: u64, task: Option<&str>) -> Answer<Goal> {
 #[cfg(any(test, target_os = "macos"))]
 mod conversation;
 #[cfg(any(test, target_os = "macos"))]
-pub(super) use conversation::Channel;
+use pi::tools::Channel;
 
 pub(super) async fn apply(
     app: AppHandle,
     rt: Runtime,
     id: u64,
     task: Option<String>,
-) -> Answer<String> {
+) -> Answer<pi::tools::Report> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = app;
@@ -84,7 +84,7 @@ pub(super) async fn apply(
     {
         // This owner must outlive the WebView request, including Stop during dispatch.
         tokio::spawn(async move {
-            let mut worker = pi::Bridge::new(&rt, &app, id);
+            let mut worker = pi::Bridge::for_task(&rt, &app, id)?;
             execute(&rt, id, task, &mut worker).await
         })
         .await
@@ -98,7 +98,7 @@ pub(super) async fn execute(
     id: u64,
     task: Option<String>,
     worker: &mut impl Channel,
-) -> Answer<String> {
+) -> Answer<pi::tools::Report> {
     let (goal, cfg) = {
         let mut s = lock_session(rt);
         let goal = take(&mut s, id, task.as_deref())?;
@@ -126,7 +126,7 @@ pub(super) async fn execute(
     };
     let mut result = session.run(driver.clone(), worker, &*cfg).await;
     if result.is_err() && !priority.uninterrupted() {
-        result = Err("I stopped because you took over. Check the browser before trying again.");
+        result = Err("Input detected. Search interrupted. Check the browser before retrying.");
     } else if result.is_err() && start.elapsed() >= Duration::from_secs(180) {
         result = Err("The search timed out. Check the browser before asking again.");
     }
@@ -141,7 +141,7 @@ pub(super) async fn execute(
         return Err(CHANGED);
     }
     s.execution.pi = None;
-    s.record_tool_result(id, &result);
+    s.record_tool_result(id, &result.as_ref().map(|r| r.text.clone()).map_err(|e| *e));
     result
 }
 

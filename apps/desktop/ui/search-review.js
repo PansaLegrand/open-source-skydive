@@ -29,7 +29,7 @@ export function showSearchReview(reply, task, ui) {
       $("heading").textContent = "Search " + host + "?";
       $("details").textContent =
         "Allow a search on " + host + " in a separate signed-out Chrome window. " + session.model +
-        " chooses each step using your request, approved terms and basic control states. Up to eight more model calls. No page text or screenshots.";
+        " chooses each step using your request, approved terms and basic control states. Up to eight actions and a result review. No page text or screenshots.";
       choice("Search once", () => {
         if (!current() || pending || !state.session.capabilities.global_stop) return;
         return applyLaunch(id, { reviewedTask: task, search: true });

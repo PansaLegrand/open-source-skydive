@@ -1,30 +1,9 @@
-//! Pi owns iteration. The host matches a completed model call, a Pi tool
-//! invocation, and a fresh view before issuing one permit. There is no local
-//! default action on inference failure or a missing worker result.
+//! Adapter for an approved, isolated browser. No sequencing or response composition.
 use super::*;
-use agent::{
-    browser::{Choice, View as ModelView},
-    functions::Function,
-};
-use native::browser::search::Operation;
-use pi::{Call, Proof, Reply};
-
-const LIMIT: usize = 8;
-const BLOCKED: &str = "I stopped before completing the search. Check the site and the request.";
-pub(in crate::session) trait Channel {
-    async fn request(&mut self, reply: Option<Reply>) -> Answer<Call>;
-    fn close(&mut self) -> Answer<()>;
-}
-
-pub(super) trait Planner {
-    async fn decide(&self, view: ModelView<'_>) -> Answer<Function<Choice>>;
-}
-impl Planner for Settings {
-    async fn decide(&self, view: ModelView<'_>) -> Answer<Function<Choice>> {
-        view.decide(self).await
-    }
-}
-
+use agent::toolbox::{Snapshot, Verb};
+use native::browser::search::{Action, Operation};
+use pi::tools::{self, Device, Planner};
+use serde_json::json;
 #[derive(Clone)]
 pub(super) struct SessionRun<P> {
     pub rt: Runtime,
@@ -88,106 +67,83 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
         observed
     }
 
-    // Keep provider work cancellable without holding the session or driver lock.
-    async fn decide(
-        &self,
-        planner: &impl Planner,
-        obs: &Observation,
-        verified: &[String],
-    ) -> Answer<Function<Choice>> {
-        let view = ModelView {
-            task: &self.task,
-            goal: &self.goal,
-            obs,
-            verified,
-        };
-        let inference = planner.decide(view);
-        tokio::pin!(inference);
-        loop {
-            tokio::select! {
-                result=&mut inference=>return result,
-                _=tokio::time::sleep(Duration::from_millis(40))=>if !self.current(){return Err(CHANGED);},
-            }
-        }
-    }
-
     pub async fn run<D: Driver + Send + 'static>(
         &self,
         driver: Arc<Mutex<D>>,
         worker: &mut impl Channel,
         planner: &impl Planner,
-    ) -> Answer<String> {
-        let mut obs = Observation::start();
-        let mut proofs = Vec::<Proof>::new();
-        let mut verified = vec![];
-        let mut reply = None;
-        loop {
-            if !self.current() {
-                return Err(CHANGED);
+    ) -> Answer<tools::Report> {
+        let mut resource = Tab {
+            run: self.clone(),
+            driver,
+            obs: Observation::start(),
+        };
+        let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"private_window":true});
+        tools::drive(&self.task, scope, &mut resource, worker, planner).await
+    }
+}
+
+struct Tab<D, P> {
+    run: SessionRun<P>,
+    driver: Arc<Mutex<D>>,
+    obs: Observation,
+}
+const ACTIONS: &[(Verb, Action)] = &[
+    (Verb::OpenWindow, Action::OpenWindow),
+    (Verb::Navigate, Action::Navigate),
+    (Verb::FocusField, Action::FocusField),
+    (Verb::FillField, Action::FillField),
+    (Verb::SubmitForm, Action::SubmitForm),
+];
+impl<D: Driver + Send + 'static, P: Fn() -> bool + Clone + Send + 'static> Device for Tab<D, P> {
+    fn current(&self) -> bool {
+        self.run.current()
+    }
+    fn snapshot(&self) -> Snapshot {
+        let facts = match self.obs.state {
+            Phase::Start => json!({"window":"absent"}),
+            Phase::Blank => json!({"window":"blank private tab"}),
+            Phase::Home | Phase::Focus => {
+                json!({"reviewed_site":true,"search_field":"empty","focused":self.obs.state==Phase::Focus})
             }
-            let call = worker.request(reply.take()).await?;
-            if !matches!(call,Call::Model{results} if results==proofs) || !self.current() {
-                return Err(STALE);
+            Phase::Fill => json!({"reviewed_site":true,"search_field":"matches approved query"}),
+            Phase::Results => {
+                return Snapshot::verified(
+                    json!({"new_results_page":true,"query_matches":true,"visible_result_links":true}),
+                )
             }
-            if obs.state == Phase::Results {
-                if !matches!(worker.request(Some(Reply::Summary)).await?,Call::Finish{decision} if decision=="answer")
-                    || !self.current()
-                {
-                    return Err(STALE);
+        };
+        let mut tools = vec![Verb::Observe];
+        tools.extend(
+            ACTIONS
+                .iter()
+                .filter(|(_, action)| action.bind(&self.obs, &self.run.goal).is_some())
+                .map(|(verb, _)| *verb),
+        );
+        Snapshot::working(facts, tools)
+    }
+    async fn perform(&mut self, verb: Verb) -> Answer<()> {
+        let native = self.run.clone();
+        let device = self.driver.clone();
+        let before = self.obs.clone();
+        self.obs = tokio::task::spawn_blocking(move || {
+            let mut d = device.lock().map_err(|_| UNKNOWN)?;
+            if verb == Verb::Observe {
+                let next = d.observe(&native.goal)?;
+                if next != before {
+                    return Err(CHANGED);
                 }
-                worker.close()?;
-                return Ok(format!(
-                    "Search results for “{}” are open on {}.",
-                    self.goal.query(),
-                    self.goal.host()
-                ));
+                return Ok(next);
             }
-            if proofs.len() >= LIMIT {
-                return Err(BLOCKED);
-            }
-            let f = self.decide(planner, &obs, &verified).await?;
-            if !self.current() || proofs.iter().any(|p| p.id == f.id) {
-                return Err(STALE);
-            }
-            let request = Reply::Function {
-                id: f.id.clone(),
-                name: f.name.clone(),
-                args: f.args.clone(),
-            };
-            let call = worker.request(Some(request)).await?;
-            if !matches!(call,Call::Perform{id,name,args} if id==f.id && name==f.name && args==f.args)
-                || !self.current()
-            {
-                return Err(STALE);
-            }
-            let native = self.clone();
-            let device = driver.clone();
-            obs = tokio::task::spawn_blocking(move || {
-                let mut d = device.lock().map_err(|_| UNKNOWN)?;
-                match f.operation {
-                    Choice::Stop => Err(BLOCKED),
-                    Choice::Observe => {
-                        let next = d.observe(&native.goal)?;
-                        if next != obs {
-                            return Err(CHANGED);
-                        }
-                        Ok(next)
-                    }
-                    Choice::Change(op) => native.issue(&mut *d, op),
-                }
-            })
-            .await
-            .map_err(|_| UNKNOWN)??;
-            if !self.current() {
-                return Err(CHANGED);
-            }
-            verified.push(f.name);
-            let revision = verified.len() as u64;
-            proofs.push(Proof {
-                id: f.id.clone(),
-                revision,
-            });
-            reply = Some(Reply::ToolResult { id: f.id, revision });
-        }
+            let op = ACTIONS
+                .iter()
+                .find(|(v, _)| *v == verb)
+                .and_then(|(_, a)| a.bind(&before, &native.goal))
+                .ok_or(STALE)?;
+            native.issue(&mut *d, op)
+        })
+        .await
+        .map_err(|_| UNKNOWN)??;
+        Ok(())
     }
 }

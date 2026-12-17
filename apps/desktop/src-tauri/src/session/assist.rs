@@ -15,8 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const CHANGED: &str = "Target changed or lost focus. No further action.";
 const STOPPED: &str = "Stopped before dispatch. Check the target.";
 const FOCUS_TARGET: &str = "Focus the selected window, then repeat the command.";
-const NO_MATCH: &str =
-    "Try “select Blue Report”, “toggle Show details”, “switch to Compact”, “wider” or “undo”.";
+const NO_MATCH: &str = "No unique supported target in this window.";
 const CONTROL_MISSING: &str = "The observed control is no longer available.";
 const CONTROL_AMBIGUOUS: &str = "The control ID is ambiguous. Action refused.";
 const MAX_ACTION_TIME: Duration = Duration::from_secs(90);

@@ -2,6 +2,10 @@
 
 **Model-first preview.** Connect a model for natural requests. Use the main microphone to ask a question or request an action. Fixed resize and undo buttons remain local.
 
+## Working through a request
+
+Describe the whole goal. The model can take more than one step and receives verified outcomes before deciding what to do next. Expand **Activity** to see proposed actions for the current task. A progress label is not proof of success. Check the final answer and any native warning about an uncertain effect. Use Stop to interrupt. New objectives can require another explicit grant. [Current limits](agent-loop.md#what-still-has-a-specialized-contract)
+
 ## Start with the symbol
 
 Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. On Mac, a typed Pages request can offer one blank unsaved document for review. A direct spoken blank request can start when access is available. [Document access](#document-access-on-mac) explains how to resolve a blocked request.
@@ -18,7 +22,7 @@ A question like “How do I open Pages?” should display an answer immediately 
 
 Open **… → Ink & diagnostics** to see which checks are on. **Controls** corresponds to Accessibility and **Global stop** to Input Monitoring. Under **System Settings → Privacy & Security**, check the copy of Open Source Skydive you are running. Page capture is unnecessary for creating a blank document.
 
-When a document request needs access, choose the relevant **Review** button. macOS controls whether permission is granted. Pages may also require **Review Pages Automation** once Pages is running. If a file picker is open, dismiss it before trying again. **Recheck and create** checks the stored request locally and proceeds only when ready. It does not send another model request. The review expires after one minute. If you need to restart the app or the review expires, make a fresh request after checking the editor.
+When a document request needs access, choose the relevant **Review** button. macOS controls whether permission is granted. Pages may also require **Review Pages Automation** once Pages is running. If a file picker is open, dismiss it before trying again. **Recheck and create** checks the stored request locally and proceeds only when ready. The check itself runs locally. If ready, subsequent steps can use additional calls to the same model. The review expires after one minute. If you need to restart the app or the review expires, make a fresh request after checking the editor.
 
 **Open Pages only** authorizes a smaller goal when offered. **Cancel** leaves your request editable. If creation may have been issued, inspect the editor before reconciling. The permission flow never retries an uncertain creation.
 

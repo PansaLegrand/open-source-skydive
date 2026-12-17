@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview · 0.7.3-dev.9** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev9). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.10** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev10). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -63,7 +63,9 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
-**Search a public site on Mac.** With Chrome in Applications, say or type “search sport in youtube”. If prompted, review Input Monitoring and recheck access. Check the host and words, then choose **Search once**. The agent chooses each action in a separate signed-out Chrome window. It receives the latest control state and verified steps. Leave the pointer still during the task. Skydive checks the submitted query and visible results locally. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev9)
+**Give one goal, then watch the steps.** Try a request that includes two independent outcomes, such as opening a blank document and drafting a short message. Check **Activity** for the agent’s proposed steps. When a change is verified, Pi returns the evidence to the model to decide what remains. New access still requires review. [How the agent works and its current limits](docs/agent-loop.md) · [Development tests](docs/benchmarks.md#developer-preview-073-dev10)
+
+**Search a public site on Mac.** With Chrome in Applications, say or type “search sport in youtube”. If prompted, review Input Monitoring and recheck access. Check the host and words, then choose **Search once**. The agent chooses each action in a separate signed-out Chrome window. It receives the latest control state and verified steps. Leave the pointer still during the task. Skydive checks the submitted query and visible results locally. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev10)
 
 **Direct a presentation by typing.** In the separate [presentation benchmark](benchmarks/presentation/README.md), run `npm run demo:present` with the configured Kie planner, or use the [Mac launcher](scripts/try-presentations.command). Load the synthetic brief, submit, press Escape after slide two, then try “Make the title bigger”, “A little smaller” and “Continue”. Review the result and export an editable PowerPoint file. Requests use paid text inference. The [Keynote experiment](benchmarks/presentation/README.md#keynote-experiment) runs separately against a disposable local copy. [Results and limitations](docs/benchmarks.md#continuous-presentation-work)
 
@@ -75,7 +77,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 **Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 
-Submitting a typed task sends the request, local calendar date, recent turns, installed app names, default browser and selected context to the configured model. Check the sharing line before sending. A missing model leaves the draft in place.
+Submitting a typed task sends the request, local calendar date, recent turns, installed app names, default browser and selected context to the configured model. The model can receive capability status and verified outcomes on further calls. Hosted work may incur charges for each call. Check the sharing line before sending. A missing model leaves the draft in place.
 
 **Return to your window.** Focus a disposable window, reopen the symbol and ask for a resize. Skydive checks the original target before and after hiding the composer. A changed title requires a fresh selection. [Evidence](docs/benchmarks.md#selected-window-return)
 
@@ -129,7 +131,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **What the mic shares.** Each fresh request sends the final words, local date, platform, installed app names and default browser to the configured model. Listening ends when planning starts. Audio, images, window contents and prior turns stay local. Routine actions can run immediately. For a narrower text-only answer or a specific window grant, enable **Review speech before sending** in Settings before starting the mic. [Privacy details](SECURITY.md)
 
-**Developer preview · 0.7.3-dev.9** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.10** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
@@ -171,7 +173,7 @@ For a permission-free walkthrough, open **… → Help & examples → Practice**
 
 Contributors can check the [five module boundaries](docs/architecture.md#five-module-boundaries) before adding a tool, driver, provider or voice adapter. Run `npm run check:contract` to check direct dependencies and desktop command permissions. [Boundary checks](docs/benchmarks.md#module-boundary-checks) · [Permit policy](docs/benchmarks.md#typed-permit-policy) · [Tool registration](docs/benchmarks.md#scoped-tool-registration)
 
-**Pi Agent Core** now runs the desktop planner’s model turns and control inspections in a bundled worker. Rust keeps the configured provider connection, permissions, Stop, action validation and verification. For a supported sequence in one window, Pi waits for the verified desktop result before requesting the next model decision. [How resumption works](docs/benchmarks.md#pi-and-verified-window-steps). [Seven matched cases](docs/benchmarks.md#pi-desktop-comparison) [Integration plan](ROADMAP.md#next-commits-in-order) · [Worker tests](docs/benchmarks.md#embedded-pi-worker)
+**Pi Agent Core** runs a conversation across observations, tool calls, approval and verified results. The model receives the goal and current capabilities. The host validates the proposal, checks permissions and target identity, and verifies each effect. A stale observation or uncertain change stops dependent work. See the [execution audit](docs/agent-loop.md) and [test evidence](docs/benchmarks.md#developer-preview-073-dev10).
 
 Pi narrows the model’s choices to the current task. **Share text only** offers an answer. A screenshot allows read-only guidance. After a control read, the model can finish, inspect further within the grant or propose a supported change to the last checked target. [Evidence](docs/benchmarks.md#pi-decision-catalog)
 

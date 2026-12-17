@@ -63,3 +63,11 @@ test("the browser pipe dependencies are restricted to the macOS driver", () => {
     assert.throws(() => checkBoundaries(packages), /unreviewed normal dependency/);
   }
 });
+
+test("a router cannot replace a model answer or dispatch a transcript as an action", () => {
+  assert.throws(() => checkSource("apps/desktop/src-tauri/src/session/proposal/infer.rs",
+    'plan = Plan::Answer { text: format!("Try another app") };'), /synthesize/);
+  assert.throws(() => checkSource("apps/desktop/ui/voice-ui.js",
+    'case "document": open(payload);'), /through the agent/);
+  checkSource("apps/desktop/src-tauri/src/session/proposal/infer.rs", "matches!(plan, Plan::Answer { .. })");
+});

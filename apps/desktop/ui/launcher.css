@@ -425,3 +425,9 @@ body[data-live="starting"] #live-stage { color: var(--danger); }
 #config > button, #privacy { border:1px solid var(--line); margin:4px 0; }
 #extensions label { display:block; margin-block:6px; }
 #extensions p, #organizer p, #config > p { font-size:13px; }
+
+#activity { margin: 5px 6px; font-size: 13px; color: var(--ink); }
+#activity summary { cursor: pointer; font-weight: 600; }
+#activity-steps { margin: 5px 0; padding-left: 24px; line-height: 1.6; max-height: 110px; overflow: auto; overflow-wrap: anywhere; }
+#activity-steps li::marker { color: #526f68; font-variant-numeric: tabular-nums; }
+#activity-steps li:last-child { font-weight: 600; }

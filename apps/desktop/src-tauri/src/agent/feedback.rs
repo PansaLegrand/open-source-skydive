@@ -1,0 +1,197 @@
+//! Pre-dispatch feedback for Pi. Reconsider a partial or unavailable
+//! proposal without activating an app or increasing the original authority.
+use super::{catalog::registration, Answer, Menu, Plan, WindowTool};
+use serde_json::json;
+use skydive_controller::RiskTier;
+const INVALID: &str = "A revised proposal exceeded the original scope.";
+pub(crate) struct Feedback {
+    original: Plan,
+    reason: &'static str,
+    preserve: bool,
+}
+impl Feedback {
+    pub(crate) fn partial(plan: &Plan) -> Option<Self> {
+        let reason = match plan {
+            Plan::OpenForTask { .. } => {
+                "Only application activation can be verified before a new window grant. Is this necessary to the full goal?"
+            }
+            Plan::CreateDocument { app, body: None }
+                if !crate::native::editor::Open::supports(app) => {
+                "The requested editor has no verified creation capability. This proposal can only offer a launch for review."
+            }
+            _=>return None,
+        };
+        Some(Self {
+            original: plan.clone(),
+            reason,
+            preserve: true,
+        })
+    }
+    pub(crate) fn unavailable(plan: &Plan, reason: &'static str) -> Self {
+        Self {
+            original: plan.clone(),
+            reason,
+            preserve: false,
+        }
+    }
+    fn allowed(&self, name: &str) -> bool {
+        if name == self.original.decision() {
+            return self.preserve;
+        }
+        name != "inspect_control"
+            && registration(name).is_ok_and(|tool| tool.allows(RiskTier::ReadOnly))
+    }
+    pub(crate) fn menu(&self, menu: &Menu) -> Menu {
+        menu.restrict_to(|name| self.allowed(name))
+    }
+    pub(crate) fn query(&self, task: &str) -> String {
+        // Never resend a draft, raw diagnostic, path or window value.
+        let app = match &self.original {
+            Plan::OpenApp { app }
+            | Plan::OpenForTask { app }
+            | Plan::CreateDocument { app, .. } => Some(app),
+            _ => None,
+        };
+        json!({"original_user_request":task,"proposal_check":{"decision":self.original.decision(),
+            "application":app,"issued":false,"evidence":self.reason,"can_keep_original":self.preserve},
+            "instruction":"Reconsider the whole request. Choose a better available capability, ask for missing input or explain the blocker. Retain the original proposal unchanged only if still appropriate. No action has run."}).to_string()
+    }
+    pub(crate) fn accept(&self, task: &str, next: Plan) -> Answer<Plan> {
+        if !self.allowed(next.decision())
+            || (next.decision() == self.original.decision() && next != self.original)
+        {
+            return Err(INVALID);
+        }
+        if let Plan::WindowAction {
+            tool: WindowTool::RequestSearchScope { host, query },
+        } = &next
+        {
+            crate::native::browser::search::Goal::new(host, query)?.check_request(task)?;
+        }
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn replay(
+    cfg: &super::Settings,
+    task: &str,
+    context: &super::DesktopContext,
+    menu: &Menu,
+    plan: Plan,
+) -> Answer<Plan> {
+    let Some(f) = Feedback::partial(&plan) else {
+        return Ok(plan);
+    };
+    let next = super::plan_with_menu(
+        cfg,
+        &f.query(task),
+        &[],
+        context,
+        None,
+        None,
+        f.menu(menu),
+        true,
+        |_| {},
+    )
+    .await?;
+    f.accept(task, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::WindowTool;
+    use super::*;
+    use crate::agent::Profile;
+
+    #[test]
+    fn only_the_original_handoff_or_a_read_only_decision_survives() {
+        let original = Plan::OpenForTask {
+            app: "Browser".into(),
+        };
+        let task = "Find red kites on example.org";
+        let feedback = Feedback::partial(&original).unwrap();
+        let accept = |task: &str, _: &Plan, next: Plan| feedback.accept(task, next);
+        let search = |host: &str, query: &str| Plan::WindowAction {
+            tool: WindowTool::RequestSearchScope {
+                host: host.into(),
+                query: query.into(),
+            },
+        };
+        for replacement in [
+            Plan::OpenApp {
+                app: "Browser".into(),
+            },
+            Plan::OpenForTask {
+                app: "Another".into(),
+            },
+            Plan::CreateDocument {
+                app: "Browser".into(),
+                body: None,
+            },
+            search("other.org", "red kites"),
+            search("example.org", "unrelated"),
+        ] {
+            assert!(accept(task, &original, replacement).is_err());
+        }
+        assert_eq!(
+            accept(task, &original, original.clone()),
+            Ok(original.clone())
+        );
+        assert!(accept(task, &original, search("example.org", "red kites")).is_ok());
+        assert!(accept(
+            task,
+            &original,
+            Plan::Answer {
+                text: "Which site?".into()
+            }
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn a_rejected_read_cannot_ask_again_or_switch_to_an_effect() {
+        let rejected = Plan::ReadWindow {
+            source: super::super::SourceKind::Frame,
+        };
+        let check = Feedback::unavailable(&rejected, "scope denied");
+        let menu = check.menu(&Menu::reference(Profile::Task));
+        assert!(!menu.contains(&rejected));
+        assert!(!menu.contains(&Plan::OpenApp {
+            app: "other".into()
+        }));
+        assert!(menu.contains(&Plan::Answer {
+            text: "clarify".into()
+        }));
+    }
+    #[test]
+    fn routine_launch_and_narrow_scopes_never_request_a_second_decision() {
+        for plan in [
+            Plan::OpenApp {
+                app: "Browser".into(),
+            },
+            Plan::Answer {
+                text: "Use the Dock".into(),
+            },
+            Plan::CreateDocument {
+                app: "Other".into(),
+                body: Some("Draft".into()),
+            },
+        ] {
+            assert!(Feedback::partial(&plan).is_none());
+        }
+        let handoff = Plan::OpenForTask {
+            app: "Browser".into(),
+        };
+        for scope in [
+            Profile::Text,
+            Profile::Vision,
+            Profile::Guide,
+            Profile::Launch,
+            Profile::Progress,
+        ] {
+            assert!(!Menu::reference(scope).contains(&handoff));
+        }
+        assert!(Feedback::partial(&handoff).is_some());
+    }
+}

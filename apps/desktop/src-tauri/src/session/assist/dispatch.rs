@@ -199,7 +199,7 @@ impl Step {
                 ) && follow_up.as_ref().is_some_and(|run| !run.more_steps())
                 {
                     return Ok(format!(
-                        "{receipt} I stopped after scrolling. Check the new view."
+                        "{receipt} Scroll limit reached. Check the new view."
                     ));
                 }
                 if let Some(mut task) = follow_up.filter(|task| task.more_steps() && safe()) {

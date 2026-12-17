@@ -1,5 +1,6 @@
 // Pi owns iteration, tool scheduling and the transcript for a single request.
 // The host retains credentials, the scoped prompt, and all terminal payloads.
+import { toolRuntime } from "./functions.mjs";
 import { decisionsFor } from "./decisions.mjs";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
@@ -15,6 +16,48 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     const result = await exchange(request);
     signal.throwIfAborted();
     return result;
+  };
+  const actions = toolRuntime(call);
+  let granted = false;
+  let grants = 0;
+  const resumeGoal = {
+    name: "resume_goal",
+    label: "Continue the original request",
+    description: "Return a completed receipt to the desktop agent without granting new effects.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute(id) {
+      const grant = await call({op:"await_goal",id});
+      if (grant.kind !== "granted" || !Number.isSafeInteger(grant.turn) || grant.turn <= 0)
+        throw Error("Stale continuation");
+      granted = false;
+      scope = "task";
+      canInspect = canStep = false;
+      return { content: [text("Verified result")], details: { turn:grant.turn } };
+    },
+  };
+  const waitForScope = {
+    name: "await_scope",
+    label: "Await native scope",
+    description: "Resume only after the host accepts this exact request and its disclosure.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      const grant = await call({ op: "await_tools" });
+      if (grant.kind !== "granted" || !Number.isSafeInteger(grant.turn) || grant.turn <= 0)
+        throw Error("No valid grant");
+      granted = true;
+      return { content: [text("Scope accepted")], details: { turn: grant.turn } };
+    },
+  };
+  const checkProposal = {
+    name: "check_proposal",
+    label: "Check the whole request",
+    description: "Obtain native feedback before any proposed change.",
+    parameters: {type:"object", properties:{}, additionalProperties:false},
+    async execute() {
+      const checked = await call({op:"review"});
+      if (checked.kind !== "reviewed") throw Error("Missing proposal feedback");
+      return {content:[text("Native feedback available")],details:{reviewed:true}};
+    },
   };
   const inspect = {
     name,
@@ -92,11 +135,18 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
   // can specify an action, a destination, an endpoint or an alternate prompt.
   let finalDecision;
   const stream = async (_model, { messages }) => {
-    const results = messages.filter((m) => m.role === "toolResult");
+    if (granted) {
+      const index = messages.findLastIndex(m => m.role === "toolResult" && m.toolName === waitForScope.name);
+      if (index < 0 || messages[index].isError) throw Error("Missing approved scope");
+      finalDecision = "answer";
+      return actions.stream(_model, { messages: messages.slice(index + 1) });
+    }
+    const boundary = messages.findLastIndex(m => m.role === "toolResult" && m.toolName === resumeGoal.name);
+    const results = messages.slice(boundary + 1).filter((m) => m.role === "toolResult");
     if (
       results.some(
         (m) =>
-          m.isError || !m.details || ![name, stepName, launch.name, observe.name].includes(m.toolName),
+          m.isError || !m.details || ![name, stepName, launch.name, observe.name, checkProposal.name].includes(m.toolName),
       )
     )
       throw Error("Unverified tool result");
@@ -113,8 +163,8 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     const after = lastStep < 0 ? {} : { after: results[lastStep].details.receipt };
     const menu = decisionsFor({ scope, canInspect, canStep }, checks, after.after);
     const next = await call({ op: "infer", checks, menu, ...after });
-    const decision = next.kind === "next_guide" ? "guide_element" : next.kind === "proposed" ? next.decision : next.kind;
-    if (!menu.decisions.includes(decision)) throw Error("Decision outside current menu");
+    const decision = next.kind === "next_guide" ? "guide_element" : ["proposed", "await_tools"].includes(next.kind) ? next.decision : next.kind;
+    if (decision !== "reconsider" && !menu.decisions.includes(decision)) throw Error("Decision outside current menu");
     let content, stopReason;
     if (
       next.kind === "inspect_control" &&
@@ -130,6 +180,12 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
           arguments: { element_id: next.element_id },
         },
       ];
+      stopReason = "toolUse";
+    } else if (next.kind === "reconsider" && scope==="task" && !results.length) {
+      content = [{type:"toolCall",name:checkProposal.name,id:"check-"+grants,arguments:{}}];
+      stopReason="toolUse";
+    } else if (next.kind === "await_tools" && scope === "task" && !after.after && !checks.length) {
+      content = [{ type: "toolCall", name: waitForScope.name, id: "scope-" + (++grants), arguments: {} }];
       stopReason = "toolUse";
     } else if (next.kind === "next_guide" && scope === "guide" && views.length < 3) {
       content = [{ type: "toolCall", name: observe.name, id: "advance-" + views.length, arguments: {} }];
@@ -170,6 +226,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     {
       messages: [],
       tools: [
+        ...(scope === "task" ? [checkProposal, waitForScope, resumeGoal, ...actions.tools] : []),
         ...(canInspect || scope === "task" ? [inspect] : []),
         ...(canStep || scope === "task" ? [step] : []),
         ...(["launch","guide"].includes(scope) ? [observe] : scope === "task" ? [launch, observe] : []),

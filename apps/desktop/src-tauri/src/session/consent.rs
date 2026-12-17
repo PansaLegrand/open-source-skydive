@@ -18,6 +18,8 @@ pub enum Kind {
 #[derive(Serialize, Clone)]
 pub struct Card {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub blocker: Option<native::editor::Blocker>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub local_scope: Option<agent::Profile>,
@@ -114,7 +116,7 @@ pub(super) fn stage(
         .map(|w| format!("{} · {}", w.app_name, w.title))
         .unwrap_or_default();
     let card=match (kind,plan){
-        (Kind::Create,Plan::CreateDocument{app,body})=>Card{blocker:None,local_scope:None,kind,target:app.clone(),detail:body.clone().unwrap_or_else(||"One blank, unsaved document".into())},
+        (Kind::Create,Plan::CreateDocument{app,body})=>Card{explanation:None,blocker:None,local_scope:None,kind,target:app.clone(),detail:body.clone().unwrap_or_else(||"One blank, unsaved document".into())},
         (Kind::Edit,Plan::EditDraft{mode,text}) if binding.is_some()=>{
             let label=match mode{
                 native::buffer::Mode::Append=>"Append to the draft",
@@ -123,12 +125,12 @@ pub(super) fn stage(
                 native::buffer::Mode::Insert=>"Insert at the caret",
                 native::buffer::Mode::ReplaceSelection=>"Replace the selected text",
             };
-            Card{blocker:None,local_scope:None,kind,target,detail:format!("{label} in the focused text field. This app may autosave or sync changes.\n\n{text}")}
+            Card{explanation:None,blocker:None,local_scope:None,kind,target,detail:format!("{label} in the focused text field. This app may autosave or sync changes.\n\n{text}")}
         }
         (Kind::Frame,Plan::ReadWindow{source:agent::SourceKind::Frame}|Plan::Answer{..}|Plan::Clarify{..})=>
-            Card{blocker:None,local_scope:None,kind,target,detail:format!("Share one marked image, control labels and your request with {}. Live marks are checked locally for up to 20 seconds.",s.settings.model)},
+            Card{explanation:None,blocker:None,local_scope:None,kind,target,detail:format!("Share one marked image, control labels and your request with {}. Live marks are checked locally for up to 20 seconds.",s.settings.model)},
         (Kind::Excerpt,Plan::ReadWindow{source:agent::SourceKind::Excerpt})=>
-            Card{blocker:None,local_scope:None,kind,target,detail:format!("Share up to 2,600 characters of visible page text, your request and the local task date with {} for a read-only answer. No image, audio or history.",s.settings.model)},
+            Card{explanation:None,blocker:None,local_scope:None,kind,target,detail:format!("Share up to 2,600 characters of visible page text, your request and the local task date with {} for a read-only answer. No image, audio or history.",s.settings.model)},
         _=>return Err(STALE),
     };
     s.reviews.consent = Some(Pending {
@@ -176,7 +178,7 @@ pub(super) fn stage_window(
     if window.as_ref().map(Scope::from) != s.scope() || s.scope() == Some(Scope::from(target)) {
         return Err(STALE);
     }
-    let card=Card {blocker:None,local_scope:None,kind:Kind::Window,
+    let card=Card {explanation:None,blocker:None,local_scope:None,kind:Kind::Window,
         target:format!("{} · {}",target.app_name,target.title),
         detail:format!("Bring this window forward. {}. Move the pointer or press Stop during preview to cancel.",tool.describe(None)?)};
     s.reviews.consent = Some(Pending {

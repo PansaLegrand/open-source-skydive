@@ -10,6 +10,15 @@ const planner = "apps/desktop/src-tauri/src/agent.rs";
 export function checkSource(file, source) {
   const lines = source.trimEnd().split(/\r?\n/).length;
   assert(lines <= 1000, `${file} has ${lines} lines (cap 1000). Split by responsibility (AGENT.md §3).`);
+  // Agent prose originates in validated provider output. The device, UI
+  // and fixtures retain independent receipt, permission and error labels.
+  if (file === "apps/desktop/src-tauri/src/session/proposal/infer.rs") {
+    assert.doesNotMatch(source, /Plan::Answer\s*\{\s*text\s*:/, "Do not synthesize an assistant answer in the router");
+  }
+  if (file === "apps/desktop/ui/voice-ui.js") {
+    assert.doesNotMatch(source, /case\s+["'](?:document|offer|permission|launch)["']\s*:/,
+      "Final speech must pass through the agent before proposing a tool");
+  }
   if (!file.endsWith(".rs")) return;
   assert.doesNotMatch(source, /\b(?:MovePair|move_pair)\b/, file);
   // Include child modules so moving code does not erase an existing boundary.
