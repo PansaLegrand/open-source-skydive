@@ -63,6 +63,8 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
+**Direct a presentation by typing.** In the separate [presentation benchmark](benchmarks/presentation/README.md), run `npm run demo:present` with the configured Kie planner, or use the [Mac launcher](scripts/try-presentations.command). Load the synthetic brief, submit, press Escape after slide two, then try “Make the title bigger”, “A little smaller” and “Continue”. Review the result and export an editable PowerPoint file. Requests use paid text inference. The [Keynote experiment](benchmarks/presentation/README.md#keynote-experiment) runs separately against a disposable local copy. [Results and limitations](docs/benchmarks.md#continuous-presentation-work)
+
 **Test in your current login.** `npm run bench:workspace` runs local file tests in a fresh temporary workspace. Use `-- --manual` for disposable drafts, a Review folder and two synthetic pages. The runner checks identities and contents before cleaning up. [Run the workspace checks](docs/desktop-preview.md#testing-in-your-current-login)
 
 **[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run build:preview:mac` creates a fresh developer app in `local-results`. [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).

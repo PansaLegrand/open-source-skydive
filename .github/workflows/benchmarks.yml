@@ -109,6 +109,17 @@ jobs:
       - name: Verify typed source-to-document workflows with an offline planner
         if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
         run: npm run bench:workflows
+      - name: Verify presentation creation, interruption and editable export
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
+        run: npm run bench:present
+      - name: Drive the presentation preview through the native test worker
+        if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
+        run: npm run bench:present -- --panel
+      - name: Check presentation preview decisions and interruption
+        run: node --test benchmarks/presentation/interactive/interactive.test.mjs
+      - name: Type-check the Keynote adapter without launching an editor
+        if: runner.os == 'macOS'
+        run: xcrun swiftc -swift-version 5 -warnings-as-errors -typecheck benchmarks/presentation/keynote/*.swift
       - name: Reconcile interrupted synthetic requests using generated PDF evidence
         if: runner.os == 'macOS'
         run: npm run bench:billing:mac

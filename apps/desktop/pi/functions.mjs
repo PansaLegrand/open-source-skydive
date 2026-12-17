@@ -7,7 +7,13 @@ import definitions from "./functions.json" with { type: "json" };
 const model = { id: "desktop", provider: "skydive", api: "responses" };
 const text = (value) => ({ type: "text", text: value });
 
-export async function runFunctions(task, exchange, signal) {
+export function runFunctions(task, exchange, signal) {
+  return runScopedFunctions(task, exchange, signal, definitions);
+}
+
+// The worker calls runFunctions with only the bundled registry. Isolated
+// native benchmarks can reuse sequencing without gaining a browser grant.
+export async function runScopedFunctions(task, exchange, signal, registrations) {
   const ask = async (request) => {
     signal.throwIfAborted();
     const reply = await exchange(request);
@@ -16,7 +22,7 @@ export async function runFunctions(task, exchange, signal) {
   };
   // Only the wire schema belongs to Pi. Risk and executor bindings stay
   // native, and can never be supplied as tool arguments.
-  const tools = definitions.map(({ schema: def }) => ({
+  const tools = registrations.map(({ schema: def }) => ({
     ...def,
     label: def.name,
     async execute(id, args) {
@@ -48,7 +54,7 @@ export async function runFunctions(task, exchange, signal) {
       content = [{ type: "toolCall", id: reply.id, name: reply.name, arguments: reply.args }];
       stopReason = "toolUse";
     } else if (reply.kind === "summary") {
-      content = [text("Verified page summary")];
+      content = [text("Verified result")];
       stopReason = "stop";
     } else throw Error("Invalid provider reply");
     output.push({

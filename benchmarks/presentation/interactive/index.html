@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Presentation trial · Open Source Skydive</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="data:," />
+    <script type="module" src="./panel.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="logo" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 6h16l-8 13-3-5m-5-3h6l2 3 5-8" /></svg>
+      </div>
+      <strong>Skydive</strong>
+      <span class="trial">Presentation trial</span>
+      <div class="push"></div>
+      <span id="revision">New draft</span>
+      <button id="export" disabled>
+        <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5" /></svg>Export PPTX
+      </button>
+      <button id="quit" title="Close trial" aria-label="Close trial">
+        <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></svg>
+      </button>
+    </header>
+    <main>
+      <aside class="rail" aria-label="Slide previews">
+        <div class="sidebar-title">
+          <h2>Slides</h2>
+          <span id="count">0</span>
+        </div>
+        <div id="slides"></div>
+        <p id="no-pages">Slides will appear as each change is verified.</p>
+      </aside>
+      <section id="work" aria-label="Slide preview">
+        <div class="stage-header">
+          <strong id="position">Preview</strong>
+          <span class="push"></span><button id="follow" hidden>Return to selected slide</button>
+          <span id="size">1280 × 720</span>
+        </div>
+        <div id="stage">
+          <div id="preview" hidden></div>
+          <div id="empty">
+            <svg aria-hidden="true" viewBox="0 0 480 400">
+              <g transform="rotate(-17 240 200)">
+                <rect x="80" y="125" width="340" height="225" rx="19" />
+                <rect x="105" y="96" width="340" height="225" rx="19" />
+                <rect x="130" y="67" width="340" height="225" rx="19" />
+                <path d="M170 122h74m-74 35h116M170 190h98M314 246v-48m44 48v-98m44 98V103" />
+              </g>
+            </svg>
+            <h1>Start with<br />your brief.</h1>
+            <p>Describe the audience, give the facts,<br />and say how many slides you want.</p>
+            <button id="example" disabled>Load example</button>
+          </div>
+        </div>
+        <div class="stage-footer">
+          <span id="activity-dot"></span>
+          <div>
+            <strong id="status" role="status">Connecting to local host…</strong>
+            <span id="message" aria-live="polite"></span>
+            <span id="file" hidden></span>
+          </div>
+        </div>
+      </section>
+      <aside class="activity" aria-label="Verified edit history">
+        <div class="sidebar-title"><h2>Verified edits</h2></div>
+        <ol id="events"></ol>
+        <div id="hints">
+          <p>Interrupt with <kbd>Esc</kbd> or start typing a correction.</p>
+          <p>Try a small change</p>
+          <q>Make the title a little bigger.</q>
+          <q>Move the chart 40 pixels right.</q>
+          <q>Continue the remaining slides.</q>
+        </div>
+        <div class="push"></div>
+        <p class="note">Preview only. Export writes a new local PowerPoint file. No apps are controlled.</p>
+      </aside>
+    </main>
+    <footer>
+      <div class="entry">
+        <textarea
+          id="request"
+          disabled
+          rows="2"
+          maxlength="4096"
+          aria-label="Presentation request"
+          aria-describedby="disclosure"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Describe a presentation or load the example…"
+        ></textarea>
+        <div class="buttons">
+          <button id="stop" aria-keyshortcuts="Escape" disabled>Stop <kbd>Esc</kbd></button>
+          <button class="primary" id="submit" disabled>
+            <span>Submit</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7" /></svg>
+          </button>
+        </div>
+      </div>
+      <p id="disclosure">
+        <strong>Paid · Kie.ai · <span id="model"></span></strong> Submit shares your request, the current
+        draft including its goal, slide text and charts, and up to eight verified edits. Use synthetic data
+        only. Shift+Enter adds a line.
+      </p>
+    </footer>
+  </body>
+</html>

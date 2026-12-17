@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { release } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { assessPresentation } from "../presentation/score.mjs";
 import { plannerProfile, testBinary } from "./planner.mjs";
 import { compare, editor, interactions, javascript, markdown, required, rust, schema, voice, webview, piTransport, typedDiagnostic, sourceWorkflows } from "./results.mjs";
 
@@ -96,6 +97,14 @@ if (values.browser) {
   run("workflows","typed composer, local planner, native Word writer",process.execPath,
     ["benchmarks/core/workflows/run.mjs"],output=>sourceWorkflows(output,report.commit),{},180_000);
 } else skip("workflows","typed source and verified files","requires --browser");
+for(const panel of [false,true]){
+  const id=panel?"presentation_panel":"presentation";
+  const description=panel?"Chrome input and interruption, loopback planner":"Pi draft, corrections, verified PPTX";
+  if(panel&&!values.browser)skip(id,description,"requires --browser");
+  else run(id,description,process.execPath,
+    ["benchmarks/presentation/run.mjs",...(panel?["--panel"]:[])],
+    output=>assessPresentation(output,report.commit,panel),{},180_000);
+}
 if (values.voice) {
   run("speech", "synthetic audio", process.execPath, ["scripts/bench-offline-voice.mjs"], voice);
 } else skip("speech", "synthetic audio", "opt in on Mac");

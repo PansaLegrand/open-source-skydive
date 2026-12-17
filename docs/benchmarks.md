@@ -943,3 +943,35 @@ The [second Intel run](https://github.com/PansaLegrand/open-source-skydive/actio
 A local Intel reproduction linked the same static Swift capture bridge into a small x86-64 executable at Rust's reported default deployment target of 10.12. The loader could not find `@rpath/libswiftCore.dylib`. Adding `-Wl,-rpath,/usr/lib/swift` allowed the executable to start. Builds targeting 10.15 and 11.0 already referenced the system runtime directly. The probe loaded symbols only and never captured a window.
 
 The workspace now supplies the system Swift run path for Intel Mac binaries, including tests and examples outside Tauri. The standalone desktop build keeps its own fallback. Intel CI lists the compiled tests before running them so the loader must start and any error is visible. Listing alone awards no test credit.
+
+## Continuous presentation work
+
+**17 December 2026 · Apple Silicon Mac · development after `d242618`.** [Reference task](continuous-work.md) · [Reproduction commands](../benchmarks/presentation/README.md). The ordinary desktop composer and the [saved-copy utility](document-copies.md) have unchanged presentation capabilities. These experiments use a desktop test binary. All presentation content comes from invented Harbor Printworks data.
+
+**Typed sequence.** The first request plans five slides. The benchmark stops creation after the second slide, requests cream pages and terracotta accents, enlarges the selected title and makes it a little smaller. It interrupts a proposed edit before dispatch, replaces the heading, moves a chart 64 pixels, undoes just that move and applies the typography to the remaining work. It then resumes creation, selects slide two again and tests an unsupported send request. The completed draft has five pages, three native charts and thirteen verified state changes. No send operation is available. The deliverable must survive an independent read of text, sizes, geometry, styling, slide order, chart categories, values and embedded workbook cells. All seventeen deliberate corruptions must fail.
+
+**Interactive surface.** A separate offline trial drove the isolated Chrome panel with real keyboard input and Escape. It paused, changed the title twice, changed colors, resumed and exported through Pi and the Rust worker. The five planner replies used loopback. Six additional panel tests use a simulated native boundary. The [draft tests](../apps/desktop/src-tauri/src/session/composition/tests.rs) cover bystanders, stale selection, reused IDs, superseded work, unknown receipts and late completion. Layout fit is an estimate. A file passing structural checks can still have poor writing or visual design.
+
+### Keynote 14.4
+
+The opt-in Mac test opens a new synthetic import, saves a private local Keynote file, selects the intended slide and verifies title changes, one permitted operation at a time. The final scripted run observed 47, 55 and 52 pt on slide two. The other four title sizes held steady. Keynote exported a new PPTX and closed the clean test document. The independent reader found all five slides, three editable charts and matching worksheet data. It rejected ten controls including a missing edit, mismatched title runs, reordered slides and a swapped chart workbook. The package and layout inspections found no issues in this sample. Keynote can normalize positioning, theme and chart details. Microsoft PowerPoint did not run.
+
+**Earlier failures and safeguards.** Eight development runs requested the Keynote option with a scripted planner. Two completed. One helper failed to start, one launch stopped on input, one verifier rejected a changed manifest schema before launch and one save could not be confirmed. In a separate early run Keynote autosaved an unsaved synthetic import into iCloud on the first edit. The host rejected the changed location. Independent read-only inspection found 55 pt on the intended title and no change to the other four sizes. No further action was taken on that file. The adapter now requires an exclusive, verified, nonsynced local save before allowing edits. It never retries an uncertain mutation. A later run stopped when reading object positions disturbed selection. The final check avoids position queries on other slides. It compares the native title role and a separate inventory of text, fonts and sizes. Identical caption wording alone cannot identify the title.
+
+### Hosted text trials
+
+Each row counts a complete development attempt. Kie Responses used `gpt-6-sol` and low reasoning effort. No app data, screen image or microphone input went to the provider. The model saw only synthetic text and draft state. The first two runs requested the in-memory workflow and verified PowerPoint export. The others requested the additional Keynote test. File creation alone earns no live editor credit.
+
+| Attempt | Result | Metered calls | Reported tokens |
+|---|---|---:|---:|
+| Initial 11 instructions | Verified the file, including three editable charts | 11/11 | 13,644 |
+| Added a palette correction | All 12 steps and export passed | 12/12 | 15,926 |
+| First combined trial | File passed. An identical title and caption blocked the native read | 12/12 | 15,849 |
+| Rechecked title role | The live title changed from 44 to 52 to 49 pt. Keynote exported a readable deck. Ten negative controls passed separately | 14/14 | 19,454 |
+| Added explicit live slide selection | No response on the last draft instruction. No Keynote launch | 11/12 | 14,684 |
+| Fresh run | Draft passed. Initial selection changed during the Keynote observation. No edit | 12/12 | 16,537 |
+| Fresh run with revised readback | Draft passed. Keynote selected slide two and increased 44 to 52 pt. Input interrupted the second size request before dispatch | 14/14 | 20,154 |
+
+Across these seven runs, six produced independently checked draft files. Of five runs requesting native control, one completed the whole sequence. That run verified the intended slide's title by index before the explicit visible-slide check was added. The latest scripted run passed with that additional check. The latest hosted run left the second change unissued. The input monitor alone cannot establish who interrupted or why. No operation was replayed to settle uncertainty.
+
+In total 86 of 87 calls reported 116,248 tokens. The unreported usage and cost are unknown. Runs used evolving prompts, checks and native adapters. They do not give a product-wide success rate. A 20–30 minute human session, interruption by real speech, restart recovery, independent Windows PowerPoint trials and sustained editing in a user-selected deck remain open. No result enters the paired physical ledger.

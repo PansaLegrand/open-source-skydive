@@ -1,0 +1,5 @@
+{
+  "harbor": {"paper":"F9F8F2","dark":"0B3534","light":"F7F5EB","body":"244742","subtitle":"C5E2DB","caption":"48665D","bright":"96E6BA","accent":"08745E","muted":"9ACDBF"},
+  "ink": {"paper":"F5F6FD","dark":"171D48","light":"FBFAFF","body":"30385E","subtitle":"DBDFFA","caption":"515D80","bright":"A0CEFF","accent":"3949AE","muted":"ACB6EF"},
+  "clay": {"paper":"FFF6E9","dark":"482720","light":"FFF6E9","body":"532F26","subtitle":"F3DAC0","caption":"7B4C39","bright":"FFBB7A","accent":"AE401B","muted":"E9AE82"}
+}

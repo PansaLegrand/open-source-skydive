@@ -5,6 +5,8 @@
 //! genuinely abortable async planner requests.
 pub(crate) mod assist;
 pub(crate) mod choices;
+#[cfg(all(test, debug_assertions))]
+pub(crate) mod composition;
 mod consent;
 pub(crate) mod continuation;
 pub(crate) mod copies;
@@ -24,6 +26,8 @@ pub(crate) mod privacy;
 mod routine;
 pub(crate) mod setup;
 pub(crate) mod sources;
+#[cfg(all(test, debug_assertions))]
+mod studio;
 pub(crate) mod window_task;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},

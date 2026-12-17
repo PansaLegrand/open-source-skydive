@@ -14,6 +14,8 @@ use std::collections::HashMap;
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 mod catalog;
+#[cfg(all(test, debug_assertions))]
+pub(crate) mod composition;
 pub(crate) mod registry;
 use registry::desktop as desktop_tools;
 pub(crate) mod functions;

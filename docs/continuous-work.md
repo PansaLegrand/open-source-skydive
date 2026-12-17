@@ -4,6 +4,10 @@ A person should be able to direct a presentation for 20–30 minutes, interrupt 
 
 The [first release gate](../ROADMAP.md#remaining-exit-gates) and [Pages test](first-task.md) remain in force. While device trials are pending, exercise the shared planner, target identity, interruption and verification in disposable environments. Preserve the separation between an in-memory result, an exported file and a verified edit inside the active application.
 
+## Current experiment
+
+[Run the typed trial](../benchmarks/presentation/README.md) to direct a disposable deck. The [evidence log](benchmarks.md#continuous-presentation-work) separates the planner, in-memory edits, local PowerPoint output and the optional Keynote title probe. The live editor gate still needs a person working on a real document in the ordinary product.
+
 ## A conversation to test
 
 Use invented annual results and a disposable presentation. Keep another slide with similar content as a bystander. Vary names, ordering, instructions, slide count and language. Use the ordinary task input for the final desktop trial. Do not put example wording, counts, filenames or app names into a production schema.
