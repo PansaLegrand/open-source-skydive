@@ -258,6 +258,7 @@ private func hotKeyHandler(
     button(closeButton, .dismiss, "Dismiss result", #selector(dismiss))
     for field in [title, detail] {
       field.isSelectable = false
+      field.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(compose)))
       field.font = field === title ? .systemFont(ofSize: 15, weight: .semibold) : .systemFont(ofSize: 12)
       field.textColor = field === title ? .white : mint
       field.lineBreakMode = .byWordWrapping

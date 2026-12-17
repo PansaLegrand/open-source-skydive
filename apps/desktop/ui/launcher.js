@@ -59,6 +59,7 @@ const state = {
   assisting: false,
   hasSymbol: false,
   hiddenComposer: true,
+  openingComposer: false,
   speechRevision: 0,
   typedDraft: false,
   switchingToVoice: false,
@@ -134,7 +135,11 @@ async function shell(action, expectedTurn = state.session.turn_id) {
   try {
     const requested = action === "collapse" && hasLocalDraft() ? "collapse_protected" : action;
     await invoke("shell_action", { action: requested, expectedTurn });
-    if (action === "collapse") state.hiddenComposer = true;
+    if (action === "collapse") {
+      state.hiddenComposer = true;
+      ++state.speechRevision;
+      voice.hideActivity();
+    }
     if (action === "collapse" || action === "mute") clearInterim();
     return true;
   } catch (err) {
@@ -146,11 +151,13 @@ async function shell(action, expectedTurn = state.session.turn_id) {
 
 async function showComposer(kind) {
   state.hiddenComposer = false;
+  state.openingComposer = true;
   // A sleeping WebView may have missed every intermediate speech event.
   // Only a user opening the symbol may move focus to the composer.
   const revision = state.speechRevision;
   const generation = state.epoch;
   const current = await invoke("session_status").catch(() => null);
+  state.openingComposer = false;
   if (state.hiddenComposer || revision !== state.speechRevision || generation !== state.epoch) return;
   if (current && current.turn_id >= state.session.turn_id) {
     state.session = current;
@@ -455,13 +462,15 @@ function controls() {
   $("mic").title = micLabel;
   $("mic").setAttribute("aria-label", micLabel);
   $("voice-help").textContent = engine
-    ? "Click the microphone, wait for Listening and say “Open Calculator”. Say “Stop” to finish."
+    ? "Click the microphone, wait for “Speak now” and say “Open Calculator”. Pause, then choose “Plan task with app list”. Say “Stop” to cancel."
     : noVoice();
   $("guide-help").textContent =
     state.session.capabilities.platform === "windows"
       ? "Choose a window and try “wider”, then “undo resize”."
       : "In Finder’s list view, choose a window with reports. Try “Find the second report”, then “Wait, the blue one”.";
   if (stopping) $("mode").textContent = "Stopping microphone…";
+  else if (state.session.listening && state.speechReview && !state.planning)
+    $("mode").textContent = "Mic on · Review your request";
   else if (hasVoice() && !state.planning)
     $("mode").textContent =
       (state.session.listening ? "Listening" : "Starting microphone") + " · " + (engine || "On device");
@@ -577,6 +586,7 @@ function controls() {
     $("sharing").hidden = true;
   }
   renderTranscript();
+  voice.renderActivity();
 }
 
 async function stopAll(
@@ -840,6 +850,7 @@ async function init() {
     });
     await connectPi(listen, nativeInvoke);
     await listen("handsfree:update", speechUpdate);
+    await listen("handsfree:activity", voice.activityUpdate);
     await listen("assist:update", assist.assistUpdate);
     await listen("live:update", liveUpdate);
     await listen("reply:quiet", ({ payload }) => speaker.cancel(payload));

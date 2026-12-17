@@ -1,7 +1,10 @@
 //! One explicitly started, on-device speech session. A recognized command is
 //! untrusted text bound to a turn. Only the host router can propose an effect.
 use super::*;
+mod activity;
 use crate::voice::{CommandEvent, LocalSpeech};
+pub(crate) use activity::Activity;
+use activity::Event;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
@@ -21,6 +24,7 @@ enum End {
 // The recognizer's callbacks are serialized, but the receiver can be delayed
 // by UI delivery. Revoke the old generation before queuing the new onset.
 struct Signal {
+    diagnostics: bool,
     accepting: Arc<AtomicBool>,
     ready: AtomicBool,
     muted: AtomicBool,
@@ -49,6 +53,7 @@ fn pause(text: &str) -> bool {
 impl Signal {
     fn new() -> Arc<Self> {
         Arc::new(Self {
+            diagnostics: activity::take_trace(),
             accepting: Arc::new(AtomicBool::new(true)),
             ready: AtomicBool::new(false),
             muted: AtomicBool::new(false),
@@ -119,6 +124,7 @@ pub(crate) struct Run {
     pub(super) foreground: Option<focus::Candidate>,
     partial: Option<(Instant, String)>,
     transcribing: bool,
+    meter: activity::MeterState,
     last_final: Option<(u64, u64)>,
 }
 
@@ -134,6 +140,7 @@ impl Run {
             foreground: None,
             partial: None,
             transcribing: false,
+            meter: Default::default(),
             last_final: None,
         }
     }
@@ -259,27 +266,44 @@ impl Session {
             return Err(LOST);
         }
         self.voice.speech_card = None;
+        run.lease.signal.trace(Event::Accepted);
         Ok(())
     }
 }
 
 pub(crate) fn panel_target(rt: &Runtime) -> Option<(u64, String, String)> {
     let s = lock_session(rt);
-    if let Some((_, text)) = s.voice.handsfree.as_ref()?.partial(s.execution.active_id) {
-        let preview: String = text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(70)
-            .collect();
-        return Some((0, "Listening · Preview".into(), preview));
+    let h = s.voice.handsfree.as_ref()?;
+    if !h.current() || !h.listening() {
+        return None;
     }
-    None
+    let (heading, words) =
+        if let Some(card) = s.visible_voice().filter(|c| c.route == goal::Route::Ask) {
+            ("Heard · Click to review", card.text.as_str())
+        } else {
+            ("Listening · Preview", h.partial(s.execution.active_id)?.1)
+        };
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut preview = words.chars().take(70).collect::<String>();
+    if preview.len() < words.len() {
+        preview.push('…');
+    }
+    Some((0, heading.into(), preview))
 }
 
 fn present(app: &AppHandle, rt: &Runtime, turn: u64, text: String, route: goal::Route) {
-    if lock_session(rt).record_voice(turn, text, route) {
+    let signal = {
+        let mut s = lock_session(rt);
+        if !s.record_voice(turn, text, route) {
+            return;
+        }
+        s.voice
+            .handsfree
+            .as_ref()
+            .map(|run| run.lease.signal.clone())
+    };
+    if let Some(signal) = signal {
+        signal.trace(Event::Review);
         let _ = notify(
             app,
             Update {
@@ -367,6 +391,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
         session.target.guided = guided;
         run.lease.generation = packet.generation;
         run.pending = Some(session.execution.active_id);
+        run.meter = Default::default();
         run.onset = Some(packet.arrived);
         run.partial = None;
         run.transcribing = false;
@@ -390,6 +415,7 @@ fn apply(session: &mut Session, signal: &Arc<Signal>, packet: Packet) -> Option<
             ("transcribing", "Transcribing on this device…".into())
         }
         CommandEvent::Discarded => {
+            run.meter.unclear = Some(Instant::now());
             run.pending = None;
             run.transcribing = false;
             session.target.guided = None;
@@ -457,8 +483,11 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             text: format!("Listening on this device · {}", mic.locale()),
         },
     );
+    signal.trace(Event::Ready);
+    let mut reporter = activity::Reporter::default();
     let mut check = Instant::now();
     while signal.active() {
+        reporter.poll(rt, app, signal, &mic);
         if check.elapsed() >= Duration::from_millis(500) {
             mic.check()?;
             if let Some(original) = &target {
@@ -476,6 +505,14 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(LOST),
         };
         let arrived = packet.arrived;
+        match &packet.event {
+            CommandEvent::Onset => signal.trace(Event::Speech),
+            CommandEvent::Transcribing => signal.trace(Event::Decoding),
+            CommandEvent::Discarded => signal.trace(Event::Discarded),
+            CommandEvent::Partial(_) => signal.trace(Event::Preview),
+            CommandEvent::Final(_) => signal.trace(Event::Final),
+            CommandEvent::Error(_) => {}
+        }
         let update = apply(&mut lock_session(rt), signal, packet);
         let Some(update) = update else { continue };
         let valid = {
@@ -532,6 +569,7 @@ pub(crate) fn failure(app: &AppHandle, rt: &Runtime, turn: u64, reason: &'static
 fn run(app: AppHandle, rt: Runtime, signal: Arc<Signal>) {
     // Dropping LocalSpeech disables the tap. This happens outside the mutex.
     let result = listen(&app, &rt, &signal);
+    signal.trace(Event::Ended);
     let turn = {
         let mut session = lock_session(&rt);
         if !owns(&session, &signal) {

@@ -131,6 +131,7 @@ export function bindVoiceUI(
   let speechTaskEpoch = -1;
   let lastVoiceFinal = -1;
   let lastVoiceOnset = -1;
+  let lastPresented = -1;
   let interimTimer;
   const voiceEngine = () => state.session.voice_engine?.trim() || "";
   const noVoice = () =>
@@ -206,13 +207,17 @@ export function bindVoiceUI(
     );
   }
 
-  function beginSpokenTurn(turn) {
+  function beginSpokenTurn(turn, onset = false) {
     if (turn <= lastVoiceOnset) return;
     lastVoiceOnset = turn;
     ++state.epoch;
     retireAssist();
     state.planning = false;
+    const keepText = onset && state.speechReview;
     cleanReview();
+    // A false start still retires consent. Leave the prior wording editable,
+    // never eligible for Enter, while we wait for a replacement.
+    if (keepText) return;
     if (state.voiceDraft && !state.typedDraft && $("request").value === state.voiceDraft)
       $("request").value = "";
     state.voiceDraft = "";
@@ -222,6 +227,76 @@ export function bindVoiceUI(
     clearTimeout(interimTimer);
     $("interim").hidden = true;
     $("interim-text").textContent = "";
+  }
+
+  // Activity is display-only. Never turn a level, noise or timeout into a
+  // transcript, a sharing decision or an update to the current turn.
+  const cues = {
+    quiet: "Speak now. Pause when you finish.",
+    low: "Very quiet input. Move closer to the microphone.",
+    sound: "Sound detected. Speak now.",
+    speech: "Speech detected. Pause when you finish.",
+    transcribing: "Transcribing on this device…",
+    unclear: "I couldn’t make out a request. Please speak again.",
+    review: "Speech recognized. Preparing your review…",
+  };
+  let quietTimer;
+  let quietTurn = null;
+  let stoppedThrough = -1;
+  function hideActivity() {
+    clearTimeout(quietTimer);
+    quietTurn = null;
+    $("voice-activity").hidden = true;
+    $("voice-activity").textContent = "";
+  }
+  function renderActivity() {
+    const s = state.session;
+    const cue = $("voice-activity");
+    if (
+      !s.listening ||
+      s.turn_id <= stoppedThrough ||
+      s.stopping_voice ||
+      s.private ||
+      state.hiddenComposer ||
+      state.planning ||
+      state.issuing ||
+      state.busy ||
+      state.assisting ||
+      hasLocalDraft() ||
+      !$("review").hidden ||
+      !$("interim").hidden ||
+      currentSpeechCard(s)
+    )
+      return hideActivity();
+    const activity = s.voice_activity ?? "quiet";
+    if (typeof activity !== "string" || !Object.hasOwn(cues, activity)) return hideActivity();
+    if (activity === "quiet" && quietTurn === s.turn_id) return;
+    clearTimeout(quietTimer);
+    quietTurn = activity === "quiet" ? s.turn_id : null;
+    cue.hidden = false;
+    cue.dataset.activity = activity;
+    if (cue.textContent !== cues[activity]) cue.textContent = cues[activity];
+    if (quietTurn !== null)
+      quietTimer = setTimeout(() => {
+        if (quietTurn !== s.turn_id || state.session.turn_id !== s.turn_id || cue.hidden) return;
+        cue.textContent = "No sound yet. Speak now or check your microphone input.";
+        resize();
+      }, 2000);
+  }
+  function activityUpdate({ payload }) {
+    const { turn, activity } = payload ?? {};
+    if (
+      !Number.isSafeInteger(turn) ||
+      turn <= stoppedThrough ||
+      turn !== state.session.turn_id ||
+      !state.session.listening ||
+      typeof activity !== "string" ||
+      !Object.hasOwn(cues, activity)
+    )
+      return;
+    state.session.voice_activity = activity;
+    renderActivity();
+    resize();
   }
 
   // The native snapshot binds a short-lived preview to the open utterance.
@@ -248,7 +323,11 @@ export function bindVoiceUI(
     $("interim-text").textContent = words;
     $("interim").hidden = false;
     $("interim-text").scrollTop = $("interim-text").scrollHeight;
-    interimTimer = setTimeout(clearInterim, 1000);
+    interimTimer = setTimeout(() => {
+      clearInterim();
+      renderActivity();
+      resize();
+    }, 1000);
   }
 
   // A choice is bound to one exact, already selected window and planner.
@@ -267,6 +346,10 @@ export function bindVoiceUI(
 
   function renderSpeechCard(newFinal = false) {
     const card = currentSpeechCard(state.session);
+    if (!card && state.speechReview) {
+      cleanReview();
+      status("That review ended. Speak again or edit the transcript.");
+    }
     if (
       !card ||
       hasLocalDraft() ||
@@ -279,6 +362,8 @@ export function bindVoiceUI(
     )
       return false;
     const { turn, text, route } = card;
+    const liveFinal = newFinal && turn > lastPresented && !state.hiddenComposer && !document.hidden;
+    lastPresented = Math.max(lastPresented, turn);
     lastVoiceOnset = lastVoiceFinal = turn;
     cleanReview();
     state.voiceDraft = text;
@@ -298,7 +383,9 @@ export function bindVoiceUI(
         break;
       case "ask": {
         if (!state.session.planner_connected) {
-          status("I can’t answer that locally. Your words stayed on this device.");
+          status(
+            "Your words stayed on this device. Stop listening and connect a model in Settings to run a task.",
+          );
           break;
         }
         state.proposalId = turn;
@@ -308,27 +395,25 @@ export function bindVoiceUI(
         $("review").hidden = false;
         $("heading").textContent = target
           ? "What can " + review.model + " use?"
-          : "Share this text with " + review.model + "?";
+          : "Run a task or get an answer from " + review.model + "?";
         $("body").textContent = "“" + text + "”";
-        $("details").textContent = target?.token
-          ? "“Share text only” sends the transcript alone. Sharing stops listening. Audio and images stay private."
-          : target
-            ? "“Share text only” sends this transcript. Guide adds the app name “" +
-              target.app_name +
-              "”, window title “" +
-              target.title +
-              "”, window size and position, cursor position " +
-              "and available control labels, IDs, roles, locations and enabled states. " +
-              "Sharing stops listening. Audio and images stay private. Text and Guide omit history."
-            : "Sharing stops listening. Only this text is sent. Audio, screen contents and previous turns stay private.";
-        choice("Share text only", () => shareSpeech(review), true);
+        $("details").textContent =
+          "Plan task with app list sends the transcript, local date, platform, installed app names and default browser. Supported actions can run automatically. " +
+          "Share text only sends just your words for an answer and cannot run actions. " +
+          "Both stop listening. Audio, screen images and history stay private for these choices.";
+        if (target && !target.token)
+          $("details").textContent +=
+            " Guide adds the app name “" +
+            target.app_name +
+            "”, window title “" +
+            target.title +
+            "”, window size and position, cursor position and available control labels, IDs, roles, locations and enabled states. Guide omits history.";
+        choice("Share text only", () => shareSpeech(review));
         if (target && !target.token)
           choice("Guide with " + target.app_name + " labels", () => shareSpeech(review, true));
         if (target)
           review.planButton = choice("Plan in " + target.app_name, () => shareSpeech(review, true, true));
-        choice("Plan task with app list", () => shareSpeech(review, false, true));
-        $("details").textContent +=
-          " Plan task sends the transcript, local date, installed app names and default browser to run supported routine tasks.";
+        choice("Plan task with app list", () => shareSpeech(review, false, true), true);
         if (target?.token)
           $("details").textContent +=
             " Plan in " +
@@ -347,11 +432,10 @@ export function bindVoiceUI(
             " Plan here until Stop also shares future final requests with this same window context while the composer is open. Start the mic for each turn.";
         }
         choice("Cancel", () => stopAll("Nothing was sent."));
-        status("Your words are still on this device.");
-        if (newFinal && approvedVoiceWindow(state.session) && !state.hiddenComposer && !document.hidden)
+        status("Nothing sent yet. Cancel keeps this request on your device.");
+        if (liveFinal && approvedVoiceWindow(state.session))
           void shareSpeech(review, true, true, { kind: "continue", id: voiceScope.id });
-        else if ($("voice-plan").checked && !state.hiddenComposer && !document.hidden)
-          void shareSpeech(review, false, true);
+        else if (liveFinal && $("voice-plan").checked) void shareSpeech(review, false, true, null, true);
         break;
       }
       default:
@@ -360,7 +444,13 @@ export function bindVoiceUI(
     return true;
   }
 
-  async function shareSpeech(review, withLabels = false, planTask = false, sharing = null) {
+  async function shareSpeech(
+    review,
+    withLabels = false,
+    planTask = false,
+    sharing = null,
+    automatic = false,
+  ) {
     const { card, model } = review;
     const { turn, text } = card;
     const target = withLabels ? review.target : null;
@@ -400,7 +490,8 @@ export function bindVoiceUI(
         revision !== state.speechRevision ||
         state.hiddenComposer ||
         hasLocalDraft() ||
-        (sharing && document.hidden) ||
+        ((sharing || automatic) && document.hidden) ||
+        (automatic && !$("voice-plan").checked) ||
         (sharing?.kind === "continue" && !approvedVoiceWindow(fresh)) ||
         current?.turn !== turn ||
         current.text !== text ||
@@ -486,6 +577,7 @@ export function bindVoiceUI(
     if (payload?.phase === "onset") speaker.cancel();
     if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
     const { phase, turn, text } = payload;
+    const visible = !state.hiddenComposer && !state.openingComposer && !document.hidden;
     const incoming = ["onset", "partial", "transcribing", "final"].includes(phase);
     if (phase !== "partial" || turn !== state.session.turn_id) clearInterim();
     // Seal the transcript before awaiting a snapshot. Native Rust has already
@@ -532,26 +624,30 @@ export function bindVoiceUI(
         status("Keep your draft. Clear it before starting voice.");
       return;
     }
-    if (incoming || phase === "resolved") beginSpokenTurn(turn);
+    if (incoming || phase === "resolved") beginSpokenTurn(turn, phase === "onset");
     if (phase === "onset") {
-      status("Listening…");
+      status("");
     } else if (phase === "partial") {
       showInterim();
     } else if (phase === "transcribing") {
-      status(text || "Transcribing on this device…");
+      status(next.voice_activity === "transcribing" ? "" : "Transcribing on this device…");
     } else if (phase === "final") {
       state.voiceDraft = text;
       $("request").value = text;
       status("Checking on this device…");
     } else if (phase === "resolved") {
-      if (!renderSpeechCard(true) && !state.planning) status(text || "");
+      if (!renderSpeechCard(visible) && !state.planning) status(text || "");
     } else {
       // The host returns to Listening on a discarded or paused utterance.
       // Late partials and finals for that same turn can no longer replace it.
       if ((phase === "listening" || phase === "discarded") && turn === lastVoiceOnset)
         lastVoiceFinal = turn;
       if (state.voiceDraft && !currentSpeechCard(state.session) && !state.planning) cleanReview();
-      status(text || "Listening on this device. Say Stop to finish.");
+      status(
+        phase === "listening" && next.voice_activity === "unclear"
+          ? ""
+          : text || "Listening on this device. Say Stop to finish.",
+      );
     }
     renderStatus();
     controls();
@@ -667,16 +763,6 @@ export function bindVoiceUI(
       renderStatus();
       controls();
       resize();
-      if (
-        !muting &&
-        hasVoice() &&
-        !fresh.stopping_voice &&
-        !hasLocalDraft() &&
-        state.hasSymbol &&
-        !approvedVoiceWindow(state.session) &&
-        !$("voice-plan").checked
-      )
-        await shell("collapse");
     }
   };
 
@@ -730,8 +816,10 @@ export function bindVoiceUI(
 
   function revoke() {
     voiceScope = null;
+    stoppedThrough = Math.max(stoppedThrough, state.session.turn_id);
     ++state.speechRevision;
     clearInterim();
+    hideActivity();
   }
 
   function requestVoice({ payload }) {
@@ -749,6 +837,9 @@ export function bindVoiceUI(
     restoreVoiceError,
     requestVoice,
     speechUpdate,
+    activityUpdate,
+    renderActivity,
+    hideActivity,
     renderSpeechCard,
     renderTranscript,
     renderVoiceScope,
@@ -762,7 +853,7 @@ export function bindVoiceUI(
     acceptsSpeech,
     validSpeechReply,
     resetReplay() {
-      if (state.smokeMode) lastVoiceOnset = lastVoiceFinal = -1;
+      if (state.smokeMode) lastVoiceOnset = lastVoiceFinal = lastPresented = stoppedThrough = -1;
     },
   };
 }

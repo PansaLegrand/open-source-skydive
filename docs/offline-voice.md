@@ -5,12 +5,18 @@ The development build uses automatic language detection for each Whisper utteran
 ## Try a useful request
 
 1. Open Open Source Skydive. Click the symbol and the microphone. On Mac you can also hover over the symbol or press Command Shift Space when registered. On Windows keep the model file beside the executable.
-2. Allow microphone access if you want to speak. Wait for **Listening**. Start in a quiet room. Use **Stop** on screen whenever possible if a spoken command is missed.
+2. Allow microphone access if you want to speak. Speak as soon as **Listening** appears. There is no five-second wait. Start in a quiet room. Use **Stop** on screen whenever possible if a spoken command is missed.
 3. Say “Create a document titled Meeting Notes with text Review the July metrics.” Pause briefly so Skydive can transcribe the whole request.
-4. Click the symbol and choose **Plan task with app list**. This stops listening and shares the final transcript and app inventory with the configured model. Check the proposed title and words before saving a new file.
+4. Review the final words and choose **Plan task with app list**. If you started from the compact symbol on Mac, click **Heard · Click to review** to open the request first. This stops listening and shares the final transcript and app inventory with the configured model. Check the proposed title and words before saving a new file.
 5. Try “Replace Draft with Final in my presentation.” Check the capitalization of both words before choosing a file. [Replacement is case-sensitive](document-copies.md). The app never overwrites a source.
 
 Say “Wait” to pause and continue. Saying “Stop” ends this session if recognized. Moving the pointer during a preview interrupts a pending window operation. A new speech onset revokes old work even before the next words are available. A change already sent to an app can still require inspection. Recognition can mishear background speech. It does not authenticate the speaker.
+
+## When you see words but nothing opens
+
+Clicking the microphone in an open composer keeps it visible. The input cue distinguishes quiet, low input, sound, detected speech, decoding and unclear speech. A level is only feedback. A preview can change or disappear during decoding. After a complete request, look for **Mic on · Review your request**. The compact symbol also shows a shortened final for review. A fresh sound can invalidate that review immediately. If the app asks you to repeat, speak the entire request again.
+
+By default **Plan task with app list** sends the reviewed words and app context to the configured planner. Use **Share text only** for a question. Neither simply speaking nor reopening an old review approves a request. The session option in Settings applies only to a fresh final while the composer is visible. The native review expires after 30 seconds. Stop and Mute retire it.
 
 ## When listening ends early
 

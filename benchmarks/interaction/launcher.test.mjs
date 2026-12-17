@@ -6,6 +6,7 @@ import { journeys } from "./cases.mjs";
 import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typed-desktop.mjs";
 import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
 import { launchReview } from "./launch-review.mjs";
+import { micActivity, micRestore } from "./voice-activity.mjs";
 import { excerptEvidence, excerptMissing, excerptRetired, sourceDisclosure } from "./excerpt-evidence.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
@@ -54,6 +55,8 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
   function retire(){
     state.turn_id++;
     delete state.voice_error;
+    delete state.voice_activity;
+    delete state.starting_voice;
     state.next_step_ready=false;
     state.listening=false;
     state.speech_card=null;
@@ -115,6 +118,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
           if (state.turn_id!==args.expectedTurn || state.listening) errors.push("Unexpected microphone start");
           audio.starts.push(args.expectedTurn);
           if (audio.denied) throw "Microphone access denied.";
+          if (audio.starting) {state.starting_voice=true;return;}
           if (audio.immediateError) {
             retire();
             state.voice_error=audio.immediateError;
@@ -314,6 +318,8 @@ test(journeys.keyboardReview,t=>keyboardReview(t,fixture));
 test(journeys.keyboardStop,t=>keyboardStop(t,fixture));
 test(journeys.keyboardSetup,t=>keyboardSetup(t,fixture));
 test(journeys.keyboardPayload,t=>keyboardPayload(t,fixture));
+test(journeys.micActivity,t=>micActivity(t,fixture));
+test(journeys.micRestore,t=>micRestore(t,fixture));
 test(journeys.typedColdPages,t=>typedBlank(t,desktopFixture,false));
 test(journeys.typedWarmPages,t=>typedBlank(t,desktopFixture,true));
 test(journeys.typedCorrection,t=>typedCorrection(t,desktopFixture));
@@ -688,6 +694,8 @@ test(journeys.micTerminal,async t=>{
   const f=await fixture(t,true,null,true);
   const mic=f.page.locator("#mic"), result=f.page.locator("#result");
   await mic.click();
+  await f.page.locator("#voice-activity").waitFor();
+  await f.button("Collapse Skydive").click();
   await eventually(()=>f.audio.collapsed);
   f.retire();
   f.state.voice_error="Input device <unavailable>.";

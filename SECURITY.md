@@ -76,6 +76,10 @@ The [Tauri command manifest](apps/desktop/src-tauri/build.rs), [window capabilit
 
 Use GitHub private vulnerability reporting if available. Otherwise contact the maintainer privately. Include the tested commit, OS, permission state and a minimal synthetic reproduction. Remove personal data, credentials, endpoints and session transcripts. Revoke any exposed key at its issuer immediately. See [memory and recovery](docs/memory-and-trust.md) for the remaining design work.
 
+## Local voice diagnostics
+
+Local microphone activity is reduced to a transient status for the current listening turn. No level grants permission to send a request. Neither the microphone audio nor the spoken words enter the stage trace. In a debug build only, setting `SKY_VOICE_TRACE=1` at launch enables fixed processing stage names on standard output for the first microphone session only. This is off by default. Use it with consent and synthetic tasks. The app creates no transcript log. If you redirect standard output, treat the resulting timing and activity metadata as private.
+
 ## Isolated presentation benchmark
 
 The [developer trial](benchmarks/presentation/README.md) uses a separate test binary. There is no presentation IPC grant in the packaged launcher. Only the explicitly hosted profile sends text. Each submission includes the request, goal, visible draft, chart data, selection and up to eight recent verified changes. Use synthetic inputs. The Chrome test window has an isolated profile and intercepts its own static assets. It cannot provide a file path or an application identifier. Export creates a new file in a private run directory. The working draft is volatile.

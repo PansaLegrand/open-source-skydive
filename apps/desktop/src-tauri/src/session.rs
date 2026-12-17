@@ -101,6 +101,7 @@ pub struct SessionStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice_error: Option<&'static str>,
     pub voice_engine: Option<&'static str>,
+    pub(crate) voice_activity: Option<handsfree::Activity>,
     pub speech_card: Option<handsfree::Card>,
     pub voice_window_grant: Option<u64>,
     pub speech_partial: Option<String>,
@@ -395,6 +396,7 @@ impl Session {
                 .as_ref()
                 .is_some_and(handsfree::Run::listening),
             voice_engine: crate::voice::LocalSpeech::engine(),
+            voice_activity: self.voice_activity(),
             starting_voice: self
                 .voice
                 .handsfree

@@ -23,6 +23,9 @@ export const required = {
     "document::tests::incomplete_stale_or_wrong_scope_cannot_prove_safety",
   ],
   desktop: [
+    "session::handsfree::tests::compact_panel_holds_the_verified_final_until_review_and_retires_it_on_onset",
+    "session::handsfree::activity::tests::no_words_or_device_data_in_activity_notifications",
+    "voice::level::activity_is_transient_and_does_not_report_dc_as_speech",
     "session::handsfree::tests::speech_error_is_visible_after_open_and_cleared_by_a_new_turn_or_stop",
     "session::handsfree::tests::revoked_listener_cannot_claim_to_be_starting_or_listening",
     "agent::composition::offers_only_current_objects_and_rejects_replaced_authority",

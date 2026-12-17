@@ -17,6 +17,7 @@ pub enum CommandEvent {
 }
 
 pub struct LocalSpeech {
+    meter: Arc<super::level::Meter>,
     accepting: Arc<AtomicBool>,
     locale: String,
     #[cfg(any(target_os = "macos", windows))]
@@ -45,6 +46,9 @@ fn unavailable_reason(status: i32) -> Option<&'static str> {
 }
 
 impl LocalSpeech {
+    pub(crate) fn take_level(&self) -> u8 {
+        self.meter.take()
+    }
     pub fn engine() -> Option<&'static str> {
         if cfg!(any(target_os = "macos", windows)) && skydive_local_asr::available() {
             Some("Whisper Base")
@@ -137,9 +141,14 @@ impl LocalSpeech {
             let stream =
                 super::offline::Pipeline::start(accepting.clone(), deadline, Arc::new(send))?;
             let input = stream.input();
+            let meter = Arc::new(super::level::Meter::default());
+            let peak = meter.clone();
             let mic = super::Microphone::start_guarded(
                 Some((accepting.clone(), deadline)),
-                move |pcm| input.push(&pcm),
+                move |pcm| {
+                    peak.observe(&pcm);
+                    input.push(&pcm)
+                },
             )?;
             #[cfg(target_os = "macos")]
             mic.check_delivery()?;
@@ -148,6 +157,7 @@ impl LocalSpeech {
             }
             stream.started();
             return Ok(Self {
+                meter,
                 accepting,
                 locale: "Whisper Base · Auto language".into(),
                 _microphone: mic,
@@ -544,12 +554,15 @@ mod mac {
         let (tx, rx) = mpsc::sync_channel::<Block>(25);
         let input_gate = gate.clone();
         let state = Mutex::new((Segmenter::default(), 0));
+        let meter = Arc::new(super::super::level::Meter::default());
+        let peak = meter.clone();
         let mic = super::super::Microphone::start_guarded(
             Some((accepting.clone(), deadline)),
             move |pcm| {
                 if !input_gate.accepting.load(Ordering::Acquire) {
                     return;
                 }
+                peak.observe(&pcm);
                 let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
                 let kind = state.0.push(&pcm);
                 let is_voiced = state.0.last_voiced();
@@ -576,6 +589,7 @@ mod mac {
             })
             .map_err(|_| "Could not start speech processing.")?;
         Ok(LocalSpeech {
+            meter,
             accepting,
             locale,
             _microphone: mic,

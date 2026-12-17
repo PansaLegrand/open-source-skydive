@@ -71,7 +71,8 @@ pub(crate) fn panel_status(rt: &Runtime) -> (u8, &'static str, &'static str) {
         } else if s.execution.assist.is_some() || s.execution.issuing {
             "On device · Working"
         } else {
-            "On device"
+            s.voice_activity()
+                .map_or("On device", |activity| activity.detail())
         };
         return (2, "Listening", detail);
     }

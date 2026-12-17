@@ -452,3 +452,46 @@ fn revoked_listener_cannot_claim_to_be_starting_or_listening() {
     signal.finish(End::Error(LOST));
     assert_eq!(panel_status(&rt).1, "Stopping microphone");
 }
+
+#[test]
+fn compact_panel_holds_the_verified_final_until_review_and_retires_it_on_onset() {
+    let rt = build_runtime();
+    let mut session = lock_session(&rt);
+    let signal = Signal::new();
+    let turn = session.begin_turn().unwrap();
+    begin_listening(&mut session, turn, signal.clone()).unwrap();
+    signal.ready.store(true, Ordering::Release);
+    assert_eq!(session.voice_activity(), Some(Activity::Quiet));
+    let mut feed = |event| apply(&mut session, &signal, packet(&signal, event)).unwrap();
+    feed(CommandEvent::Onset);
+    feed(CommandEvent::Partial("open".into()));
+    drop(session);
+    assert_eq!(panel_target(&rt).unwrap().2, "open");
+    let mut s = lock_session(&rt);
+    assert_eq!(s.voice_activity(), Some(Activity::Speech));
+    apply(&mut s, &signal, packet(&signal, CommandEvent::Transcribing)).unwrap();
+    assert_eq!(s.voice_activity(), Some(Activity::Transcribing));
+    let u = apply(
+        &mut s,
+        &signal,
+        packet(&signal, CommandEvent::Final("open browser".into())),
+    )
+    .unwrap();
+    assert!(s.record_voice(u.turn, u.text, goal::Route::Ask));
+    assert_eq!(s.voice_activity(), Some(Activity::Review));
+    assert!(s.reviews.pending_action.is_none() && s.execution.in_flight.is_none());
+    drop(s);
+    assert_eq!(
+        panel_target(&rt),
+        Some((0, "Heard · Click to review".into(), "open browser".into()))
+    );
+    let next = packet(&signal, CommandEvent::Onset);
+    assert!(panel_target(&rt).is_none());
+    let mut s = lock_session(&rt);
+    apply(&mut s, &signal, next).unwrap();
+    apply(&mut s, &signal, packet(&signal, CommandEvent::Discarded)).unwrap();
+    assert_eq!(s.voice_activity(), Some(Activity::Unclear));
+    assert!(s.visible_voice().is_none());
+    s.stop_all();
+    assert!(s.voice_activity().is_none());
+}

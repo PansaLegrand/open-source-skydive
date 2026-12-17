@@ -158,6 +158,18 @@ body:is([data-live], [data-assist], [data-setup]) #stop { grid-area: 1 / 2; }
   white-space: pre-wrap;
 }
 #heard strong, #interim strong { color: var(--muted); margin-right: 4px; }
+#voice-activity {
+  padding: 7px 10px;
+  margin: 8px 0 0;
+  color: var(--accent);
+  background: var(--wash);
+  border-radius: 10px;
+  font-weight: 600;
+}
+#voice-activity[data-activity="low"], #voice-activity[data-activity="unclear"] {
+  background: #fff8f3;
+  color: var(--danger);
+}
 #interim {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

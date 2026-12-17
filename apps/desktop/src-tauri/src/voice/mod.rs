@@ -1,6 +1,7 @@
 //! Microphone owned by one explicit user-initiated listening session.
 //! Start from a blocking worker so a system permission prompt cannot block the UI.
 
+mod level;
 pub(crate) mod offline;
 
 /// Packaging diagnostic. Never requests audio or starts a desktop session.

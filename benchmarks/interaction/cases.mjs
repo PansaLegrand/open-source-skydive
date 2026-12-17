@@ -56,6 +56,8 @@ export const journeys = Object.freeze({
   "micEdit": "typing while waiting for Stop cancels the microphone request",
   "micDenied": "a denied microphone leaves the interrupted request editable",
   "micTerminal": "a missed microphone failure is restored only on its idle turn without reviving a stale review",
+  "micActivity": "the visible microphone shows speech progress and waits for the chosen task review",
+  "micRestore": "restoring a speech review never uses automatic sharing for a hidden final",
   "micUnknown": "an unresolved action blocks the switch to voice",
   "rowConversation": "two spoken guides followed by a typed selection dispatch only the last request",
   "spokenPrevious": "plan a spoken request in the previous window without using the picker",
