@@ -366,6 +366,18 @@ fn review(w: &WindowInfo, focus: bool) -> Result<Vec<Row>> {
 pub(crate) fn rows(w: &WindowInfo, focus: bool) -> Result<Vec<(String, Rect)>> {
     Ok(visible(review(w, focus)?))
 }
+pub(crate) fn review_choices(w: &WindowInfo, names: &[&str]) -> Result<Vec<(Rect, u64)>> {
+    let rows = review(w, false)?;
+    names
+        .iter()
+        .map(|&name| {
+            rows.iter()
+                .find(|r| r.name == name)
+                .map(|r| (r.bounds, r.binding))
+                .ok_or(LOST)
+        })
+        .collect()
+}
 pub(crate) fn target(w: &WindowInfo, name: &str, focus: bool) -> Result<(Rect, u64)> {
     review(w, focus)?
         .iter()

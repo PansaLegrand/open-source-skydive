@@ -289,8 +289,10 @@ impl Session {
 
     fn interrupt_for_edit(&mut self, editing_turn: Option<u64>) {
         let guide = editing_turn.and_then(|turn| self.completed_guide(turn));
+        let candidate = guide.as_ref().and_then(|_| self.take_guide_return());
         self.stop_all();
         self.target.guided = guide;
+        self.target.candidate = candidate;
     }
 
     fn stop_all(&mut self) {

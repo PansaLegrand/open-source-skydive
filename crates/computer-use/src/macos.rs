@@ -6,8 +6,8 @@ mod group;
 pub(crate) use group::guide_surface;
 pub(crate) mod document;
 pub(crate) use actions::{
-    control_target, execute_semantic, physical_input_age_ms, read_scroll, review_control,
-    review_row, review_rows, row_target, tracked_row, visible_controls, visible_rows,
+    control_target, execute_semantic, physical_input_age_ms, read_scroll, review_choices,
+    review_control, review_rows, row_target, tracked_row, visible_controls, visible_rows,
 };
 
 use super::{CapabilityReport, CapturedFrame, Point, Rect, UiElement, WindowInfo};

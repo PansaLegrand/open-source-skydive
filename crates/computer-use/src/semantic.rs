@@ -195,17 +195,30 @@ impl<F: Fn() -> bool> InputActuator for SemanticDriver<F> {
 }
 
 pub fn review_row(window: &WindowInfo, name: &str) -> Result<(Rect, u64), &'static str> {
+    review_choices(window, &[name])?
+        .pop()
+        .ok_or("Row selection unavailable.")
+}
+/// Resolve all proposed file names against one native list scan. Reading a
+/// separate snapshot per option could combine unrelated folder states.
+pub fn review_choices(
+    window: &WindowInfo,
+    names: &[&str],
+) -> Result<Vec<(Rect, u64)>, &'static str> {
+    if !(1..=4).contains(&names.len()) {
+        return Err("Expected one to four visible files.");
+    }
     #[cfg(target_os = "macos")]
     {
-        crate::macos::review_row(window, name)
+        crate::macos::review_choices(window, names)
     }
     #[cfg(windows)]
     {
-        crate::windows::explorer::target(window, name, false)
+        crate::windows::explorer::review_choices(window, names)
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (window, name);
+        let _ = (window, names);
         Err("Row selection unavailable.")
     }
 }
@@ -355,16 +368,13 @@ pub fn physical_input_age_ms() -> Option<u64> {
 /// Prevent a replacement at the same screen location from inheriting the
 /// reference seen by the planner. Only Explorer rows use these opaque IDs.
 pub fn row_binding_matches(_w: &WindowInfo, id: &str, _binding: u64) -> bool {
-    if !id.starts_with("file:") {
-        return true;
-    }
     #[cfg(windows)]
     {
-        crate::file_rows::matches(_w, id, _binding)
+        !id.starts_with("file:") || crate::file_rows::matches(_w, id, _binding)
     }
     #[cfg(not(windows))]
     {
-        false
+        !id.starts_with("file:")
     }
 }
 
@@ -386,6 +396,20 @@ mod tests {
             },
             enabled,
         }
+    }
+
+    #[test]
+    fn an_unverified_file_id_cannot_be_used_as_a_regular_accessibility_row() {
+        let w = WindowInfo {
+            id: 12,
+            pid: 31,
+            app_name: "Reports".into(),
+            title: "Reports".into(),
+            bounds: sample("AXRow", true).bounds,
+            is_focused: true,
+        };
+        assert!(row_binding_matches(&w, "ax:0.1", 8));
+        assert!(!row_binding_matches(&w, "file:unverified", 8));
     }
 
     #[test]

@@ -833,7 +833,13 @@ pub async fn propose(
                         .ok_or("Select the window to clarify a control.")?;
                     let ids = candidates.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        choices::Pending::capture(id, &observation, &ids, &rows, native::review_row)
+                        choices::Pending::capture(
+                            id,
+                            &observation,
+                            &ids,
+                            &rows,
+                            native::review_choices,
+                        )
                     })
                     .await
                     .ok()
@@ -1030,6 +1036,11 @@ pub async fn propose(
         // Keep an eligible handoff through the review. Losing composer
         // focus still clears it, and approval never extends its lifetime.
         let saved_candidate = if offered == Some(Kind::Edit) {
+            None
+        } else if consent_card.is_none()
+            && (local_choices || (row.is_some() && matches!(plan, Plan::GuideElement { .. })))
+        {
+            s.target.candidate = s.take_guide_return();
             None
         } else {
             s.target.candidate.take()

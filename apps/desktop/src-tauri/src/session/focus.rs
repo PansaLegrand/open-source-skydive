@@ -315,6 +315,16 @@ impl Session {
             _ => false,
         }
     }
+    // A read-only guide may keep the original typed invocation through
+    // the next correction. Never renew the deadline or carry speech tracking.
+    pub(super) fn take_guide_return(&mut self) -> Option<Candidate> {
+        self.target.candidate.take().filter(|c| {
+            c.speech.is_none()
+                && c.captured.elapsed() < LIFETIME
+                && self.scope().is_some()
+                && self.matches_selection(c)
+        })
+    }
     pub(super) fn clear_suggestion(&mut self) {
         self.target.candidate = None;
         // A focus loss must also revoke the reviewed action. Never silently

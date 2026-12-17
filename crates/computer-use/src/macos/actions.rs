@@ -380,13 +380,18 @@ pub(crate) fn review_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
         .map(|row| (row.name, row.bounds))
         .collect())
 }
-pub(crate) fn review_row(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
+pub(crate) fn review_choices(window: &WindowInfo, names: &[&str]) -> Result<Vec<(Rect, u64)>> {
     let list = rows(window, check_scope(window, false)?)?;
-    let row = list.resolve(name)?;
-    if row.name != name || !element_enabled(&row.node, "AXRow") {
-        return Err(REFRESH);
-    }
-    Ok((row.bounds, binding(&row.node, &row.name, list.finder)?))
+    names
+        .iter()
+        .map(|&name| {
+            let row = list.resolve(name)?;
+            if row.name != name || !element_enabled(&row.node, "AXRow") {
+                return Err(REFRESH);
+            }
+            Ok((row.bounds, binding(&row.node, &row.name, list.finder)?))
+        })
+        .collect()
 }
 
 pub(crate) fn tracked_row(window: &WindowInfo, name: &str) -> Result<crate::TrackedRow> {

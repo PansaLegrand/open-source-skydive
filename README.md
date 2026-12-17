@@ -91,7 +91,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Try two steps in Reports on Mac.** Select the sample window and ask “Make this window wider, then select the Blue Report row.” After verifying the resize, Skydive checks the updated rows and continues. Press Escape to interrupt. Each window change has a visible preview. [Evidence](docs/benchmarks.md#automatic-routine-actions)
 
-**Correct the target locally.** When Skydive offers numbered controls, choose one to highlight it. Skydive checks the current window again without another model call. A separate request such as “Select it” is required to change the selection. [Tests and limits](docs/benchmarks.md#continuing-an-edit-or-a-guide)
+**Correct the target locally.** When Skydive offers numbered controls, choose one to highlight it. Skydive checks the current window again without another model call. A separate request such as “Select it” is required to change the selection. If the original window is still eligible, a typed follow-up can return there automatically. [Tests and limits](docs/benchmarks.md#continuing-an-edit-or-a-guide)
 
 **Revise a heading.** In a disposable plain-text field, ask “Put Weekly Review at the top, followed by a newline.” Review the edit. Then ask “Change just the heading you added to Budget Review. Keep the newline.” Skydive can check its previous insertion locally, even if the same words occur elsewhere. [Editor experiment](docs/desktop-preview.md#editor-experiment)
 

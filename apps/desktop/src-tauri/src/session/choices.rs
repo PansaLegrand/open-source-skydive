@@ -37,7 +37,7 @@ impl Pending {
         obs: &WindowObservation,
         ids: &[String],
         rows: &Rows,
-        lookup: impl Fn(&WindowInfo, &str) -> Answer<(Rect, u64)>,
+        lookup: impl FnOnce(&WindowInfo, &[&str]) -> Answer<Vec<(Rect, u64)>>,
     ) -> Answer<Self> {
         obs.check_disclosure()?;
         if !(2..=4).contains(&ids.len()) {
@@ -49,12 +49,30 @@ impl Pending {
                 return Err(CHANGED);
             }
             let element = unique(obs, id)?.clone();
-            let row = if element.role == "AXRow" {
-                Some(assist::Reference::capture(obs, id, rows, &lookup)?)
-            } else {
-                None
-            };
-            targets.push(OptionTarget { element, row });
+            targets.push(OptionTarget { element, row: None });
+        }
+        let names: Vec<_> = targets
+            .iter()
+            .filter(|t| t.element.role == "AXRow")
+            .map(|t| t.element.label.as_str())
+            .collect();
+        if !names.is_empty() {
+            let evidence = lookup(&obs.window, &names)?;
+            if names.len() != evidence.len() {
+                return Err(CHANGED);
+            }
+            for (target, proof) in targets
+                .iter_mut()
+                .filter(|t| t.element.role == "AXRow")
+                .zip(evidence)
+            {
+                target.row = Some(assist::Reference::capture(
+                    obs,
+                    &target.element.id,
+                    rows,
+                    |_, _| Ok(proof),
+                )?);
+            }
         }
         Ok(Self {
             turn,
@@ -91,7 +109,7 @@ impl OptionTarget {
         expected: &WindowInfo,
         obs: &WindowObservation,
         rows: &Rows,
-        lookup: impl Fn(&WindowInfo, &str) -> Answer<(Rect, u64)>,
+        lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
     ) -> Answer<(Plan, Option<assist::Reference>)> {
         focus::check_identity(expected, &obs.window)?;
         obs.check_disclosure()?;
@@ -99,11 +117,7 @@ impl OptionTarget {
             return Err(CHANGED);
         }
         let (id, row) = if let Some(prior) = self.row {
-            let id = prior.current_id(obs, rows, &lookup).ok_or(CHANGED)?;
-            let now = assist::Reference::capture(obs, &id, rows, lookup)?;
-            if !now.matches_prior(&prior) {
-                return Err(CHANGED);
-            }
+            let (id, now) = prior.refresh(obs, rows, lookup).ok_or(CHANGED)?;
             (id, Some(now))
         } else {
             if unique(obs, &self.element.id)? != &self.element {
@@ -148,7 +162,9 @@ pub async fn resolve_choice(
                 .take()
                 .ok_or(CHANGED)?
                 .pick(turn, number, s.scope())?;
+        let candidate = s.take_guide_return();
         let id = s.begin_turn()?;
+        s.target.candidate = candidate;
         s.execution.revision += 1;
         (
             id,
@@ -219,6 +235,19 @@ pub async fn resolve_choice(
     })
 }
 
+#[cfg(all(target_os = "macos", test))]
+impl Pending {
+    pub(super) fn verify_report_choice(self, obs: &WindowObservation, rows: &Rows) -> Rect {
+        let (w, target, _) = self.pick(1, 2, Some(Scope::from(&obs.window))).unwrap();
+        let (plan, proof) = target.resolve(&w, obs, rows, native::review_row).unwrap();
+        assert!(proof.is_some());
+        let (marks, _) = build_marks(&plan, Some(obs), 2, DEFAULT_INK);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].label, "Blue Report");
+        marks[0].bounds
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,14 +291,39 @@ mod tests {
             o,
             &["row0".into(), "row1".into()],
             &rows(o),
-            |_, name| {
-                Ok((
-                    o.elements.iter().find(|e| e.label == name).unwrap().bounds,
-                    if name == "Blue" { 2 } else { 1 },
-                ))
+            |_, names| {
+                assert_eq!(names, ["Alpha", "Blue"]);
+                Ok(names
+                    .iter()
+                    .map(|&name| {
+                        (
+                            o.elements.iter().find(|e| e.label == name).unwrap().bounds,
+                            if name == "Blue" { 2 } else { 1 },
+                        )
+                    })
+                    .collect())
             },
         )
         .unwrap()
+    }
+    #[test]
+    fn incomplete_or_reversed_native_results_cannot_bind_the_choices() {
+        let obs = sample();
+        let blue = (obs.elements[1].bounds, 2);
+        let alpha = (obs.elements[0].bounds, 1);
+        for proofs in [vec![alpha], vec![blue, alpha], vec![alpha, blue, alpha]] {
+            assert!(Pending::capture(
+                5,
+                &obs,
+                &["row0".into(), "row1".into()],
+                &rows(&obs),
+                |_, names| {
+                    assert_eq!(names, ["Alpha", "Blue"]);
+                    Ok(proofs)
+                }
+            )
+            .is_err());
+        }
     }
     #[test]
     fn the_chosen_file_follows_reorder_but_never_a_replacement() {

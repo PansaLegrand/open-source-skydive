@@ -96,6 +96,15 @@ impl Reference {
         rows: &Rows,
         lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
     ) -> Option<String> {
+        self.refresh(obs, rows, lookup).map(|(id, _)| id)
+    }
+
+    pub(crate) fn refresh(
+        &self,
+        obs: &WindowObservation,
+        rows: &Rows,
+        lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
+    ) -> Option<(String, Self)> {
         if !same_target(&obs.window, &self.window)
             || !self.is_fresh(Instant::now())
             || self.list_hash != list_hash(rows)
@@ -111,7 +120,7 @@ impl Reference {
             return None;
         }
         let current = Self::capture(obs, id, rows, lookup).ok()?;
-        current.matches_prior(self).then(|| id.clone())
+        current.matches_prior(self).then(|| (id.clone(), current))
     }
 
     pub(crate) fn summary(&self, id: Option<&str>) -> String {
@@ -286,6 +295,19 @@ mod tests {
         assert_eq!(el.label, name);
         let id = el.id.clone();
         let reference = Reference::capture(&obs, &id, &visible, native::review_row).unwrap();
+        let amber = obs
+            .elements
+            .iter()
+            .find(|el| el.role == "AXRow" && el.label == "Amber Report")
+            .unwrap();
+        let choices = choices::Pending::capture(
+            1,
+            &obs,
+            &[amber.id.clone(), id.clone()],
+            &visible,
+            native::review_choices,
+        )
+        .unwrap();
         let mut ink = mark(&obs, &id);
         for phase in ["before", "after"] {
             let current = Desktop.resolve_window(Scope::from(&w)).unwrap();
@@ -311,6 +333,12 @@ mod tests {
         let mut after = Desktop.snapshot(Scope::from(&w), 2).unwrap();
         let rows = native::review_rows(&after.window).unwrap();
         attach_row_labels(&mut after, &rows);
+        let chosen = choices.verify_report_choice(&after, &rows);
+        assert_eq!(chosen, ink.bounds);
+        println!(
+            "tracking_choice={:?}",
+            [chosen.x, chosen.y, chosen.width, chosen.height]
+        );
         let refreshed = reference
             .current_id(&after, &rows, native::review_row)
             .unwrap();

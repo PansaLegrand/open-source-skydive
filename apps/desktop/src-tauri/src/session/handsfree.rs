@@ -748,6 +748,29 @@ mod tests {
     }
 
     #[test]
+    fn only_a_current_completed_guide_keeps_the_original_typed_window_return() {
+        for case in 0..5 {
+            let (mut s, turn) = completed_report();
+            let mut w = s.target.last_observation.as_ref().unwrap().window.clone();
+            w.is_focused = true;
+            if case == 1 {
+                w.title.push_str(" changed");
+            }
+            let captured = Instant::now() - Duration::from_secs(if case == 2 { 31 } else { 1 });
+            s.target.candidate = focus::Candidate::capture(&[w], 99999, captured);
+            assert!(s.target.candidate.is_some());
+            if case == 3 {
+                s.clear_suggestion();
+            }
+            s.interrupt_for_edit((case != 4).then_some(turn));
+            assert_eq!(s.target.candidate.is_some(), case == 0);
+            assert!(s.target.suggestion.is_none() && s.reviews.pending_tool.is_none());
+            s.stop_all();
+            assert!(s.target.candidate.is_none());
+        }
+    }
+
+    #[test]
     fn completed_guide_is_only_a_constraint_for_the_next_voice_or_typed_request() {
         let (mut s, turn) = completed_report();
         let signal = Signal::new();

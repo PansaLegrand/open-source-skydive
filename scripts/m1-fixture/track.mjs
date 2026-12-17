@@ -144,6 +144,7 @@ try {
   for (const [phase, expected] of [
     ["before", start.blue],
     ["after", reordered.blue],
+    ["choice", reordered.blue],
   ]) {
     const key = "tracking_" + phase + "=";
     const matches = receipts.split("\n").filter((line) => line.startsWith(key));

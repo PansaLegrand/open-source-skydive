@@ -20,7 +20,7 @@ For tasks that need labels, use **Use labels from** beside the original window t
 
 With access available, focus a disposable resizable window. Click the symbol and ask for a wider window. The host checks focus after hiding the composer. Move the pointer during the visible preview to cancel. A different foreground window blocks the action.
 
-This path is experimental. A suggestion expires 30 seconds after invocation. If you switch apps, move the window or open system settings, start again from the intended window. Skydive never forces an unrelated app to the front. When no unique target is available, use the manual picker in **…**. On Mac, review Accessibility first. A separate Input Monitoring request appears only if global Stop is still unavailable. Reviewing permission does not run the command.
+This path is experimental. A suggestion expires 30 seconds after invocation. A typed follow-up to a completed row guide can reuse the original window within that time. Clicking a numbered option does not reset the timer. If you switch apps, move the window or open system settings, start again from the intended window. Skydive never forces an unrelated app to the front. When no unique target is available, use the manual picker in **…**. On Mac, review Accessibility first. A separate Input Monitoring request appears only if global Stop is still unavailable. Reviewing permission does not run the command.
 
 ## Windows resize
 
