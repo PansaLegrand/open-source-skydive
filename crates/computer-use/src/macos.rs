@@ -3,6 +3,7 @@
 //! global Escape state inspection. Zero external Rust crate overhead.
 pub(crate) mod actions;
 mod group;
+mod structure;
 pub(crate) use group::guide_surface;
 pub(crate) mod document;
 pub(crate) use actions::{
@@ -340,12 +341,16 @@ pub fn is_escape_down() -> bool {
 
 unsafe fn ax_attr_result(el: *const c_void, attr: &str) -> Result<CfOwned, i32> {
     let key = cf_str(attr).ok_or(-1)?;
-    let mut out: *const c_void = std::ptr::null();
-    let code = AXUIElementCopyAttributeValue(el, key.as_ptr(), &raw mut out);
-    if code != AX_ERROR_SUCCESS {
-        return Err(code);
-    }
-    CfOwned::from_create(out).ok_or(-1)
+    // The key and retained element are identical across attempts. Copy
+    // never posts input. Action dispatch still requires a separate permit.
+    structure::read(attr, || {
+        let mut out: *const c_void = std::ptr::null();
+        let code = AXUIElementCopyAttributeValue(el, key.as_ptr(), &raw mut out);
+        if code != AX_ERROR_SUCCESS {
+            return Err(code);
+        }
+        CfOwned::from_create(out).ok_or(-1)
+    })
 }
 
 unsafe fn ax_attr(el: *const c_void, attr: &str) -> Option<CfOwned> {
