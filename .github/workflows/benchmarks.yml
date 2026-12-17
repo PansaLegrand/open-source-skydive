@@ -36,7 +36,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.intel_only && '["macos-26-intel"]' || '["macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # The optional Intel runner builds both Rust workspaces from cold.
+    timeout-minutes: ${{ inputs.intel_only && 45 || 25 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +60,9 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=2 --fetch-timeout=35000
       - name: Enforce command isolation and runtime documentation
         run: node scripts/check-contract.mjs --head
+      - name: Compile core tests with visible compiler diagnostics on Intel
+        if: ${{ inputs.intel_only }}
+        run: cargo test --locked --no-run
       - name: Collect release evidence on version tags and manual runs
         if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
         run: npm run bench:release -- --browser

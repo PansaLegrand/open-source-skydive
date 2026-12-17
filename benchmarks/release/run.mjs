@@ -87,8 +87,10 @@ function skip(id, kind, reason) {
   report.suites.push({ id, kind, status: "not run", reason });
 }
 if (values.browser) {
+  // The 68 independent Chrome journeys can take more than two minutes on
+  // hosted Intel Macs. Individual interaction timeouts remain unchanged.
   run("interaction", "launcher UI, simulated host", process.execPath,
-    ["--test","--test-reporter=tap","benchmarks/interaction/launcher.test.mjs"], interactions, {}, 120_000);
+    ["--test","--test-reporter=tap","benchmarks/interaction/launcher.test.mjs"], interactions, {}, 300_000);
 } else skip("interaction", "launcher UI", "requires --browser");
 if (values.browser) {
   run("workflows","typed composer, local planner, native Word writer",process.execPath,
