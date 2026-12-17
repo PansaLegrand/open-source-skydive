@@ -85,7 +85,7 @@ Keep new feature surfaces and top-level `Plan` variants frozen while Core A–D 
 
 **Pi model comparison.** Both tested Kie models sent keepalives. [ ] Repeat the complete comparison after the decoder change. Retain Sol as configured until matched successful runs establish reliability and speed. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
 
-**M1 · Repeatable Mac setup.** [Local signing checks](docs/benchmarks.md#developer-preview-073-dev12) compare two builds and test event-listening access separately from model planning. [ ] Grant Accessibility to the managed app once, rebuild, then test physical takeover and Stop again without a new prompt. Test revocation and a denied fallback. Keep the release signing gate open.
+**M1 · Repeatable Mac setup.** [x] [One Mac retained Accessibility, global Stop and takeover timing access after a signed rebuild](docs/benchmarks.md#developer-preview-073-dev12). [ ] Test physical takeover and Stop during real work. Check revocation and a denied fallback. Keep the release signing gate open.
 
 **M1 / B10 · Document access recovery.** [Development checks](docs/benchmarks.md#developer-preview-073-dev8) cover the original typed and final speech goal, permission denial and a separate launch choice. [ ] On a disposable Mac, check actual Accessibility, Input Monitoring and Pages Automation prompts for the installed copy. Test launch with and without a startup chooser, permission grant, denial, restart and late Stop. Verify one new editable document and unchanged prior work. Windows editor readiness and spoken qualification remain open.
 
