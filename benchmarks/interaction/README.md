@@ -2,6 +2,8 @@
 
 Run `npm run test:interaction` from the checkout after installing npm dependencies and Chrome. Release checks include these cases with `npm run bench:release -- --browser`.
 
+Register each test in [cases.mjs](cases.mjs) and use its name in [launcher.test.mjs](launcher.test.mjs). Release scoring requires exactly one receipt per registered case. The offline release tests check for missing, extra or duplicate names.
+
 Playwright loads the production launcher HTML, CSS and JavaScript in a fresh Chrome context per case. It types, presses Enter and Escape, clicks and double-clicks actual controls and waits for observable UI or IPC events. Tests delay model replies and inject completion, permission and speech events at specific points. No real microphone, external site, provider, OS prompt or desktop mutation is used. An IPC log counts requests and action starts independently from displayed status. Any unexpected command fails the case.
 
 | User behavior | What must hold |

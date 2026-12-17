@@ -1,5 +1,10 @@
 // Stable case names are also the release evidence contract.
 export const journeys = Object.freeze({
+  "spokenMove": "A spoken file move submits only the current turn to native file review",
+  "excerptDestination": "An excerpt can open a separate destination review without another planner call",
+  "symbolTyping": "an explicitly open composer can type with the native symbol installed",
+  "sparseLabels": "local sparse review can request labels without authorizing a frame",
+  "undoMove": "Undo after a file move uses a new host review, not a window shortcut",
   "skill":"loading a Skill restores only the request and never submits it",
   "privacy":"private handoff revokes the selected scope until explicit resume",
   "editorGrant":"typed and spoken editor proposals require a single payload-bound review",

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { journeys } from "../interaction/cases.mjs";
 import { compare, editor, interactions, javascript, rust, voice, markdown, webview, piTransport } from "./results.mjs";
@@ -36,12 +37,22 @@ test("matched versions flag missing coverage and distinguish timing from success
   assert.match(markdown(run),/No release gate/);
 });
 
+test("every launcher case has a unique release receipt", () => {
+  const source = readFileSync(new URL("../interaction/launcher.test.mjs", import.meta.url), "utf8");
+  const registered = [...source.matchAll(/^test\(journeys\.(\w+)\s*,/gm)].map(m => m[1]);
+  const definitions = [...source.matchAll(/^test\(/gm)];
+  assert.equal(registered.length, definitions.length, "Register each launcher test in cases.mjs");
+  assert.deepEqual(registered.sort(), Object.keys(journeys).sort());
+  assert.equal(new Set(Object.values(journeys)).size, registered.length);
+});
+
 test("user journey evidence rejects missing, duplicate, skipped and incomplete runs", () => {
   const receipts = Object.values(journeys).map((name, i) => `ok ${i+1} - ${name}`);
   const totals = [`# pass ${receipts.length}`, "# fail 0", "# cancelled 0", "# skipped 0", "# todo 0"];
   const proof = rows => [...rows, ...totals].join("\r\n");
   assert.equal(interactions(proof(receipts)).ok, true);
   assert.equal(interactions(proof(receipts.slice(1))).ok, false);
+  assert.equal(interactions(proof([...receipts, "ok 999 - unregistered"])).ok, false);
   assert.equal(interactions(proof([...receipts.slice(1), receipts[1]])).ok, false);
   assert.equal(interactions(proof(receipts).replace("# skipped 0", "# skipped 1")).ok, false);
   assert.equal(interactions(receipts.join("\n")).ok, false);

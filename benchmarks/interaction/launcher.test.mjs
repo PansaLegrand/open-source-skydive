@@ -1001,7 +1001,7 @@ test(journeys.retireReview,async t=>{
   }
 });
 
-test("A spoken file move submits only the current turn to native file review",async t=>{
+test(journeys.spokenMove,async t=>{
   const f=await fixture(t);
   await f.page.locator("#mic").click();
   await eventually(()=>f.state.listening);
@@ -1014,7 +1014,7 @@ test("A spoken file move submits only the current turn to native file review",as
   await eventually(()=>f.effects.length===1);
   assert.deepEqual(f.effects,[{command:"organize_file",args:{expected:f.plans[0].id,choice:"proposed"}}]);
 });
-test("An excerpt can open a separate destination review without another planner call",async t=>{
+test(journeys.excerptDestination,async t=>{
   for(const [label,destination] of [["Mail","mail"],["Pages","pages"],["TextEdit","note"]]){
     const f=await fixture(t);
     const {button}=await proposeCard(f,"excerpt",true);
@@ -1029,7 +1029,7 @@ test("An excerpt can open a separate destination review without another planner 
   }
 });
 
-test("an explicitly open composer can type with the native symbol installed", async t=>{
+test(journeys.symbolTyping, async t=>{
   const f=await fixture(t,true,null,true);
   assert.equal(await f.button("Collapse Skydive").isVisible(),true);
   assert.equal(f.plans.length+f.effects.length+f.audio.starts.length,0);
@@ -1040,7 +1040,7 @@ test("an explicitly open composer can type with the native symbol installed", as
   assert.equal(f.effects.length,0);
 });
 
-test("local sparse review can request labels without authorizing a frame",async t=>{
+test(journeys.sparseLabels,async t=>{
   for (const image of [true,false]){
     const f=await fixture(t);
     await f.submit("Show me the layout.");
@@ -1057,7 +1057,7 @@ test("local sparse review can request labels without authorizing a frame",async 
   }
 });
 
-test("Undo after a file move uses a new host review, not a window shortcut",async t=>{
+test(journeys.undoMove,async t=>{
   const f=await fixture(t);
   await f.submit("Undo");
   await f.deliver(0,{plan:{kind:"window_action",tool:{operation:"undo"}},automatic:"file_review"});
