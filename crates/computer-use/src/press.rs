@@ -1,8 +1,8 @@
-//! A navigation press is limited to *opening* one native disclosure or
-//! menu with independently readable state. Creation has its own receipt.
+//! General AX/UIA activation for buttons, links, menus and disclosures with
+//! independent readback. Consequential labels remain classified as Tier 2.
 use crate::{Desktop, Scope, SemanticSurface, UiElement, WindowInfo};
 
-pub const CHANGED: &str = "Menu unavailable, already open, ambiguous or changed.";
+pub const CHANGED: &str = "Control unavailable, ambiguous or changed.";
 pub fn eligible(element: &UiElement) -> bool {
     element.enabled
         && !element.id.is_empty()
@@ -13,9 +13,12 @@ pub fn eligible(element: &UiElement) -> bool {
                 | "AXPopUpButton"
                 | "AXMenuItem"
                 | "AXButton"
+                | "AXLink"
+                | "AXToolbarButton"
                 | "AXDisclosureTriangle"
                 | "MenuItem"
                 | "Button"
+                | "Hyperlink"
                 | "SplitButton"
         )
         && crate::semantic::safe_control_label(&element.label)
@@ -36,16 +39,20 @@ pub(crate) fn review(
     }
     let mut candidates = snapshot.elements.iter().filter(|e| e.id == id);
     let el = candidates.next().filter(|el| eligible(el)).ok_or(CHANGED)?;
-    let label = el.label.trim().to_lowercase();
-    if candidates.next().is_some()
-        || snapshot
+    if candidates.next().is_some() {
+        return Err(CHANGED);
+    }
+    if !matches!(el.role.as_str(), "AXLink" | "Hyperlink") {
+        let label = el.label.trim().to_lowercase();
+        if snapshot
             .elements
             .iter()
             .filter(|e| e.label.trim().to_lowercase() == label)
             .count()
             != 1
-    {
-        return Err(CHANGED);
+        {
+            return Err(CHANGED);
+        }
     }
     Ok(el.clone())
 }
@@ -82,6 +89,12 @@ fn expansion_is_role_based_and_consequential_controls_are_vetoed() {
         assert!(eligible(&el));
     }
     el.role = "AXLink".into();
+    el.label = "Red Bull Cliff Diving".into();
+    assert!(eligible(&el));
+    el.label = "Sign in".into();
+    assert!(!eligible(&el));
+    el.role = "AXTextField".into();
+    el.label = "Search".into();
     assert!(!eligible(&el));
     el.role = "AXButton".into();
     el.enabled = false;

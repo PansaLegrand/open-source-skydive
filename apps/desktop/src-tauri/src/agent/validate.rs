@@ -40,7 +40,7 @@ impl WindowTool {
     pub fn describe(&self, obs: Option<&WindowObservation>) -> Answer<String> {
         let verb = match self {
             Self::RequestSearchScope { .. } => return Err("Review a public search separately."),
-            Self::Press { .. } => "Open menu",
+            Self::Press { .. } => "Click",
             Self::EditText { mode, text, .. } => {
                 if !crate::native::editor::valid_text(text) {
                     return Err("Invalid draft text.");

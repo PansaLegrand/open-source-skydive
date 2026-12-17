@@ -142,7 +142,18 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
         ..view
     };
     let outcome = s.controller.observe(id, after, evidence);
+    let has_continuation = s.execution.launch_task.is_some();
+    let attach_target = if outcome == Decision::Verified
+        && !has_continuation
+        && name != launcher::REPORTS_REQUEST
+        && !smoke_requested()
+    {
+        observed_target.clone()
+    } else {
+        None
+    };
     s.settle_launch_task(id, outcome, observed_target);
+    let attach_rev = s.execution.revision + 1;
     if !s.current(id) {
         return Err("Launch interrupted. Check whether the application opened.");
     }
@@ -158,5 +169,23 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
             .map(|name| format!("Window verified · {name}"))
             .map_err(|e| *e),
     );
+    drop(s);
+    // For a direct launch (without an explicit launch-continuation review),
+    // attach the newly verified foreground window so follow-up commands carry context.
+    if result.is_ok() {
+        if let Some(win) = attach_target {
+            if let Ok(obs) = Desktop.snapshot(Scope::from(&win), attach_rev) {
+                if obs.check_disclosure().is_ok() {
+                    let mut s = lock_session(rt);
+                    if s.current(id) && s.target.selected_window.is_none() {
+                        s.execution.revision = s.execution.revision.max(obs.revision);
+                        s.target.selected_window = Some(Scope::from(&obs.window));
+                        s.target.last_window_bounds = Some(obs.window.bounds);
+                        s.target.last_observation = Some(obs);
+                    }
+                }
+            }
+        }
+    }
     result
 }

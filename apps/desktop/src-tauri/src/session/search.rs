@@ -143,17 +143,56 @@ pub(super) async fn execute(
         let opened = driver.lock().map_or(true, |tab| tab.has_window());
         result = result.map_err(|reason| stop.reason(reason, opened));
     }
+    let chrome_pid = driver.lock().ok().and_then(|tab| tab.pid());
     #[cfg(not(test))]
     if let Some(tab) = Arc::into_inner(driver) {
         tab.into_inner()
             .unwrap_or_else(|e| e.into_inner())
             .hand_back();
     }
+    // Keep the newly opened results window attached to the session so follow-up
+    // commands (e.g. "open the one of red bull") observe and act on this page.
+    let attached_obs = if result.as_ref().is_ok_and(|r| r.verified) {
+        if let Some(pid) = chrome_pid {
+            let rev = lock_session(rt).execution.revision + 1;
+            tokio::task::spawn_blocking(move || {
+                let deadline = Instant::now() + Duration::from_millis(1200);
+                while Instant::now() < deadline {
+                    if let Some(win) = native::list_windows()
+                        .into_iter()
+                        .find(|w| w.pid == pid && w.bounds.is_valid())
+                    {
+                        if let Ok(obs) = Desktop.snapshot(Scope::from(&win), rev) {
+                            if obs.check_disclosure().is_ok() {
+                                return Some(obs);
+                            }
+                        }
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                None
+            })
+            .await
+            .ok()
+            .flatten()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut s = lock_session(rt);
     if !s.current(id) {
         return Err(CHANGED);
     }
     s.execution.pi = None;
+    if let Some(obs) = attached_obs {
+        s.execution.revision = s.execution.revision.max(obs.revision);
+        s.target.selected_window = Some(Scope::from(&obs.window));
+        s.target.last_window_bounds = Some(obs.window.bounds);
+        s.target.last_observation = Some(obs);
+    }
     s.record_tool_result(id, &result.as_ref().map(|r| r.text.clone()).map_err(|e| *e));
     result
 }

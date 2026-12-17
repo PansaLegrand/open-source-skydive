@@ -152,7 +152,7 @@ impl Menu {
         self.checked_ids = checks.iter().map(|f| f.element_id.clone()).collect();
         self
     }
-    pub(super) fn offered(
+    pub(crate) fn offered(
         &self,
         obs: Option<&crate::native::WindowObservation>,
     ) -> Answer<Vec<serde_json::Value>> {

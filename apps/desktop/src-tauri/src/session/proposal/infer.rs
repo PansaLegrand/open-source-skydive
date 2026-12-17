@@ -49,6 +49,7 @@ pub(super) async fn run(
     if priority.is_some_and(|p| !p.current()) {
         return Err("Window switch interrupted.");
     }
+    let has_spoken_source = spoken_source.is_some();
     let mut obs = if let Some(source) = spoken_source {
         Some(focus::inspect_previous(window, source, rev).await?)
     } else if let Some(scope) = selected_window {
@@ -71,12 +72,25 @@ pub(super) async fn run(
                 return Err("The new draft changed or was saved. Choose the current window again.");
             }
         }
-        focus::check_identity(
-            expected_window
-                .as_ref()
-                .ok_or("Select a window before sharing.")?,
-            &current.window,
-        )?;
+        let expected = expected_window
+            .as_ref()
+            .ok_or("Select a window before sharing.")?;
+        if !advancing
+            && !continuing
+            && approved.is_none()
+            && !has_spoken_source
+            && attached.is_none()
+        {
+            if Scope::from(expected) != Scope::from(&current.window)
+                || expected.app_name != current.window.app_name
+            {
+                return Err(
+                    "The window or document changed. Choose the target again before sharing.",
+                );
+            }
+        } else {
+            focus::check_identity(expected, &current.window)?;
+        }
     }
     if let Some(excerpt) = &excerpt {
         excerpt.check(obs.as_ref().map(|f| &f.window))?;

@@ -5,6 +5,7 @@ pub(crate) mod actions;
 pub(super) mod focus;
 mod group;
 mod structure;
+mod traverse;
 pub(crate) use group::guide_surface;
 pub(crate) mod document;
 pub(crate) use actions::{
@@ -484,7 +485,7 @@ fn matches_scope(window: &WindowInfo, other: Rect, title: &str) -> bool {
                     .any(|suffix| title.strip_suffix(suffix) == Some(window.title.as_str()))))
 }
 
-fn ax_root(window: &WindowInfo) -> Option<CfOwned> {
+fn ax_root_with_enhanced(window: &WindowInfo, enhance: bool) -> Option<(CfOwned, bool)> {
     unsafe {
         if AXIsProcessTrusted() == 0 || window.pid == std::process::id() || window.pid == 0 {
             return None;
@@ -495,6 +496,7 @@ fn ax_root(window: &WindowInfo) -> Option<CfOwned> {
         if !prepare_ax(app.as_ptr()) {
             return None;
         }
+        let freshly_enhanced = enhance && traverse::ensure_enhanced_ui(app.as_ptr(), window.pid);
         let windows = ax_attr(app.as_ptr(), "AXWindows")?;
         if CFGetTypeID(windows.as_ptr()) != CFArrayGetTypeID() {
             return None;
@@ -524,8 +526,12 @@ fn ax_root(window: &WindowInfo) -> Option<CfOwned> {
             }
             root = CfOwned::from_retain(candidate);
         }
-        root
+        root.map(|r| (r, freshly_enhanced))
     }
+}
+
+fn ax_root(window: &WindowInfo) -> Option<CfOwned> {
+    ax_root_with_enhanced(window, false).map(|(root, _)| root)
 }
 
 fn element_id(
@@ -576,125 +582,17 @@ fn element_enabled(node: &CfOwned, role: &str) -> bool {
 fn walk_elements(
     window: &WindowInfo,
     root: CfOwned,
-    mut visit: impl FnMut(&CfOwned, UiElement),
+    visit: impl FnMut(&CfOwned, UiElement),
 ) -> bool {
-    const AX_ERROR_NO_VALUE: i32 = -25212;
-    const LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
-    let started = std::time::Instant::now();
-    let mut complete = true;
-    const MAX_DEPTH: usize = 12;
-    const MAX_NODES: usize = 240;
-    const MAX_ELEMENTS: usize = 60;
+    traverse::walk_with_budget(window, root, traverse::WalkBudget::STRICT, visit).complete
+}
 
-    let mut emitted = 0usize;
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back((root, String::from("0"), 0usize));
-    let mut visited = 0usize;
-
-    while let Some((node, path, depth)) = queue.pop_front() {
-        if visited >= MAX_NODES || emitted >= MAX_ELEMENTS || started.elapsed() >= LIMIT {
-            return false;
-        }
-        visited += 1;
-        if !prepare_ax(node.as_ptr()) {
-            complete = false;
-            continue;
-        }
-        let role = unsafe { ax_string(node.as_ptr(), "AXRole") }.unwrap_or_default();
-        if role.is_empty() {
-            complete = false;
-        }
-        if role == "AXSecureTextField"
-            || (role == "AXTextField"
-                && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
-                    == Some("AXSecureTextField"))
-        {
-            visit(&node, crate::privacy::marker(window));
-            continue;
-        }
-        // Only add row metadata for supported Finder and fixture tables.
-        // AXValue and protected content stay out of remote observations.
-        if is_interactive_role(&role)
-            || (role == "AXRow"
-                && matches!(
-                    unsafe { actions::skydive_list_owner(window.pid as i32) },
-                    1 | 2
-                ))
-        {
-            if let Some(bounds) = unsafe { ax_bounds(node.as_ptr()) } {
-                if bounds.intersects(window.bounds) {
-                    let title = unsafe { ax_string(node.as_ptr(), "AXTitle") };
-                    // A role description, help string, or shortened title is
-                    // useful for guidance only. Never let it identify a press.
-                    if crate::control_kind(&role).is_some()
-                        && title.as_ref().is_none_or(|s| s.chars().count() > 120)
-                    {
-                        complete = false;
-                    }
-                    let label = unsafe {
-                        title
-                            .or_else(|| ax_string(node.as_ptr(), "AXDescription"))
-                            .or_else(|| ax_string(node.as_ptr(), "AXHelp"))
-                            .or_else(|| ax_string(node.as_ptr(), "AXRoleDescription"))
-                    }
-                    .unwrap_or_else(|| role.trim_start_matches("AX").to_owned());
-                    // AXValue can be a user's email, document or password. Guidance
-                    // needs the role and label, never a snapshot of field contents.
-                    let identifier = unsafe { ax_string(node.as_ptr(), "AXIdentifier") };
-                    let native = unsafe { CFHash(node.as_ptr()) };
-                    let id =
-                        element_id(window, &path, &role, &label, identifier.as_deref(), native);
-                    let enabled = element_enabled(&node, &role);
-                    emitted += 1;
-                    visit(
-                        &node,
-                        UiElement {
-                            id,
-                            role,
-                            label: label.chars().take(120).collect(),
-                            value: None,
-                            bounds,
-                            enabled,
-                        },
-                    );
-                }
-            } else if crate::control_kind(&role).is_some() {
-                complete = false;
-            }
-        }
-
-        let children = match unsafe { ax_attr_result(node.as_ptr(), "AXChildren") } {
-            Ok(children) => children,
-            Err(AX_ERROR_ATTRIBUTE_UNSUPPORTED | AX_ERROR_NO_VALUE) => continue,
-            Err(_) => {
-                complete = false;
-                continue;
-            }
-        };
-        if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
-            complete = false;
-            continue;
-        }
-        let child_count = unsafe { CFArrayGetCount(children.as_ptr()) };
-        if depth >= MAX_DEPTH {
-            complete &= child_count == 0;
-            continue;
-        }
-        complete &= (0..=48).contains(&child_count);
-        for c in 0..child_count.min(48) {
-            if visited + queue.len() >= MAX_NODES {
-                complete = false;
-                break;
-            }
-            let child = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), c) };
-            if let Some(owned) = unsafe { CfOwned::from_retain(child) } {
-                queue.push_back((owned, format!("{path}.{c}"), depth + 1));
-            } else {
-                complete = false;
-            }
-        }
-    }
-    complete && started.elapsed() < LIMIT
+fn walk_rich_elements(
+    window: &WindowInfo,
+    root: CfOwned,
+    visit: impl FnMut(&CfOwned, UiElement),
+) -> traverse::WalkReport {
+    traverse::walk_with_budget(window, root, traverse::WalkBudget::RICH, visit)
 }
 
 // Avoid traversing input controls and editable text. Static text is
@@ -765,11 +663,18 @@ pub(super) fn document_text(window: &WindowInfo) -> Option<Vec<String>> {
 }
 
 pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
-    let Some(root) = ax_root(window) else {
+    let Some((root, freshly_enhanced)) = ax_root_with_enhanced(window, true) else {
         return (Vec::new(), false);
     };
     let mut elements = Vec::new();
-    walk_elements(window, root, |_, el| elements.push(el));
+    let report = walk_rich_elements(window, root, |_, el| elements.push(el));
+    if freshly_enhanced && report.saw_web_area && report.web_elements == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        if let Some((retry_root, _)) = ax_root_with_enhanced(window, false) {
+            elements.clear();
+            walk_rich_elements(window, retry_root, |_, el| elements.push(el));
+        }
+    }
 
     if !list_windows(std::process::id()).iter().any(|w| {
         w.id == window.id

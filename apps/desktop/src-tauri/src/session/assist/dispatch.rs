@@ -107,7 +107,8 @@ impl Step {
             _ => None,
         };
         let scope = Scope::from(&action.window);
-        let editor = matches!(action.op, SemanticOp::Edit(_)).then(|| action.window.clone());
+        let refresh_after = matches!(action.op, SemanticOp::Edit(_) | SemanticOp::Press(_))
+            .then(|| action.window.clone());
         let (id, view, permit) = {
             let mut s = lock_session(rt);
             if !action.window.is_focused
@@ -145,12 +146,12 @@ impl Step {
             result: readback,
             position,
         } = actuate(permit, &active, scroll.as_ref().map(|(_, op)| op));
-        let editor_window =
-            if let Some(w) = editor.filter(|_| matches!(readback, Ok(Some(1))) && safe()) {
+        let refreshed_window =
+            if let Some(w) = refresh_after.filter(|_| matches!(readback, Ok(Some(1))) && safe()) {
                 Desktop
                     .resolve_window(Scope::from(&w))
                     .ok()
-                    .filter(|v| v.is_focused && v.app_name == w.app_name && v.bounds == w.bounds)
+                    .filter(|v| v.app_name == w.app_name)
             } else {
                 None
             };
@@ -174,7 +175,8 @@ impl Step {
                 if !s.current(token) || !target.current(&s) || !active() {
                     return Err("Interrupted after dispatch. Inspect the original window before continuing.");
                 }
-                if let Some(fresh) = editor_window {
+                if let Some(fresh) = refreshed_window {
+                    s.target.last_window_bounds = Some(fresh.bounds);
                     if let Some(obs) = s
                         .target
                         .last_observation

@@ -436,3 +436,188 @@ pub(in crate::session) async fn headless(
     };
     session.run(driver, worker, &*cfg).await
 }
+
+#[test]
+fn follow_up_link_activation_in_attached_browser_window_is_automatic_and_valid() {
+    let bounds = Rect {
+        x: 0.,
+        y: 0.,
+        width: 1280.,
+        height: 800.,
+    };
+    let obs = WindowObservation {
+        window: WindowInfo {
+            id: 77,
+            pid: 999,
+            app_name: "Google Chrome".into(),
+            title: "sport - YouTube".into(),
+            bounds,
+            is_focused: false,
+        },
+        revision: 2,
+        captured_at_ms: 0,
+        elements: vec![
+            native::UiElement {
+                id: "ax:redbull01".into(),
+                role: "AXLink".into(),
+                label: "Red Bull Cliff Diving World Series 2026 Highlights".into(),
+                value: None,
+                bounds: Rect {
+                    x: 120.,
+                    y: 260.,
+                    width: 520.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:other02".into(),
+                role: "AXLink".into(),
+                label: "Top 10 Sports Moments of the Week".into(),
+                value: None,
+                bounds: Rect {
+                    x: 120.,
+                    y: 340.,
+                    width: 480.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+        ],
+        cursor: None,
+        semantic_available: true,
+    };
+    let menu = agent::Menu::reference(agent::Profile::Task);
+    let offered = menu.offered(Some(&obs)).unwrap();
+    let window_action = offered
+        .iter()
+        .find(|s| s["name"] == "window_action")
+        .unwrap();
+    let schema_text = window_action.to_string();
+    assert!(schema_text.contains("\"press\""));
+    assert!(schema_text.contains("ax:redbull01"));
+    assert!(schema_text.contains("ax:other02"));
+
+    let plan = Plan::WindowAction {
+        tool: agent::WindowTool::Press {
+            element_id: "ax:redbull01".into(),
+        },
+    };
+    assert!(agent::validate(plan.clone(), Some(&obs), false).is_ok());
+
+    let mut s = Session::new();
+    let id = s.begin_turn().unwrap();
+    s.target.selected_window = Some(Scope::from(&obs.window));
+    s.target.last_observation = Some(obs);
+    s.reviews.pending_tool = Some(assist::PendingTool {
+        activation: None,
+        tool: agent::WindowTool::Press {
+            element_id: "ax:redbull01".into(),
+        },
+        expires: Instant::now() + Duration::from_secs(30),
+    });
+    assert_eq!(
+        s.automatic(id, &plan, false),
+        Some(routine::Automatic::Window)
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "Paid synthetic text on the configured development account. No window access."]
+fn live_follow_up_opens_matching_link_instead_of_re_searching() {
+    let mut ctx = agent::DesktopContext {
+        platform: "macos",
+        ..Default::default()
+    };
+    ctx.catalog.apps = vec!["Google Chrome".into(), "Pages".into()];
+    ctx.catalog.default_browser = Some("Google Chrome".into());
+    let bounds = Rect {
+        x: 0.,
+        y: 0.,
+        width: 1280.,
+        height: 800.,
+    };
+    let obs = WindowObservation {
+        window: WindowInfo {
+            id: 77,
+            pid: 999,
+            app_name: "Google Chrome".into(),
+            title: "sport - YouTube".into(),
+            bounds,
+            is_focused: true,
+        },
+        revision: 2,
+        captured_at_ms: 0,
+        elements: vec![
+            native::UiElement {
+                id: "ax:other01".into(),
+                role: "AXLink".into(),
+                label: "Top 10 Sports Moments of the Week".into(),
+                value: None,
+                bounds: Rect {
+                    x: 120.,
+                    y: 220.,
+                    width: 480.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:redbull02".into(),
+                role: "AXLink".into(),
+                label: "Red Bull Cliff Diving World Series 2026 Highlights".into(),
+                value: None,
+                bounds: Rect {
+                    x: 120.,
+                    y: 320.,
+                    width: 520.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+        ],
+        cursor: None,
+        semantic_available: true,
+    };
+    let history = vec![
+        agent::Turn {
+            role: "user".into(),
+            content: "search sport on youtube".into(),
+        },
+        agent::Turn {
+            role: "assistant".into(),
+            content: "Searched www.youtube.com for “sport” · Native result: YouTube search results for sport are open in Google Chrome.".into(),
+        },
+    ];
+    let cfg = Settings::from_env();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "open the one of red bull",
+            &history,
+            &ctx,
+            Some(&obs),
+            None,
+            agent::Menu::reference(agent::Profile::Task),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!("live follow-up plan: {plan:?}");
+    assert!(
+        matches!(
+            plan,
+            Plan::WindowAction {
+                tool: agent::WindowTool::Press { ref element_id }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::Press { ref element_id }
+            } if element_id == "ax:redbull02"
+        ),
+        "Expected Press on Red Bull link instead of re-searching, got: {plan:?}"
+    );
+}

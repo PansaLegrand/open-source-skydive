@@ -111,6 +111,9 @@ impl Pipe {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
     pub fn id(&self) -> u64 {
         self.child.id().into()
     }

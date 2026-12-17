@@ -238,29 +238,33 @@ pub(super) fn invoke_element(
     }))
 }
 
-fn menu_node(w: &WindowInfo, expected: &UiElement) -> Result<(CfOwned, bool)> {
+fn press_node(w: &WindowInfo, expected: &UiElement) -> Result<(CfOwned, CfOwned, Option<bool>)> {
     let root = check_scope(w, true)?;
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
-    let mut hits = 0;
-    let complete = walk_elements(w, start, |node, item| {
+    let mut id_hits = 0usize;
+    let mut label_hits = 0usize;
+    let is_link = expected.role == "AXLink";
+    walk_rich_elements(w, start, |node, item| {
         if item
             .label
             .trim()
             .eq_ignore_ascii_case(expected.label.trim())
         {
-            hits += 1;
+            label_hits += 1;
         }
-        if item == *expected {
-            found = unsafe { CfOwned::from_retain(node.as_ptr()) };
+        if item.id == expected.id {
+            id_hits += 1;
+            if item == *expected {
+                found = unsafe { CfOwned::from_retain(node.as_ptr()) };
+            }
         }
     });
     let node = found.ok_or(CHANGED)?;
-    if !complete
-        || hits != 1
+    if id_hits != 1
+        || (!is_link && label_hits != 1)
         || !identity(&node, w.pid)
         || !inside(w.bounds, expected.bounds)
-        || text(&node, "AXTitle").as_deref() != Some(expected.label.as_str())
         || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|p| same_node(&p, &root))
         || !supports_action(&node, "AXPress")
         || !same_node(&root, &check_scope(w, true)?)
@@ -268,12 +272,11 @@ fn menu_node(w: &WindowInfo, expected: &UiElement) -> Result<(CfOwned, bool)> {
         return Err(CHANGED);
     }
     let expanded =
-        unsafe { ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr())) }
-            .ok_or(BLOCKED)?;
-    Ok((node, expanded))
+        unsafe { ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr())) };
+    Ok((root, node, expanded))
 }
 
-pub(super) fn open_menu(
+pub(super) fn press_element(
     w: &WindowInfo,
     el: &UiElement,
     active: &impl Fn() -> bool,
@@ -281,32 +284,83 @@ pub(super) fn open_menu(
     if !crate::press::eligible(el) {
         return Err(BLOCKED);
     }
-    let (node, expanded) = menu_node(w, el)?;
-    if expanded {
-        return Err(BLOCKED);
-    }
-    let press = cf_str("AXPress").ok_or(BLOCKED)?;
+    let (root, node, expanded) = press_node(w, el)?;
     if unsafe { ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
         != Some(true)
-        || unsafe { ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr())) }
-            != Some(false)
         || unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds)
     {
         return Err(CHANGED);
     }
-    guard(active)?;
-    // Exactly one native press. No coordinate fallback, even on a lost reply.
-    unsafe {
-        AXUIElementPerformAction(node.as_ptr(), press.as_ptr());
+    let press = cf_str("AXPress").ok_or(BLOCKED)?;
+    if let Some(was_expanded) = expanded {
+        let target_state = i64::from(!was_expanded);
+        guard(active)?;
+        // Exactly one native press. No coordinate fallback, even on a lost reply.
+        unsafe {
+            AXUIElementPerformAction(node.as_ptr(), press.as_ptr());
+        }
+        return Ok(press_readback(
+            target_state,
+            Instant::now() + Duration::from_millis(450),
+            || {
+                let (_, now, open) = press_node(w, el).ok()?;
+                (same_node(&now, &node) && active()).then_some(i64::from(open?))
+            },
+        ));
     }
-    Ok(press_readback(
-        1,
-        Instant::now() + Duration::from_millis(450),
-        || {
-            let (now, open) = menu_node(w, el).ok()?;
-            (same_node(&now, &node) && active()).then_some(i64::from(open))
-        },
-    ))
+
+    // General AXButton / AXLink / AXMenuItem / AXToolbarButton activation:
+    // verify an independent OS state transition (URL, window title, focus,
+    // window count, or target detachment/movement).
+    let before_title = text(&root, "AXTitle");
+    let before_url = traverse::active_web_url(&root);
+    let before_focus = traverse::focused_element_hash(w.pid);
+    let before_windows = list_windows(std::process::id())
+        .into_iter()
+        .filter(|win| win.pid == w.pid)
+        .count();
+    let _ = unsafe { AXUIElementSetMessagingTimeout(node.as_ptr(), 0.5) };
+    guard(active)?;
+    let response = unsafe { AXUIElementPerformAction(node.as_ptr(), press.as_ptr()) };
+    const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
+    if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {
+        return Ok(None);
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < deadline {
+        if !active() {
+            return Ok(None);
+        }
+        let now_windows = list_windows(std::process::id());
+        let same_pid_count = now_windows.iter().filter(|win| win.pid == w.pid).count();
+        if same_pid_count != before_windows {
+            return Ok(Some(1));
+        }
+        let current_win = now_windows
+            .iter()
+            .find(|win| win.id == w.id && win.pid == w.pid);
+        if let Some(fresh_win) = current_win {
+            if let Some(fresh_root) = ax_root(fresh_win) {
+                if text(&fresh_root, "AXTitle") != before_title {
+                    return Ok(Some(1));
+                }
+                if before_url.is_some() && traverse::active_web_url(&fresh_root) != before_url {
+                    return Ok(Some(1));
+                }
+                if before_focus.is_some() && traverse::focused_element_hash(w.pid) != before_focus {
+                    return Ok(Some(1));
+                }
+                if unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds) {
+                    return Ok(Some(1));
+                }
+            }
+        } else {
+            return Ok(Some(1));
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

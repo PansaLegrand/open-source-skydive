@@ -299,6 +299,7 @@ struct Host {
     follow_up: Option<window_task::Task>,
     target: dispatch::Target,
     handoff: Option<(focus::Candidate, WebviewWindow)>,
+    composer: Option<WebviewWindow>,
     activation: Option<(native::focus::Focus, Priority)>,
 
     review: Option<ControlReview>,
@@ -335,11 +336,23 @@ impl Host {
         }
         let deadline = Instant::now() + WAIT_FOCUS;
         let mut first_focus = None;
+        let mut yielded = false;
         loop {
             if !self.guard.valid(g) {
                 return Err(STOPPED);
             }
             let w = self.window()?;
+            if !w.is_focused && !yielded {
+                if let Some(composer) = &self.composer {
+                    if composer.is_focused().unwrap_or(false) {
+                        yielded = true;
+                        let _ = crate::symbol::yield_composer(composer);
+                        let _ = self.app.emit_to("main", "symbol:yielded", self.token);
+                        std::thread::sleep(Duration::from_millis(80));
+                        continue;
+                    }
+                }
+            }
             let age = native::physical_input_age_ms().ok_or("Input monitoring unavailable.")?;
             if !self.guard.valid(g) {
                 return Err(STOPPED);
@@ -400,10 +413,10 @@ impl Host {
                 return Err("This request requires a separate search review.")
             }
             WindowTool::Press { element_id } => {
-                let menu = native::press::read(&w, element_id)?;
-                let caption = format!("Open {} menu", menu.label);
-                let bounds = menu.bounds;
-                (SemanticOp::Press(menu), bounds, caption)
+                let target_el = native::press::read(&w, element_id)?;
+                let caption = format!("Click {}", target_el.label);
+                let bounds = target_el.bounds;
+                (SemanticOp::Press(target_el), bounds, caption)
             }
             WindowTool::EditText {
                 element_id,
@@ -788,9 +801,9 @@ pub async fn start_assist(
     if s.voice.live.is_some() || s.execution.assist.is_some() {
         return Err(STOPPED);
     }
-    let (target, handoff) = if s.target.suggestion.is_some() {
+    let (target, handoff, composer) = if s.target.suggestion.is_some() {
         let candidate = s.accept_suggestion(expected_turn, &typed)?;
-        (candidate.window().clone(), Some((candidate, window)))
+        (candidate.window().clone(), Some((candidate, window)), None)
     } else {
         (
             s.target
@@ -800,6 +813,7 @@ pub async fn start_assist(
                 .window
                 .clone(),
             None,
+            activation.is_none().then_some(window),
         )
     };
     let follow_up = if s.execution.window_task.is_some() {
@@ -819,6 +833,7 @@ pub async fn start_assist(
         target,
         activation,
         handoff,
+        composer,
 
         review,
         guard: guard.clone(),

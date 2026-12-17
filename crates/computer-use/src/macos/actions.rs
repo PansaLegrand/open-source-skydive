@@ -263,7 +263,7 @@ pub(crate) fn execute_semantic(
     let still_current = || current() && no_takeover(physical_input_age_ms(), started.elapsed());
     match action.op {
         SemanticOp::Edit(op) => buffer::edit(&action.window, &op, &still_current),
-        SemanticOp::Press(el) => controls::open_menu(&action.window, &el, &still_current),
+        SemanticOp::Press(el) => controls::press_element(&action.window, &el, &still_current),
         SemanticOp::Scroll(op) => scroll::step(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,

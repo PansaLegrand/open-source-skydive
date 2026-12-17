@@ -26,6 +26,9 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         Plan::OpenApp { app } => format!("Proposed opening {app}"),
         Plan::CreateDocument { app, .. } => format!("Requested a new document in {app}"),
         Plan::InspectControl { .. } => "Inspecting selected control".into(),
+        Plan::WindowAction {
+            tool: crate::agent::WindowTool::RequestSearchScope { host, query },
+        } => format!("Searched {host} for “{query}”"),
         Plan::WindowStep { tool } | Plan::WindowAction { tool } => format!("Proposed {tool:?}"),
         Plan::WriteDocument { title, .. } => match title {
             Some(t) => format!("Prepared Word document “{t}.docx”"),

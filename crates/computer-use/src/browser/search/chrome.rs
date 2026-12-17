@@ -54,6 +54,9 @@ impl Chrome {
     pub fn installed() -> bool {
         std::path::Path::new(pipe::BIN).is_file()
     }
+    pub fn pid(&self) -> Option<u32> {
+        self.tab.as_ref().map(Pipe::pid)
+    }
     pub fn has_window(&self) -> bool {
         self.tab.is_some()
     }

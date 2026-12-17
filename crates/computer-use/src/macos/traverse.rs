@@ -1,0 +1,390 @@
+//! macOS AXUIElement traversal, lazy enhanced-UI activation for Chromium/Electron
+//! processes, accessible-name fallback for web links/buttons, and local AXURL reads.
+use super::{
+    actions, ax_attr, ax_attr_result, ax_bounds, ax_string, cf_str, cf_to_string, element_enabled,
+    element_id, is_interactive_role, prepare_ax, CFArrayGetCount, CFArrayGetTypeID,
+    CFArrayGetValueAtIndex, CFGetTypeID, CFHash, CfOwned, UiElement, WindowInfo, AX_ERROR_SUCCESS,
+};
+use std::collections::{HashSet, VecDeque};
+use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+const AX_ERROR_NO_VALUE: i32 = -25212;
+
+extern "C" {
+    static kCFBooleanTrue: *const c_void;
+    fn CFURLGetTypeID() -> usize;
+    fn CFURLGetString(url: *const c_void) -> *const c_void;
+    fn AXUIElementSetAttributeValue(
+        el: *const c_void,
+        attr: *const c_void,
+        value: *const c_void,
+    ) -> i32;
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WalkBudget {
+    pub max_depth: usize,
+    pub max_nodes: usize,
+    pub max_elements: usize,
+    pub max_children: isize,
+    pub limit: Duration,
+    pub prioritize_web: bool,
+}
+
+impl WalkBudget {
+    pub const STRICT: Self = Self {
+        max_depth: 12,
+        max_nodes: 240,
+        max_elements: 60,
+        max_children: 48,
+        limit: Duration::from_millis(400),
+        prioritize_web: false,
+    };
+
+    pub const RICH: Self = Self {
+        max_depth: 32,
+        max_nodes: 1200,
+        max_elements: 120,
+        max_children: 128,
+        limit: Duration::from_millis(800),
+        prioritize_web: true,
+    };
+}
+
+/// Lazily enable `AXEnhancedUserInterface` once per observed process so Chromium,
+/// Electron and WebView surfaces expose their DOM (`AXWebArea`) accessibility tree.
+/// Returns `true` when freshly enabled for `pid`.
+pub(super) fn ensure_enhanced_ui(app: *const c_void, pid: u32) -> bool {
+    static ENHANCED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+    let lock = ENHANCED.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut seen = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.contains(&pid) {
+        return false;
+    }
+    if seen.len() >= 256 {
+        seen.clear();
+    }
+    seen.insert(pid);
+    drop(seen);
+    if let Some(attr) = cf_str("AXEnhancedUserInterface") {
+        // SAFETY: `app` is a validated AXUIElement; `kCFBooleanTrue` is a static CFBoolean.
+        unsafe {
+            let _ = AXUIElementSetAttributeValue(app, attr.as_ptr(), kCFBooleanTrue);
+        }
+    }
+    true
+}
+
+/// Extract the first visible static text label inside a link/button container
+/// when the element itself has no `AXTitle` or `AXDescription` (common in web DOMs).
+fn descendant_label(node: &CfOwned) -> Option<String> {
+    let mut stack = vec![(unsafe { CfOwned::from_retain(node.as_ptr()) }?, 0usize)];
+    let mut visited = 0usize;
+    while let Some((cur, depth)) = stack.pop() {
+        if visited >= 16 {
+            break;
+        }
+        visited += 1;
+        if depth > 0 {
+            if !prepare_ax(cur.as_ptr()) {
+                continue;
+            }
+            let role = unsafe { ax_string(cur.as_ptr(), "AXRole") }.unwrap_or_default();
+            if matches!(
+                role.as_str(),
+                "AXSecureTextField" | "AXTextField" | "AXTextArea" | "AXWebArea"
+            ) {
+                continue;
+            }
+            if matches!(role.as_str(), "AXStaticText" | "AXHeading") {
+                if let Some(text) = unsafe {
+                    ax_string(cur.as_ptr(), "AXValue")
+                        .or_else(|| ax_string(cur.as_ptr(), "AXTitle"))
+                        .or_else(|| ax_string(cur.as_ptr(), "AXDescription"))
+                } {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.chars().take(120).collect());
+                    }
+                }
+            }
+        }
+        if depth >= 3 {
+            continue;
+        }
+        let Ok(children) = (unsafe { ax_attr_result(cur.as_ptr(), "AXChildren") }) else {
+            continue;
+        };
+        if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+            continue;
+        }
+        let count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(12);
+        for i in (0..count).rev() {
+            let ptr = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), i) };
+            if let Some(child) = unsafe { CfOwned::from_retain(ptr) } {
+                stack.push((child, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+fn should_prioritize(node: &CfOwned, role: &str) -> bool {
+    if matches!(role, "AXWebArea" | "AXDocument") {
+        return true;
+    }
+    if role == "AXGroup" {
+        return matches!(
+            unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref(),
+            Some("AXLandmarkMain" | "AXDocumentArticle")
+        );
+    }
+    false
+}
+
+pub(super) struct WalkReport {
+    pub complete: bool,
+    pub saw_web_area: bool,
+    pub web_elements: usize,
+}
+
+pub(super) fn walk_with_budget(
+    window: &WindowInfo,
+    root: CfOwned,
+    budget: WalkBudget,
+    mut visit: impl FnMut(&CfOwned, UiElement),
+) -> WalkReport {
+    let started = Instant::now();
+    let mut complete = true;
+    let mut saw_web_area = false;
+    let mut web_elements = 0usize;
+    let mut emitted = 0usize;
+    let mut visited = 0usize;
+    let mut queue = VecDeque::new();
+    queue.push_back((root, String::from("0"), 0usize, false));
+
+    while let Some((node, path, depth, in_web)) = queue.pop_front() {
+        if visited >= budget.max_nodes
+            || emitted >= budget.max_elements
+            || started.elapsed() >= budget.limit
+        {
+            return WalkReport {
+                complete: false,
+                saw_web_area,
+                web_elements,
+            };
+        }
+        visited += 1;
+        if !prepare_ax(node.as_ptr()) {
+            complete = false;
+            continue;
+        }
+        let role = unsafe { ax_string(node.as_ptr(), "AXRole") }.unwrap_or_default();
+        if role.is_empty() {
+            complete = false;
+        }
+        let inside_web = in_web || role == "AXWebArea";
+        if role == "AXWebArea" {
+            saw_web_area = true;
+        }
+        if role == "AXSecureTextField"
+            || (role == "AXTextField"
+                && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
+                    == Some("AXSecureTextField"))
+        {
+            visit(&node, crate::privacy::marker(window));
+            continue;
+        }
+        if is_interactive_role(&role)
+            || (role == "AXRow"
+                && matches!(
+                    unsafe { actions::skydive_list_owner(window.pid as i32) },
+                    1 | 2
+                ))
+        {
+            if let Some(bounds) = unsafe { ax_bounds(node.as_ptr()) } {
+                let sizable =
+                    !budget.prioritize_web || (bounds.width >= 4.0 && bounds.height >= 4.0);
+                if sizable && bounds.intersects(window.bounds) {
+                    let title = unsafe { ax_string(node.as_ptr(), "AXTitle") };
+                    if crate::control_kind(&role).is_some()
+                        && title.as_ref().is_none_or(|s| s.chars().count() > 120)
+                    {
+                        complete = false;
+                    }
+                    let mut label = unsafe {
+                        title
+                            .or_else(|| ax_string(node.as_ptr(), "AXDescription"))
+                            .or_else(|| {
+                                (budget.prioritize_web
+                                    && matches!(
+                                        role.as_str(),
+                                        "AXLink"
+                                            | "AXButton"
+                                            | "AXMenuItem"
+                                            | "AXTab"
+                                            | "AXTabButton"
+                                            | "AXToolbarButton"
+                                    ))
+                                .then(|| descendant_label(&node))
+                                .flatten()
+                            })
+                            .or_else(|| ax_string(node.as_ptr(), "AXHelp"))
+                            .or_else(|| ax_string(node.as_ptr(), "AXRoleDescription"))
+                    }
+                    .unwrap_or_else(|| role.trim_start_matches("AX").to_owned());
+                    label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let skip_empty_link = budget.prioritize_web
+                        && role == "AXLink"
+                        && (label.is_empty() || label.eq_ignore_ascii_case("link"));
+                    if !skip_empty_link {
+                        let identifier = unsafe { ax_string(node.as_ptr(), "AXIdentifier") };
+                        let native = unsafe { CFHash(node.as_ptr()) };
+                        let id =
+                            element_id(window, &path, &role, &label, identifier.as_deref(), native);
+                        let enabled = element_enabled(&node, &role);
+                        emitted += 1;
+                        if inside_web {
+                            web_elements += 1;
+                        }
+                        visit(
+                            &node,
+                            UiElement {
+                                id,
+                                role: role.clone(),
+                                label: label.chars().take(120).collect(),
+                                value: None,
+                                bounds,
+                                enabled,
+                            },
+                        );
+                    }
+                }
+            } else if crate::control_kind(&role).is_some() {
+                complete = false;
+            }
+        }
+
+        // Skip recursing into leaf interactive controls in rich web walks so links
+        // with nested static text or icons don't burn node budget redundantly.
+        if budget.prioritize_web && matches!(role.as_str(), "AXLink" | "AXButton" | "AXStaticText")
+        {
+            continue;
+        }
+
+        let children = match unsafe { ax_attr_result(node.as_ptr(), "AXChildren") } {
+            Ok(children) => children,
+            Err(AX_ERROR_ATTRIBUTE_UNSUPPORTED | AX_ERROR_NO_VALUE) => continue,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
+        };
+        if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+            complete = false;
+            continue;
+        }
+        let child_count = unsafe { CFArrayGetCount(children.as_ptr()) };
+        if depth >= budget.max_depth {
+            complete &= child_count == 0;
+            continue;
+        }
+        complete &= (0..=budget.max_children).contains(&child_count);
+        let limit = child_count.min(budget.max_children);
+        for c in 0..limit {
+            if visited + queue.len() >= budget.max_nodes {
+                complete = false;
+                break;
+            }
+            let child = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), c) };
+            let Some(owned) = (unsafe { CfOwned::from_retain(child) }) else {
+                complete = false;
+                continue;
+            };
+            let next_path = format!("{path}.{c}");
+            if budget.prioritize_web && !inside_web {
+                let child_role = unsafe { ax_string(owned.as_ptr(), "AXRole") }.unwrap_or_default();
+                if should_prioritize(&owned, &child_role) {
+                    queue.push_front((owned, next_path, depth + 1, inside_web));
+                    continue;
+                }
+            }
+            queue.push_back((owned, next_path, depth + 1, inside_web));
+        }
+    }
+    WalkReport {
+        complete: complete && started.elapsed() < budget.limit,
+        saw_web_area,
+        web_elements,
+    }
+}
+
+/// Read the active `AXWebArea`'s `AXURL` locally for independent navigation readback.
+/// Never serialized to the model or renderer.
+pub(super) fn active_web_url(root: &CfOwned) -> Option<String> {
+    let started = Instant::now();
+    let mut queue = VecDeque::new();
+    queue.push_back((unsafe { CfOwned::from_retain(root.as_ptr()) }?, 0usize));
+    let mut nodes = 0usize;
+    while let Some((node, depth)) = queue.pop_front() {
+        if nodes >= 256 || depth > 24 || started.elapsed() > Duration::from_millis(120) {
+            break;
+        }
+        nodes += 1;
+        if !prepare_ax(node.as_ptr()) {
+            continue;
+        }
+        let role = unsafe { ax_string(node.as_ptr(), "AXRole") }.unwrap_or_default();
+        if role == "AXWebArea" {
+            let val = unsafe { ax_attr(node.as_ptr(), "AXURL") }?;
+            let ty = unsafe { CFGetTypeID(val.as_ptr()) };
+            if ty == unsafe { CFURLGetTypeID() } {
+                let s = unsafe { CFURLGetString(val.as_ptr()) };
+                return unsafe { cf_to_string(s) };
+            }
+            return unsafe { cf_to_string(val.as_ptr()) };
+        }
+        if matches!(
+            role.as_str(),
+            "AXToolbar" | "AXTabGroup" | "AXTextField" | "AXButton" | "AXStaticText" | "AXLink"
+        ) {
+            continue;
+        }
+        let Ok(children) = (unsafe { ax_attr_result(node.as_ptr(), "AXChildren") }) else {
+            continue;
+        };
+        if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+            continue;
+        }
+        let count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(32);
+        for i in 0..count {
+            let ptr = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), i) };
+            if let Some(child) = unsafe { CfOwned::from_retain(ptr) } {
+                queue.push_back((child, depth + 1));
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn focused_element_hash(pid: u32) -> Option<usize> {
+    let app = unsafe {
+        CfOwned::from_create(super::AXUIElementCreateApplication(
+            i32::try_from(pid).ok()?,
+        ))
+    }?;
+    if !prepare_ax(app.as_ptr()) {
+        return None;
+    }
+    let focused = unsafe { ax_attr(app.as_ptr(), "AXFocusedUIElement") }?;
+    let mut out_pid = 0;
+    if unsafe { super::AXUIElementGetPid(focused.as_ptr(), &raw mut out_pid) } != AX_ERROR_SUCCESS
+        || out_pid as u32 != pid
+    {
+        return None;
+    }
+    Some(unsafe { CFHash(focused.as_ptr()) })
+}
