@@ -17,6 +17,13 @@ pub(super) use comparison::once as compare_smoke;
 const STALE: &str = "The planning request expired or changed. No action was issued.";
 const LOST: &str = "The Pi worker did not complete the request. Check the build and try again.";
 
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Proof {
+    pub(super) id: String,
+    pub(super) revision: u64,
+}
+
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Call {
@@ -25,11 +32,9 @@ pub enum Call {
         menu: agent::Menu,
         after: Option<u64>,
     },
-    #[cfg(debug_assertions)]
     Model {
-        results: Vec<report::Proof>,
+        results: Vec<Proof>,
     },
-    #[cfg(debug_assertions)]
     Perform {
         id: String,
         name: String,
@@ -69,18 +74,15 @@ pub enum Reply {
     Proposed {
         decision: &'static str,
     },
-    #[cfg(debug_assertions)]
     Function {
         id: String,
         name: String,
         args: serde_json::Value,
     },
-    #[cfg(debug_assertions)]
     ToolResult {
         id: String,
         revision: u64,
     },
-    #[cfg(debug_assertions)]
     Summary,
     Closed,
 }
@@ -180,7 +182,7 @@ pub(super) struct Bridge<'a> {
     profile: agent::Profile,
     launched: Option<&'a mut WindowObservation>,
     parked: bool,
-    functions: bool,
+    functions: Option<&'static str>,
 }
 impl<'a> Bridge<'a> {
     pub(super) fn new(rt: &'a Runtime, app: &'a AppHandle, turn: u64) -> Self {
@@ -198,7 +200,7 @@ impl<'a> Bridge<'a> {
             profile: agent::Profile::Task,
             launched: None,
             parked: false,
-            functions: false,
+            functions: None,
         }
     }
 
@@ -267,6 +269,24 @@ impl<'a> Bridge<'a> {
         Ok(call)
     }
 }
+#[cfg(any(test, target_os = "macos"))]
+impl search::Channel for Bridge<'_> {
+    async fn request(&mut self, reply: Option<Reply>) -> Answer<Call> {
+        self.functions = Some("browser");
+        let start = reply
+            .is_none()
+            .then_some(("Operate the reviewed browser scope", false));
+        self.exchange(start, reply).await
+    }
+    fn close(&mut self) -> Answer<()> {
+        self.reply
+            .take()
+            .ok_or(LOST)?
+            .send(Reply::Closed)
+            .map_err(|_| LOST)
+    }
+}
+
 impl Drop for Bridge<'_> {
     fn drop(&mut self) {
         // No session lock on cancellation. The turn owner retires Waiting.
@@ -418,7 +438,6 @@ impl Bridge<'_> {
                         .map_err(|_| LOST)?;
                     return Ok((outcome.0, outcome.1, None));
                 }
-                #[cfg(debug_assertions)]
                 Call::Model { .. } | Call::Perform { .. } => return Err(STALE),
                 Call::Abort {} => return Err(LOST),
             };

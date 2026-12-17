@@ -877,7 +877,7 @@ pub async fn apply_proposal(
         return Err("Effects are disabled during smoke tests.");
     }
     if lock_session(&state).reviews.search.is_some() {
-        return search::apply(Arc::clone(&state), id, reviewed_task).await;
+        return search::apply(app, Arc::clone(&state), id, reviewed_task).await;
     }
     if reviewed_task.is_none() && lock_session(&state).reviews.blank.is_some() {
         return document::create_blank(Arc::clone(&state), id).await;

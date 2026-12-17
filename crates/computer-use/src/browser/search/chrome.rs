@@ -24,6 +24,13 @@ fn fingerprint(value: impl Hash) -> u64 {
 }
 
 impl Chrome {
+    #[cfg(debug_assertions)]
+    pub fn headless_trial() -> Self {
+        Self {
+            headless: true,
+            ..Self::default()
+        }
+    }
     pub fn installed() -> bool {
         std::path::Path::new(pipe::BIN).is_file()
     }
@@ -150,15 +157,14 @@ impl Driver for Chrome {
         if self.observe(&op.goal)? != op.before || !current() {
             return Err(CHANGED);
         }
-        match op.phase {
-            Phase::Start => Err(CHANGED),
-            Phase::Blank => {
+        match op.action {
+            Action::OpenWindow => {
                 self.tab = Some(Pipe::launch(self.headless, current)?);
                 Ok(())
             }
-            Phase::Home => self.navigate(format!("https://{}/", op.goal.host()), current),
-            Phase::Focus | Phase::Fill => {
-                let action = if op.phase == Phase::Focus {
+            Action::Navigate => self.navigate(format!("https://{}/", op.goal.host()), current),
+            Action::FocusField | Action::FillField => {
+                let action = if op.action == Action::FocusField {
                     "focus"
                 } else {
                     "fill"
@@ -168,7 +174,7 @@ impl Driver for Chrome {
                     .then_some(())
                     .ok_or(CHANGED)
             }
-            Phase::Results => {
+            Action::SubmitForm => {
                 let (path, key) = self.field.as_ref().ok_or(CHANGED)?;
                 // Submit only this observed GET field. No form event, hidden
                 // values, arbitrary keys or page-provided absolute URLs.
@@ -198,10 +204,10 @@ impl Driver for Chrome {
                     return observed;
                 }
             }
-            if !matches!(op.phase, Phase::Home | Phase::Results)
-                || start.elapsed() > Duration::from_secs(18)
+            if !matches!(op.action, Action::Navigate | Action::SubmitForm)
+                || start.elapsed() > Duration::from_secs(30)
             {
-                return Err(if op.phase == Phase::Home {
+                return Err(if op.action == Action::Navigate {
                     NO_FIELD
                 } else {
                     UNKNOWN
@@ -209,51 +215,5 @@ impl Driver for Chrome {
             }
             std::thread::sleep(Duration::from_millis(150));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use skydive_controller::{Controller, Decision, Mode, View};
-    #[test]
-    #[ignore = "Opens a clean Chrome profile and sends one public search"]
-    fn public_search() {
-        let mut driver = Chrome {
-            headless: std::env::var_os("SKY_VISIBLE").is_none(),
-            ..Default::default()
-        };
-        let goal = Goal::new("www.youtube.com", "sport").unwrap();
-        goal.check_request("search sport in youtube").unwrap();
-        let mut c = Controller::default();
-        let mut before = Observation::start();
-        let mut id = 0;
-        while let Some(op) = before.next(&goal) {
-            id += 1;
-            let view = View {
-                window: before.tab,
-                revision: id,
-                target: fingerprint(&before),
-            };
-            let ticket = c.arm_action(id, Mode::Act, view, 1, op.clone()).unwrap();
-            assert_eq!(driver.observe(&goal).unwrap(), before);
-            let permit = c.authorize(ticket, view).unwrap();
-            let dispatch = driver.perform(permit, &|| true);
-            eprintln!("phase {:?} dispatch {dispatch:?}", op.phase);
-            let after = driver.readback(&op, &|| true).unwrap();
-            assert_eq!(
-                c.observe(
-                    id,
-                    View {
-                        revision: id + 1,
-                        ..view
-                    },
-                    Some(op.verified(&after) as u64)
-                ),
-                Decision::Verified
-            );
-            before = after;
-        }
-        assert_eq!(before.state, Phase::Results);
     }
 }

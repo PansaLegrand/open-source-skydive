@@ -93,7 +93,7 @@ async fn search_review_is_never_automatic_or_an_image_effect() {
             lock_session(&rt).stop_all();
         }
         let plan = Plan::WindowAction {
-            tool: agent::WindowTool::SearchSite {
+            tool: agent::WindowTool::RequestSearchScope {
                 host: "www.youtube.com".into(),
                 query: "sport".into(),
             },
@@ -177,8 +177,23 @@ async fn a_final_field_edit_needs_separate_review_and_cannot_be_substituted() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-#[ignore = "One paid synthetic text request and a visible signed-out Chrome search. Simulated review."]
+#[ignore = "Paid text decisions with Pi and a visible signed-out Chrome search. Simulated review."]
 async fn public_search_from_text() {
+    hosted_search(false).await;
+}
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[tokio::test]
+#[ignore = "Paid text decisions with Pi and a disposable headless Chrome window. No physical input test."]
+async fn public_search_headless() {
+    hosted_search(true).await;
+}
+
+#[cfg(target_os = "macos")]
+async fn hosted_search(headless: bool) {
+    #[cfg(debug_assertions)]
+    pi::trial::typed_start(None).unwrap();
+
     let rt = build_runtime();
     let scope = {
         let mut s = lock_session(&rt);
@@ -212,7 +227,7 @@ async fn public_search_from_text() {
     assert_eq!(
         plan,
         Plan::WindowAction {
-            tool: agent::WindowTool::SearchSite {
+            tool: agent::WindowTool::RequestSearchScope {
                 host: "www.youtube.com".into(),
                 query: "sport".into()
             }
@@ -221,15 +236,31 @@ async fn public_search_from_text() {
     let reply = finish(&rt, scope, task.into(), Ok(completed(plan))).unwrap();
     assert!(reply.automatic.is_none());
     eprintln!("search proposal {}ms", start.elapsed().as_millis());
-    let result = search::apply(rt.clone(), reply.id, Some(task.into())).await;
+    #[cfg(debug_assertions)]
+    eprintln!("meter {}", pi::trial::typed_receipt());
+    let mut worker = search::tests::Worker::new();
+    let result = if headless {
+        #[cfg(debug_assertions)]
+        {
+            search::tests::headless(&rt, reply.id, task, &mut worker).await
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            unreachable!()
+        }
+    } else {
+        search::execute(&rt, reply.id, Some(task.into()), &mut worker).await
+    };
     eprintln!(
         "search result {result:?} total {}ms",
         start.elapsed().as_millis()
     );
     assert!(result.is_ok());
-    assert!(search::apply(rt.clone(), reply.id, Some(task.into()))
-        .await
-        .is_err());
+    assert!(
+        search::execute(&rt, reply.id, Some(task.into()), &mut worker)
+            .await
+            .is_err()
+    );
     let s = lock_session(&rt);
     assert!(!s.execution.issuing);
     assert_eq!(s.controller.state(), ControllerState::Idle);

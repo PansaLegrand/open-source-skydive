@@ -84,7 +84,7 @@ pub struct Observation {
 pub struct Operation {
     goal: Goal,
     before: Observation,
-    phase: Phase,
+    action: Action,
 }
 impl ActionPolicy for Operation {
     fn risk_tier(&self) -> RiskTier {
@@ -101,19 +101,37 @@ impl Observation {
             state: Phase::Start,
         }
     }
-    pub fn next(&self, goal: &Goal) -> Option<Operation> {
-        let phase = match self.state {
-            Phase::Start => Phase::Blank,
-            Phase::Blank => Phase::Home,
-            Phase::Home => Phase::Focus,
-            Phase::Focus => Phase::Fill,
-            Phase::Fill => Phase::Results,
-            Phase::Results => return None,
+}
+
+// These are primitive capabilities, not a plan. More than one may be safe
+// for a given document. No driver chooses what the user wants to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    OpenWindow,
+    Navigate,
+    FocusField,
+    FillField,
+    SubmitForm,
+}
+
+impl Action {
+    pub fn bind(self, before: &Observation, goal: &Goal) -> Option<Operation> {
+        let allowed = match self {
+            Self::OpenWindow => *before == Observation::start(),
+            Self::Navigate => {
+                before.tab != 0 && before.document != 0 && before.state == Phase::Blank
+            }
+            Self::FocusField => before.field != 0 && before.state == Phase::Home,
+            Self::FillField => {
+                before.field != 0 && matches!(before.state, Phase::Home | Phase::Focus)
+            }
+            Self::SubmitForm => before.field != 0 && before.state == Phase::Fill,
         };
-        Some(Operation {
+        allowed.then(|| Operation {
             goal: goal.clone(),
-            before: self.clone(),
-            phase,
+            before: before.clone(),
+            action: self,
         })
     }
 }
@@ -122,29 +140,32 @@ impl Operation {
     pub fn before(&self) -> &Observation {
         &self.before
     }
-    pub fn phase(&self) -> Phase {
-        self.phase
+    pub fn action(&self) -> Action {
+        self.action
     }
     pub fn verified(&self, after: &Observation) -> bool {
-        (after.state == self.phase || (self.phase == Phase::Home && after.state == Phase::Focus))
-            && after.tab != 0
-            && after.document != 0
-            && (self.phase == Phase::Blank || after.field != 0)
-            && match self.phase {
-                Phase::Blank => self.before == Observation::start(),
-                Phase::Home => {
-                    self.before.tab == after.tab && self.before.document != after.document
-                }
-                Phase::Focus | Phase::Fill => {
-                    self.before.tab == after.tab
-                        && self.before.document == after.document
-                        && self.before.field == after.field
-                }
-                Phase::Results => {
-                    self.before.tab == after.tab && self.before.document != after.document
-                }
-                Phase::Start => false,
+        if after.tab == 0 || after.document == 0 {
+            return false;
+        }
+        let same_tab = self.before.tab == after.tab;
+        let new_document = same_tab && self.before.document != after.document;
+        let same_field = same_tab
+            && self.before.document == after.document
+            && self.before.field == after.field
+            && after.field != 0;
+        match self.action {
+            Action::OpenWindow => after.state == Phase::Blank && after.field == 0,
+            Action::Navigate => {
+                new_document
+                    && after.field != 0
+                    && matches!(after.state, Phase::Home | Phase::Focus)
             }
+            Action::FocusField => same_field && after.state == Phase::Focus,
+            Action::FillField => same_field && after.state == Phase::Fill,
+            Action::SubmitForm => {
+                new_document && self.before.field == after.field && after.state == Phase::Results
+            }
+        }
     }
 }
 

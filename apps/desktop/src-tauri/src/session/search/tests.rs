@@ -42,7 +42,7 @@ fn live_search_menu() {
         );
         let ok = match result {
             Ok(Plan::WindowAction {
-                tool: agent::WindowTool::SearchSite { host, query },
+                tool: agent::WindowTool::RequestSearchScope { host, query },
             }) => {
                 expects_search
                     && Goal::new(&host, &query)
@@ -60,70 +60,6 @@ fn live_search_menu() {
         passed += usize::from(ok);
     }
     assert_eq!(passed, 4);
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Fault {
-    None,
-    Stale,
-    Missing,
-    Stop,
-    WrongTab,
-    WrongResult,
-    Takeover,
-}
-
-struct Fake {
-    rt: Runtime,
-    fault: Fault,
-    observed: Observation,
-    log: Vec<Phase>,
-}
-impl Driver for Fake {
-    fn observe(&mut self, _: &Goal) -> Answer<Observation> {
-        let mut o = self.observed.clone();
-        if self.fault == Fault::Stale && o.state == Phase::Focus {
-            o.field += 1;
-        }
-        Ok(o)
-    }
-    fn perform(
-        &mut self,
-        permit: ActionPermit<Operation>,
-        current: &dyn Fn() -> bool,
-    ) -> Answer<()> {
-        assert!(current());
-        let op = permit.into_operation();
-        assert_eq!(&self.observed, op.before());
-        self.log.push(op.phase());
-        self.observed = Observation {
-            tab: 7,
-            field: 8,
-            document: match op.phase() {
-                Phase::Blank => 1,
-                Phase::Results => 3,
-                _ => 2,
-            },
-            state: op.phase(),
-        };
-        if self.fault == Fault::Stop && op.phase() == Phase::Fill {
-            lock_session(&self.rt).stop_all();
-            assert!(!current());
-        }
-        Ok(())
-    }
-    fn readback(&mut self, op: &Operation, _: &dyn Fn() -> bool) -> Answer<Observation> {
-        if op.phase() == Phase::Results && self.fault == Fault::Missing {
-            return Err(UNKNOWN);
-        }
-        if op.phase() == Phase::Focus && self.fault == Fault::WrongTab {
-            self.observed.tab += 1;
-        }
-        if op.phase() == Phase::Results && self.fault == Fault::WrongResult {
-            self.observed.document = 2;
-        }
-        Ok(self.observed.clone())
-    }
 }
 
 #[test]
@@ -150,42 +86,292 @@ fn only_the_original_review_can_start_and_only_once() {
     }
 }
 
-#[test]
-fn one_permit_per_change_rejects_stale_late_and_unverified_results() {
+use agent::{
+    browser::{Choice, View as ModelView},
+    functions::Function,
+};
+use conversation::{Planner, SessionRun};
+use native::browser::search::Action;
+use pi::{Call, Reply};
+#[cfg(target_os = "macos")]
+use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "macos")]
+use std::process::{Child, ChildStdout, Command, Stdio};
+
+// The opt-in hosted test uses the real Pi core, with stdin in place of Tauri.
+#[cfg(target_os = "macos")]
+pub(in crate::session) struct Worker {
+    child: Child,
+    reader: BufReader<ChildStdout>,
+}
+#[cfg(target_os = "macos")]
+impl Worker {
+    pub(in crate::session) fn new() -> Self {
+        let mut child = Command::new("node")
+            .arg(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../benchmarks/browser/agent-worker.mjs"),
+            )
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        Self { child, reader }
+    }
+}
+#[cfg(target_os = "macos")]
+impl Channel for Worker {
+    async fn request(&mut self, reply: Option<Reply>) -> Answer<Call> {
+        if let Some(r) = reply {
+            if let Reply::Function { name, .. } = &r {
+                eprintln!("model decision {name}");
+                #[cfg(debug_assertions)]
+                eprintln!("meter {}", pi::trial::typed_receipt());
+            }
+            writeln!(
+                self.child.stdin.as_mut().ok_or(STALE)?,
+                "{}",
+                serde_json::to_string(&r).unwrap()
+            )
+            .map_err(|_| STALE)?;
+        }
+        let mut line = String::new();
+        self.reader.read_line(&mut line).map_err(|_| STALE)?;
+        serde_json::from_str(&line).map_err(|_| STALE)
+    }
+    fn close(&mut self) -> Answer<()> {
+        writeln!(
+            self.child.stdin.as_mut().ok_or(STALE)?,
+            r#"{{"kind":"closed"}}"#
+        )
+        .map_err(|_| STALE)?;
+        self.child
+            .wait()
+            .map_err(|_| STALE)?
+            .success()
+            .then_some(())
+            .ok_or(STALE)
+    }
+}
+#[cfg(target_os = "macos")]
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    None,
+    Stale,
+    Missing,
+    Late,
+    OtherTab,
+    ChangedDocument,
+    Takeover,
+    Substitute,
+    NoModel,
+    Replay,
+    LostProof,
+    Steer,
+}
+
+struct Fake {
+    rt: Runtime,
+    fault: Fault,
+    observed: Observation,
+    log: Vec<Action>,
+}
+impl Driver for Fake {
+    fn observe(&mut self, _: &Goal) -> Answer<Observation> {
+        let mut o = self.observed.clone();
+        if self.fault == Fault::Stale && o.state == Phase::Home {
+            o.field += 1;
+        }
+        Ok(o)
+    }
+    fn perform(
+        &mut self,
+        permit: ActionPermit<Operation>,
+        current: &dyn Fn() -> bool,
+    ) -> Answer<()> {
+        assert!(current());
+        let op = permit.into_operation();
+        assert_eq!(&self.observed, op.before());
+        self.log.push(op.action());
+        let (state, document, field) = match op.action() {
+            Action::OpenWindow => (Phase::Blank, 1, 0),
+            Action::Navigate => (Phase::Home, 2, 8),
+            Action::FocusField => (Phase::Focus, 2, 8),
+            Action::FillField => (Phase::Fill, 2, 8),
+            Action::SubmitForm => (Phase::Results, 3, 8),
+        };
+        self.observed = Observation {
+            tab: 7,
+            document,
+            field,
+            state,
+        };
+        if self.fault == Fault::Late && state == Phase::Fill {
+            lock_session(&self.rt).stop_all();
+            assert!(!current());
+        }
+        Ok(())
+    }
+    fn readback(&mut self, op: &Operation, _: &dyn Fn() -> bool) -> Answer<Observation> {
+        if op.action() == Action::SubmitForm && self.fault == Fault::Missing {
+            return Err(UNKNOWN);
+        }
+        if op.action() == Action::Navigate && self.fault == Fault::OtherTab {
+            self.observed.tab += 1;
+        }
+        if op.action() == Action::SubmitForm && self.fault == Fault::ChangedDocument {
+            self.observed.document = 2;
+        }
+        Ok(self.observed.clone())
+    }
+}
+
+struct WorkerDouble {
+    fault: Fault,
+    proofs: Vec<pi::Proof>,
+}
+impl Channel for WorkerDouble {
+    async fn request(&mut self, r: Option<Reply>) -> Answer<Call> {
+        match r {
+            None => Ok(Call::Model { results: vec![] }),
+            Some(Reply::Function { id, name, mut args }) => {
+                if self.fault == Fault::Substitute {
+                    args["target"] = serde_json::json!("changed");
+                }
+                Ok(Call::Perform { id, name, args })
+            }
+            Some(Reply::ToolResult { id, revision }) => {
+                self.proofs.push(pi::Proof { id, revision });
+                let results = self
+                    .proofs
+                    .iter()
+                    .map(|p| pi::Proof {
+                        id: p.id.clone(),
+                        revision: p.revision + u64::from(self.fault == Fault::LostProof),
+                    })
+                    .collect();
+                Ok(Call::Model { results })
+            }
+            Some(Reply::Summary) => Ok(Call::Finish {
+                decision: "answer".into(),
+            }),
+            _ => Err(STALE),
+        }
+    }
+    fn close(&mut self) -> Answer<()> {
+        Ok(())
+    }
+}
+
+struct ModelDouble<'a> {
+    calls: &'a [&'a str],
+    fault: Fault,
+    takeover: Arc<std::sync::atomic::AtomicBool>,
+    rt: Runtime,
+}
+impl Planner for ModelDouble<'_> {
+    async fn decide(&self, v: ModelView<'_>) -> Answer<Function<Choice>> {
+        let n = v.verified.len();
+        if n == 2 {
+            match self.fault {
+                Fault::NoModel => return Err("model offline"),
+                Fault::Takeover => self
+                    .takeover
+                    .store(true, std::sync::atomic::Ordering::SeqCst),
+                Fault::Steer => lock_session(&self.rt).stop_all(),
+                _ => {}
+            }
+        }
+        let name = self.calls.get(n).ok_or(STALE)?;
+        v.synthetic(name, if self.fault == Fault::Replay { 0 } else { n })
+    }
+}
+
+#[tokio::test]
+async fn model_can_choose_different_paths_reobserve_or_stop_without_automatic_fallback() {
+    use Action::*;
     use Fault::*;
-    for fault in [None, Stale, Missing, Stop, WrongTab, WrongResult, Takeover] {
+    let short = ["open_window", "navigate", "fill_field", "submit_form"];
+    let longer = [
+        "open_window",
+        "navigate",
+        "observe",
+        "focus_field",
+        "fill_field",
+        "submit_form",
+    ];
+    let stop = ["open_window", "navigate", "stop"];
+    let log = [OpenWindow, Navigate, FillField, SubmitForm];
+    for (fault, calls, expected, success) in [
+        (None, short.as_slice(), log.as_slice(), true),
+        (
+            None,
+            &longer,
+            &[OpenWindow, Navigate, FocusField, FillField, SubmitForm],
+            true,
+        ),
+        (None, &stop, &log[..2], false),
+        (
+            None,
+            &["open_window", "navigate", "submit_form"],
+            &log[..2],
+            false,
+        ),
+        (NoModel, &short, &log[..2], false),
+        (Steer, &short, &log[..2], false),
+        (Takeover, &short, &log[..2], false),
+        (Substitute, &short, &[], false),
+        (Replay, &short, &log[..1], false),
+        (LostProof, &short, &log[..1], false),
+        (Late, &short, &log[..3], false),
+        (Stale, &short, &log[..2], false),
+        (Missing, &short, &log, false),
+        (OtherTab, &short, &log[..2], false),
+        (ChangedDocument, &short, &log, false),
+    ] {
         let rt = build_runtime();
-        let id = lock_session(&rt).begin_turn().unwrap();
+        let turn = lock_session(&rt).begin_turn().unwrap();
         lock_session(&rt).execution.issuing = true;
-        let mut driver = Fake {
+        let driver = Arc::new(Mutex::new(Fake {
             rt: rt.clone(),
             fault,
             observed: Observation::start(),
             log: vec![],
+        }));
+        let mut worker = WorkerDouble {
+            fault,
+            proofs: vec![],
         };
-        let goal = Goal::new("www.example.org", "test & demo").unwrap();
-        let checks = std::cell::Cell::new(0);
-        let result = run(&rt, id, &goal, &mut driver, || {
-            checks.set(checks.get() + 1);
-            fault != Takeover || checks.get() < 10
-        });
-        assert_eq!(result.is_ok(), fault == None);
-        let mut s = lock_session(&rt);
-        s.execution.issuing = false;
-        let steps = [
-            Phase::Blank,
-            Phase::Home,
-            Phase::Focus,
-            Phase::Fill,
-            Phase::Results,
-        ];
-        match fault {
-            None | Missing | WrongResult => assert_eq!(driver.log, steps),
-            Stop => assert_eq!(driver.log, steps[..4]),
-            WrongTab | Stale => assert_eq!(driver.log, steps[..3]),
-            Takeover => assert!(driver.log.len() < 4),
-        }
+        let takeover = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let model = ModelDouble {
+            calls,
+            fault,
+            takeover: takeover.clone(),
+            rt: rt.clone(),
+        };
+        let session = SessionRun {
+            rt: rt.clone(),
+            turn,
+            task: TASK.into(),
+            goal: Goal::new("www.youtube.com", "sport").unwrap(),
+            uninterrupted: move || !takeover.load(std::sync::atomic::Ordering::SeqCst),
+        };
+        let result = session.run(driver.clone(), &mut worker, &model).await;
+        assert_eq!(result.is_ok(), success, "{result:?}");
+        assert_eq!(driver.lock().unwrap().log, expected);
         if fault == Missing {
+            let mut s = lock_session(&rt);
+            s.execution.issuing = false;
             assert!(matches!(
                 s.controller.state(),
                 ControllerState::PendingReconciliation { .. }
@@ -195,24 +381,29 @@ fn one_permit_per_change_rejects_stale_late_and_unverified_results() {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::test]
-#[ignore = "Uses a separate visible Chrome window, Input Monitoring and a public synthetic search"]
-async fn visible_search() {
-    let rt = build_runtime();
-    let id = lock_session(&rt).begin_turn().unwrap();
-    stage(&mut lock_session(&rt), id, TASK, "www.youtube.com", "sport").unwrap();
-    let goal = take(&mut lock_session(&rt), id, Some(TASK)).unwrap();
-    let priority = native::focus::Priority::capture().unwrap();
-    lock_session(&rt).execution.issuing = true;
+#[cfg(all(target_os = "macos", debug_assertions))]
+pub(in crate::session) async fn headless(
+    rt: &Runtime,
+    id: u64,
+    task: &str,
+    worker: &mut Worker,
+) -> Answer<String> {
+    assert_eq!(task, TASK);
+    let (goal, cfg) = {
+        let mut s = lock_session(rt);
+        let goal = take(&mut s, id, Some(task))?;
+        assert_eq!(goal, Goal::new("www.youtube.com", "sport")?);
+        s.execution.issuing = true;
+        (goal, s.settings.clone())
+    };
     let _guard = IssuingGuard { rt: rt.clone() };
-    let mut driver = native::browser::search::Chrome::default();
-    let started = Instant::now();
-    let result = run(&rt, id, &goal, &mut driver, || priority.uninterrupted());
-    eprintln!(
-        "Public search {result:?} in {}ms",
-        started.elapsed().as_millis()
-    );
-    assert!(result.is_ok());
-    assert_eq!(lock_session(&rt).controller.state(), ControllerState::Idle);
+    let driver = Arc::new(Mutex::new(native::browser::search::Chrome::headless_trial()));
+    let session = SessionRun {
+        rt: rt.clone(),
+        turn: id,
+        goal,
+        task: task.into(),
+        uninterrupted: || true,
+    };
+    session.run(driver, worker, &*cfg).await
 }

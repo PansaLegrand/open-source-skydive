@@ -64,119 +64,86 @@ fn take(s: &mut Session, id: u64, task: Option<&str>) -> Answer<Goal> {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-fn run(
-    rt: &Runtime,
-    id: u64,
-    goal: &Goal,
-    driver: &mut impl Driver,
-    uninterrupted: impl Fn() -> bool,
-) -> Answer<String> {
-    let current = || uninterrupted() && lock_session(rt).current(id);
-    let mut before = Observation::start();
-    while let Some(op) = before.next(goal) {
-        if !current() {
-            return Err(CHANGED);
-        }
-        let fresh = driver.observe(goal)?;
-        if fresh != before || !current() {
-            return Err(CHANGED);
-        }
-        let (permit, view, action) = {
-            let mut s = lock_session(rt);
-            if !s.current(id) || !uninterrupted() || !s.execution.issuing {
-                return Err(CHANGED);
-            }
-            let action = s.alloc_id();
-            s.execution.revision += 1;
-            let view = View {
-                window: before.tab,
-                revision: s.execution.revision,
-                target: before.field,
-            };
-            let ticket = s
-                .controller
-                .arm_action(action, Mode::Act, view, 1, op.clone())
-                .ok_or(STALE)?;
-            (
-                s.controller
-                    .authorize(ticket, view)
-                    .map_err(|d| d.as_str())?,
-                view,
-                action,
-            )
-        };
-        // After an uncertain dispatch, observe only. No retry and no further
-        // action after a Stop, even if a valid late receipt finally arrives.
-        let sent = driver.perform(permit, &current);
-        let observed = driver.readback(&op, &current);
-        let mut s = lock_session(rt);
-        s.execution.revision += 1;
-        let after = View {
-            revision: s.execution.revision,
-            ..view
-        };
-        let proof = observed.as_ref().ok().map(|o| u64::from(op.verified(o)));
-        let decision = s.controller.observe(action, after, proof);
-        if !s.current(id) || !uninterrupted() {
-            return Err(CHANGED);
-        }
-        if decision != Decision::Verified {
-            return Err(sent.err().or_else(|| observed.err()).unwrap_or(UNKNOWN));
-        }
-        before = observed?;
-    }
-    if before.state != Phase::Results {
-        return Err(UNKNOWN);
-    }
-    Ok(format!(
-        "Search results for “{}” are open on {}.",
-        goal.query(),
-        goal.host()
-    ))
-}
+mod conversation;
+#[cfg(any(test, target_os = "macos"))]
+pub(super) use conversation::Channel;
 
-pub(super) async fn apply(rt: Runtime, id: u64, task: Option<String>) -> Answer<String> {
-    let goal = {
-        let mut s = lock_session(&rt);
-        let goal = take(&mut s, id, task.as_deref())?;
-        s.execution.issuing = true;
-        goal
-    };
-    let guard = IssuingGuard { rt: rt.clone() };
+pub(super) async fn apply(
+    app: AppHandle,
+    rt: Runtime,
+    id: u64,
+    task: Option<String>,
+) -> Answer<String> {
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (guard, goal);
+        let _ = app;
+        take(&mut lock_session(&rt), id, task.as_deref())?;
         Err(UNAVAILABLE)
     }
     #[cfg(target_os = "macos")]
     {
-        if !native::browser::search::Chrome::installed() {
-            return Err(UNAVAILABLE);
-        }
-        let priority = native::focus::Priority::capture().map_err(|_| {
-            "Enable Input Monitoring in Settings so you can interrupt the search. Nothing opened."
-        })?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let _guard = guard;
-            let mut driver = native::browser::search::Chrome::default();
-            let start = Instant::now();
-            std::thread::sleep(Duration::from_millis(220));
-            let result = run(&rt, id, &goal, &mut driver, || {
-                start.elapsed() < Duration::from_secs(45) && priority.uninterrupted()
-            });
-            #[cfg(not(test))]
-            driver.hand_back();
-            let mut s = lock_session(&rt);
-            if !s.current(id) {
-                return Err(CHANGED);
-            }
-            s.record_tool_result(id, &result);
-            result
+        // This owner must outlive the WebView request, including Stop during dispatch.
+        tokio::spawn(async move {
+            let mut worker = pi::Bridge::new(&rt, &app, id);
+            execute(&rt, id, task, &mut worker).await
         })
         .await
         .map_err(|_| UNKNOWN)?
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) async fn execute(
+    rt: &Runtime,
+    id: u64,
+    task: Option<String>,
+    worker: &mut impl Channel,
+) -> Answer<String> {
+    let (goal, cfg) = {
+        let mut s = lock_session(rt);
+        let goal = take(&mut s, id, task.as_deref())?;
+        s.execution.issuing = true;
+        (goal, s.settings.clone())
+    };
+    let _guard = IssuingGuard { rt: rt.clone() };
+    if !native::browser::search::Chrome::installed() {
+        return Err(UNAVAILABLE);
+    }
+    let priority = native::focus::Priority::capture().map_err(|_| {
+        "Enable Input Monitoring in Settings so you can interrupt the search. Nothing opened."
+    })?;
+    let start = Instant::now();
+    tokio::time::sleep(Duration::from_millis(220)).await;
+    let driver = Arc::new(Mutex::new(native::browser::search::Chrome::default()));
+    let session = conversation::SessionRun {
+        rt: rt.clone(),
+        turn: id,
+        goal,
+        task: task.ok_or(STALE)?,
+        uninterrupted: move || {
+            start.elapsed() < Duration::from_secs(180) && priority.uninterrupted()
+        },
+    };
+    let mut result = session.run(driver.clone(), worker, &*cfg).await;
+    if result.is_err() && !priority.uninterrupted() {
+        result = Err("I stopped because you took over. Check the browser before trying again.");
+    } else if result.is_err() && start.elapsed() >= Duration::from_secs(180) {
+        result = Err("The search timed out. Check the browser before asking again.");
+    }
+    #[cfg(not(test))]
+    if let Some(tab) = Arc::into_inner(driver) {
+        tab.into_inner()
+            .unwrap_or_else(|e| e.into_inner())
+            .hand_back();
+    }
+    let mut s = lock_session(rt);
+    if !s.current(id) {
+        return Err(CHANGED);
+    }
+    s.execution.pi = None;
+    s.record_tool_result(id, &result);
+    result
+}
+
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

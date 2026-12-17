@@ -218,7 +218,7 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         launches.push(args);
         effects.push(args.id);
         const step=plans.find(p=>p.id===args.id);
-        if (step?.answer?.plan.tool?.operation==="search_site") {
+        if (step?.answer?.plan.tool?.operation==="request_search_scope") {
           assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});
           return "Search results are open.";
         }
@@ -961,6 +961,26 @@ test(journeys.piResume,{timeout:10000},async t=>{
   assert.equal(menu.profile,"progress");
   assert.deepEqual(inference,{op:"infer",after:4,checks:[]});
   assert.equal(f.starts.length+f.effects.length,0);
+
+  // Exercise the bundled browser worker. The model chooses a read before
+  // any change. The renderer relays the actual call and only its receipt.
+  const finished = Promise.withResolvers();
+  const calls = [];
+  f.pi.respond = async ({call}) => {
+    calls.push(call);
+    if (call.op === "finish") {
+      finished.resolve();
+      return {kind:"closed"};
+    }
+    if (call.op === "perform") return {kind:"tool_result",id:call.id,revision:1};
+    if (call.results.length) return {kind:"summary"};
+    return {kind:"function",id:"inspect-first",name:"observe",args:{target:"control-1"}};
+  };
+  await f.notify("pi:start",{task:"Reviewed scope",turn:6,ticket:8,functions:"browser"});
+  await finished.promise;
+  assert.deepEqual(calls.map(c=>c.op),["model","perform","model","finish"]);
+  assert.deepEqual(calls[1],{op:"perform",id:"inspect-first",name:"observe",args:{target:"control-1"}});
+  assert.deepEqual(calls[2].results,[{id:"inspect-first",revision:1}]);
 });
 
 test(journeys.piGuide,{timeout:10000},async t=>{

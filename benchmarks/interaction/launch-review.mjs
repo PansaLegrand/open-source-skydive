@@ -90,7 +90,7 @@ export async function launchReview(t, fixture) {
 
 export async function searchReview(t, fixture) {
   const task = "search sport in youtube";
-  const tool = { operation: "search_site", host: "www.youtube.com", query: "sport" };
+  const tool = { operation: "request_search_scope", host: "www.youtube.com", query: "sport" };
   for (const mode of ["cancel", "edit", "accept", "voice"]) {
     const f = await fixture(t);
     if (mode === "voice") {
@@ -103,6 +103,7 @@ export async function searchReview(t, fixture) {
     const submit = await f.button("Search once").elementHandle();
     assert.equal(await f.page.locator("#heading").textContent(), "Search www.youtube.com?");
     assert.equal(await f.page.locator("#body").textContent(), "sport");
+    assert.match(await f.page.locator("#details").textContent(), /chooses each step/);
     assert.deepEqual(f.effects, []);
     if (mode === "cancel" || mode === "edit") {
       if (mode === "edit") await f.input.fill("wait, change that");

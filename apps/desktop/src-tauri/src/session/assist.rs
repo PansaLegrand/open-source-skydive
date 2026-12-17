@@ -397,7 +397,7 @@ impl Host {
         let mut undo_after = None;
 
         let (op, bounds, caption) = match &intent {
-            WindowTool::SearchSite { .. } => {
+            WindowTool::RequestSearchScope { .. } => {
                 return Err("This request requires a separate search review.")
             }
             WindowTool::Press { element_id } => {

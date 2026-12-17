@@ -13,6 +13,8 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) mod browser;
 mod catalog;
 #[cfg(all(test, debug_assertions))]
 pub(crate) mod composition;
@@ -208,7 +210,7 @@ pub enum SourceKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WindowTool {
-    SearchSite {
+    RequestSearchScope {
         host: String,
         query: String,
     },

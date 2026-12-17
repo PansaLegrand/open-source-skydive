@@ -217,8 +217,18 @@ pub(super) async fn desktop<Op>(
     body: Value,
     offered: &[Value],
     bind: impl FnOnce(&str, &str) -> BindResult<Op>,
-    mut preview: impl FnMut(&str, &str) + Send,
+    preview: impl FnMut(&str, &str) + Send,
 ) -> Answer<Op> {
+    Ok(select(cfg, body, offered, bind, preview).await?.operation)
+}
+
+pub(super) async fn select<Op>(
+    cfg: &Settings,
+    body: Value,
+    offered: &[Value],
+    bind: impl FnOnce(&str, &str) -> BindResult<Op>,
+    mut preview: impl FnMut(&str, &str) + Send,
+) -> Answer<Function<Op>> {
     if offered.is_empty() {
         return Err(BAD);
     }
@@ -278,7 +288,7 @@ pub(super) async fn desktop<Op>(
             Outcome::Answer(_) => return Err(BAD),
         },
     };
-    Ok(f.operation)
+    Ok(f)
 }
 
 #[cfg(test)]

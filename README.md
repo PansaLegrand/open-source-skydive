@@ -63,7 +63,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
-**Search a public site on Mac.** With Chrome in Applications and Input Monitoring available, type “search sport in youtube”. Check the host and words, then choose **Search once**. Leave the pointer still while Skydive opens a separate signed-out Chrome window. It checks the search box and waits for a results page with the same query and visible links. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev5)
+**Search a public site on Mac.** With Chrome in Applications and Input Monitoring available, type “search sport in youtube”. Check the host and words, then choose **Search once**. The agent chooses each action in a separate signed-out Chrome window. It receives the latest control state and verified steps. Leave the pointer still during the task. Skydive checks the submitted query and visible results locally. Your existing tabs stay untouched. A site with no recognizable search form or a consent prompt may require you to take over. [What we tested](docs/benchmarks.md#developer-preview-073-dev6)
 
 **Direct a presentation by typing.** In the separate [presentation benchmark](benchmarks/presentation/README.md), run `npm run demo:present` with the configured Kie planner, or use the [Mac launcher](scripts/try-presentations.command). Load the synthetic brief, submit, press Escape after slide two, then try “Make the title bigger”, “A little smaller” and “Continue”. Review the result and export an editable PowerPoint file. Requests use paid text inference. The [Keynote experiment](benchmarks/presentation/README.md#keynote-experiment) runs separately against a disposable local copy. [Results and limitations](docs/benchmarks.md#continuous-presentation-work)
 
@@ -81,7 +81,7 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **Try a multi-step request.** Ask “Open my browser and find yesterday’s sales report.” If Skydive verifies one focused window, check its title and choose **Continue with labels** for guidance or **Stop here**. The next turn can point to an exposed report link. You still navigate the page. [Evidence](docs/benchmarks.md#verified-launch-continuation)
 
-**Continue with actions.** For a request like “Open my editor and widen its window”, choose **Run window steps** after launch if offered. This lets Skydive return to the verified window and use supported controls. It checks each change before asking the model for the next step. Any final focused text edit needs separate review. [Limits and checks](docs/benchmarks.md#developer-preview-073-dev5)
+**Continue with actions.** For a request like “Open my editor and widen its window”, choose **Run window steps** after launch if offered. This lets Skydive return to the verified window and use supported controls. It checks each change before asking the model for the next step. Any final focused text edit needs separate review. [Limits and checks](docs/benchmarks.md#developer-preview-073-dev6)
 
 **Try the [synthetic sales report](benchmarks/sales-report/report.jpg).** Attach the image, ask for a summary and check the numbers. Name the document and choose **Review as Word draft**. Check the text before choosing **Save document** and a folder. Creating a draft uses the answer already on screen. [Evidence](docs/benchmarks.md#visual-report-to-word)
 

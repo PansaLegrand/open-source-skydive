@@ -746,7 +746,7 @@ export function bindConsentCards(
       return showDocumentReview({ id, from: "", to: plan.body, title: plan.title });
     } else if (plan.kind === "edit_document_copy") {
       return showDocumentReview({ id, from: plan.from, to: plan.to });
-    } else if (plan.kind === "window_action" && plan.tool?.operation === "search_site") {
+    } else if (plan.kind === "window_action" && plan.tool?.operation === "request_search_scope") {
       const { host, query } = plan.tool;
       const draft = $("request").value;
       const epoch = state.epoch;
@@ -760,7 +760,7 @@ export function bindConsentCards(
       heading.textContent = "Search " + host + "?";
       body.textContent = query;
       details.textContent =
-        "This sends the words above to " + host + " in a separate, signed-out Chrome window. Your existing tabs stay untouched. No page content goes to the model.";
+        "Allow a search on " + host + " in a separate signed-out Chrome window. " + state.session.model + " chooses each step using your request, approved terms and basic control states. Up to eight more model calls. No page text or screenshots.";
       choice("Search once", () => {
         if (epoch !== state.epoch || id !== state.proposalId || id !== state.session.turn_id ||
             state.planning || state.issuing || state.busy || state.image || hasVoice() ||
