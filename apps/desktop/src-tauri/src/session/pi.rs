@@ -26,6 +26,8 @@ const LOST: &str = "The Pi worker did not complete the request. Check the build 
 pub struct Proof {
     pub(super) id: String,
     pub(super) revision: u64,
+    #[serde(default)]
+    pub(super) failed: bool,
 }
 
 #[derive(Deserialize, Debug, PartialEq)]
@@ -102,6 +104,8 @@ pub enum Reply {
     ToolResult {
         id: String,
         revision: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     Summary,
     Closed,
@@ -457,7 +461,11 @@ impl Bridge<'_> {
                     }
                     let mut offered = menu.clone().with_checks(&checks);
                     let query = if !prior.is_empty() && self.after.is_none() {
-                        offered = lock_session(rt).execution.goal.narrow(offered);
+                        let s = lock_session(rt);
+                        offered = s
+                            .execution
+                            .goal
+                            .narrow_with_window(offered, s.target.resource_window);
                         goal::prompt(task, &prior)
                     } else {
                         query

@@ -67,6 +67,7 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
         observed
     }
 
+    #[cfg(test)]
     pub async fn run<D: Driver + Send + 'static>(
         &self,
         driver: Arc<Mutex<D>>,
@@ -77,6 +78,47 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
             run: self.clone(),
             driver,
             obs: Observation::start(),
+        };
+        let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"private_window":true});
+        tools::drive(&self.task, scope, &mut resource, worker, planner).await
+    }
+
+    /// Execute the approved public search's deterministic native sub-steps
+    /// (`OpenWindow → Navigate → FillField → SubmitForm`) with a separate
+    /// single-use controller permit, takeover check, and independent readback
+    /// for every step, then hand the verified `Results` state to Pi so it can
+    /// resume the parent goal or answer without 4 redundant 1-option LLM turns.
+    pub async fn run_direct<D: Driver + Send + 'static>(
+        &self,
+        driver: Arc<Mutex<D>>,
+        worker: &mut impl Channel,
+        planner: &impl Planner,
+    ) -> Answer<tools::Report> {
+        let native = self.clone();
+        let device = driver.clone();
+        let obs = tokio::task::spawn_blocking(move || {
+            let mut obs = Observation::start();
+            for action in [
+                Action::OpenWindow,
+                Action::Navigate,
+                Action::FillField,
+                Action::SubmitForm,
+            ] {
+                if !native.current() {
+                    return Err(CHANGED);
+                }
+                let op = action.bind(&obs, &native.goal).ok_or(STALE)?;
+                let mut d = device.lock().map_err(|_| UNKNOWN)?;
+                obs = native.issue(&mut *d, op)?;
+            }
+            Ok(obs)
+        })
+        .await
+        .map_err(|_| UNKNOWN)??;
+        let mut resource = Tab {
+            run: self.clone(),
+            driver,
+            obs,
         };
         let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"private_window":true});
         tools::drive(&self.task, scope, &mut resource, worker, planner).await

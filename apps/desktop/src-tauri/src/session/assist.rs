@@ -408,21 +408,20 @@ impl Host {
         };
         let mut undo_after = None;
 
-        let (op, bounds, caption) = match &intent {
+        let prepared: Answer<(SemanticOp, Rect, String)> = match &intent {
             WindowTool::RequestSearchScope { .. } => {
-                return Err("This request requires a separate search review.")
+                Err("This request requires a separate search review.")
             }
-            WindowTool::Press { element_id } => {
-                let target_el = native::press::read(&w, element_id)?;
-                let caption = format!("Click {}", target_el.label);
-                let bounds = target_el.bounds;
-                (SemanticOp::Press(target_el), bounds, caption)
-            }
+            WindowTool::Press { element_id } => native::press::read(&w, element_id).map(|el| {
+                let caption = format!("Click {}", el.label);
+                let bounds = el.bounds;
+                (SemanticOp::Press(el), bounds, caption)
+            }),
             WindowTool::EditText {
                 element_id,
                 mode,
                 text,
-            } => {
+            } => (|| {
                 let edit = if *mode == native::buffer::Mode::ReviseLast {
                     let Some(Inverse::Text(last)) = lock_session(&self.rt).reviews.undo.clone()
                     else {
@@ -441,25 +440,26 @@ impl Host {
                     native::buffer::Mode::ReviseLast => "Replace the last edit with",
                     native::buffer::Mode::ReplaceSelection => "Replace selection with",
                 };
-                (
+                Ok((
                     SemanticOp::Edit(edit),
                     bounds,
                     format!("{action} {} characters", text.chars().count()),
-                )
-            }
+                ))
+            })(),
             WindowTool::ScrollDown { element_id } | WindowTool::ScrollUp { element_id } => {
                 let down = matches!(intent, WindowTool::ScrollDown { .. });
-                let scroll = native::Scroll::read(&w, element_id, down)?;
-                scroll_preview(scroll)
+                native::Scroll::read(&w, element_id, down).map(scroll_preview)
             }
-            WindowTool::SelectRow { element_id } => prepare_row(
-                &w,
-                previous.as_ref(),
-                element_id,
-                &native::visible_rows(&w)?,
-                native::row_target,
-            )?,
-            WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id } => {
+            WindowTool::SelectRow { element_id } => (|| {
+                prepare_row(
+                    &w,
+                    previous.as_ref(),
+                    element_id,
+                    &native::visible_rows(&w)?,
+                    native::row_target,
+                )
+            })(),
+            WindowTool::Toggle { element_id } | WindowTool::SelectTab { element_id } => (|| {
                 let kind = if matches!(intent, WindowTool::Toggle { .. }) {
                     ControlKind::Toggle
                 } else {
@@ -509,7 +509,7 @@ impl Host {
                     },
                     el.label
                 );
-                (
+                Ok((
                     SemanticOp::InvokeElement {
                         element_id: el.id,
                         role: el.role,
@@ -519,19 +519,20 @@ impl Host {
                     },
                     el.bounds,
                     caption,
-                )
-            }
-            WindowTool::Undo => {
+                ))
+            })(
+            ),
+            WindowTool::Undo => (|| {
                 let saved = lock_session(&self.rt).reviews.undo.clone();
                 match saved {
                     Some(Inverse::Text(edit)) => {
                         edit.check(&w)?;
                         let bounds = edit.bounds();
-                        (
+                        Ok((
                             SemanticOp::Edit(edit),
                             bounds,
                             "Undo verified editor change".to_owned(),
-                        )
+                        ))
                     }
                     Some(Inverse::Toggle {
                         before,
@@ -553,7 +554,7 @@ impl Host {
                             return Err("The control changed after the toggle. Undo refused.");
                         }
                         let caption = format!("Undo toggle {label}");
-                        (
+                        Ok((
                             SemanticOp::InvokeElement {
                                 element_id,
                                 role,
@@ -563,19 +564,38 @@ impl Host {
                             },
                             bounds,
                             caption,
-                        )
+                        ))
                     }
-                    other => prepare_resize(&w, &intent, other.as_ref(), &mut undo_after)?,
+                    other => prepare_resize(&w, &intent, other.as_ref(), &mut undo_after),
                 }
-            }
+            })(),
             WindowTool::Wider { .. } | WindowTool::Narrower { .. } | WindowTool::UndoResize => {
                 prepare_resize(
                     &w,
                     &intent,
                     lock_session(&self.rt).reviews.undo.as_ref(),
                     &mut undo_after,
-                )?
+                )
             }
+        };
+        let (op, bounds, caption) = match prepared {
+            Ok(ready) => ready,
+            Err(reason)
+                if matches!(reason, CONTROL_MISSING | NO_MATCH)
+                    && safe()
+                    && follow_up.is_some() =>
+            {
+                if let Some(task) = follow_up {
+                    let mut s = lock_session(&self.rt);
+                    if s.advance_recoverable(self.token, task, &intent, reason) {
+                        return Ok(
+                            "Control changed before action; re-checking updated window.".into()
+                        );
+                    }
+                }
+                return Err(reason);
+            }
+            Err(reason) => return Err(reason),
         };
         if !safe() {
             return Err(STOPPED);

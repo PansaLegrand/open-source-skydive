@@ -17,7 +17,7 @@ struct Return {
 }
 impl Goal {
     #[cfg(all(test, debug_assertions))]
-    pub(super) fn for_test(completed: Vec<Value>) -> Self {
+    pub(in crate::session) fn for_test(completed: Vec<Value>) -> Self {
         Self {
             completed,
             pending: None,
@@ -33,12 +33,22 @@ impl Goal {
     pub(super) fn room(&self) -> bool {
         self.completed.len() + 1 < MAX_SCOPES && self.pending.is_none()
     }
+    #[cfg(test)]
     pub(in crate::session) fn narrow(&self, menu: agent::Menu) -> agent::Menu {
+        self.narrow_with_window(menu, false)
+    }
+    pub(in crate::session) fn narrow_with_window(
+        &self,
+        menu: agent::Menu,
+        has_resource_window: bool,
+    ) -> agent::Menu {
         if self.completed.is_empty() {
             return menu;
         }
-        // An agent returning from a resource has no new foreground grant.
-        // Only replies, local drafts or an explicit new review can follow.
+        // An agent returning from a resource has no unrelated foreground grant.
+        // If this turn just opened and verified a resource window (e.g. a search
+        // results window), allow in-window actions on that window alongside
+        // replies, local drafts, and explicit new reviews.
         menu.restrict_to(|name| {
             matches!(
                 name,
@@ -49,7 +59,8 @@ impl Goal {
                     | "write_document"
                     | "edit_document_copy"
                     | "move_files"
-            )
+            ) || (has_resource_window
+                && matches!(name, "window_action" | "window_step" | "guide_element"))
         })
     }
     pub(in crate::session) fn accepts(&self, plan: &Plan) -> bool {
@@ -75,7 +86,7 @@ impl Goal {
         })
     }
 }
-pub(super) fn prompt(task: &str, completed: &[Value]) -> String {
+pub(in crate::session) fn prompt(task: &str, completed: &[Value]) -> String {
     json!({"user_request":task,"verified_tool_results":completed,
         "instruction":"Assess the original goal against verified results. Respond in the user's language if done. If work remains, use an eligible capability for the next outstanding objective. A completed result is not permission to repeat it. Do not infer missing permissions or inspect private content."}).to_string()
 }
@@ -205,8 +216,23 @@ mod tests {
                 assert!(!menu.contains(&Plan::OpenApp {
                     app: "Elsewhere".into()
                 }));
+                assert!(!menu.contains(&Plan::WindowAction {
+                    tool: agent::WindowTool::Press {
+                        element_id: "ax:link".into(),
+                    }
+                }));
                 assert!(menu.contains(&Plan::DraftMessage {
                     text: "next".into()
+                }));
+                let with_win =
+                    goal.narrow_with_window(agent::Menu::reference(agent::Profile::Task), true);
+                assert!(!with_win.contains(&Plan::OpenApp {
+                    app: "Elsewhere".into()
+                }));
+                assert!(with_win.contains(&Plan::WindowAction {
+                    tool: agent::WindowTool::Press {
+                        element_id: "ax:link".into(),
+                    }
                 }));
             }
             assert!(s.take_goal(turn, "original").is_err());

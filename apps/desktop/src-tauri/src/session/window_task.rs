@@ -27,6 +27,8 @@ pub(crate) struct Task {
     verified: Vec<(WindowTool, String)>,
     // Native evidence only. A model never supplies a scroll position.
     scroll: Option<Box<(WindowInfo, native::Scroll)>>,
+    missed: u8,
+    last_miss: Option<String>,
     terminal: bool,
     pub(super) paused: Option<pi::Paused>,
 }
@@ -60,6 +62,8 @@ impl Task {
             last_effect: None,
             verified: vec![],
             scroll: None,
+            missed: 0,
+            last_miss: None,
             terminal: false,
             paused: None,
         })
@@ -180,7 +184,24 @@ impl Task {
             ""
         };
         let remaining = LIMIT.saturating_sub(self.verified.len());
-        format!("VERIFIED_STEPS {}\nOriginal request: {}\nRemaining action budget: {remaining}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.",json!(results),self.goal)
+        let miss = self
+            .last_miss
+            .as_deref()
+            .map(|m| format!("\nPrior attempt notice: {m}"))
+            .unwrap_or_default();
+        format!("VERIFIED_STEPS {}\nOriginal request: {}\nRemaining action budget: {remaining}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal)
+    }
+    /// Update the tracked window metadata after a verified in-window navigation
+    /// (such as clicking a link in a browser) while keeping `(id, pid, app_name)`
+    /// invariant and refusing sensitive/private titles.
+    pub(super) fn update_window(&mut self, fresh: WindowInfo) {
+        if Scope::from(&fresh) == Scope::from(&self.window)
+            && fresh.app_name == self.window.app_name
+            && !fresh.title.trim().is_empty()
+            && !native::privacy::sensitive(&fresh.title)
+        {
+            self.window = fresh;
+        }
     }
     pub(super) fn has_room(&self) -> bool {
         self.verified.len() + 1 < LIMIT
@@ -331,12 +352,46 @@ impl Session {
             && self.execution.window_task.is_none()
         {
             task.last_effect = Some(Instant::now());
+            task.last_miss = None;
             task.verified.push((tool, message.to_owned()));
             self.execution.window_task = Some(Progress::Ready {
                 turn,
                 task,
                 until: Instant::now() + Duration::from_secs(30),
             });
+        }
+    }
+
+    /// Park a bounded single-retry self-correction step ONLY when a control
+    /// disappeared before any permit was armed (controller still Idle, no Stop
+    /// or takeover, same approved window).
+    pub(super) fn advance_recoverable(
+        &mut self,
+        turn: u64,
+        mut task: Task,
+        tool: &WindowTool,
+        reason: &str,
+    ) -> bool {
+        if task.more_steps()
+            && task.missed < 1
+            && self.current(turn)
+            && self.scope() == Some(Scope::from(&task.window))
+            && self.controller.state() == ControllerState::Idle
+            && self.execution.window_task.is_none()
+        {
+            task.missed += 1;
+            task.last_effect = Some(Instant::now());
+            task.last_miss = Some(format!(
+                "Step {tool:?} did not run before dispatch ({reason}). Inspect the fresh controls and pick a valid current control or explain."
+            ));
+            self.execution.window_task = Some(Progress::Ready {
+                turn,
+                task,
+                until: Instant::now() + Duration::from_secs(30),
+            });
+            true
+        } else {
+            false
         }
     }
 
@@ -601,5 +656,43 @@ mod tests {
             .allow(&Plan::WindowStep { tool: last.clone() })
             .is_err());
         assert!(next.allow(&Plan::WindowAction { tool: last }).is_ok());
+
+        // Navigation title evolution keeps the same window identity and rejects sensitive titles.
+        caps.accessibility = true;
+        let navigated = WindowInfo {
+            title: "Red Bull Cliff Diving - YouTube".into(),
+            ..w.clone()
+        };
+        next.update_window(navigated.clone());
+        assert!(next.check_window(&navigated, &caps).is_ok());
+        next.update_window(WindowInfo {
+            title: "Sign in - Bank Password".into(),
+            ..w.clone()
+        });
+        assert_eq!(next.window.title, navigated.title);
+
+        // Clean pre-dispatch miss parks at most one self-correction retry.
+        let mut s = Session::new();
+        let turn = s.begin_turn().unwrap();
+        s.target.selected_window = Some(Scope::from(&navigated));
+        let retry_task = Task::new("Open the Red Bull video", &navigated, None).unwrap();
+        let press = WindowTool::Press {
+            element_id: "ax:stale".into(),
+        };
+        assert!(s.advance_recoverable(
+            turn,
+            retry_task,
+            &press,
+            "The observed control is no longer available."
+        ));
+        let resumed = s.take_next(turn, "Open the Red Bull video").unwrap();
+        assert!(resumed.prompt().contains("Prior attempt notice:"));
+        // A second miss on the same task is bounded and refused.
+        assert!(!s.advance_recoverable(
+            turn,
+            resumed,
+            &press,
+            "The observed control is no longer available."
+        ));
     }
 }

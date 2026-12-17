@@ -136,7 +136,7 @@ pub(super) async fn execute(
         task,
         uninterrupted: move || guard.clear(start.elapsed(), || priority.check_input()),
     };
-    let mut result = session.run(driver.clone(), worker, &*cfg).await;
+    let mut result = session.run_direct(driver.clone(), worker, &*cfg).await;
     // Never sample input after an error and overwrite it with a later event.
     // An uncertain controller receipt always takes precedence.
     if result.is_err() && lock_session(rt).controller.state() == ControllerState::Idle {
@@ -189,9 +189,11 @@ pub(super) async fn execute(
     s.execution.pi = None;
     if let Some(obs) = attached_obs {
         s.execution.revision = s.execution.revision.max(obs.revision);
+        s.target = Default::default();
         s.target.selected_window = Some(Scope::from(&obs.window));
         s.target.last_window_bounds = Some(obs.window.bounds);
         s.target.last_observation = Some(obs);
+        s.target.resource_window = true;
     }
     s.record_tool_result(id, &result.as_ref().map(|r| r.text.clone()).map_err(|e| *e));
     result

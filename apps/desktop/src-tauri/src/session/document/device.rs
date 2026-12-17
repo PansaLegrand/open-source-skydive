@@ -129,6 +129,26 @@ impl Device for Editor {
     }
 }
 
+impl Editor {
+    /// Execute deterministic single-option native sub-steps (activate, dismiss
+    /// safe startup panel, create blank, fill approved body) without wasting
+    /// sequential 1-option LLM turns. Every step still mints its own single-use
+    /// controller permit, checks physical takeover/Stop, and verifies readback.
+    async fn run_deterministic(&mut self) -> Answer<()> {
+        for _ in 0..5 {
+            if !self.current() {
+                return Err(STALE);
+            }
+            let snap = self.snapshot();
+            if snap.state != crate::agent::toolbox::State::Working || snap.tools.len() != 1 {
+                break;
+            }
+            self.perform(snap.tools[0]).await?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) async fn execute(
     app: &AppHandle,
     rt: &Runtime,
@@ -159,7 +179,10 @@ pub(super) async fn execute(
     };
     tokio::time::sleep(Duration::from_millis(250)).await;
     let scope = json!({"editor":name,"create":"one new unsaved editable document","insert_approved_text":body.is_some()});
-    let result = pi::tools::drive(&request, scope, &mut editor, &mut worker, &*cfg).await;
+    let result = match editor.run_deterministic().await {
+        Ok(()) => pi::tools::drive(&request, scope, &mut editor, &mut worker, &*cfg).await,
+        Err(reason) => Err(reason),
+    };
     drop(guard);
     let mut s = lock_session(rt);
     if !s.current(turn) {

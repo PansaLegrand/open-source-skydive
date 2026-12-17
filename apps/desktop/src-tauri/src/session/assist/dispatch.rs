@@ -175,15 +175,18 @@ impl Step {
                 if !s.current(token) || !target.current(&s) || !active() {
                     return Err("Interrupted after dispatch. Inspect the original window before continuing.");
                 }
-                if let Some(fresh) = refreshed_window {
+                if let Some(fresh) = refreshed_window
+                    .as_ref()
+                    .filter(|w| !native::privacy::sensitive(&w.title))
+                {
                     s.target.last_window_bounds = Some(fresh.bounds);
                     if let Some(obs) = s
                         .target
                         .last_observation
                         .as_mut()
-                        .filter(|o| Scope::from(&o.window) == Scope::from(&fresh))
+                        .filter(|o| Scope::from(&o.window) == Scope::from(fresh))
                     {
-                        obs.window = fresh;
+                        obs.window = fresh.clone();
                         obs.elements.clear();
                     }
                 }
@@ -205,6 +208,11 @@ impl Step {
                     ));
                 }
                 if let Some(mut task) = follow_up.filter(|task| task.more_steps() && safe()) {
+                    if matches!(intent, WindowTool::Press { .. }) {
+                        if let Some(fresh) = refreshed_window {
+                            task.update_window(fresh);
+                        }
+                    }
                     task.remember_scroll(scroll, position);
                     s.advance_verified(token, task, intent, decision, &receipt);
                 }

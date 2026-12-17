@@ -162,6 +162,7 @@ pub(super) fn finish(
             s.target.last_window_bounds = Some(obs.window.bounds);
             s.target.last_observation = Some(obs);
         }
+        s.target.resource_window = false;
         let (marks, tracked_region) = build_marks(
             &plan,
             s.target.last_observation.as_ref(),

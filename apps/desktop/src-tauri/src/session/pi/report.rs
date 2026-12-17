@@ -156,8 +156,13 @@ pub(super) async fn run(
                 proofs.push(Proof {
                     id: id.clone(),
                     revision,
+                    failed: false,
                 });
-                Reply::ToolResult { id, revision }
+                Reply::ToolResult {
+                    id,
+                    revision,
+                    failed: false,
+                }
             }
             Call::Finish { decision } if decision == "answer" && captured && pending.is_none() => {
                 let text = summary.ok_or(STALE)?;

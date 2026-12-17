@@ -481,3 +481,31 @@ test("Stop, an invalid grant or a missing receipt cannot cause a fallback action
     assert.equal(calls.filter(op=>op==="perform").length,mode==="lost"?1:0);
   }
 });
+
+test("recoverable native tool diagnostics return to Pi for self-correction without bypassing receipt checks", async () => {
+  const calls = [];
+  const replies = [
+    { kind: "function", id: "try-1", name: "click_element", args: { element_id: "stale-link" } },
+    { kind: "tool_result", id: "try-1", revision: 2, failed: true },
+    { kind: "function", id: "try-2", name: "click_element", args: { element_id: "fresh-link" } },
+    { kind: "tool_result", id: "try-2", revision: 3 },
+    { kind: "summary" },
+    { kind: "closed" },
+  ];
+  await runFunctions(
+    "Open the Red Bull video.",
+    async (call) => {
+      calls.push(call);
+      return replies.shift();
+    },
+    new AbortController().signal,
+  );
+  assert.equal(replies.length, 0);
+  const modelCalls = calls.filter((c) => c.op === "model");
+  assert.deepEqual(modelCalls[1].results, [{ id: "try-1", revision: 2, failed: true }]);
+  assert.deepEqual(modelCalls[2].results, [
+    { id: "try-1", revision: 2, failed: true },
+    { id: "try-2", revision: 3 },
+  ]);
+  assert.equal(calls.at(-1).op, "finish");
+});

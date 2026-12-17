@@ -157,3 +157,129 @@ fn a_model_cannot_mark_work_complete_or_continue_with_missing_evidence() {
         assert!(view.synthetic("answer", 1).is_ok());
     }
 }
+
+#[tokio::test]
+async fn recoverable_tool_failure_returns_fresh_observation_and_bounds_retries() {
+    struct SelfCorrectingDevice {
+        attempts: usize,
+        recovered: usize,
+        always_fail: bool,
+    }
+    impl Device for SelfCorrectingDevice {
+        fn current(&self) -> bool {
+            true
+        }
+        fn snapshot(&self) -> Snapshot {
+            if !self.always_fail && self.attempts >= 2 {
+                Snapshot::verified(json!({"done":true,"attempts":self.attempts}))
+            } else {
+                Snapshot::working(
+                    json!({"attempts":self.attempts,"recovered":self.recovered}),
+                    vec![Verb::Observe],
+                )
+            }
+        }
+        async fn perform(&mut self, _verb: Verb) -> Answer<()> {
+            self.attempts += 1;
+            if self.always_fail || self.attempts == 1 {
+                Err("Control changed before action.")
+            } else {
+                Ok(())
+            }
+        }
+        fn recover(&mut self, _reason: &'static str) -> bool {
+            self.recovered += 1;
+            true
+        }
+    }
+    struct DummyWorker {
+        proofs: Vec<Proof>,
+    }
+    impl Channel for DummyWorker {
+        async fn request(&mut self, r: Option<Reply>) -> Answer<Call> {
+            match r {
+                None => Ok(Call::Model { results: vec![] }),
+                Some(Reply::Function { id, name, args }) => Ok(Call::Perform { id, name, args }),
+                Some(Reply::ToolResult {
+                    id,
+                    revision,
+                    failed,
+                }) => {
+                    self.proofs.push(Proof {
+                        id,
+                        revision,
+                        failed,
+                    });
+                    let results = self
+                        .proofs
+                        .iter()
+                        .map(|p| Proof {
+                            id: p.id.clone(),
+                            revision: p.revision,
+                            failed: p.failed,
+                        })
+                        .collect();
+                    Ok(Call::Model { results })
+                }
+                Some(Reply::Summary) => Ok(Call::Finish {
+                    decision: "answer".into(),
+                }),
+                _ => Err("bad reply"),
+            }
+        }
+        fn close(&mut self) -> Answer<()> {
+            Ok(())
+        }
+    }
+    struct RetryPlanner;
+    impl Planner for RetryPlanner {
+        async fn decide(&self, view: ModelView<'_>) -> Answer<agent::functions::Function<Choice>> {
+            let n = view.receipts.len();
+            if view.snapshot.state == Status::Verified {
+                view.synthetic("answer", n)
+            } else {
+                view.synthetic("observe", n)
+            }
+        }
+    }
+
+    // 1st attempt fails recoverably -> model sees diagnostic and succeeds on 2nd attempt.
+    let mut ok_dev = SelfCorrectingDevice {
+        attempts: 0,
+        recovered: 0,
+        always_fail: false,
+    };
+    let mut worker = DummyWorker { proofs: vec![] };
+    let report = drive(
+        "self-correct",
+        json!({}),
+        &mut ok_dev,
+        &mut worker,
+        &RetryPlanner,
+    )
+    .await
+    .unwrap();
+    assert!(report.verified);
+    assert_eq!(ok_dev.attempts, 2);
+    assert_eq!(ok_dev.recovered, 1);
+    assert!(worker.proofs[0].failed && !worker.proofs[1].failed);
+
+    // Persistent failures stop cleanly after the 2-error bound (3rd failure aborts).
+    let mut fail_dev = SelfCorrectingDevice {
+        attempts: 0,
+        recovered: 0,
+        always_fail: true,
+    };
+    let mut fail_worker = DummyWorker { proofs: vec![] };
+    assert!(drive(
+        "bounded",
+        json!({}),
+        &mut fail_dev,
+        &mut fail_worker,
+        &RetryPlanner
+    )
+    .await
+    .is_err());
+    assert_eq!(fail_dev.attempts, 3);
+    assert_eq!(fail_dev.recovered, 2);
+}

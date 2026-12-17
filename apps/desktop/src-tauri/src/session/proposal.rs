@@ -340,10 +340,26 @@ pub async fn propose(
             (Default::default(), None)
         };
         let id = s.begin_turn()?;
+        let keep_resource = resume_goal.is_some() && s.target.resource_window;
         if resume_goal.is_some() {
-            // A receipt is not an observation grant. Discard any unrelated
-            // selection, capture or suggestions before a cross-scope replan.
+            // A receipt is not an observation grant for an unrelated prior
+            // window. Preserve only the newly opened resource window attached
+            // by this turn (e.g. a verified search results window).
+            let saved = keep_resource
+                .then(|| {
+                    s.target
+                        .selected_window
+                        .zip(s.target.last_observation.clone())
+                        .zip(s.target.last_window_bounds)
+                })
+                .flatten();
             s.target = Default::default();
+            if let Some(((scope, obs), bounds)) = saved {
+                s.target.selected_window = Some(scope);
+                s.target.last_observation = Some(obs);
+                s.target.last_window_bounds = Some(bounds);
+                s.target.resource_window = true;
+            }
             s.reviews.undo = None;
         }
         s.execution.goal = goal;
@@ -373,7 +389,7 @@ pub async fn propose(
         } else {
             s.history.clone()
         };
-        let selected_window = if resume_goal.is_some() {
+        let selected_window = if resume_goal.is_some() && !keep_resource {
             None
         } else if let Some(w) = resumed.as_ref() {
             Some(Scope::from(w))

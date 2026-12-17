@@ -273,14 +273,23 @@ impl Channel for WorkerDouble {
                 }
                 Ok(Call::Perform { id, name, args })
             }
-            Some(Reply::ToolResult { id, revision }) => {
-                self.proofs.push(pi::Proof { id, revision });
+            Some(Reply::ToolResult {
+                id,
+                revision,
+                failed,
+            }) => {
+                self.proofs.push(pi::Proof {
+                    id,
+                    revision,
+                    failed,
+                });
                 let results = self
                     .proofs
                     .iter()
                     .map(|p| pi::Proof {
                         id: p.id.clone(),
                         revision: p.revision + u64::from(self.fault == Fault::LostProof),
+                        failed: p.failed,
                     })
                     .collect();
                 Ok(Call::Model { results })
@@ -434,7 +443,7 @@ pub(in crate::session) async fn headless(
         task: task.into(),
         uninterrupted: || true,
     };
-    session.run(driver, worker, &*cfg).await
+    session.run_direct(driver, worker, &*cfg).await
 }
 
 #[test]
@@ -619,5 +628,157 @@ fn live_follow_up_opens_matching_link_instead_of_re_searching() {
             } if element_id == "ax:redbull02"
         ),
         "Expected Press on Red Bull link instead of re-searching, got: {plan:?}"
+    );
+}
+
+#[tokio::test]
+async fn direct_search_issues_four_permits_and_fails_closed_on_every_fault() {
+    use Action::*;
+    use Fault::*;
+    let full = [OpenWindow, Navigate, FillField, SubmitForm];
+    for (fault, expected, success) in [
+        (None, full.as_slice(), true),
+        (Stale, &full[..2], false),
+        (Late, &full[..3], false),
+        (Missing, full.as_slice(), false),
+        (OtherTab, &full[..2], false),
+        (ChangedDocument, full.as_slice(), false),
+        (Takeover, &[], false),
+    ] {
+        let rt = build_runtime();
+        let turn = lock_session(&rt).begin_turn().unwrap();
+        lock_session(&rt).execution.issuing = true;
+        let driver = Arc::new(Mutex::new(Fake {
+            rt: rt.clone(),
+            fault,
+            observed: Observation::start(),
+            log: vec![],
+        }));
+        let mut worker = WorkerDouble {
+            fault,
+            proofs: vec![],
+        };
+        let takeover = Arc::new(std::sync::atomic::AtomicBool::new(fault == Takeover));
+        let model = ModelDouble {
+            calls: &[],
+            fault,
+            takeover: takeover.clone(),
+            rt: rt.clone(),
+        };
+        let session = SessionRun {
+            rt: rt.clone(),
+            turn,
+            task: TASK.into(),
+            goal: Goal::new("www.youtube.com", "sport").unwrap(),
+            uninterrupted: move || !takeover.load(std::sync::atomic::Ordering::SeqCst),
+        };
+        let result = session
+            .run_direct(driver.clone(), &mut worker, &model)
+            .await;
+        assert_eq!(
+            result.as_ref().is_ok_and(|r| r.verified),
+            success,
+            "fault result={result:?}"
+        );
+        assert_eq!(driver.lock().unwrap().log, expected);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "Paid synthetic text on configured development account. No window access."]
+fn live_compound_search_resumes_into_red_bull_link_press() {
+    let mut ctx = agent::DesktopContext {
+        platform: "macos",
+        ..Default::default()
+    };
+    ctx.catalog.apps = vec!["Google Chrome".into()];
+    ctx.catalog.default_browser = Some("Google Chrome".into());
+    let obs = WindowObservation {
+        window: WindowInfo {
+            id: 77,
+            pid: 999,
+            app_name: "Google Chrome".into(),
+            title: "sport - YouTube".into(),
+            bounds: Rect {
+                x: 0.,
+                y: 0.,
+                width: 1280.,
+                height: 800.,
+            },
+            is_focused: true,
+        },
+        revision: 4,
+        captured_at_ms: 0,
+        elements: vec![
+            native::UiElement {
+                id: "ax:espn01".into(),
+                role: "AXLink".into(),
+                label: "Top 10 Sports Highlights Today".into(),
+                value: None,
+                bounds: Rect {
+                    x: 120.,
+                    y: 220.,
+                    width: 520.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:redbull02".into(),
+                role: "AXLink".into(),
+                label: "Red Bull Cliff Diving World Series 2026 Highlights".into(),
+                value: None,
+                bounds: Rect {
+                    x: 120.,
+                    y: 320.,
+                    width: 520.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+        ],
+        cursor: None,
+        semantic_available: true,
+    };
+    let completed = vec![serde_json::json!({
+        "scope": {"host": "youtube.com", "approved_query": "sport", "private_window": true},
+        "verified": {"new_results_page": true, "query_matches": true, "visible_result_links": true}
+    })];
+    let goal = pi::goal::Goal::for_test(completed.clone());
+    let menu = goal.narrow_with_window(agent::Menu::reference(agent::Profile::Task), true);
+    let query = pi::goal::prompt(
+        "search sport on youtube and open the red bull one",
+        &completed,
+    );
+    let cfg = Settings::from_env();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            &query,
+            &[],
+            &ctx,
+            Some(&obs),
+            None,
+            menu,
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!("live compound resume plan: {plan:?}");
+    assert!(
+        matches!(
+            plan,
+            Plan::WindowAction {
+                tool: agent::WindowTool::Press { ref element_id }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::Press { ref element_id }
+            } if element_id == "ax:redbull02"
+        ),
+        "Expected resumed compound goal to press Red Bull link, got: {plan:?}"
     );
 }

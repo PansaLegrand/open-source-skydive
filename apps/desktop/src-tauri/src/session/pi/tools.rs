@@ -8,6 +8,7 @@ use agent::{
 use serde_json::{json, Value};
 
 pub(in crate::session) const LIMIT: usize = 8;
+const MAX_RECOVERABLE_ERRORS: u8 = 2;
 const INVALID: &str = "Invalid or expired tool receipt. Execution stopped.";
 pub(in crate::session) trait Channel {
     async fn request(&mut self, reply: Option<Reply>) -> Answer<Call>;
@@ -40,6 +41,12 @@ pub(in crate::session) trait Device {
     fn current(&self) -> bool;
     fn snapshot(&self) -> Snapshot;
     async fn perform(&mut self, verb: Verb) -> Answer<()>;
+    /// Called only when `perform` fails cleanly while the turn is still current.
+    /// Return `true` only if no unverified side effect occurred and `snapshot()`
+    /// now reflects a fresh, safe state for the model to adapt from.
+    fn recover(&mut self, _reason: &'static str) -> bool {
+        false
+    }
 }
 #[derive(Serialize, Debug)]
 pub(crate) struct Report {
@@ -72,6 +79,7 @@ pub(in crate::session) async fn drive(
     let mut proofs = Vec::<Proof>::new();
     let mut receipts = Vec::new();
     let mut reply = None;
+    let mut failures: u8 = 0;
     let prior = worker.completed();
     loop {
         if !device.current() {
@@ -148,20 +156,56 @@ pub(in crate::session) async fn drive(
         {
             return Err(INVALID);
         }
-        device.perform(verb).await?;
+        let failed_reason = match device.perform(verb).await {
+            Ok(()) => None,
+            Err(reason)
+                if device.current()
+                    && failures < MAX_RECOVERABLE_ERRORS
+                    && device.recover(reason) =>
+            {
+                failures += 1;
+                Some(reason)
+            }
+            Err(reason) => return Err(reason),
+        };
         if !device.current() {
             return Err(STALE);
         }
         let revision = proofs.len() as u64 + 1;
         let after = device.snapshot();
-        receipts.push(
-            json!({"action":verb,"observed":after.facts,"state":after.state,"revision":revision}),
-        );
-        proofs.push(Proof {
-            id: f.id.clone(),
-            revision,
-        });
-        reply = Some(Reply::ToolResult { id: f.id, revision });
+        if let Some(reason) = failed_reason {
+            receipts.push(json!({
+                "action": verb,
+                "failed": reason,
+                "observed": after.facts,
+                "state": after.state,
+                "revision": revision
+            }));
+            proofs.push(Proof {
+                id: f.id.clone(),
+                revision,
+                failed: true,
+            });
+            reply = Some(Reply::ToolResult {
+                id: f.id,
+                revision,
+                failed: true,
+            });
+        } else {
+            receipts.push(
+                json!({"action":verb,"observed":after.facts,"state":after.state,"revision":revision}),
+            );
+            proofs.push(Proof {
+                id: f.id.clone(),
+                revision,
+                failed: false,
+            });
+            reply = Some(Reply::ToolResult {
+                id: f.id,
+                revision,
+                failed: false,
+            });
+        }
     }
 }
 

@@ -182,6 +182,7 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
                         s.target.selected_window = Some(Scope::from(&obs.window));
                         s.target.last_window_bounds = Some(obs.window.bounds);
                         s.target.last_observation = Some(obs);
+                        s.target.resource_window = true;
                     }
                 }
             }

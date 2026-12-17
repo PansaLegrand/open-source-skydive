@@ -66,7 +66,12 @@ export function toolRuntime(ask, registrations = capabilities.tools) {
       )
         throw Error("Missing native receipt");
       // Keep raw page content and captured pixels on the host.
-      const details = { id, revision: observed.revision };
+      // A verified native diagnostic (failed: true) returns to the model with a
+      // fresh observation instead of crashing the turn on first error.
+      const details =
+        observed.failed === true
+          ? { id, revision: observed.revision, failed: true }
+          : { id, revision: observed.revision };
       return { content: [text(JSON.stringify(details))], details };
     },
   }));
