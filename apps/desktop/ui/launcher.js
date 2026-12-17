@@ -280,7 +280,7 @@ function renderCapabilities() {
   for (const [label, ok] of pills) {
     const span = document.createElement("span");
     span.className = "cap " + (ok ? "ok" : "off");
-    span.textContent = label;
+    span.textContent = label + (ok ? " · on" : " · off");
     span.title = ok ? `${label} available` : `${label} unavailable or not granted`;
     el.append(span);
   }
@@ -368,7 +368,7 @@ function renderStatus() {
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
   $("sharing").hidden =
-    ["window", "launch", "continuation", "excerpt"].includes(state.scopeReview) ||
+    ["window", "launch", "continuation", "excerpt", "editor_access"].includes(state.scopeReview) ||
     state.session.private ||
     !state.session.planner_connected ||
     (hasVoice() && !state.planning && !!state.speechReview);

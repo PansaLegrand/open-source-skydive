@@ -2,6 +2,14 @@
 
 The practice baseline dates to 15 December 2026. Later tests identify the input, environment and result separately. We have no OSWorld score.
 
+## Developer preview 0.7.3-dev.8
+
+**17 December 2026 · Mac · M1 / B10.** The running dev.7 preview showed Controls and Global stop unavailable in its own diagnostics. Previously the driver returned no preparation result and the launcher displayed a fixed offer to open the app with a Word suggestion. The [readiness checks](../crates/computer-use/src/editor/readiness.rs) now preserve the reason. The [recovery card](../apps/desktop/ui/editor-recovery.js) keeps the original model proposal separate from the user's permission decisions.
+
+Three Kie Responses calls with synthetic Mac inventory returned the expected first decision. “open a new document on pages” and “open a new doc in pages” each produced a blank `create_document` proposal for Pages (1,530 and 1,594 tokens). “How do I open a new document on Pages?” returned an answer (1,569 tokens). All three first attempts completed. Cost was unavailable. These were text-only probes with no document effects.
+
+The [launcher replay](../benchmarks/interaction/editor-recovery.mjs) covers typed and final-speech submissions, denial, rechecking the same request, launch-only acceptance, changed text, cancellation and a cold launch that requires Automation. Native tests check expiry, stale grants, one-use review and the unknown-result lock. OS prompts and document creation were simulated. This update adds no physical trial credit.
+
 ## Developer preview 0.7.3-dev.7
 
 **17 December 2026 · macOS · M1 voice submission.** The [launcher replay](../benchmarks/interaction/voice-activity.mjs) drives the actual composer with synthetic microphone events and simulated native IPC. All 73 interaction cases passed. Both microphone entry points use the same task path. The browser command produced one simulated launch, the how-to question displayed an answer with zero effects, and the exact B10 final requested one simulated blank. The tests also cover a stale shortcut, a hidden final, edits, Stop, replacement speech, a changed planner and optional narrower sharing. Native tests keep failed blank preflight, generated text and wider scopes out of direct dispatch.

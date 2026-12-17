@@ -14,6 +14,9 @@ enum Editor {
     Word,
 }
 
+mod readiness;
+pub use readiness::Blocker;
+
 pub struct Open {
     editor: Editor,
     expected: i32,
@@ -134,40 +137,6 @@ impl Open {
         (cfg!(target_os = "macos") && matches!(app, "Pages" | "TextEdit"))
             || (cfg!(windows) && matches!(app, "Notepad" | "Word" | "Microsoft Word"))
     }
-    pub fn prepare(app: &str) -> Option<Self> {
-        if !crate::capabilities().global_stop || crate::physical_input_age_ms().is_none() {
-            return None;
-        }
-        let editor = match app {
-            "TextEdit" if cfg!(target_os = "macos") => Editor::TextEdit,
-            "Pages" if cfg!(target_os = "macos") => Editor::Pages,
-            "Notepad" if cfg!(windows) => Editor::Notepad,
-            "Word" | "Microsoft Word" if cfg!(windows) => Editor::Word,
-            _ => return None,
-        };
-        #[cfg(target_os = "macos")]
-        let expected = unsafe { skydive_editor_pid(editor == Editor::Pages) };
-        #[cfg(windows)]
-        let expected = if editor == Editor::Word {
-            crate::windows::word::candidate()?
-        } else {
-            0
-        };
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let expected = 0;
-        if expected < 0 || (expected > 0 && !matches!(editor, Editor::Pages | Editor::Word)) {
-            return None;
-        }
-        let source = crate::list_windows()
-            .into_iter()
-            .find(|w| w.is_focused)
-            .map_or(0, |w| w.pid);
-        Some(Self {
-            editor,
-            expected,
-            source,
-        })
-    }
     pub fn view(&self, revision: u64) -> View {
         View {
             window: 0,
@@ -210,11 +179,11 @@ impl Open {
                 if unsafe { skydive_editor_pid(pages) } != pid as i32 {
                     return Err(STALE);
                 }
+                if pages && front == pid && !unsafe { skydive_pages_access_ready(pid as i32) } {
+                    return Ok(Some(Ready::NeedsAccess));
+                }
                 if op.expected == 0 && front == pid {
                     if let Some(target) = crate::macos::document::startup_id(pid, pages) {
-                        if pages && !unsafe { skydive_pages_access_ready(pid as i32) } {
-                            return Ok(Some(Ready::NeedsAccess));
-                        }
                         return Ok(Some(Ready::Startup(Startup { pid, pages, target })));
                     }
                 }

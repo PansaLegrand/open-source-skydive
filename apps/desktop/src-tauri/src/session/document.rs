@@ -10,8 +10,7 @@ use skydive_controller::{ActionPermit, Decision, Mode, View};
 use std::ops::ControlFlow::{self, Break, Continue};
 
 pub(super) fn arm_offer(s: &mut Session, id: u64, app: String) -> Answer<()> {
-    // The production creation matrix has not qualified a native platform yet.
-    // Only this initial absence of an adapter can offer a smaller operation.
+    // A smaller operation has its own permit. It never earns creation credit.
     if !s.current(id) || s.execution.issuing || s.reviews.pending_action.is_some() {
         return Err("The document request is no longer current.");
     }
@@ -20,6 +19,20 @@ pub(super) fn arm_offer(s: &mut Session, id: u64, app: String) -> Answer<()> {
         Break(Status::Offer) => s.arm_launch(id, app),
         _ => Err("Document request changed. Please ask again."),
     }
+}
+
+// Recovery and launch are mutually exclusive choices. Neither a permission
+// dialog nor the original review can issue a launch. The UI returns only
+// the original wording and turn. The trusted plan supplies the app.
+pub(super) fn accept_launch_only(s: &mut Session, id: u64, task: Option<&str>) -> Answer<()> {
+    let pending = super::consent::take(s, id, task.ok_or(STALE)?)?;
+    if !pending.launch_alternative || pending.kind != super::consent::Kind::Create {
+        return Err(STALE);
+    }
+    let super::Plan::CreateDocument { app, .. } = pending.plan else {
+        return Err(STALE);
+    };
+    arm_offer(s, id, app)
 }
 
 // Stable local handles. A menu label or key equivalent alone is insufficient.
@@ -265,7 +278,23 @@ impl Task {
 
 // A trial uses separate one-shot operations for launch, New and text entry.
 // No later action can outlive a lost receipt, Stop or the creation deadline.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum Applied {
+    Done(String),
+    #[cfg(target_os = "macos")]
+    Access {
+        id: u64,
+        plan: Box<super::Plan>,
+        review: Box<super::consent::Card>,
+    },
+}
+
 pub(super) struct Job {
+    #[cfg(target_os = "macos")]
+    pub request: String,
+    #[cfg(target_os = "macos")]
+    pub app: String,
     pub turn: u64,
     pub until: super::Instant,
     pub open: crate::native::editor::Open,
@@ -335,10 +364,12 @@ impl Owner {
     fn revision(&self) -> u64 {
         super::lock_session(&self.rt).execution.revision
     }
-    fn run(&self, job: Job) -> Answer<String> {
-        use crate::native::editor::{Empty, Insert, Open, Ready, Shortcut};
-        let view = job.open.view(self.revision());
-        let ready = self.issue(job.open, view, Open::execute)?;
+    fn open(&self, open: crate::native::editor::Open) -> Answer<crate::native::editor::Ready> {
+        let view = open.view(self.revision());
+        self.issue(open, view, crate::native::editor::Open::execute)
+    }
+    fn finish(&self, ready: crate::native::editor::Ready, body: Option<String>) -> Answer<String> {
+        use crate::native::editor::{Empty, Insert, Ready, Shortcut};
         #[cfg(target_os = "macos")]
         let ready = match ready {
             Ready::Startup(panel) => {
@@ -349,7 +380,7 @@ impl Owner {
         };
         let empty = match ready {
             #[cfg(target_os="macos")]
-            Ready::NeedsAccess=>return Err("Pages opened its file picker. No document was created. In Skydive Settings, review Pages Automation access before trying again."),
+            Ready::NeedsAccess=>return Err("Pages is open. I need permission to control it. In Skydive Settings choose Review Pages Automation access, then retry. No document was created."),
             #[cfg(target_os="macos")]
             Ready::Startup(_)=>return Err(UNKNOWN),
             Ready::Document(op) => {
@@ -363,7 +394,7 @@ impl Owner {
             Ready::Blank(empty) => empty,
         };
         let draft = empty.draft();
-        let message = if let Some(body) = job.body {
+        let message = if let Some(body) = body {
             let op = empty.bind(body)?;
             let view = op.view(self.revision());
             self.issue(op, view, Insert::type_text)?;
@@ -392,7 +423,35 @@ impl Owner {
     }
 }
 
-pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<String> {
+// Only a verified launch that has not issued New can reach this review.
+// Discard every prior window and permit. A fresh approval checks the
+// running editor again. A missing creation receipt can never enter here.
+#[cfg(target_os = "macos")]
+fn automation_review(
+    s: &mut Session,
+    id: u64,
+    request: &str,
+    app: String,
+    body: Option<String>,
+) -> Answer<Applied> {
+    if !s.current(id)
+        || s.execution.issuing
+        || s.controller.state() != skydive_controller::ControllerState::Idle
+    {
+        return Err(STALE);
+    }
+    let plan = super::Plan::CreateDocument { app, body };
+    let mut review =
+        super::consent::stage(s, id, request, &plan, super::consent::Kind::Create, None)?;
+    review.blocker = Some(crate::native::editor::Blocker::PagesAutomation);
+    Ok(Applied::Access {
+        id,
+        plan: Box::new(plan),
+        review: Box::new(review),
+    })
+}
+
+pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<Applied> {
     tauri::async_runtime::spawn_blocking(move || {
         let job = {
             let mut s = super::lock_session(&rt);
@@ -414,9 +473,24 @@ pub(super) async fn create_blank(rt: super::Runtime, turn: u64) -> Answer<String
             until: job.until,
         };
         std::thread::sleep(super::Duration::from_millis(750));
-        let outcome = owner.run(job);
+        let ready = owner.open(job.open);
+        #[cfg(target_os = "macos")]
+        if matches!(&ready, Ok(crate::native::editor::Ready::NeedsAccess)) {
+            if !owner.active() {
+                return Err(STALE);
+            }
+            drop(_guard);
+            return automation_review(
+                &mut super::lock_session(&rt),
+                turn,
+                &job.request,
+                job.app,
+                job.body,
+            );
+        }
+        let outcome = ready.and_then(|r| owner.finish(r, job.body));
         super::lock_session(&rt).record_tool_result(turn, &outcome);
-        outcome
+        outcome.map(Applied::Done)
     })
     .await
     .map_err(|_| UNKNOWN)?
@@ -662,4 +736,30 @@ mod tests {
         assert!(app.session.begin_turn().is_err());
         assert_eq!(app.log, [Step::CreateBlank]);
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn after_launch_only_a_current_pre_new_receipt_can_request_automation() {
+    let mut s = Session::new();
+    let id = s.begin_turn().unwrap();
+    let text = "open a new document on pages";
+    let reply = automation_review(&mut s, id, text, "Pages".into(), None).unwrap();
+    let json = serde_json::to_value(reply).unwrap();
+    assert_eq!(json["review"]["blocker"]["kind"], "pages_automation");
+    assert_eq!(json["plan"]["kind"], "create_document");
+    assert!(s.reviews.blank.is_none() && s.reviews.pending_action.is_none());
+    assert!(!s.reviews.consent.as_ref().unwrap().launch_alternative);
+    s.stop_all();
+    assert!(automation_review(&mut s, id, text, "Pages".into(), None).is_err());
+    let id = s.begin_turn().unwrap();
+    let view = View {
+        revision: 1,
+        window: 1,
+        target: 1,
+    };
+    assert!(s.controller.arm(id, Mode::Act, view, 1));
+    assert_eq!(s.controller.dispatch(id, view), Decision::Permit);
+    assert!(automation_review(&mut s, id, text, "Pages".into(), None).is_err());
+    assert!(s.reviews.consent.is_none());
 }

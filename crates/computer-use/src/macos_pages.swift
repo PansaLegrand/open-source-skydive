@@ -397,6 +397,13 @@ public func pagesAccessReady(_ pid: Int32) -> Bool {
     autoreleasepool { Pages(pid) != nil }
 }
 
+// Read-only permission preflight for an already running, verified editor.
+// No event is sent and a background window is never brought forward.
+@_cdecl("skydive_pages_automation_ready")
+public func pagesAutomationReady(_ pid: Int32) -> Bool {
+    autoreleasepool { Pages(pid, foreground: false) != nil }
+}
+
 // Called only from the explicit Pages Automation setup button.
 @_cdecl("skydive_request_pages_access")
 public func requestPagesAccess() -> Bool {

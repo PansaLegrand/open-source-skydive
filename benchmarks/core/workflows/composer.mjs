@@ -19,7 +19,7 @@ const assets = new Map(
     "sources-panel.js",
     "settings-panel.js",
     "consent-cards.js",
-    "answer-review.js",
+    "answer-review.js", "editor-recovery.js",
   ].map((name) => [origin + name, new URL("../../../apps/desktop/ui/" + name, import.meta.url)]),
 );
 

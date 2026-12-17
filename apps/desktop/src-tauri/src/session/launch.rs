@@ -50,7 +50,15 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
     let before = Desktop.windows();
     let (permit, view) = {
         let mut s = lock_session(rt);
-        s.check_launch_review(id, reviewed_task)?;
+        if s.reviews
+            .consent
+            .as_ref()
+            .is_some_and(|p| p.launch_alternative)
+        {
+            document::accept_launch_only(&mut s, id, reviewed_task)?;
+        } else {
+            s.check_launch_review(id, reviewed_task)?;
+        }
         let (issued, ticket, view, expires) =
             s.reviews.pending_action.take().ok_or("Proposal expired.")?;
         if issued != id || Instant::now() >= expires {

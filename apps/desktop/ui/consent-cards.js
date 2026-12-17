@@ -1,3 +1,4 @@
+import { showEditorRecovery } from "./editor-recovery.js";
 import { alignHint } from "./align.js";
 import { clearSourceEvidence, showAnswer } from "./answer-review.js";
 import { currentSpeechCard } from "./voice-ui.js";
@@ -106,7 +107,7 @@ export function bindConsentCards(
     return true;
   }
 
-  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = false } = {}) {
+  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = false, launchOnly = false } = {}) {
     if (state.issuing || state.busy || id !== state.proposalId) return;
     const draft = $("request").value;
     const generation = state.epoch;
@@ -128,13 +129,19 @@ export function bindConsentCards(
       const next = await invoke("session_status");
       if (generation !== state.epoch || next.turn_id !== id) return;
       state.session = next;
+      if (blank && result?.review?.blocker?.kind === "pages_automation" &&
+          result.id === id && result.plan?.app === appName && $("request").value === draft) {
+        renderStatus();
+        return showProposal(result, state.voiceDraft || draft.trim());
+      }
       if (blank && next.previous_window?.created && $("request").value === draft) {
         $("request").value = "";
         state.voiceDraft = "";
         state.typedDraft = false;
       }
       renderStatus();
-      if (search || reviewedTask === null) status(result);
+      if (launchOnly) status(result + " No document was requested in this step.");
+      else if (search || reviewedTask === null) status(result);
       else if (!showContinuation(id, draft, reviewedTask))
         status(result + " I couldn’t verify a unique window to continue. Select it in More.");
     } catch (e) {
@@ -347,10 +354,8 @@ export function bindConsentCards(
       $("details").textContent =
         "This step only opens " + app + ". Sharing the next window is a separate choice.";
     } else {
-      $("body").textContent =
-        "I can open " +
-        app +
-        ". I can’t create a document inside it yet. To save a separate file, try “Create a blank Word document”.";
+      $("body").textContent = "I can’t create a new document in " + app + " with the current setup.";
+      $("details").textContent = "Opening the app alone leaves the document request unfinished.";
       if (draft) $("body").textContent += "\n\nDraft for manual use\n" + draft;
     }
     // The subsequent disclosure can reuse the launch turn. Its buttons
@@ -549,6 +554,10 @@ export function bindConsentCards(
     if (plan.kind === "window_action" && plan.tool?.app != null && reply.automatic === "window") {
       return stopAll("I couldn’t verify the window change. Your request is still here.");
     }
+    if (reply.review?.blocker)
+      return showEditorRecovery(reply, originalTask, {
+        state, $, invoke, status, controls, resize, hasVoice, stopAll, choice, cleanReview, requestPlan, applyLaunch,
+      });
     if (reply.review) {
       state.proposalId = id;
       return reviewScope(id, reply.review, plan);
@@ -798,6 +807,8 @@ export function bindConsentCards(
     } else if (plan.kind === "create_document") {
       if (reply.automatic === "blank" && !state.image && !hasVoice() && state.session.turn_id === id)
         return applyLaunch(id, { appName: plan.app, blank: true });
+      if (reply.automatic === "blank")
+        return stopAll("The document request changed. Please review it again.");
       return showOpenOnly(id, plan.app, plan.body);
     } else if (plan.kind === "open_app" || plan.kind === "open_for_task") {
       if (!state.image && !hasVoice() && state.session.turn_id === id) {

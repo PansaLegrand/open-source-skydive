@@ -1,6 +1,6 @@
 //! A local destination choice starts a new reviewed turn. Only native stored
 //! text can reach the driver, never image content or renderer-supplied bytes.
-use super::{Job, Owner, STALE};
+use super::{Owner, STALE};
 use crate::session::*;
 const EXPIRED: &str = "Review the current text again before opening a draft.";
 
@@ -109,7 +109,7 @@ pub async fn review_destination(
                 if !approve(name,"Create one unsaved document with this text. No file will be saved.",&body){return Err(STALE);}
                 let runner=owner();
                 let open=native::editor::Open::prepare(name).ok_or(STALE)?;
-                runner.run(Job{turn,open,until,body:Some(body)})
+                runner.finish(runner.open(open)?,Some(body))
             }
         }
     }).await.map_err(|_|"Check the destination application before continuing.")?

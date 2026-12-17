@@ -2,6 +2,7 @@
 // Drive user input with Playwright and release pending operations explicitly.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { editorRecovery } from "./editor-recovery.mjs";
 import { journeys } from "./cases.mjs";
 import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typed-desktop.mjs";
 import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
@@ -19,7 +20,7 @@ const assets = new Set([
   "/launcher.html", "/launcher.css", "/launcher.js", "/align.js", "/speech-output.js",
   "/pi-bridge.js", "/pi-worker.js", "/assist-panel.js", "/live-panel.js",
   "/voice-ui.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
-  "/answer-review.js",
+  "/answer-review.js", "/editor-recovery.js",
 ]);
 let browser;
 const goal = "Make the window wider, then select Blue Report.";
@@ -218,12 +219,18 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         launches.push(args);
         effects.push(args.id);
         const step=plans.find(p=>p.id===args.id);
+        if (step?.answer?.review?.blocker) {
+          assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});
+          return "Pages is open.";
+        }
         if (step?.answer?.plan.tool?.operation==="request_search_scope") {
           assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});
           return "Search results are open.";
         }
         if (step?.answer?.plan.kind!=="open_for_task" && Object.keys(args).join()!=="id")
           errors.push("A simple launch sent additional data");
+        if (step?.answer?.automatic==="blank" && state.accessAfterLaunch)
+          return {id:step.id,plan:step.answer.plan,review:state.accessAfterLaunch};
         const draft=desktop ? desktop.apply(step) : state.nextDraft;
         if (step?.answer?.automatic==="blank" && draft) {
           state.previous_window=draft;
@@ -364,6 +371,7 @@ test(journeys.denied,async t=>{
 });
 
 test(journeys.cancel,async t=>{
+  await editorRecovery(t,fixture);
   const f=await fixture(t);
   const request="Open a new doc in Pages";
   await f.submit(request);

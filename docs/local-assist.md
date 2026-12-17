@@ -4,7 +4,7 @@
 
 ## Start with the symbol
 
-Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. On a Mac with Pages installed, `open a new doc in pages` proposes one unsaved blank Pages document through a native consent card (spoken and physical release qualification remain open). If creation preflight is unavailable, **Open Pages only** consents to launch the app alone and **Cancel** keeps the draft. A separate request can also create a [saved Word document](document-copies.md).
+Click the symbol at the top of the screen to type. Try `open Calculator` or `open a new doc in pages`. On Mac, a typed Pages request can offer one blank unsaved document for review. A direct spoken blank request can start when access is available. [Document access](#document-access-on-mac) explains how to resolve a blocked request.
 
 In a [voice build](offline-voice.md), click the microphone in the field. On a Mac, hover to reveal the microphone or try Command Shift Space when available. One press requests up to 90 seconds of hands-free local speech. The composer opens for voice. Speak as soon as you see **Listening**. Pause briefly. The configured model gets the final words and app inventory and can answer or act. There is no need to hold the key. The bundled Whisper model works independently of Apple’s installed languages. Stop ends work. Mute ends capture. Collapse hides only the composer.
 
@@ -13,6 +13,14 @@ Open **…** to change target manually, access Settings or use **Help & examples
 For a spoken resize, say “make it wider” and pause. The native host checks the target and previews the change automatically. Enable **Review speech before sending** in Settings and choose **Plan in** the selected window if you want to share its labels and recent turns.
 
 A question like “How do I open Pages?” should display an answer immediately after planning. To request a visual guide, first enable speech review and select the intended window under **…**. Review the extra data listed before choosing **Guide with labels**. The optional **Share text only** action excludes the app inventory. Neither choice sends images or audio.
+
+## Document access on Mac
+
+Open **… → Ink & diagnostics** to see which checks are on. **Controls** corresponds to Accessibility and **Global stop** to Input Monitoring. Under **System Settings → Privacy & Security**, check the copy of Open Source Skydive you are running. Page capture is unnecessary for creating a blank document.
+
+When a document request needs access, choose the relevant **Review** button. macOS controls whether permission is granted. Pages may also require **Review Pages Automation** once Pages is running. If a file picker is open, dismiss it before trying again. **Recheck and create** checks the stored request locally and proceeds only when ready. It does not send another model request. The review expires after one minute. If you need to restart the app or the review expires, make a fresh request after checking the editor.
+
+**Open Pages only** authorizes a smaller goal when offered. **Cancel** leaves your request editable. If creation may have been issued, inspect the editor before reconciling. The permission flow never retries an uncertain creation.
 
 ## Opening an app for part of a task
 

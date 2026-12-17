@@ -871,18 +871,22 @@ pub async fn apply_proposal(
     state: State<'_, Runtime>,
     id: u64,
     reviewed_task: Option<String>,
-) -> Answer<String> {
+) -> Answer<document::Applied> {
     check_main(&window)?;
     if smoke_requested() {
         return Err("Effects are disabled during smoke tests.");
     }
     if lock_session(&state).reviews.search.is_some() {
-        return search::apply(app, Arc::clone(&state), id, reviewed_task).await;
+        return search::apply(app, Arc::clone(&state), id, reviewed_task)
+            .await
+            .map(document::Applied::Done);
     }
     if reviewed_task.is_none() && lock_session(&state).reviews.blank.is_some() {
         return document::create_blank(Arc::clone(&state), id).await;
     }
-    execute_launch(&app, &state, id, reviewed_task).await
+    execute_launch(&app, &state, id, reviewed_task)
+        .await
+        .map(document::Applied::Done)
 }
 
 pub fn shutdown(rt: &Runtime) {

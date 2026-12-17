@@ -177,7 +177,25 @@ pub(super) fn finish(
         // A focused text change can end a verified sequence, but it never
         // inherits the preceding step's permission to edit a field.
         let final_edit = (acting || advancing) && matches!(plan, Plan::EditDraft { .. });
-        let offered = if local_scope.is_some() {
+        let blocked = blank
+            .as_ref()
+            .and_then(|check| check.as_ref().err())
+            .copied();
+        let offered = if blocked.is_some() {
+            if has_image
+                || grounded
+                || continuing
+                || advancing
+                || reading
+                || resumed_guide
+                || (voice_only && !voice_task)
+                || !matches!(kind, None | Some(Kind::Create))
+                || !matches!(&plan, Plan::CreateDocument{app,..} if native::editor::Open::supports(app))
+            {
+                return Err("Review this document request separately.");
+            }
+            Some(Kind::Create)
+        } else if local_scope.is_some() {
             Some(Kind::Frame)
         } else if kind.is_none()
             && !resumed_guide
@@ -224,6 +242,14 @@ pub(super) fn finish(
             )?);
         } else if let Some(offer) = offered {
             let mut card = consent::stage(&mut s, id, &task, &plan, offer, binding)?;
+            if let Some(reason) = blocked {
+                card.blocker = Some(reason);
+                s.reviews
+                    .consent
+                    .as_mut()
+                    .ok_or("Missing document review.")?
+                    .launch_alternative = reason != native::editor::Blocker::PagesAutomation;
+            }
             if offer == Kind::Excerpt {
                 s.reviews
                     .consent
@@ -327,8 +353,12 @@ pub(super) fn finish(
             }
             Plan::OpenApp { app } => s.arm_launch(id, app.clone())?,
             Plan::CreateDocument { app, body } => {
-                if let Some(open) = blank {
+                if let Some(Ok(open)) = blank {
                     s.reviews.blank = Some(document::Job {
+                        #[cfg(target_os = "macos")]
+                        request: task.clone(),
+                        #[cfg(target_os = "macos")]
+                        app: app.clone(),
                         turn: id,
                         open,
                         body: body.clone(),
@@ -518,6 +548,7 @@ pub(super) mod tests {
     #[cfg(debug_assertions)]
     mod workflows;
 
+    mod editor_recovery;
     mod resumed;
     fn request(id: u64) -> TurnScope {
         TurnScope {

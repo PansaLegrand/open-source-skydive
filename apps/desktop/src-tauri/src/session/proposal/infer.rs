@@ -682,20 +682,33 @@ pub(super) async fn run(
         }
         _ => None,
     };
+    // A missing OS grant is recoverable. Preserve the typed reason instead
+    // of collapsing it with unsupported editors or an interrupted probe.
     let blank = match &plan {
         Plan::CreateDocument { app, .. }
-            if ((kind == Some(Kind::Create) && contextual) || scope.direct_blank(&plan))
+            if native::editor::Open::supports(app)
                 && !smoke_requested()
                 && !has_image
                 && !continuing
                 && !advancing
-                && selected_window.is_none() =>
+                && !reading
+                && !resumed_guide
+                && (!voice_only || voice_task) =>
         {
             let name = app.clone();
-            tauri::async_runtime::spawn_blocking(move || native::editor::Open::prepare(&name))
-                .await
-                .ok()
-                .flatten()
+            let prepare = ((kind == Some(Kind::Create) && contextual) || scope.direct_blank(&plan))
+                && selected_window.is_none();
+            tauri::async_runtime::spawn_blocking(move || {
+                if prepare {
+                    Some(native::editor::Open::prepare_checked(&name))
+                } else {
+                    // Before a typed review, check permissions only. Do not
+                    // inspect or bind a source window until creation is approved.
+                    native::editor::Blocker::access().map(Err)
+                }
+            })
+            .await
+            .map_err(|_| "The editor check was interrupted. Nothing was opened.")?
         }
         _ => None,
     };

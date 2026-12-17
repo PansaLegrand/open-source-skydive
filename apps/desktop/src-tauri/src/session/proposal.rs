@@ -80,7 +80,7 @@ struct Outcome {
     checks: Vec<String>,
     remaining: Option<window_task::Task>,
     launch_waiter: Option<pi::Paused>,
-    blank: Option<native::editor::Open>,
+    blank: Option<Result<native::editor::Open, native::editor::Blocker>>,
     region: Option<vision::Region>,
     grounded: bool,
     binding: Option<native::UiElement>,

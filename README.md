@@ -13,7 +13,7 @@ We’re building a desktop copilot you can interrupt. Type or speak a request, s
 
 The blue report moved from third to first. Skydive followed the correction, waited for “Select it,” then selected Blue exactly once. [See the typed Mac trial](docs/benchmarks.md#correcting-a-moving-list) or [try it in the Reports sample](docs/local-assist.md#correct-the-target).
 
-**Developer preview · 0.7.3-dev.7** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev7). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
+**Developer preview · 0.7.3-dev.8** [Latest tests and open release gates](docs/benchmarks.md#developer-preview-073-dev8). Typing works on both platforms. Whisper voice builds can detect the spoken language locally on Mac and Windows. The full spoken conversation across Finder and TextEdit is our [first release goal](ROADMAP.md#m1--one-spoken-task-across-a-real-desktop).
 
 **See the agent decide when to stop.** Run `npm run demo:brain` or download and open the [one-file demo](benchmarks/brain/index.html). Switch between three starting states to see how the same request leads to different checks. It replays real model calls against synthetic controls, entirely offline. [Run a fresh trial](docs/benchmarks.md#conditional-demo-replay).
 
@@ -129,11 +129,11 @@ Submitting a typed task sends the request, local calendar date, recent turns, in
 
 **What the mic shares.** Each fresh request sends the final words, local date, platform, installed app names and default browser to the configured model. Listening ends when planning starts. Audio, images, window contents and prior turns stay local. Routine actions can run immediately. For a narrower text-only answer or a specific window grant, enable **Review speech before sending** in Settings before starting the mic. [Privacy details](SECURITY.md)
 
-**Developer preview · 0.7.3-dev.7** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
+**Developer preview · 0.7.3-dev.8** · [Build instructions](#build-from-source) · [Step-by-step guide](docs/local-assist.md)
 
 1. Click the symbol and type `Replace "Draft" with "Final" in my presentation`. Choose a saved .pptx. Check the match and slide counts, then choose **Save a copy** and a folder. The original stays untouched. [See what the Mac test changed](docs/benchmarks.md#local-document-copies).
 2. Try `Create a document titled "Meeting notes" with text "Review the July metrics."` Choose a folder for the editable .docx. You can also type `Create a blank Word document`. [Supported requests and limits](docs/document-copies.md).
-3. On a Mac with Pages installed, type `open a new doc in pages`. In a disposable profile, review the [unsaved editor proposal](docs/desktop-preview.md#editor-experiment). Approve creation once or cancel. If creation is unavailable, the smaller launch offer is separate. Live acceptance remains open.
+3. On a Mac with Pages installed, type `open a new doc in pages`. In a disposable profile, review the [unsaved editor proposal](docs/desktop-preview.md#editor-experiment). If access is missing, review the named macOS permissions and choose **Recheck and create**. Skydive keeps the original request. **Open Pages only** is a separate choice. [Permission checks](docs/local-assist.md#document-access-on-mac) · Physical acceptance remains open.
 4. In a disposable, resizable window, try “make it wider”. Move the pointer during preview to interrupt. Try “undo resize” in the same window.
 
 For a permission-free walkthrough, open **… → Help & examples → Practice**. On Mac, **Try a task** opens the separate Reports sample. To end a task, choose **Stop** or press Escape twice when global monitoring is available. Muting ends microphone capture. Collapsing the field only hides it.

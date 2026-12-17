@@ -18,10 +18,10 @@ The [0.6 planner](../apps/desktop/src-tauri/src/agent.rs) and [semantic operatio
 
 | Situation | Response | Permitted next step |
 |---|---|---|
-| 0.7 recognizes the full request but creation is unavailable | “I can open Pages. I can’t create a document yet.” **Open Pages only** · **Cancel** | Wait for the smaller request to be explicitly selected. Record partial fulfillment even if the launch succeeds. |
+| No creation adapter is available | “I can’t create a new document in Pages with the current setup.” **Open Pages only** · **Cancel** | Wait for the smaller request to be explicitly selected. Record partial fulfillment even if the launch succeeds. |
 | Qualified local driver is ready | “Opening Pages” then “Checking document” | Execute the supported steps within the granted scope. Skip opening the app if it is already available. |
 | A choice matters | “Which template?” **Blank** · **Choose another** · **Cancel** | Preserve the original task. Ask once for the missing choice and inspect again after the answer. |
-| Permissions are missing | “To create a document, Skydive needs to control Pages.” **Review access** · **Show me how** · **Cancel** | Explain the OS grant only when needed. No actuation while the user is in settings. |
+| Permissions are missing | Name the missing permission. **Review Accessibility**, **Review Input Monitoring** or **Review Pages Automation**, then **Recheck and create** or **Cancel**. | Explain each grant only when needed. No document action while the user is in settings. Recheck the original goal before dispatch. |
 | Outcome cannot be established | “Pages is open. I can’t tell whether the document was created.” **Check again** · **Stop** | Recheck state only. Do not invoke New again. Preserve any unresolved receipt after Stop. |
 | Independent evidence is complete | “Your blank document is ready.” | Leave focus in the editor. Do not show an automatic close or discard action. |
 
