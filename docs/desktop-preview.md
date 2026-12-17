@@ -1,5 +1,19 @@
 # Test the desktop preview
 
+## Testing in your current login
+
+For developer testing, use synthetic data and a fresh workspace in the current OS account. This isolates the files and the benchmark browser profile. Native applications still use your existing permissions and preferences. Close personal drafts before trying cold starts.
+
+| Command | What runs |
+|---|---|
+| `npm run bench:workspace` | Run the native organizer tests in a temporary directory. The tests use real files and an in-memory journal. |
+| `npm run bench:workspace -- --manual` | Print a fresh folder containing two drafts, a Review subfolder, a bystander and two local HTML pages. Close those files and press Return to finish. |
+| `npm run bench:workspace -- --capture` | Also check a separate Chrome profile, selected-window image and change detection. Requires local capture and accessibility access. |
+| `npm run bench:workspace -- --live` | Also run the paid Kie.ai Responses demo with synthetic sales data, four requests at most. Independently reopen the generated Word file and check the values. No installed Word app required. |
+| `npm run desktop -- --compose` | Show the empty debug composer on launch. This starts no request and grants no permission. |
+
+The capture and live options can be combined. They use separate disposable browser sessions. Cleanup checks the original fixture identities and bytes in both locations. Changed or unexpected files are left for inspection. A hard process termination can leave a workspace behind. The report demo normally retains its output, but the workspace passes `--temporary` to remove this run’s Word and text files after checking them.
+
 Use disposable local data. The preview does real file moves when you approve them. The [release ledger](../benchmarks/core/README.md) remains separate from every test on this page.
 
 ## Try it on a Mac

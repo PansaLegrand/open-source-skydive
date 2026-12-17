@@ -83,12 +83,12 @@ private struct Pages {
         let app = AXUIElementCreateApplication(pid)
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app,kAXWindowsAttribute as CFString,&raw) == .success,
-              let windows = raw as? [AXUIElement], windows.count <= 8,
-              let ids = documents(), ids.numberOfItems == windows.count else { return nil }
-        for window in windows {
+              let allWindows = raw as? [AXUIElement], allWindows.count <= 12,
+              let ids = documents() else { return nil }
+        var windows = [AXUIElement]()
+        for window in allWindows {
             var subrole: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(window,kAXSubroleAttribute as CFString,&subrole) == .success,
-                  subrole as? String == "AXStandardWindow" else { return nil }
+            guard AXUIElementCopyAttributeValue(window,kAXSubroleAttribute as CFString,&subrole) == .success else { return nil }
             var modal: CFTypeRef?
             guard AXUIElementCopyAttributeValue(window,kAXModalAttribute as CFString,&modal) == .success,
                   modal as? Bool == false else { return nil }
@@ -96,7 +96,18 @@ private struct Pages {
             let result = AXUIElementCopyAttributeValue(window,"AXSheets" as CFString,&sheets)
             guard result == .attributeUnsupported || result == .noValue ||
                   (result == .success && (sheets as? [AXUIElement])?.isEmpty == true) else { return nil }
+            // The inactive warnings palette survives dismissal of the cold
+            // open panel. It has no associated script document.
+            if subrole as? String == "AXFloatingWindow" {
+                var focused: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(window,kAXFocusedAttribute as CFString,&focused) == .success,
+                      focused as? Bool == false else { return nil }
+                continue
+            }
+            guard subrole as? String == "AXStandardWindow" else { return nil }
+            windows.append(window)
         }
+        guard windows.count <= 8, ids.numberOfItems == windows.count else { return nil }
         var records = [[UInt64]]()
         var available = Set<String>()
         for index in windows.indices {
@@ -149,9 +160,12 @@ private struct Pages {
     func blankTemplate() -> Descriptor? {
         // Probe stable built-in template identifiers directly, independent
         // of the localized display name or the user's default template.
-        for id in ["com.apple.iWork.Pages.template.Blank", "Blank"] {
+        for id in ["Application/Blank/ISO", "Application/Blank/US", "com.apple.iWork.Pages.template.Blank", "Blank"] {
             if let template = spec("tmpl", "ID  ", Descriptor(string: id)),
-               property("ID  ", template)?.stringValue == id { return template }
+               property("ID  ", template)?.stringValue == id,
+               let name = property("pnam", template)?.stringValue, !name.isEmpty,
+               let named = spec("tmpl", "name", Descriptor(string: name)),
+               property("ID  ", named)?.stringValue == id { return named }
         }
         return nil
     }
@@ -162,6 +176,8 @@ private struct Pages {
         props.setDescriptor(template, forKeyword: code("Tmpl"))
         request.setParam(Descriptor(typeCode: code("docu")), forKeyword: code("kocl"))
         request.setParam(props, forKeyword: code("prdt"))
+        // Pages requires an explicit application subject for creation.
+        request.setAttribute(Descriptor.null(), forKeyword: code("subj"))
         return result(request)
     }
 
@@ -303,6 +319,11 @@ public func fillPages(_ pid: Int32, _ token: UInt64, _ raw: UnsafePointer<CChar>
         guard let pages = Pages(pid), let text = String(validatingUTF8: raw) else { return 0 }
         return pages.insert(token: token, text: text) { active(context) }
     }
+}
+
+@_cdecl("skydive_pages_access_ready")
+public func pagesAccessReady(_ pid: Int32) -> Bool {
+    autoreleasepool { Pages(pid) != nil }
 }
 
 // Called only from the explicit Pages Automation setup button.

@@ -162,8 +162,8 @@ Each row lands with its regression tests and an updated evidence entry. [B10 res
 
 ## TODOs for human and hardware review
 
-- [ ] **Core parity trials.** Authenticate creation of the disposable standard Mac profile, then verify Safari Settings, live Pages ranges, Mail without delivery, two-file recovery and physical takeover against the [paired tasks](benchmarks/core/tasks.mjs). Twenty-five of the 125 Mac assignments require Word or PowerPoint. This host lacks those apps. The other 100 still need independent observers and appropriate setup.
-- [ ] **Windows qualification.** Rerun hosted Windows CI with the formatting fix. On a physical Windows 11 device test submenu ownership, UIA tab changes, cold Notepad redirection, Word and classic Outlook. [Test evidence](docs/benchmarks.md#core-parity-across-applications) remains separate from the 250 real observations.
+- [ ] **Core parity trials.** Use a [fresh test workspace in the current login](docs/desktop-preview.md#testing-in-your-current-login). One typed cold Pages request and an unsaved TextEdit agenda passed in development. A warm Pages attempt remained uncertain. Verify multiple prior documents, Safari Settings, live Pages ranges, Mail without delivery, two-file recovery and physical takeover against the [paired tasks](benchmarks/core/tasks.mjs). Twenty-five of the 125 Mac assignments require Word or PowerPoint. This host lacks those apps. The other 100 still need independent observers and appropriate setup.
+- [ ] **Windows qualification.** Hosted Windows CI passed with the formatting fix on 7fcd4f3. On a physical Windows 11 device test submenu ownership, UIA tab changes, cold Notepad redirection, Word and classic Outlook. [Test evidence](docs/benchmarks.md#core-parity-across-applications) remains separate from the 250 real observations.
 
 
 Keep a check open until it has an observation, date, device, build and failure count in the [evidence log](docs/benchmarks.md). A missing device, language pack or participant defers that check only. Use synthetic, disposable data throughout.

@@ -28,7 +28,7 @@ async function eventually(condition) {
   assert.fail("Expected IPC event did not arrive");
 }
 
-async function fixture(t, permission=true, previous=null) {
+async function fixture(t, permission=true, previous=null, symbol=false) {
   const page = await browser.newPage({viewport:{width:610,height:720}});
   page.setDefaultTimeout(3500);
   const errors=[], plans=[], starts=[], permissions=[], effects=[];
@@ -63,7 +63,8 @@ async function fixture(t, permission=true, previous=null) {
   await page.exposeFunction("bridge",async (command,args={})=>{
     switch(command){
       case "expand_launcher": return;
-      case "shell_ready": case "is_smoke": return false;
+      case "shell_ready": return {symbol, open:true};
+      case "is_smoke": return false;
       case "session_status": return {...state};
       case "live_status": return {active:false,configured:false};
       case "list_desktop_windows": return permission?[win]:[];
@@ -1014,4 +1015,15 @@ test("An excerpt can open a separate destination review without another planner 
     assert.deepEqual(f.effects,[{command:"review_destination",args:{id:f.plans[1].id,destination}}]);
     assert.equal(f.plans.length,2);
   }
+});
+
+test("an explicitly open composer can type with the native symbol installed", async t=>{
+  const f=await fixture(t,true,null,true);
+  assert.equal(await f.button("Collapse Skydive").isVisible(),true);
+  assert.equal(f.plans.length+f.effects.length+f.audio.starts.length,0);
+  await f.submit("Write a three-point meeting agenda in a new document.");
+  assert.equal(f.plans[0].args.task,"Write a three-point meeting agenda in a new document.");
+  assert.equal(f.plans[0].args.image,null);
+  await f.deliver(0,{plan:{kind:"answer",text:"Trial stopped."}});
+  assert.equal(f.effects.length,0);
 });

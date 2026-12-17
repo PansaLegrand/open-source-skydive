@@ -90,14 +90,39 @@ fn role(node: &CfOwned, attribute: &str) -> Option<String> {
     unsafe { ax_string(node.as_ptr(), attribute) }
 }
 
-pub(crate) fn editable_blank(path: &Path, pid: u32) -> bool {
-    snapshot(path, pid).is_ok_and(|editors| {
-        let mut focused = editors.iter().filter(|e| e.focused);
-        focused
-            .next()
-            .is_some_and(|e| e.settable && e.enabled == Some(true) && e.empty == Some(true))
-            && focused.next().is_none()
-    })
+// TextEdit can report a small, nonmodal AXDialog for its title-bar
+// accessory alongside the sole document. It has no file or editable body.
+// Never discard another standard window or any modal dialog.
+fn editor_windows(app: &CfOwned, focused: &CfOwned, path: &Path, pid: i32) -> Option<Vec<CfOwned>> {
+    let mut windows = actions::children(app, "AXWindows", 32)?;
+    if path == Path::new(TEXT_EDIT)
+        && windows.len() == 2
+        && role(focused, "AXSubrole").as_deref() == Some("AXStandardWindow")
+    {
+        let frame = unsafe { ax_bounds(focused.as_ptr()) }?;
+        windows.retain(|w| {
+            let accessory = owner(w, pid)
+                && !actions::same_node(w, focused)
+                && role(w, "AXSubrole").as_deref() == Some("AXDialog")
+                && attr(w, "AXModal").and_then(|v| unsafe { cf_to_bool(v.as_ptr()) })
+                    == Some(false)
+                && matches!(
+                    unsafe { ax_attr_result(w.as_ptr(), "AXDocument") },
+                    Err(-25212)
+                )
+                && unsafe { ax_bounds(w.as_ptr()) }.is_some_and(|r| {
+                    r.is_valid()
+                        && r.width <= 96.
+                        && r.height <= 32.
+                        && r.x >= frame.x
+                        && r.y >= frame.y
+                        && r.x + r.width <= frame.x + frame.width
+                        && r.y + r.height <= frame.y + 48.
+                });
+            !accessory
+        });
+    }
+    Some(windows)
 }
 
 fn snapshot(path: &Path, pid: u32) -> Result<Vec<Surface<Key>>, &'static str> {
@@ -116,7 +141,7 @@ fn snapshot(path: &Path, pid: u32) -> Result<Vec<Surface<Key>>, &'static str> {
     if !owner(&focused, expected) || !owner(&active, expected) {
         return Err(MISSING);
     }
-    let windows = actions::children(&app, "AXWindows", 32).ok_or(MISSING)?;
+    let windows = editor_windows(&app, &focused, path, expected).ok_or(MISSING)?;
     let mut found = Vec::new();
     let started = Instant::now();
     let mut visited = 0usize;
@@ -182,7 +207,7 @@ fn snapshot(path: &Path, pid: u32) -> Result<Vec<Surface<Key>>, &'static str> {
             focused: is_focused,
         });
     }
-    let final_windows = actions::children(&app, "AXWindows", 32).ok_or(MISSING)?;
+    let final_windows = editor_windows(&app, &focused, path, expected).ok_or(MISSING)?;
     if final_windows.len() != found.len()
         || !found.iter().all(|surface| {
             final_windows
@@ -214,6 +239,16 @@ pub fn document_transition(
     Ok(classify(&before, &after))
 }
 
+fn edited(window: &CfOwned) -> Option<bool> {
+    // Some AppKit releases expose the modified flag on AXCloseButton.
+    match unsafe { ax_attr_result(window.as_ptr(), "AXEdited") } {
+        Ok(v) => unsafe { cf_to_bool(v.as_ptr()) },
+        Err(-25205) => attr(&attr(window, "AXCloseButton")?, "AXEdited")
+            .and_then(|v| unsafe { cf_to_bool(v.as_ptr()) }),
+        _ => None,
+    }
+}
+
 fn text_surface(pid: u32, expected: &str) -> Option<(CfOwned, u64)> {
     let mut windows = snapshot(Path::new(TEXT_EDIT), pid).ok()?;
     if windows.len() != 1 {
@@ -227,11 +262,15 @@ fn text_surface(pid: u32, expected: &str) -> Option<(CfOwned, u64)> {
         || surface.enabled == Some(false)
         || surface.empty != Some(expected.is_empty())
         || role(&node, "AXSubrole").as_deref() == Some("AXSecureTextField")
-        || attr(window, "AXDocument").is_some()
-        || attr(window, "AXURL").is_some()
-        || (expected.is_empty()
-            && attr(window, "AXEdited").and_then(|v| unsafe { cf_to_bool(v.as_ptr()) })
-                != Some(false))
+        || !matches!(
+            unsafe { ax_attr_result(window.as_ptr(), "AXDocument") },
+            Err(-25212)
+        )
+        || !matches!(
+            unsafe { ax_attr_result(window.as_ptr(), "AXURL") },
+            Err(-25212 | -25205)
+        )
+        || (expected.is_empty() && edited(window) != Some(false))
         || !unsafe { cf_to_string(attr(&node, "AXValue")?.as_ptr()) }.is_some_and(|v| v == expected)
     {
         return None;
@@ -373,4 +412,21 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Check a disposable blank TextEdit, no keystrokes."]
+fn textedit_blank_probe() {
+    let pid = crate::frontmost_bundle_pid(Path::new(TEXT_EDIT)).unwrap();
+    let id = text_editor(pid, "").expect("No verified blank TextEdit document");
+    let window = crate::list_windows()
+        .into_iter()
+        .find(|w| w.pid == pid && w.is_focused)
+        .unwrap();
+    let state = crate::buffer::read(&window, true).unwrap();
+    assert!(state.text.is_empty());
+    assert_eq!(state.document, id);
+    assert!(fill_text(pid, id, "Not written", &|| false).is_err());
+    assert_eq!(text_editor(pid, ""), Some(id));
 }

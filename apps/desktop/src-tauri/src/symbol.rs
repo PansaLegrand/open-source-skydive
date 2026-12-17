@@ -288,6 +288,12 @@ pub fn install(app: &AppHandle, rt: Runtime) {
         show(app, "type");
         return;
     }
+    // Developer trials can open a fresh composer even with multiple copies
+    // of the symbol on the current desktop. No target, text or grant is set.
+    #[cfg(debug_assertions)]
+    if std::env::args().skip(1).eq(["--compose"]) {
+        show(app, "type");
+    }
     let composer = app.get_webview_window("main");
     tauri::async_runtime::spawn(async move {
         let mut previous = None;
@@ -364,8 +370,17 @@ pub fn shell_action(
     }
 }
 
+#[derive(serde::Serialize)]
+pub struct ShellReady {
+    symbol: bool,
+    open: bool,
+}
+
 #[tauri::command]
-pub fn shell_ready(window: WebviewWindow) -> Result<bool, &'static str> {
+pub fn shell_ready(window: WebviewWindow) -> Result<ShellReady, &'static str> {
     session::check_main(&window)?;
-    Ok(AVAILABLE.load(Ordering::Acquire))
+    Ok(ShellReady {
+        symbol: AVAILABLE.load(Ordering::Acquire),
+        open: OPEN.load(Ordering::Acquire),
+    })
 }

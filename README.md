@@ -63,6 +63,8 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 ## Try it
 
+**Test in your current login.** `npm run bench:workspace` runs local file tests in a fresh temporary workspace. Use `-- --manual` for disposable drafts, a Review folder and two synthetic pages. The runner checks identities and contents before cleaning up. [Run the workspace checks](docs/desktop-preview.md#testing-in-your-current-login)
+
 **[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run build:preview:mac` creates a fresh developer app in `local-results`. [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).
 
 **Routine actions run automatically.** A direct request can launch an installed app or run up to ten distinct supported operations in one selected window. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.

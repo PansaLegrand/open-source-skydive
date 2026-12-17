@@ -10,7 +10,7 @@
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
     "check:contract": "node scripts/check-contract.mjs",
-    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs benchmarks/boundaries.test.mjs benchmarks/core/gate.test.mjs benchmarks/speech-output.test.mjs benchmarks/leaderboard/score.test.mjs",
+    "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs benchmarks/boundaries.test.mjs benchmarks/core/gate.test.mjs benchmarks/core/workspace.test.mjs benchmarks/speech-output.test.mjs benchmarks/leaderboard/score.test.mjs",
     "bench:ocr": "sh scripts/billing-fixture/run.sh --ocr",
     "bench:certificates": "sh scripts/billing-fixture/run.sh",
     "bench:billing": "node --test benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs",
@@ -44,6 +44,7 @@
     "bench:scorecard": "node benchmarks/leaderboard/score.mjs",
     "release:check": "node scripts/distribution/prepare.mjs --check",
     "release:sign": "node scripts/distribution/prepare.mjs --sign",
+    "bench:workspace": "node benchmarks/core/workspace.mjs",
     "bench:observe": "node benchmarks/core/observe.mjs",
     "bench:core": "node benchmarks/core/gate.mjs",
     "bench:release": "node benchmarks/release/run.mjs",

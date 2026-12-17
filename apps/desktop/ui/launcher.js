@@ -2691,8 +2691,9 @@ async function init() {
       }
     });
   }
-  hasSymbol = await invoke("shell_ready");
-  hiddenComposer = hasSymbol;
+  const initialShell = await invoke("shell_ready");
+  hasSymbol = initialShell.symbol;
+  hiddenComposer = hasSymbol && !initialShell.open;
   session = await invoke("session_status");
   if (session.assisting) {
     session = await invoke("emergency_stop");
@@ -3142,7 +3143,7 @@ async function init() {
     return;
   }
 
-  if (!hasSymbol) showComposer("type");
+  if (!hiddenComposer) showComposer("type");
 }
 
 init().catch(() =>

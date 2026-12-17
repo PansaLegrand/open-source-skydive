@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub use transition::{document_transition, SurfaceChange};
-pub(crate) use transition::{editable_blank, fill_text, text_editor};
+pub(crate) use transition::{fill_text, text_editor};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct DocumentReadiness {
@@ -133,6 +133,110 @@ pub fn document_readiness(bundle: &Path) -> Result<DocumentReadiness, &'static s
     Ok(report)
 }
 
+// A cold macOS document app can present an NSOpenPanel before it has
+// a document. Never inspect its browser, filenames, path or selection.
+fn startup_button(pid: u32, pages: bool) -> Option<(u64, CfOwned)> {
+    let bundle = Path::new(if pages {
+        "/Applications/Pages.app"
+    } else {
+        TEXT_EDIT
+    });
+    if crate::frontmost_bundle_pid(bundle) != Some(pid) {
+        return None;
+    }
+    let app = unsafe { CfOwned::from_create(AXUIElementCreateApplication(pid as i32)) }?;
+    if !owner(&app, pid as i32) {
+        return None;
+    }
+    let panel = unsafe { ax_attr(app.as_ptr(), "AXFocusedWindow") }?;
+    if !owner(&panel, pid as i32)
+        || unsafe { ax_string(panel.as_ptr(), "AXIdentifier") }.as_deref() != Some("open-panel")
+        || unsafe { ax_string(panel.as_ptr(), "AXRole") }.as_deref() != Some("AXWindow")
+    {
+        return None;
+    }
+    let windows = actions::children(&app, "AXWindows", 8)?;
+    if !windows.iter().any(|w| actions::same_node(w, &panel))
+        || windows.iter().any(|w| {
+            !actions::same_node(w, &panel)
+                && (!pages
+                    || unsafe { ax_string(w.as_ptr(), "AXSubrole") }.as_deref()
+                        != Some("AXFloatingWindow"))
+        })
+    {
+        return None;
+    }
+    let roots = actions::children(&panel, "AXChildren", 64)?;
+    // AppKit hosts the panel controls beside the file browser in a split
+    // group. Traverse only this wrapper. Never descend into the file list.
+    let children = match roots.as_slice() {
+        [group]
+            if owner(group, pid as i32)
+                && unsafe { ax_string(group.as_ptr(), "AXRole") }.as_deref()
+                    == Some("AXSplitGroup") =>
+        {
+            actions::children(group, "AXChildren", 64)?
+        }
+        _ => roots,
+    };
+    let button = |id: &str| {
+        let mut hits = children.iter().filter(|v| {
+            owner(v, pid as i32)
+                && unsafe { ax_string(v.as_ptr(), "AXRole") }.as_deref() == Some("AXButton")
+                && unsafe { ax_string(v.as_ptr(), "AXIdentifier") }.as_deref() == Some(id)
+        });
+        let node = hits.next()?;
+        hits.next().is_none().then_some(node)
+    };
+    let create = button("NewDocumentButton")?;
+    let cancel = button("CancelButton")?;
+    let open = button("OKButton")?;
+    let enabled = |node: &CfOwned| unsafe {
+        ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr()))
+    };
+    if enabled(open) != Some(false)
+        || enabled(create) != Some(true)
+        || enabled(cancel) != Some(true)
+    {
+        return None;
+    }
+    // Pages creation goes through its typed template API. Only dismiss the
+    // proven empty startup picker. TextEdit has no template step.
+    let target = if pages { cancel } else { create };
+    if !actions::supports_action(target, "AXPress") {
+        return None;
+    }
+    let mut hash = std::hash::DefaultHasher::new();
+    use std::hash::{Hash, Hasher};
+    unsafe {
+        (pid, pages, CFHash(panel.as_ptr()), CFHash(target.as_ptr())).hash(&mut hash);
+        Some((hash.finish(), CfOwned::from_retain(target.as_ptr())?))
+    }
+}
+pub(crate) fn startup_id(pid: u32, pages: bool) -> Option<u64> {
+    startup_button(pid, pages).map(|v| v.0)
+}
+pub(crate) fn handle_startup(
+    pid: u32,
+    pages: bool,
+    key: u64,
+    current: &dyn Fn() -> bool,
+) -> Result<(), &'static str> {
+    unsafe extern "C" {
+        fn AXUIElementPerformAction(el: *const c_void, name: *const c_void) -> i32;
+    }
+    let press = cf_str("AXPress").ok_or(MISSING)?;
+    let (actual, node) = startup_button(pid, pages).ok_or(CHANGED)?;
+    if actual != key || !current() {
+        return Err(CHANGED);
+    }
+    // After this single attempt only a new observation can settle the permit.
+    unsafe {
+        AXUIElementPerformAction(node.as_ptr(), press.as_ptr());
+    }
+    Ok(())
+}
+
 const TEXT_EDIT: &str = "/System/Applications/TextEdit.app";
 pub(crate) fn empty_app(pid: u32) -> bool {
     if crate::frontmost_bundle_pid(Path::new(TEXT_EDIT)) != Some(pid) {
@@ -197,6 +301,26 @@ pub(crate) fn new_text_window(pid: u32, active: &dyn Fn() -> bool) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Requires a fresh frontmost TextEdit or Pages open panel. No input posted."]
+    fn startup_panel_proof() {
+        unsafe extern "C" {
+            fn skydive_editor_pid(pages: bool) -> i32;
+        }
+        let (pid, pages) = [false, true]
+            .into_iter()
+            .find_map(|pages| {
+                let pid = unsafe { skydive_editor_pid(pages) };
+                (pid > 0).then_some((pid as u32, pages))
+            })
+            .unwrap();
+        let id = startup_id(pid, pages).expect("No eligible startup panel");
+        assert_eq!(startup_id(pid, pages), Some(id));
+        assert!(handle_startup(pid, pages, id, &|| false).is_err());
+        assert!(handle_startup(pid, pages, id.wrapping_add(1), &|| true).is_err());
+        assert_eq!(startup_id(pid, pages), Some(id));
+    }
 
     #[test]
     fn command_n_is_only_a_structural_candidate() {

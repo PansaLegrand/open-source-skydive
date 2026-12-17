@@ -1165,6 +1165,17 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
     {
         return None;
     }
+    if pages {
+        // A blank sidebar or header cannot stand in for the document body.
+        let parent = unsafe { ax_attr(editor.as_ptr(), "AXParent") }?;
+        if !identity(&parent, w.pid)
+            || text(&parent, "AXRole").as_deref() != Some("AXPage")
+            || unsafe { ax_attr(editor.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
+                != Some(true)
+        {
+            return None;
+        }
+    }
     writable(&editor, "AXSelectedText").ok()?;
     let mut range = Selection::default();
     let p = editor.as_ptr();
@@ -1205,6 +1216,71 @@ fn buffer_node(w: &WindowInfo, focus: bool) -> Option<(CfOwned, crate::buffer::S
     };
     Some((editor, snapshot))
 }
+// Pages lazily publishes the AXPage subtree. Request the application's
+// enhanced accessibility tree only for this existing automation session.
+// This is a per-process AX attribute, not an OS permission or a user default.
+struct PagesTree {
+    app: CfOwned,
+    key: CfOwned,
+}
+impl PagesTree {
+    fn set(&self, enabled: bool) {
+        unsafe extern "C" {
+            static kCFBooleanTrue: *const c_void;
+            static kCFBooleanFalse: *const c_void;
+        }
+        unsafe {
+            let value = if enabled {
+                kCFBooleanTrue
+            } else {
+                kCFBooleanFalse
+            };
+            AXUIElementSetAttributeValue(self.app.as_ptr(), self.key.as_ptr(), value);
+        }
+    }
+}
+impl Drop for PagesTree {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
+pub(crate) fn verify_pages_body(w: &WindowInfo, current: &impl Fn() -> bool) -> Option<()> {
+    let matches =
+        || crate::buffer::read(w, true).is_some_and(|b| b.text.is_empty() && b.selection == (0, 0));
+    if matches() {
+        return Some(());
+    }
+    let app = unsafe { CfOwned::from_create(AXUIElementCreateApplication(w.pid as i32)) }?;
+    if !prepare_ax(app.as_ptr()) {
+        return None;
+    }
+    let key = "AXEnhancedUserInterface";
+    let original = unsafe { ax_attr(app.as_ptr(), key).and_then(|v| cf_to_bool(v.as_ptr())) }?;
+    let _tree = if original {
+        None
+    } else {
+        let key = writable(&app, key).ok()?;
+        if !current()
+            || crate::frontmost_bundle_pid(std::path::Path::new("/Applications/Pages.app"))
+                != Some(w.pid)
+        {
+            return None;
+        }
+        let tree = PagesTree { key, app };
+        tree.set(true);
+        Some(tree)
+    };
+    let start = std::time::Instant::now();
+    while current() && start.elapsed() < std::time::Duration::from_secs(2) {
+        if matches() {
+            return Some(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    None
+}
+
 pub(crate) fn read_buffer(w: &WindowInfo, focus: bool) -> Option<crate::buffer::Snapshot> {
     buffer_node(w, focus).map(|(_, s)| s)
 }

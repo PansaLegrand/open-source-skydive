@@ -21,6 +21,10 @@ pub struct Open {
 }
 
 pub enum Ready {
+    #[cfg(target_os = "macos")]
+    Startup(Startup),
+    #[cfg(target_os = "macos")]
+    NeedsAccess,
     Document(NewBlank),
     Blank(Empty),
     New(Shortcut),
@@ -79,6 +83,7 @@ pub fn valid_text(text: &str) -> bool {
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn skydive_editor_pid(pages: bool) -> i32;
+    fn skydive_pages_access_ready(pid: i32) -> bool;
     fn skydive_editor_start(
         pages: bool,
         expected: i32,
@@ -172,6 +177,14 @@ impl Open {
                 if unsafe { skydive_editor_pid(pages) } != pid as i32 {
                     return Ok(None);
                 }
+                if op.expected == 0 && front == pid {
+                    if let Some(target) = crate::macos::document::startup_id(pid, pages) {
+                        if pages && !unsafe { skydive_pages_access_ready(pid as i32) } {
+                            return Ok(Some(Ready::NeedsAccess));
+                        }
+                        return Ok(Some(Ready::Startup(Startup { pid, pages, target })));
+                    }
+                }
                 if pages {
                     if let Some(blank) = NewBlank::prepare("Pages", permit.view().revision + 1) {
                         return Ok(Some(Ready::Document(blank)));
@@ -250,6 +263,56 @@ fn observe(pid: u32, editor: Editor, expected: &str) -> Option<Empty> {
         },
         editor,
     })
+}
+
+#[cfg(target_os = "macos")]
+pub struct Startup {
+    pid: u32,
+    pages: bool,
+    target: u64,
+}
+#[cfg(target_os = "macos")]
+impl ActionPolicy for Startup {
+    fn risk_tier(&self) -> RiskTier {
+        RiskTier::Bounded
+    }
+}
+#[cfg(target_os = "macos")]
+impl Startup {
+    pub fn view(&self, revision: u64) -> View {
+        View {
+            window: u64::from(self.pid),
+            revision,
+            target: self.target,
+        }
+    }
+    pub fn proceed(permit: ActionPermit<Self>, active: &dyn Fn() -> bool) -> Result<Option<Ready>> {
+        let op = permit.operation();
+        if op.view(permit.view().revision) != permit.view()
+            || !active()
+            || unsafe { skydive_editor_pid(op.pages) } != op.pid as i32
+        {
+            return Err(STALE);
+        }
+        crate::macos::document::handle_startup(op.pid, op.pages, op.target, active)?;
+        for _ in 0..50 {
+            if !active() || unsafe { skydive_editor_pid(op.pages) } != op.pid as i32 {
+                return Ok(None);
+            }
+            if op.pages {
+                if let Some(blank) = NewBlank::prepare("Pages", permit.view().revision + 1) {
+                    if blank.is_empty_session(op.pid) {
+                        return Ok(Some(Ready::Document(blank)));
+                    }
+                    return Ok(None);
+                }
+            } else if let Some(empty) = observe(op.pid, Editor::TextEdit, "") {
+                return Ok(Some(Ready::Blank(empty)));
+            }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        Ok(None)
+    }
 }
 
 impl Shortcut {

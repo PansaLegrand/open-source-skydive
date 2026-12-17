@@ -339,7 +339,19 @@ impl Owner {
         use crate::native::editor::{Empty, Insert, Open, Ready, Shortcut};
         let view = job.open.view(self.revision());
         let ready = self.issue(job.open, view, Open::execute)?;
+        #[cfg(target_os = "macos")]
+        let ready = match ready {
+            Ready::Startup(panel) => {
+                let view = panel.view(self.revision());
+                self.issue(panel, view, crate::native::editor::Startup::proceed)?
+            }
+            other => other,
+        };
         let empty = match ready {
+            #[cfg(target_os="macos")]
+            Ready::NeedsAccess=>return Err("Pages opened its file picker. No document was created. In Skydive Settings, review Pages Automation access before trying again."),
+            #[cfg(target_os="macos")]
+            Ready::Startup(_)=>return Err(UNKNOWN),
             Ready::Document(op) => {
                 let view = op.view();
                 self.issue(op, view, Empty::create_document)?

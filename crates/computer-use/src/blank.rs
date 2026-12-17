@@ -18,6 +18,10 @@ impl ActionPolicy for NewBlank {
     }
 }
 impl NewBlank {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn is_empty_session(&self, pid: u32) -> bool {
+        self.pid == pid && self.prior.is_empty()
+    }
     pub fn view(&self) -> View {
         View {
             window: 0,
@@ -216,7 +220,9 @@ fn dispatch(op: &NewBlank, current: &dyn Fn() -> bool) -> Result<Option<Document
     };
     Ok(focused()
         .filter(|w| {
-            crate::macos::document::editable_blank(pages(), pid)
+            // Pages exposes an AXPage with a focused body editor. Check
+            // it against this window's independently read unsaved body.
+            crate::macos::actions::verify_pages_body(w, &current).is_some()
                 && focused().as_ref() == Some(w)
                 && current()
         })
@@ -242,4 +248,45 @@ fn cancelled_blank_attempt_never_reaches_the_os() {
     let ticket = controller.arm_action(3, Mode::Act, view, 1, op).unwrap();
     let permit = controller.authorize(ticket, view).unwrap();
     assert_eq!(BlankDriver(|| false).execute(permit), Err(STALE));
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "Creates exactly one unsaved draft. Requires a foreground, verified empty Pages session."]
+fn pages_empty_session_trial() {
+    use skydive_controller::{Controller, Mode};
+    assert!(std::env::var_os("CI").is_none());
+    assert_eq!(std::env::var("SKY_B10_EMPTY_PAGES").as_deref(), Ok("1"));
+    let op =
+        NewBlank::prepare("Pages", 1).expect("Check Automation, picker and template readiness");
+    assert!(op.prior.is_empty(), "Requires an empty Pages session");
+    let pid = op.pid;
+    let mut controller = Controller::default();
+    let view = op.view();
+    let ticket = controller.arm_action(1, Mode::Act, view, 1, op).unwrap();
+    let result = BlankDriver(|| crate::frontmost_bundle_pid(pages()) == Some(pid))
+        .execute(controller.authorize(ticket, view).unwrap());
+    let after = inventory(pid);
+    let id = result
+        .expect("No create operation requested")
+        .expect("Creation could not be verified. Inspect Pages before any further action.");
+    let actual = after.unwrap();
+    assert!(actual.len() == 1 && actual[0].blank && actual[0].id == id && actual[0].unsaved);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "Verify a foreground disposable blank Pages document with scoped accessibility"]
+fn pages_body_readback() {
+    let op = NewBlank::prepare("Pages", 1).expect("Pages inventory");
+    assert_eq!(op.prior.len(), 1);
+    let doc = &op.prior[0];
+    assert!(doc.blank && doc.unsaved);
+    let w = crate::find_window(doc.id.window)
+        .filter(|w| w.pid == op.pid && w.is_focused)
+        .unwrap();
+    crate::macos::actions::verify_pages_body(&w, &|| {
+        crate::frontmost_bundle_pid(pages()) == Some(op.pid)
+    })
+    .expect("No matching, settable body");
 }

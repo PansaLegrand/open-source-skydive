@@ -1,6 +1,6 @@
 # B10 · Open a new document in Pages
 
-**Acceptance test · deterministic replay available · no native creation score.** This is the first work item for the [compact desktop experience](product.md). It comes from a real request made against 0.6. It is a project test, independent of OSWorld. Do not open personal documents, modify existing work or use a live account to run it.
+**Acceptance test · one [typed cold-start development result](benchmarks.md#current-login-desktop-trials) · no qualification score.** This is the first work item for the [compact desktop experience](product.md). It comes from a real request made against 0.6. It is a project test, independent of OSWorld. Do not open personal documents, modify existing work or use a live account to run it.
 
 > open a new doc in pages
 
@@ -40,9 +40,9 @@ If a microphone, model or service is unavailable, keep the wording and any confi
 
 ## Unsaved editor experiment
 
-Use a disposable profile with synthetic drafts. Type or speak `open a new doc in pages`. For speech, approve the completed transcript for task planning. Inspect the proposed editor and blank document before choosing **Create document**. If preflight cannot qualify creation, the smaller **Open Pages only** offer remains separate. A successful launch alone cannot complete B10.
+For development use a [disposable workspace in the current login](desktop-preview.md#testing-in-your-current-login) with synthetic drafts. Type or speak `open a new doc in pages`. For speech, approve the completed transcript for task planning. Inspect the proposed editor and blank document before choosing **Create document**. If preflight cannot qualify creation, the smaller **Open Pages only** offer remains separate. A successful launch alone cannot complete B10.
 
-On a Mac with Pages running, the **Review Pages Automation access** button in Settings can request OS permission. The [native bridge](../crates/computer-use/src/macos_pages.swift) checks permission without prompting during the task. Accessibility and Input Monitoring must also be available. The host tries the built-in blank template identifiers independently of localized display names. The experiment requires a complete mapping of up to seven existing unsaved documents to distinct standard windows. A sheet, unknown template, missing identity or file-backed document can prevent creation.
+On a Mac with Pages running, the **Review Pages Automation access** button in Settings can request OS permission. The [native bridge](../crates/computer-use/src/macos_pages.swift) checks permission without prompting during the task. Accessibility and Input Monitoring must also be available. On a fresh process the host can dismiss the startup Open panel with its own permit after verifying that Open is disabled, Cancel and New are available and no other document is present. The host probes the built-in blank template ID, resolves its localized name and checks the ID again. It skips inactive floating palettes, checks the script inventory and verifies the focused, empty page body. It can temporarily request the expanded accessibility tree for the Pages process during verification. The experiment requires a complete mapping of up to seven existing unsaved documents to distinct standard windows. A sheet, unknown template, missing identity or file-backed document can prevent creation.
 
 The [driver](../crates/computer-use/src/blank.rs) compares opaque document and window IDs, version fingerprints and unsaved state before and after New. A creation receipt must identify exactly one new blank, editable, focused document. Existing body text is checked locally and stays out of model prompts. If the request includes draft text, insertion receives a separate permit and readback. Any uncertainty locks further work. Never repeat New to recover a missing receipt.
 
