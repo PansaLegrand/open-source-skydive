@@ -4,6 +4,6 @@
 mod model;
 mod whisper;
 
-pub use model::{available,set_install_folder,verify_install};
-pub const MODEL_BYTES:usize=model::SIZE;
+pub use model::{available, set_install_folder, verify_install};
+pub const MODEL_BYTES: usize = model::SIZE;
 pub use whisper::Decoder;

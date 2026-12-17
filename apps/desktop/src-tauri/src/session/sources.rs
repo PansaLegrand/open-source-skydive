@@ -272,9 +272,16 @@ mod protocol_tests {
                     server.await.unwrap().unwrap(),
                     "https://example.invalid\nTest page"
                 );
-                assert!(tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
-                    .await
-                    .is_err());
+                // A different listener can reuse a released ephemeral port.
+                // Verify the actual one-shot channel and its only receipt.
+                assert_eq!(
+                    ws.next().await.unwrap().unwrap(),
+                    Message::Text("accepted".into())
+                );
+                assert!(matches!(
+                    tokio::time::timeout(Duration::from_secs(2), ws.next()).await,
+                    Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_))))
+                ));
             } else {
                 assert!(result.is_err());
                 assert!(server.await.unwrap().is_err());

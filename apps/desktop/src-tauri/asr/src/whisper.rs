@@ -474,15 +474,31 @@ mod tests {
 #[ignore = "Requires verified multilingual weights and synthetic fixtures"]
 fn language_trial() {
     let dir = std::path::PathBuf::from(std::env::var_os("SKY_VOICE_FIXTURES_DIR").unwrap());
-    let mut decoder=Decoder::open(||true).unwrap();
-    let mut matches=0;
-    for (name,expected) in [("long-pages","document"),("french","document"),("chinese","会议"),("notes","meeting")] {
-        let bytes=std::fs::read(dir.join(format!("{name}.pcm"))).unwrap();
-        let samples:Vec<_>=bytes.as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect();
-        let text=decoder.transcribe(&samples,||true).unwrap().unwrap_or_default();
-        let found=(text.to_lowercase().contains(expected) || (name=="chinese" && text.contains("會議"))) && (name!="french" || text.to_lowercase().contains("bonjour"));
+    let mut decoder = Decoder::open(|| true).unwrap();
+    let mut matches = 0;
+    for (name, expected) in [
+        ("long-pages", "document"),
+        ("french", "document"),
+        ("chinese", "会议"),
+        ("notes", "meeting"),
+    ] {
+        let bytes = std::fs::read(dir.join(format!("{name}.pcm"))).unwrap();
+        let samples: Vec<_> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
+            .collect();
+        let text = decoder
+            .transcribe(&samples, || true)
+            .unwrap()
+            .unwrap_or_default();
+        let found = (text.to_lowercase().contains(expected)
+            || (name == "chinese" && text.contains("會議")))
+            && (name != "french" || text.to_lowercase().contains("bonjour"));
         println!("language_trial={name} matched={found}");
-        matches+=usize::from(found);
+        matches += usize::from(found);
     }
-    assert_eq!(matches,4);
+    assert_eq!(matches, 4);
 }
