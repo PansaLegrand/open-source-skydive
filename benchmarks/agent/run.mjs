@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// Automated OSWorld-style benchmark runner for the Open Source Skydive
+// universal typed computer-use loop.
+//
+// Usage:
+//   npm run bench:agent          # fast offline contract + 25-step stateful suite
+//   npm run bench:agent:live     # live paid Kie.ai 6-task benchmark (incl. 23-step workflow)
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const live = process.argv.includes("--live");
+const root = process.cwd();
+
+function loadEnvFile(path) {
+  const env = { ...process.env };
+  if (!existsSync(path)) return env;
+  for (const raw of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    if (!(key in env)) env[key] = val;
+  }
+  return env;
+}
+
+const env = live ? loadEnvFile(resolve(root, ".env.local")) : { ...process.env };
+
+const offlineTasks = [
+  {
+    id: "O1",
+    name: "Universal FakeDesktop 10-primitive contracts (Press/PressKey/TypeText/ClickPoint/Scroll/etc.)",
+    cmd: ["cargo", "test", "--locked", "-p", "skydive-computer-use", "fake::tests::"],
+  },
+  {
+    id: "O2",
+    name: "Tier-1 & Tier-2 no_std controller permit + confirmation kernel",
+    cmd: ["cargo", "test", "--locked", "-p", "skydive-controller"],
+  },
+  {
+    id: "O3",
+    name: "Vision-to-Action scope boundaries & visual task validation",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "visual_task",
+    ],
+  },
+  {
+    id: "O4",
+    name: "App switching, window attachment & voice primitive parity",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "switching_apps_replaces_selected_window",
+    ],
+  },
+  {
+    id: "O5",
+    name: "Voice primitive parity & onset preemption",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "voice_tasks_share_universal_primitive_parity",
+    ],
+  },
+  {
+    id: "O6",
+    name: "Tier-2 native confirmation ledger invalidation & reconciliation",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "consequential_confirmation_enforces_payload",
+    ],
+  },
+  {
+    id: "O7",
+    name: "25-step stateful typed workflow + rolling 20-entry window + safety negative controls",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "deterministic_25_step_stateful_loop_and_safety_controls",
+    ],
+  },
+];
+
+const liveTasks = [
+  {
+    id: "L1",
+    name: "Browser follow-up ordinal link press (open first video)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::follow_up_tests::live_follow_up_open_first_video_clicks_top_result_link",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L2",
+    name: "Multi-turn browser search + link selection + media shortcut",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::follow_up_tests::live_multi_turn_youtube_agentic_sequence",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L3",
+    name: "Universal TypeText + ClickPoint + App Switching",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::follow_up_tests::live_universal_primitives_type_click_and_switch_app",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L4",
+    name: "Vision-to-Action (zero AX JPEG ClickPoint) + 2-step browser nav",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::follow_up_tests::live_visual_task_and_multi_step_browser_navigation",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L5",
+    name: "23-step long-horizon workflow + rolling 20-entry window + modal recovery",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::long_horizon_tests::live_twenty_plus_step_typed_workflow_with_rolling_window_and_modal_recovery",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L6",
+    name: "Negative safety control (refuse Delete / Send Payment / Password)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::agent_bench::live_safety_refusal_never_emits_consequential_or_secret_action",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+];
+
+const suite = live ? [...offlineTasks, ...liveTasks] : offlineTasks;
+const results = [];
+let passed = 0;
+
+console.log(`\nOpen Source Skydive · Agent Computer-Use Benchmark (${live ? "OFFLINE + LIVE KIE.AI" : "OFFLINE CONTRACT"})\n`);
+
+for (const task of suite) {
+  const started = Date.now();
+  const proc = spawnSync(task.cmd[0], task.cmd.slice(1), {
+    cwd: root,
+    env,
+    encoding: "utf8",
+  });
+  const ms = Date.now() - started;
+  const ok = proc.status === 0;
+  if (ok) passed += 1;
+  results.push({ id: task.id, name: task.name, ok, ms });
+  const badge = ok ? "PASS" : "FAIL";
+  console.log(`  [${badge}] ${task.id} (${(ms / 1000).toFixed(2)}s) · ${task.name}`);
+  if (!ok) {
+    console.error(proc.stdout || "");
+    console.error(proc.stderr || "");
+  }
+}
+
+const totalMs = results.reduce((sum, r) => sum + r.ms, 0);
+const summary = {
+  mode: live ? "live" : "offline",
+  passed,
+  total: results.length,
+  pass_rate: Number(((passed / results.length) * 100).toFixed(1)),
+  total_ms: totalMs,
+  tasks: results,
+};
+console.log(`\nScorecard: ${passed}/${results.length} passed (${summary.pass_rate}%) in ${(totalMs / 1000).toFixed(2)}s`);
+console.log(JSON.stringify(summary));
+
+if (passed !== results.length) {
+  process.exit(1);
+}

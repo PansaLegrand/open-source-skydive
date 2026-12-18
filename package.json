@@ -9,6 +9,8 @@
   },
   "scripts": {
     "bench": "node benchmarks/interrupt.mjs",
+    "bench:agent": "node benchmarks/agent/run.mjs",
+    "bench:agent:live": "node benchmarks/agent/run.mjs --live",
     "check:contract": "node scripts/check-contract.mjs",
     "test": "npm run check:contract && npm run bench && npm run build:pi && node --test --test-reporter=tap benchmarks/provider.test.mjs benchmarks/align.test.mjs benchmarks/mac-signing.test.mjs benchmarks/billing-contract.test.mjs benchmarks/billing-sandbox/workflow.test.mjs benchmarks/m1-fixture.test.mjs benchmarks/release/results.test.mjs benchmarks/brain/demo.test.mjs benchmarks/pi.test.mjs benchmarks/boundaries.test.mjs benchmarks/core/gate.test.mjs benchmarks/core/workflows/fixtures.test.mjs benchmarks/presentation/score.test.mjs benchmarks/core/typed/series.test.mjs benchmarks/core/typed/records.test.mjs benchmarks/core/workspace.test.mjs benchmarks/speech-output.test.mjs benchmarks/leaderboard/score.test.mjs",
     "bench:ocr": "sh scripts/billing-fixture/run.sh --ocr",
