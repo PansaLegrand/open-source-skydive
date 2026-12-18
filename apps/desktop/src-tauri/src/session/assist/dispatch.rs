@@ -115,6 +115,8 @@ impl Step {
                 | SemanticOp::PressKey(_)
                 | SemanticOp::TypeText(_)
                 | SemanticOp::ClickPoint(_)
+                | SemanticOp::RightClickPoint(_)
+                | SemanticOp::DragPoint(_)
         )
         .then(|| action.window.clone());
         let (id, view, permit) = {
@@ -223,6 +225,8 @@ impl Step {
                             | WindowTool::PressKey { .. }
                             | WindowTool::TypeText { .. }
                             | WindowTool::ClickPoint { .. }
+                            | WindowTool::RightClickPoint { .. }
+                            | WindowTool::DragPoint { .. }
                     ) {
                         if let Some(fresh) = refreshed_window {
                             task.update_window(fresh);

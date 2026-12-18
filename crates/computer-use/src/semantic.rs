@@ -39,6 +39,8 @@ pub enum SemanticOp {
     PressKey(crate::keys::KeyPress),
     TypeText(crate::input::TextInput),
     ClickPoint(crate::input::PointClick),
+    RightClickPoint(crate::input::RightClick),
+    DragPoint(crate::input::PointDrag),
     Scroll(crate::Scroll),
     SelectRow {
         name: String,
@@ -223,6 +225,22 @@ impl skydive_controller::ActionPolicy for SemanticAction {
             SemanticOp::ClickPoint(click)
                 if crate::input::PointClick::parse(click.x, click.y, click.double_click)
                     .is_err() =>
+            {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::RightClickPoint(click)
+                if crate::input::RightClick::parse(click.x, click.y).is_err() =>
+            {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::DragPoint(drag)
+                if crate::input::PointDrag::parse(
+                    drag.from_x,
+                    drag.from_y,
+                    drag.to_x,
+                    drag.to_y,
+                )
+                .is_err() =>
             {
                 skydive_controller::RiskTier::Consequential
             }
@@ -594,6 +612,13 @@ mod tests {
                 y: 1000,
                 double_click: true,
             }),
+            SemanticOp::RightClickPoint(crate::input::RightClick { x: 0, y: 400 }),
+            SemanticOp::DragPoint(crate::input::PointDrag {
+                from_x: 300,
+                from_y: 300,
+                to_x: 300,
+                to_y: 300,
+            }),
         ] {
             let action = SemanticAction {
                 window: win.clone(),
@@ -607,10 +632,20 @@ mod tests {
         };
         assert_eq!(valid_type.risk_tier(), RiskTier::Bounded);
         let valid_click = SemanticAction {
-            window: win,
+            window: win.clone(),
             op: SemanticOp::ClickPoint(crate::input::PointClick::parse(500, 400, false).unwrap()),
         };
         assert_eq!(valid_click.risk_tier(), RiskTier::Bounded);
+        let valid_rclick = SemanticAction {
+            window: win.clone(),
+            op: SemanticOp::RightClickPoint(crate::input::RightClick::parse(500, 400).unwrap()),
+        };
+        assert_eq!(valid_rclick.risk_tier(), RiskTier::Bounded);
+        let valid_drag = SemanticAction {
+            window: win,
+            op: SemanticOp::DragPoint(crate::input::PointDrag::parse(200, 300, 600, 300).unwrap()),
+        };
+        assert_eq!(valid_drag.risk_tier(), RiskTier::Bounded);
     }
 
     #[test]

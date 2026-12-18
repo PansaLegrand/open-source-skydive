@@ -160,6 +160,13 @@ fn describe_tool(tool: &WindowTool) -> String {
         WindowTool::ClickPoint { x, y, double_click } => {
             format!("ClickPoint({x},{y},dbl={double_click})")
         }
+        WindowTool::RightClickPoint { x, y } => format!("RightClickPoint({x},{y})"),
+        WindowTool::DragPoint {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+        } => format!("DragPoint({from_x},{from_y}->{to_x},{to_y})"),
         WindowTool::EditText { mode, text, .. } => {
             format!("EditText({mode:?}, {:?})", clip(text, 48))
         }

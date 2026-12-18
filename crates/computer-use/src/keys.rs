@@ -77,14 +77,16 @@ impl KeyPress {
             // Reverse tab focus navigation.
             (["shift"], "tab") => true,
             // Non-destructive app navigation, find, address bar, new tab/doc,
-            // reload, zoom, copy, select-all, undo.
+            // reload, zoom, copy, select-all, undo (macOS `cmd` or Windows `ctrl`).
             (
-                ["cmd"],
+                ["cmd"] | ["ctrl"],
                 "l" | "f" | "t" | "n" | "r" | "[" | "]" | "left" | "right" | "plus" | "minus" | "0"
                 | "z" | "c" | "a",
             ) => true,
-            // Redo.
-            (["cmd", "shift"], "z") => true,
+            // Browser / Explorer back & forward navigation (`alt+left`, `alt+right`).
+            (["alt"], "left" | "right") => true,
+            // Redo (`cmd+shift+z` on macOS, `ctrl+shift+z` on Windows).
+            (["cmd", "shift"] | ["ctrl", "shift"], "z") => true,
             _ => false,
         };
         if !allowed {
@@ -117,8 +119,12 @@ mod tests {
             ("f", vec![], "f"),
             ("tab", vec!["shift"], "shift+tab"),
             ("l", vec!["cmd"], "cmd+l"),
+            ("l", vec!["ctrl"], "ctrl+l"),
+            ("f", vec!["control"], "ctrl+f"),
+            ("left", vec!["alt"], "alt+left"),
             ("[", vec!["command"], "cmd+["),
             ("z", vec!["shift", "cmd"], "cmd+shift+z"),
+            ("z", vec!["shift", "ctrl"], "ctrl+shift+z"),
         ] {
             let mods: Vec<String> = mods.into_iter().map(str::to_owned).collect();
             let parsed = KeyPress::parse(key, &mods).unwrap();
@@ -134,8 +140,14 @@ mod tests {
             ("s", vec!["cmd"]),
             ("p", vec!["cmd"]),
             ("v", vec!["cmd"]),
+            ("q", vec!["ctrl"]),
+            ("w", vec!["ctrl"]),
+            ("s", vec!["ctrl"]),
+            ("v", vec!["ctrl"]),
             ("return", vec!["cmd"]),
+            ("return", vec!["ctrl"]),
             ("tab", vec!["cmd"]),
+            ("tab", vec!["alt"]),
             ("space", vec!["cmd"]),
             ("escape", vec!["cmd", "alt"]),
             ("f4", vec!["alt"]),

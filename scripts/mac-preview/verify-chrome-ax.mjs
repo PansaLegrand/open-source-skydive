@@ -126,6 +126,7 @@ try {
     "/usr/bin/open",
     [
       "-n",
+      "-g",
       "--stdout",
       outPath,
       PREVIEW_APP,

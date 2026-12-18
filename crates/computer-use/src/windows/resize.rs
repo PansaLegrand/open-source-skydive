@@ -55,10 +55,11 @@ fn tick_age(now: u32, last: u32) -> Option<u64> {
     (age <= i32::MAX as u32).then_some(u64::from(age))
 }
 
+static LAST: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
+
 fn monitored_input() -> Option<(u32, Instant)> {
     // The session tick can go backwards, including on injected events.
     // Once sampled, every change restarts the local quiet interval.
-    static LAST: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
     let mut last = LAST.lock().ok()?;
     let stamp = input_stamp()?;
     let now = Instant::now();
@@ -73,6 +74,39 @@ fn monitored_input() -> Option<(u32, Instant)> {
     };
     *last = Some((stamp, since));
     Some((stamp, since))
+}
+
+/// Run one synchronous permit-authorized `SendInput` batch while preserving
+/// the existing human-input quiet interval. If any physical input arrived
+/// before `f()` runs, resets the quiet interval and refuses to dispatch.
+pub(super) fn with_synthetic_input(f: impl FnOnce() -> bool) -> bool {
+    let Ok(mut last) = LAST.lock() else {
+        return false;
+    };
+    let Some(pre) = input_stamp() else {
+        return false;
+    };
+    let now = Instant::now();
+    let when = match *last {
+        Some((old, quiet_since)) if old == pre => quiet_since,
+        Some(_) => {
+            *last = Some((pre, now));
+            return false;
+        }
+        None => {
+            let Some(age) = tick_age(unsafe { GetTickCount64() } as u32, pre) else {
+                return false;
+            };
+            let Some(quiet_since) = now.checked_sub(Duration::from_millis(age)) else {
+                return false;
+            };
+            quiet_since
+        }
+    };
+    let ok = f();
+    let post = input_stamp().unwrap_or(pre);
+    *last = Some((post, when));
+    ok
 }
 
 pub(crate) fn physical_input_age_ms() -> Option<u64> {
@@ -326,8 +360,39 @@ pub(crate) fn execute_semantic(
     if matches!(op, SemanticOp::InvokeElement { .. }) && window.id == approved {
         return super::uia::select(&window, &op, current);
     }
+    if matches!(
+        op,
+        SemanticOp::FocusField(_)
+            | SemanticOp::PressKey(_)
+            | SemanticOp::TypeText(_)
+            | SemanticOp::ClickPoint(_)
+            | SemanticOp::RightClickPoint(_)
+            | SemanticOp::DragPoint(_)
+    ) {
+        if window.id != approved || !window.is_focused {
+            return Err(CHANGED);
+        }
+        let _ = monitored_input();
+        let start = Instant::now();
+        let active = || {
+            current()
+                && physical_input_age_ms()
+                    .is_some_and(|a| u128::from(a) > start.elapsed().as_millis())
+        };
+        return match op {
+            SemanticOp::FocusField(ref el) => super::input::focus_field(&window, el, &active),
+            SemanticOp::PressKey(ref chord) => super::input::press_key(&window, chord, &active),
+            SemanticOp::TypeText(ref text) => super::input::type_text(&window, text, &active),
+            SemanticOp::ClickPoint(ref pt) => super::input::click_point(&window, pt, &active),
+            SemanticOp::RightClickPoint(ref pt) => {
+                super::input::right_click_point(&window, pt, &active)
+            }
+            SemanticOp::DragPoint(ref drag) => super::input::drag_point(&window, drag, &active),
+            _ => Err(CHANGED),
+        };
+    }
     let SemanticOp::Resize { width } = op else {
-        return Err("Only resizing is available on Windows.");
+        return Err("Unsupported semantic operation on Windows.");
     };
     // SAFETY: never bring the selected window forward. Use the actual handle
     // from USER32, validating its 32-bit public identity before any work.

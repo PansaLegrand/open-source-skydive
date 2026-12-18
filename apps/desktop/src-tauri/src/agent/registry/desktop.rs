@@ -367,7 +367,7 @@ pub(crate) fn restrict(
                 options.truncate(1);
             }
             options.extend(scoped.iter().cloned());
-            if obs.is_some() && cfg!(target_os = "macos") {
+            if obs.is_some() && cfg!(any(target_os = "macos", target_os = "windows")) {
                 options.push(object(json!({
                     "operation": {"type": "string", "enum": ["press_key"]},
                     "key": {"type": "string", "enum": crate::native::keys::ALLOWED_KEYS},
@@ -387,6 +387,18 @@ pub(crate) fn restrict(
                     "x": {"type": "integer", "minimum": 1, "maximum": 999},
                     "y": {"type": "integer", "minimum": 1, "maximum": 999},
                     "double_click": {"type": "boolean"}
+                })));
+                options.push(object(json!({
+                    "operation": {"type": "string", "enum": ["right_click_point"]},
+                    "x": {"type": "integer", "minimum": 1, "maximum": 999},
+                    "y": {"type": "integer", "minimum": 1, "maximum": 999}
+                })));
+                options.push(object(json!({
+                    "operation": {"type": "string", "enum": ["drag_point"]},
+                    "from_x": {"type": "integer", "minimum": 1, "maximum": 999},
+                    "from_y": {"type": "integer", "minimum": 1, "maximum": 999},
+                    "to_x": {"type": "integer", "minimum": 1, "maximum": 999},
+                    "to_y": {"type": "integer", "minimum": 1, "maximum": 999}
                 })));
             }
             true
@@ -534,10 +546,14 @@ mod tests {
         for raw in [
             r#"{"tool":{"operation":"press_key","key":"space","modifiers":[]}}"#,
             r#"{"tool":{"operation":"press_key","key":"[","modifiers":["cmd"]}}"#,
+            r#"{"tool":{"operation":"press_key","key":"l","modifiers":["ctrl"]}}"#,
+            r#"{"tool":{"operation":"press_key","key":"left","modifiers":["alt"]}}"#,
             r#"{"tool":{"operation":"press_key","key":"page_down","modifiers":[]}}"#,
             r#"{"tool":{"operation":"type_text","text":"open source skydive","submit":true}}"#,
             r#"{"tool":{"operation":"type_text","text":"Hi Team,\n\nQ4 Summary","submit":false}}"#,
             r#"{"tool":{"operation":"click_point","x":500,"y":300,"double_click":false}}"#,
+            r#"{"tool":{"operation":"right_click_point","x":500,"y":300}}"#,
+            r#"{"tool":{"operation":"drag_point","from_x":250,"from_y":300,"to_x":750,"to_y":300}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
             assert!(crate::agent::validate(plan, Some(&obs), false).is_ok());
@@ -550,6 +566,9 @@ mod tests {
             r#"{"tool":{"operation":"type_text","text":"tab\there","submit":false}}"#,
             r#"{"tool":{"operation":"click_point","x":0,"y":500,"double_click":false}}"#,
             r#"{"tool":{"operation":"click_point","x":500,"y":1000,"double_click":true}}"#,
+            r#"{"tool":{"operation":"right_click_point","x":0,"y":500}}"#,
+            r#"{"tool":{"operation":"drag_point","from_x":400,"from_y":400,"to_x":400,"to_y":400}}"#,
+            r#"{"tool":{"operation":"drag_point","from_x":400,"from_y":400,"to_x":1000,"to_y":400}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
             assert!(crate::agent::validate(plan, Some(&obs), false).is_err());

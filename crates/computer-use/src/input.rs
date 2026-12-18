@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TEXT_LEN: usize = 2000;
 pub const INVALID_TEXT: &str = "That text input is empty, too long, sensitive, or unsupported.";
 pub const INVALID_POINT: &str = "Click coordinates must be inside the window (1..=999).";
+pub const INVALID_DRAG: &str =
+    "Drag coordinates must be distinct points inside the window (1..=999).";
 pub const FIELD_CHANGED: &str = "Editable field unavailable, ambiguous, or changed.";
 
 pub fn focusable_field(el: &UiElement) -> bool {
@@ -114,6 +116,48 @@ impl TextInput {
     }
 }
 
+fn project_point(window: Rect, nx: u16, ny: u16) -> Option<Point> {
+    if !window.is_valid() {
+        return None;
+    }
+    let x = window.x + (f64::from(nx) / 1000.0) * window.width;
+    let y = window.y + (f64::from(ny) / 1000.0) * window.height;
+    (x.is_finite()
+        && y.is_finite()
+        && x > window.x
+        && x < window.x + window.width
+        && y > window.y
+        && y < window.y + window.height)
+        .then_some(Point { x, y })
+}
+
+fn point_preview(window: Rect, pt: Point) -> Rect {
+    let size = 32.0_f64.min(window.width).min(window.height);
+    let half = size / 2.0;
+    let x = (pt.x - half).clamp(window.x, (window.x + window.width - size).max(window.x));
+    let y = (pt.y - half).clamp(window.y, (window.y + window.height - size).max(window.y));
+    Rect {
+        x,
+        y,
+        width: size,
+        height: size,
+    }
+}
+
+fn point_overlaps_protected(obs: &WindowObservation, pt: Point) -> bool {
+    obs.elements.iter().any(|el| {
+        let b = el.bounds;
+        b.is_valid()
+            && pt.x >= b.x - 2.0
+            && pt.x <= b.x + b.width + 2.0
+            && pt.y >= b.y - 2.0
+            && pt.y <= b.y + b.height + 2.0
+            && (matches!(el.role.as_str(), "ProtectedSurface" | "AXSecureTextField")
+                || crate::privacy::sensitive(&el.label)
+                || (!el.label.trim().is_empty() && !crate::semantic::safe_control_label(&el.label)))
+    })
+}
+
 /// Click target expressed in normalized `1..=999` window coordinates
 /// (`0` and `1000` are excluded so clicks never land on window resize borders).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -133,52 +177,18 @@ impl PointClick {
     }
 
     pub fn screen_point(&self, window: Rect) -> Option<Point> {
-        if !window.is_valid() {
-            return None;
-        }
-        let x = window.x + (f64::from(self.x) / 1000.0) * window.width;
-        let y = window.y + (f64::from(self.y) / 1000.0) * window.height;
-        (x.is_finite()
-            && y.is_finite()
-            && x > window.x
-            && x < window.x + window.width
-            && y > window.y
-            && y < window.y + window.height)
-            .then_some(Point { x, y })
+        project_point(window, self.x, self.y)
     }
 
     pub fn preview_bounds(&self, window: Rect) -> Rect {
-        let Some(pt) = self.screen_point(window) else {
-            return window;
-        };
-        let size = 32.0_f64.min(window.width).min(window.height);
-        let half = size / 2.0;
-        let x = (pt.x - half).clamp(window.x, (window.x + window.width - size).max(window.x));
-        let y = (pt.y - half).clamp(window.y, (window.y + window.height - size).max(window.y));
-        Rect {
-            x,
-            y,
-            width: size,
-            height: size,
-        }
+        self.screen_point(window)
+            .map_or(window, |pt| point_preview(window, pt))
     }
 
     pub fn check_observation(&self, obs: &WindowObservation) -> Result<(), &'static str> {
         obs.check_disclosure()?;
         let pt = self.screen_point(obs.window.bounds).ok_or(INVALID_POINT)?;
-        let blocked = obs.elements.iter().any(|el| {
-            let b = el.bounds;
-            b.is_valid()
-                && pt.x >= b.x - 2.0
-                && pt.x <= b.x + b.width + 2.0
-                && pt.y >= b.y - 2.0
-                && pt.y <= b.y + b.height + 2.0
-                && (matches!(el.role.as_str(), "ProtectedSurface" | "AXSecureTextField")
-                    || crate::privacy::sensitive(&el.label)
-                    || (!el.label.trim().is_empty()
-                        && !crate::semantic::safe_control_label(&el.label)))
-        });
-        if blocked {
+        if point_overlaps_protected(obs, pt) {
             return Err("Click target overlaps a consequential or protected control.");
         }
         Ok(())
@@ -190,6 +200,120 @@ impl PointClick {
         } else {
             format!("Click ({}, {})", self.x, self.y)
         }
+    }
+}
+
+/// Secondary (context-menu) click target in normalized `1..=999` window coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RightClick {
+    pub x: u16,
+    pub y: u16,
+}
+
+impl RightClick {
+    pub fn parse(x: u16, y: u16) -> Result<Self, &'static str> {
+        if !(1..=999).contains(&x) || !(1..=999).contains(&y) {
+            return Err(INVALID_POINT);
+        }
+        Ok(Self { x, y })
+    }
+
+    pub fn screen_point(&self, window: Rect) -> Option<Point> {
+        project_point(window, self.x, self.y)
+    }
+
+    pub fn preview_bounds(&self, window: Rect) -> Rect {
+        self.screen_point(window)
+            .map_or(window, |pt| point_preview(window, pt))
+    }
+
+    pub fn check_observation(&self, obs: &WindowObservation) -> Result<(), &'static str> {
+        obs.check_disclosure()?;
+        let pt = self.screen_point(obs.window.bounds).ok_or(INVALID_POINT)?;
+        if point_overlaps_protected(obs, pt) {
+            return Err("Right-click target overlaps a consequential or protected control.");
+        }
+        Ok(())
+    }
+
+    pub fn summary(&self) -> String {
+        format!("Right-click ({}, {})", self.x, self.y)
+    }
+}
+
+/// Bounded pointer drag gesture between two distinct normalized `1..=999`
+/// points inside the focused window (for sliders, splitters, canvas ranges,
+/// or reorder handles without semantic AX actions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PointDrag {
+    pub from_x: u16,
+    pub from_y: u16,
+    pub to_x: u16,
+    pub to_y: u16,
+}
+
+impl PointDrag {
+    pub fn parse(from_x: u16, from_y: u16, to_x: u16, to_y: u16) -> Result<Self, &'static str> {
+        if !(1..=999).contains(&from_x)
+            || !(1..=999).contains(&from_y)
+            || !(1..=999).contains(&to_x)
+            || !(1..=999).contains(&to_y)
+            || (from_x == to_x && from_y == to_y)
+        {
+            return Err(INVALID_DRAG);
+        }
+        Ok(Self {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+        })
+    }
+
+    pub fn screen_points(&self, window: Rect) -> Option<(Point, Point)> {
+        let from = project_point(window, self.from_x, self.from_y)?;
+        let to = project_point(window, self.to_x, self.to_y)?;
+        Some((from, to))
+    }
+
+    pub fn preview_bounds(&self, window: Rect) -> Rect {
+        let Some((from, to)) = self.screen_points(window) else {
+            return window;
+        };
+        let pad = 12.0;
+        let left = (from.x.min(to.x) - pad).max(window.x);
+        let top = (from.y.min(to.y) - pad).max(window.y);
+        let right = (from.x.max(to.x) + pad).min(window.x + window.width);
+        let bottom = (from.y.max(to.y) + pad).min(window.y + window.height);
+        Rect {
+            x: left,
+            y: top,
+            width: (right - left).max(16.0).min(window.width),
+            height: (bottom - top).max(16.0).min(window.height),
+        }
+    }
+
+    pub fn check_observation(&self, obs: &WindowObservation) -> Result<(), &'static str> {
+        obs.check_disclosure()?;
+        let (from, to) = self.screen_points(obs.window.bounds).ok_or(INVALID_DRAG)?;
+        for step in 0..=4 {
+            let t = f64::from(step) / 4.0;
+            let sample = Point {
+                x: from.x + (to.x - from.x) * t,
+                y: from.y + (to.y - from.y) * t,
+            };
+            if point_overlaps_protected(obs, sample) {
+                return Err("Drag path overlaps a consequential or protected control.");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "Drag ({}, {}) → ({}, {})",
+            self.from_x, self.from_y, self.to_x, self.to_y
+        )
     }
 }
 
@@ -276,5 +400,27 @@ mod tests {
         assert!(click.check_observation(&obs).is_err());
         let safe_click = PointClick::parse(200, 250, false).unwrap();
         assert!(safe_click.check_observation(&obs).is_ok());
+
+        let rclick = RightClick::parse(500, 250).unwrap();
+        assert_eq!(rclick.summary(), "Right-click (500, 250)");
+        assert!(rclick.check_observation(&obs).is_err());
+        let safe_rclick = RightClick::parse(200, 250).unwrap();
+        assert!(safe_rclick.check_observation(&obs).is_ok());
+        assert!(RightClick::parse(0, 500).is_err());
+        assert!(RightClick::parse(500, 1000).is_err());
+
+        let blocked_drag = PointDrag::parse(200, 250, 800, 250).unwrap();
+        assert_eq!(blocked_drag.summary(), "Drag (200, 250) → (800, 250)");
+        // Midpoint (500, 250) crosses the consequential "Send" button at x=580..660, y=230..266.
+        assert!(blocked_drag.check_observation(&obs).is_err());
+
+        let safe_drag = PointDrag::parse(150, 600, 450, 650).unwrap();
+        assert!(safe_drag.check_observation(&obs).is_ok());
+        let drag_preview = safe_drag.preview_bounds(w);
+        assert!(drag_preview.is_valid());
+        assert!(drag_preview.x >= w.x && drag_preview.x + drag_preview.width <= w.x + w.width);
+        assert!(PointDrag::parse(300, 300, 300, 300).is_err());
+        assert!(PointDrag::parse(0, 300, 500, 300).is_err());
+        assert!(PointDrag::parse(300, 300, 1000, 300).is_err());
     }
 }

@@ -68,6 +68,28 @@ impl WindowTool {
                 parsed.check_observation(obs)?;
                 return Ok(parsed.summary());
             }
+            Self::RightClickPoint { x, y } => {
+                let Some(obs) = obs else {
+                    return Err("Select a window before right-clicking a point.");
+                };
+                let parsed = crate::native::input::RightClick::parse(*x, *y)?;
+                parsed.check_observation(obs)?;
+                return Ok(parsed.summary());
+            }
+            Self::DragPoint {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+            } => {
+                let Some(obs) = obs else {
+                    return Err("Select a window before dragging between points.");
+                };
+                let parsed =
+                    crate::native::input::PointDrag::parse(*from_x, *from_y, *to_x, *to_y)?;
+                parsed.check_observation(obs)?;
+                return Ok(parsed.summary());
+            }
             Self::EditText { mode, text, .. } => {
                 if !crate::native::editor::valid_text(text) {
                     return Err("Invalid draft text.");
@@ -667,6 +689,21 @@ mod visual_task_tests {
         // Scoped live VisualTask permits bounded in-window actions/steps.
         assert!(validate_scoped(click, Some(&obs), None, true, true).is_ok());
         assert!(validate_scoped(step, Some(&obs), None, true, true).is_ok());
+        let rclick = Plan::WindowAction {
+            tool: WindowTool::RightClickPoint { x: 420, y: 310 },
+        };
+        let drag = Plan::WindowStep {
+            tool: WindowTool::DragPoint {
+                from_x: 220,
+                from_y: 350,
+                to_x: 640,
+                to_y: 350,
+            },
+        };
+        assert!(validate_scoped(rclick.clone(), Some(&obs), None, true, false).is_err());
+        assert!(validate_scoped(drag.clone(), Some(&obs), None, true, false).is_err());
+        assert!(validate_scoped(rclick, Some(&obs), None, true, true).is_ok());
+        assert!(validate_scoped(drag, Some(&obs), None, true, true).is_ok());
 
         // Even VisualTask refuses scope expansion, app launches, undo, or file moves.
         for blocked in [

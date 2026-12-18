@@ -141,6 +141,8 @@ impl FakeDesktop {
                         | SemanticOp::PressKey(_)
                         | SemanticOp::TypeText(_)
                         | SemanticOp::ClickPoint(_)
+                        | SemanticOp::RightClickPoint(_)
+                        | SemanticOp::DragPoint(_)
                 ))
         {
             return Err(STALE);
@@ -206,12 +208,36 @@ impl FakeDesktop {
                 let parsed = crate::input::PointClick::parse(click.x, click.y, click.double_click)
                     .map_err(|_| STALE)?;
                 parsed.screen_point(window.bounds).ok_or(STALE)?;
+                parsed.check_observation(&obs).map_err(|_| STALE)?;
                 state.values.insert(
                     format!(
                         "click:{}:{}:{}",
                         parsed.x,
                         parsed.y,
                         u8::from(parsed.double_click)
+                    ),
+                    1.,
+                );
+            }
+            SemanticOp::RightClickPoint(click) => {
+                let parsed =
+                    crate::input::RightClick::parse(click.x, click.y).map_err(|_| STALE)?;
+                parsed.screen_point(window.bounds).ok_or(STALE)?;
+                parsed.check_observation(&obs).map_err(|_| STALE)?;
+                state
+                    .values
+                    .insert(format!("rclick:{}:{}", parsed.x, parsed.y), 1.);
+            }
+            SemanticOp::DragPoint(drag) => {
+                let parsed =
+                    crate::input::PointDrag::parse(drag.from_x, drag.from_y, drag.to_x, drag.to_y)
+                        .map_err(|_| STALE)?;
+                parsed.screen_points(window.bounds).ok_or(STALE)?;
+                parsed.check_observation(&obs).map_err(|_| STALE)?;
+                state.values.insert(
+                    format!(
+                        "drag:{}:{}:{}:{}",
+                        parsed.from_x, parsed.from_y, parsed.to_x, parsed.to_y
                     ),
                     1.,
                 );
@@ -351,6 +377,20 @@ impl FakeDesktop {
                     parsed.x,
                     parsed.y,
                     u8::from(parsed.double_click)
+                ))? == 1.)
+                    .then_some(1)
+            }
+            SemanticOp::RightClickPoint(click) => {
+                let parsed = crate::input::RightClick::parse(click.x, click.y).ok()?;
+                (value(&format!("rclick:{}:{}", parsed.x, parsed.y))? == 1.).then_some(1)
+            }
+            SemanticOp::DragPoint(drag) => {
+                let parsed =
+                    crate::input::PointDrag::parse(drag.from_x, drag.from_y, drag.to_x, drag.to_y)
+                        .ok()?;
+                (value(&format!(
+                    "drag:{}:{}:{}:{}",
+                    parsed.from_x, parsed.from_y, parsed.to_x, parsed.to_y
                 ))? == 1.)
                     .then_some(1)
             }

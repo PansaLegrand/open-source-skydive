@@ -77,6 +77,30 @@ fn windows_rows_require_accessibility_and_global_stop() {
     };
     caps.accessibility = true;
     assert!(check_platform(&caps, Some(&row)).is_ok());
+    for intent in [
+        WindowTool::PressKey {
+            key: "l".into(),
+            modifiers: vec!["ctrl".into()],
+        },
+        WindowTool::TypeText {
+            text: "hello".into(),
+            submit: true,
+        },
+        WindowTool::ClickPoint {
+            x: 500,
+            y: 400,
+            double_click: false,
+        },
+        WindowTool::RightClickPoint { x: 500, y: 400 },
+        WindowTool::DragPoint {
+            from_x: 200,
+            from_y: 400,
+            to_x: 700,
+            to_y: 400,
+        },
+    ] {
+        assert_eq!(check_platform(&caps, Some(&intent)), Ok(()));
+    }
     caps.global_stop = false;
     assert!(check_platform(&caps, Some(&row)).is_err());
     caps.accessibility = false;

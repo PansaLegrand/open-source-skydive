@@ -456,6 +456,23 @@ impl Host {
                     (SemanticOp::ClickPoint(click), bounds, caption)
                 })
             }
+            WindowTool::RightClickPoint { x, y } => {
+                native::input::RightClick::parse(*x, *y).map(|click| {
+                    let caption = click.summary();
+                    let bounds = click.preview_bounds(w.bounds);
+                    (SemanticOp::RightClickPoint(click), bounds, caption)
+                })
+            }
+            WindowTool::DragPoint {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+            } => native::input::PointDrag::parse(*from_x, *from_y, *to_x, *to_y).map(|drag| {
+                let caption = drag.summary();
+                let bounds = drag.preview_bounds(w.bounds);
+                (SemanticOp::DragPoint(drag), bounds, caption)
+            }),
             WindowTool::EditText {
                 element_id,
                 mode,
@@ -724,7 +741,9 @@ impl Host {
                 SemanticOp::Resize { .. }
                 | SemanticOp::PressKey(_)
                 | SemanticOp::TypeText(_)
-                | SemanticOp::ClickPoint(_) => {}
+                | SemanticOp::ClickPoint(_)
+                | SemanticOp::RightClickPoint(_)
+                | SemanticOp::DragPoint(_) => {}
             }
             dispatch::Step {
                 target: self.target.clone(),
@@ -799,6 +818,12 @@ fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -
                     typed,
                     Some(
                         WindowTool::Press { .. }
+                            | WindowTool::FocusField { .. }
+                            | WindowTool::PressKey { .. }
+                            | WindowTool::TypeText { .. }
+                            | WindowTool::ClickPoint { .. }
+                            | WindowTool::RightClickPoint { .. }
+                            | WindowTool::DragPoint { .. }
                             | WindowTool::SelectRow { .. }
                             | WindowTool::EditText { .. }
                             | WindowTool::SelectTab { .. }
@@ -848,6 +873,8 @@ pub async fn start_assist(
             | WindowTool::PressKey { .. }
             | WindowTool::TypeText { .. }
             | WindowTool::ClickPoint { .. }
+            | WindowTool::RightClickPoint { .. }
+            | WindowTool::DragPoint { .. }
             | WindowTool::ScrollDown { .. }
             | WindowTool::ScrollUp { .. }
             | WindowTool::Toggle { .. }

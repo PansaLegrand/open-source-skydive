@@ -253,6 +253,16 @@ pub enum WindowTool {
         #[serde(default)]
         double_click: bool,
     },
+    RightClickPoint {
+        x: u16,
+        y: u16,
+    },
+    DragPoint {
+        from_x: u16,
+        from_y: u16,
+        to_x: u16,
+        to_y: u16,
+    },
     EditText {
         element_id: String,
         mode: crate::native::buffer::Mode,

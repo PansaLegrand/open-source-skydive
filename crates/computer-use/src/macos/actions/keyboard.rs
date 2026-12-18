@@ -1,7 +1,7 @@
 //! Permit-checked macOS native keyboard chord and verified-center mouse click
 //! dispatch using private CGEvent sources so physical-takeover tracking remains clean.
 use super::*;
-use crate::input::{PointClick, TextInput};
+use crate::input::{PointClick, PointDrag, RightClick, TextInput};
 use crate::keys::KeyPress;
 
 const CG_EVENT_SOURCE_PRIVATE: i32 = -1;
@@ -11,7 +11,11 @@ const CG_EVENT_SOURCE_PRIVATE: i32 = -1;
 const CG_SESSION_EVENT_TAP: u32 = 1;
 const CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 const CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+const CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+const CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
+const CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
 const CG_MOUSE_BUTTON_LEFT: u32 = 0;
+const CG_MOUSE_BUTTON_RIGHT: u32 = 1;
 const CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
 const CG_FLAG_SHIFT: u64 = 1 << 17;
 const CG_FLAG_CTRL: u64 = 1 << 18;
@@ -384,6 +388,178 @@ pub(super) fn click_point(
         std::thread::sleep(Duration::from_millis(40));
         guard(active)?;
         post_click(&source, pt, 2)?;
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    if !active() {
+        return Ok(None);
+    }
+    let still_present = list_windows(std::process::id())
+        .into_iter()
+        .any(|win| win.pid == w.pid);
+    Ok(still_present.then_some(1))
+}
+
+/// Permit-checked secondary (context-menu) click strictly inside the verified
+/// focused window bounds (normalized 1..=999), with AX hit-test veto against
+/// secure fields and consequential controls.
+pub(super) fn right_click_point(
+    w: &WindowInfo,
+    click: &RightClick,
+    active: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    let validated = RightClick::parse(click.x, click.y)?;
+    let target = validated.screen_point(w.bounds).ok_or(CHANGED)?;
+    let _root = check_scope(w, true)?;
+    let pt = CgPoint {
+        x: target.x,
+        y: target.y,
+    };
+    if is_blocked_point_target(w.pid, pt) {
+        return Err(BLOCKED);
+    }
+    guard(active)?;
+    let source = unsafe { CfOwned::from_create(CGEventSourceCreate(CG_EVENT_SOURCE_PRIVATE)) }
+        .ok_or(BLOCKED)?;
+    let down = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_RIGHT_MOUSE_DOWN,
+            pt,
+            CG_MOUSE_BUTTON_RIGHT,
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    let up = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_RIGHT_MOUSE_UP,
+            pt,
+            CG_MOUSE_BUTTON_RIGHT,
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    guard(active)?;
+    crate::macos::record_agent_cursor(pt.x, pt.y);
+    unsafe {
+        CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
+    }
+    std::thread::sleep(Duration::from_millis(24));
+    unsafe {
+        CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    if !active() {
+        return Ok(None);
+    }
+    let still_present = list_windows(std::process::id())
+        .into_iter()
+        .any(|win| win.pid == w.pid);
+    Ok(still_present.then_some(1))
+}
+
+/// Permit-checked interpolated pointer drag strictly inside the verified
+/// focused window bounds (normalized 1..=999), with AX hit-test vetoes along
+/// the path and guaranteed left-button release on Stop or takeover.
+pub(super) fn drag_point(
+    w: &WindowInfo,
+    drag: &PointDrag,
+    active: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    let validated = PointDrag::parse(drag.from_x, drag.from_y, drag.to_x, drag.to_y)?;
+    let (from, to) = validated.screen_points(w.bounds).ok_or(CHANGED)?;
+    let _root = check_scope(w, true)?;
+    for sample_idx in 0..=4 {
+        let t = f64::from(sample_idx) / 4.0;
+        let sample = CgPoint {
+            x: from.x + (to.x - from.x) * t,
+            y: from.y + (to.y - from.y) * t,
+        };
+        if is_blocked_point_target(w.pid, sample) {
+            return Err(BLOCKED);
+        }
+    }
+    guard(active)?;
+    let source = unsafe { CfOwned::from_create(CGEventSourceCreate(CG_EVENT_SOURCE_PRIVATE)) }
+        .ok_or(BLOCKED)?;
+    let start_pt = CgPoint {
+        x: from.x,
+        y: from.y,
+    };
+    let down = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_LEFT_MOUSE_DOWN,
+            start_pt,
+            CG_MOUSE_BUTTON_LEFT,
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    // Pre-allocate a fallback release at start_pt so button-up is guaranteed.
+    let fallback_up = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_LEFT_MOUSE_UP,
+            start_pt,
+            CG_MOUSE_BUTTON_LEFT,
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    guard(active)?;
+    let mut last_pt = start_pt;
+    crate::macos::record_agent_cursor(last_pt.x, last_pt.y);
+    unsafe {
+        CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
+    }
+    std::thread::sleep(Duration::from_millis(16));
+    let mut completed = true;
+    for step in 1..=6 {
+        if !active() {
+            completed = false;
+            break;
+        }
+        let t = f64::from(step) / 6.0;
+        let pt = CgPoint {
+            x: from.x + (to.x - from.x) * t,
+            y: from.y + (to.y - from.y) * t,
+        };
+        let Some(drag_ev) = (unsafe {
+            CfOwned::from_create(CGEventCreateMouseEvent(
+                source.as_ptr(),
+                CG_EVENT_LEFT_MOUSE_DRAGGED,
+                pt,
+                CG_MOUSE_BUTTON_LEFT,
+            ))
+        }) else {
+            completed = false;
+            break;
+        };
+        last_pt = pt;
+        crate::macos::record_agent_cursor(last_pt.x, last_pt.y);
+        unsafe {
+            CGEventPost(CG_SESSION_EVENT_TAP, drag_ev.as_ptr());
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    // Always release the left mouse button, even if cancelled mid-drag.
+    crate::macos::record_agent_cursor(last_pt.x, last_pt.y);
+    if let Some(up) = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_LEFT_MOUSE_UP,
+            last_pt,
+            CG_MOUSE_BUTTON_LEFT,
+        ))
+    } {
+        unsafe {
+            CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
+        }
+    } else {
+        unsafe {
+            CGEventPost(CG_SESSION_EVENT_TAP, fallback_up.as_ptr());
+        }
+    }
+    if !completed {
+        return Ok(None);
     }
     std::thread::sleep(Duration::from_millis(80));
     if !active() {

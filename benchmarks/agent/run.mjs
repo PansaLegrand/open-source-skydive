@@ -35,7 +35,7 @@ const env = live ? loadEnvFile(resolve(root, ".env.local")) : { ...process.env }
 const offlineTasks = [
   {
     id: "O1",
-    name: "Universal FakeDesktop 10-primitive contracts (Press/PressKey/TypeText/ClickPoint/Scroll/etc.)",
+    name: "Universal FakeDesktop 13-primitive contracts (Press/PressKey/TypeText/Click/RightClick/Drag/Scroll/etc.)",
     cmd: ["cargo", "test", "--locked", "-p", "skydive-computer-use", "fake::tests::"],
   },
   {

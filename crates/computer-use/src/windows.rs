@@ -5,6 +5,7 @@ pub(crate) mod capture;
 pub(crate) mod editor;
 pub(crate) mod explorer;
 mod group;
+pub(crate) mod input;
 mod resize;
 pub(crate) mod word;
 pub(crate) use group::guide_surface;

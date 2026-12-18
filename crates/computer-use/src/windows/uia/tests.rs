@@ -42,6 +42,10 @@ fn no_names_from_password_hidden_or_text_subtrees() {
         Some(Kind::Control("Button"))
     );
     assert_eq!(
+        classify(UIA_HyperlinkControlTypeId, false, false),
+        Some(Kind::Control("Hyperlink"))
+    );
+    assert_eq!(
         classify(UIA_GroupControlTypeId, false, false),
         Some(Kind::Branch)
     );

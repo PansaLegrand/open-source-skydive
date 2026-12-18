@@ -286,6 +286,10 @@ pub(crate) fn execute_semantic(
         SemanticOp::ClickPoint(click) => {
             keyboard::click_point(&action.window, &click, &still_current)
         }
+        SemanticOp::RightClickPoint(click) => {
+            keyboard::right_click_point(&action.window, &click, &still_current)
+        }
+        SemanticOp::DragPoint(drag) => keyboard::drag_point(&action.window, &drag, &still_current),
         SemanticOp::Scroll(op) => scroll::step(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,
