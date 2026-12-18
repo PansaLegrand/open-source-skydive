@@ -54,7 +54,7 @@ export function createReview({ state, $ }, clearPreview) {
 
 export function bindConsentCards(
   { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll },
-  { speaker, assist, review, requestPlan, clearImage },
+  { speaker, assist, review, requestPlan, clearImage, onTurnSettled },
 ) {
   const { enterAssist, beginAssist } = assist;
   const { cleanReview, choice, showChecks } = review;
@@ -152,12 +152,18 @@ export function bindConsentCards(
         $("body").textContent = result.text;
         if (!result.text) $("details").textContent = "Native result verified. Model reply unavailable.";
         status("");
+        if (result.verified) void onTurnSettled?.(id);
         return;
       }
-      if (launchOnly) status(result);
-      else if (search || reviewedTask === null) status(result);
-      else if (!showContinuation(id, draft, reviewedTask))
+      if (launchOnly) {
+        status(result);
+        void onTurnSettled?.(id);
+      } else if (search || reviewedTask === null) {
+        status(result);
+        void onTurnSettled?.(id);
+      } else if (!showContinuation(id, draft, reviewedTask)) {
         status(result + " · No unique follow-up window. Choose one in More.");
+      }
     } catch (e) {
       const next = await invoke("session_status").catch(() => null);
       if (generation !== state.epoch) return;
@@ -816,6 +822,7 @@ export function bindConsentCards(
         status("");
         controls();
         resize();
+        void onTurnSettled?.(id);
         return;
       }
       status("");

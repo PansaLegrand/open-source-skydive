@@ -8,7 +8,7 @@ import { typedBlank, typedCorrection, typedScopeLoss, windowReview } from "./typ
 import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./keyboard.mjs";
 import { searchForm } from "./search-form.mjs";
 import { launchReview, searchReview, launchActions } from "./launch-review.mjs";
-import { micActivity, micRestore, micDefault, micRetire } from "./voice-activity.mjs";
+import { micActivity, micRestore, micDefault, micRetire, micContinuous } from "./voice-activity.mjs";
 import { excerptEvidence, excerptMissing, excerptRetired, sourceDisclosure } from "./excerpt-evidence.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
@@ -336,6 +336,7 @@ test(journeys.keyboardStop,t=>keyboardStop(t,fixture));
 test(journeys.keyboardSetup,t=>keyboardSetup(t,fixture));
 test(journeys.keyboardPayload,t=>keyboardPayload(t,fixture));
 test(journeys.micDefault,t=>micDefault(t,fixture));
+test(journeys.micContinuous,t=>micContinuous(t,fixture));
 test(journeys.micRetire,t=>micRetire(t,fixture));
 test(journeys.micActivity,t=>micActivity(t,fixture));
 test(journeys.micRestore,t=>micRestore(t,fixture));

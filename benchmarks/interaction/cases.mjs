@@ -59,6 +59,7 @@ export const journeys = Object.freeze({
   "micTerminal": "a missed microphone failure is restored only on its idle turn without reviving a stale review",
   "micActivity": "the visible microphone submits one fresh final and runs a verified blank without a picker",
   "micDefault": "the microphone answers questions and opens the browser without mode or cancel controls",
+  "micContinuous": "continuous hands-free mode re-arms after completed spoken turns until Stop, Mute or typing",
   "micRetire": "a disconnected or changed planner, a hidden request or an interruption cannot act",
   "micRestore": "restoring a speech review never uses automatic sharing for a hidden final",
   "micUnknown": "an unresolved action blocks the switch to voice",

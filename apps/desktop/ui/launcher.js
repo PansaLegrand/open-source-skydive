@@ -78,6 +78,7 @@ const activity = taskActivity(ui);
 const speaker = bindSpeaker(ui);
 const review = createReview(ui, clearPreview);
 const { cleanReview } = review;
+const onTurnSettled = (turn) => voice.maybeResumeContinuous(turn);
 const assist = bindAssistPanel(ui, {
   cleanReview,
   idleMessage,
@@ -86,6 +87,7 @@ const assist = bindAssistPanel(ui, {
   submit,
   speaker,
   revealDecision,
+  onTurnSettled,
 });
 const livePanel = bindLivePanel(ui, { targetLabel });
 const { liveUpdate, endLive, finishLive, resumeLive } = livePanel;
@@ -98,7 +100,7 @@ const sources = bindSourcesPanel(ui, {
 });
 const { clearImage, refreshWindows, changeScope, renderPrevious } = sources;
 const { toggleSettings } = bindSettingsPanel(ui, { idleMessage, menu, changeScope });
-const cards = bindConsentCards(ui, { speaker, assist, review, requestPlan, clearImage });
+const cards = bindConsentCards(ui, { speaker, assist, review, requestPlan, clearImage, onTurnSettled });
 const { showProposal } = cards;
 const voice = bindVoiceUI(ui, {
   speaker,

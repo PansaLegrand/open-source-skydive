@@ -11,7 +11,7 @@ use std::sync::{
     OnceLock,
 };
 
-const LIMIT: Duration = Duration::from_secs(90);
+const LIMIT: Duration = Duration::from_secs(600);
 pub(super) const MAX_DELAY: Duration = Duration::from_secs(2);
 const LOST: &str = "Speech input interrupted. Type your request or restart the microphone.";
 

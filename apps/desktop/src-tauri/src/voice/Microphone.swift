@@ -129,9 +129,27 @@ public func skydiveMicStart(
   guard active(context) else { return 7 }
   let engine = AVAudioEngine()
   let input = engine.inputNode
-  let hardware = input.inputFormat(forBus: 0)
+  if #available(macOS 10.15, *) {
+    // Enable Apple's hardware VoiceProcessingIO (AEC + AGC + noise suppression)
+    // so speaker playback (e.g. YouTube audio or TTS) does not false-trigger VAD.
+    // Fall back gracefully if the active audio device declines voice processing.
+    try? input.setVoiceProcessingEnabled(true)
+    if input.isVoiceProcessingEnabled {
+      input.isVoiceProcessingBypassed = false
+    }
+  }
+  var hardware = input.inputFormat(forBus: 0)
+  var format = input.outputFormat(forBus: 0)
+  if #available(macOS 10.15, *),
+    input.isVoiceProcessingEnabled,
+    hardware.channelCount == 0 || hardware.sampleRate <= 0
+      || format.channelCount == 0 || format.sampleRate <= 0
+  {
+    try? input.setVoiceProcessingEnabled(false)
+    hardware = input.inputFormat(forBus: 0)
+    format = input.outputFormat(forBus: 0)
+  }
   guard hardware.channelCount > 0, hardware.sampleRate > 0 else { return 5 }
-  let format = input.outputFormat(forBus: 0)
   guard let sink = VoiceFrames(format: format, context: context, send: send) else { return 5 }
   let session = MicrophoneSession(engine, sink)
   let requested = AVAudioFrameCount(max(1, format.sampleRate / 50))

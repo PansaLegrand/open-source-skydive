@@ -1,7 +1,7 @@
 // Native previews remain bound to the original turn through completion.
 export function bindAssistPanel(
   { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll },
-  { cleanReview, idleMessage, targetLabel, requestPlan, submit, speaker, revealDecision },
+  { cleanReview, idleMessage, targetLabel, requestPlan, submit, speaker, revealDecision, onTurnSettled },
 ) {
   let assistToken = null;
   let nextGrant = null;
@@ -218,6 +218,9 @@ export function bindAssistPanel(
         !hasVoice()
       ) {
         return requestPlan(grant.goal, ++state.epoch, null, payload.token);
+      }
+      if (payload.phase === "done" && current && !current.pending_reconciliation_id) {
+        void onTurnSettled?.(payload.token);
       }
     }
     status(payload.message, payload.phase === "error");
