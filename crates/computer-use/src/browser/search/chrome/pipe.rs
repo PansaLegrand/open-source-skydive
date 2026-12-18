@@ -17,6 +17,7 @@ pub(super) struct Pipe {
     seq: u64,
     session: Option<String>,
     target: String,
+    headless: bool,
 }
 impl Pipe {
     pub fn launch(headless: bool, current: &dyn Fn() -> bool) -> Result<Self> {
@@ -42,17 +43,15 @@ impl Pipe {
                 "--disable-component-update",
                 "--disable-default-apps",
                 "--disable-notifications",
-                "--mute-audio",
                 "--password-store=basic",
                 "--use-mock-keychain",
                 "--remote-debugging-pipe",
-                "--incognito",
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         if headless {
-            cmd.arg("--headless");
+            cmd.arg("--headless").arg("--mute-audio");
         }
         cmd.arg("about:blank");
         for key in ["HOME", "TMPDIR", "LANG", "USER", "PATH"] {
@@ -86,6 +85,7 @@ impl Pipe {
             seq: 0,
             session: None,
             target: String::new(),
+            headless,
         };
         this.call("Browser.setDownloadBehavior", json!({"behavior":"deny"}))?;
         let start = Instant::now();
@@ -101,7 +101,7 @@ impl Pipe {
                     if !current() {
                         return Err(CHANGED);
                     }
-                    this.call("Page.bringToFront", json!({}))?;
+                    this.bring_to_front(current);
                     return Ok(this);
                 }
             }
@@ -109,6 +109,34 @@ impl Pipe {
                 return Err(LOST);
             }
             std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    pub fn bring_to_front(&mut self, current: &dyn Fn() -> bool) {
+        let _ = self.call("Page.bringToFront", json!({}));
+        if self.headless || !current() {
+            return;
+        }
+        unsafe extern "C" {
+            fn skydive_focus_existing(
+                pid: i32,
+                context: *const std::ffi::c_void,
+                current: extern "C" fn(*const std::ffi::c_void) -> bool,
+            ) -> bool;
+        }
+        extern "C" fn still_active(data: *const std::ffi::c_void) -> bool {
+            let f = unsafe { *data.cast::<&dyn Fn() -> bool>() };
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(false)
+        }
+        let check: &dyn Fn() -> bool = current;
+        let focused = unsafe {
+            skydive_focus_existing(
+                self.child.id() as i32,
+                (&raw const check).cast(),
+                still_active,
+            )
+        };
+        if !focused && current() {
+            crate::macos::focus_pid(self.child.id());
         }
     }
     pub fn pid(&self) -> u32 {

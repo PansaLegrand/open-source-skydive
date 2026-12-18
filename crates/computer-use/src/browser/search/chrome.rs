@@ -141,6 +141,9 @@ impl Driver for Chrome {
             }
         }
         let (document, data, host) = self.control(goal, "observe", &|| true)?;
+        if data["error"].as_str() == Some("unfocused") {
+            return Err(UNFOCUSED);
+        }
         let state = match data["state"].as_str() {
             Some("home") => Phase::Home,
             Some("focus") => Phase::Focus,
@@ -227,21 +230,31 @@ impl Driver for Chrome {
 
     fn readback(&mut self, op: &Operation, current: &dyn Fn() -> bool) -> Result<Observation> {
         let start = Instant::now();
+        let mut last_err = None;
         loop {
             if !current() {
                 return Err(CHANGED);
             }
             let observed = self.observe(&op.goal);
-            if let Ok(after) = &observed {
-                if op.verified(after) {
-                    return observed;
+            match &observed {
+                Ok(after) if op.verified(after) => return observed,
+                Err(err)
+                    if *err == UNFOCUSED
+                        && matches!(op.action, Action::Navigate | Action::SubmitForm) =>
+                {
+                    last_err = Some(*err);
+                    if let Some(tab) = self.tab.as_mut() {
+                        tab.bring_to_front(current);
+                    }
                 }
+                Err(err) => last_err = Some(*err),
+                _ => {}
             }
             if !matches!(op.action, Action::Navigate | Action::SubmitForm)
                 || start.elapsed() > Duration::from_secs(30)
             {
                 return Err(if op.action == Action::Navigate {
-                    NO_FIELD
+                    last_err.unwrap_or(NO_FIELD)
                 } else {
                     UNKNOWN
                 });

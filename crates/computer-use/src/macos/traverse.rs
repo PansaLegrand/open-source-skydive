@@ -78,6 +78,25 @@ pub(super) fn ensure_enhanced_ui(app: *const c_void, pid: u32) -> bool {
     true
 }
 
+/// Request frontmost activation for a specific child process PID via macOS
+/// Accessibility (`AXFrontmost`), used when a newly spawned browser window
+/// must take foreground focus even if Skydive is in non-activating panel mode.
+pub(crate) fn focus_pid(pid: u32) {
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    let Some(app) =
+        (unsafe { CfOwned::from_create(super::AXUIElementCreateApplication(pid as i32)) })
+    else {
+        return;
+    };
+    if let Some(attr) = cf_str("AXFrontmost") {
+        unsafe {
+            let _ = AXUIElementSetAttributeValue(app.as_ptr(), attr.as_ptr(), kCFBooleanTrue);
+        }
+    }
+}
+
 /// Extract the first visible static text label inside a link/button container
 /// when the element itself has no `AXTitle` or `AXDescription` (common in web DOMs).
 fn descendant_label(node: &CfOwned) -> Option<String> {

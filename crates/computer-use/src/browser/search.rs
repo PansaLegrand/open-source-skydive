@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub const INVALID: &str = "Provide a valid public hostname and non-sensitive search query.";
 pub const CHANGED: &str = "Search interrupted. Page changed or lost focus.";
 pub const NO_FIELD: &str = "No unique, eligible search field. Check the browser.";
+pub const UNFOCUSED: &str = "Browser window did not gain focus. Focus Chrome and try again.";
 pub const UNKNOWN: &str = "Results unverified. Check the browser before trying again.";
 
 fn valid_public_host(host: &str) -> bool {

@@ -7,6 +7,7 @@ mod group;
 mod structure;
 mod traverse;
 pub(crate) use group::guide_surface;
+pub(crate) use traverse::focus_pid;
 pub(crate) mod document;
 pub(crate) use actions::{
     control_target, execute_semantic, physical_input_age_ms, read_scroll, review_choices,

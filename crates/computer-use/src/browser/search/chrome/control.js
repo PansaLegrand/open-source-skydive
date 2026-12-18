@@ -2,25 +2,31 @@
 // values as data arguments, never as source code. No page text leaves Chrome.
 (function (host, query, action, expected, resultPath, resultKey) {
   "use strict";
-  if (location.origin !== "https://" + host || !document.hasFocus() ||
-      document.visibilityState !== "visible" || window !== top ||
-      document.querySelector('dialog[open], [aria-modal=true], input[type=password], input[autocomplete=one-time-code]'))
-    return null;
   const visible = e => {
     const box = e.getBoundingClientRect();
     const style = getComputedStyle(e);
     return box.width > 3 && box.height > 3 && box.bottom > 0 && box.top < innerHeight &&
       box.right > 0 && box.left < innerWidth && style.visibility === "visible" && +style.opacity > 0;
   };
+  if (location.origin !== "https://" + host || document.visibilityState !== "visible" || window !== top)
+    return null;
+  if (document.querySelector('input[type=password], input[autocomplete=one-time-code]') ||
+      [...document.querySelectorAll('dialog[open], [aria-modal=true]')].some(visible))
+    return null;
+  if (!document.hasFocus())
+    return { error: "unfocused" };
   const fields = [...document.querySelectorAll("input")].filter(e =>
     (e.type === "text" || e.type === "search") && e.form && !e.disabled && !e.readOnly &&
-    visible(e) && (e.type === "search" || e.getAttribute("role") === "searchbox" || e.closest('search,[role="search"]')));
+    visible(e) && (e.type === "search" || e.getAttribute("role") === "searchbox" ||
+      e.getAttribute("role") === "combobox" || e.closest('search,[role="search"]')));
   if (fields.length !== 1) return null;
   const input = fields[0], form = input.form;
   const rect = input.getBoundingClientRect();
-  if (document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== input ||
+  const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  if ((hit !== input && !(hit && input.contains(hit))) ||
       form.method !== "get" || !form.hasAttribute("action") || !/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(input.name) ||
-      !["", "_self"].includes(form.target) || !["on", "off", ""].includes(input.autocomplete)) return null;
+      !["", "_self"].includes(form.target) || !["on", "off", "list", ""].includes(input.autocomplete))
+    return null;
   const target = new URL(form.action);
   if (target.origin !== location.origin || target.username || target.password ||
       target.search || target.hash || !/^\/[a-zA-Z0-9/_-]{0,120}$/.test(target.pathname)) return null;

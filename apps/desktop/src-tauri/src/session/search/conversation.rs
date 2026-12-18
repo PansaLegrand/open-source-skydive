@@ -79,7 +79,7 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
             driver,
             obs: Observation::start(),
         };
-        let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"private_window":true});
+        let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"isolated_window":true});
         tools::drive(&self.task, scope, &mut resource, worker, planner).await
     }
 
@@ -120,7 +120,7 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
             driver,
             obs,
         };
-        let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"private_window":true});
+        let scope = json!({"host":self.goal.host(),"approved_query":self.goal.query(),"isolated_window":true});
         tools::drive(&self.task, scope, &mut resource, worker, planner).await
     }
 }
