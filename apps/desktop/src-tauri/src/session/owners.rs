@@ -15,6 +15,7 @@ pub(crate) struct TargetState {
     pub(super) last_observation: Option<WindowObservation>,
     pub(super) last_window_bounds: Option<Rect>,
     pub(super) resource_window: bool,
+    pub(super) session_owned_window: bool,
     pub(super) active_marks: Vec<OverlayMark>,
     pub(super) guide_request: Option<(String, Instant)>,
     pub(super) excerpt: Option<excerpt::Preview>,

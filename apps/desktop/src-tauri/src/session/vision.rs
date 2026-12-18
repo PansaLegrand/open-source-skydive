@@ -102,11 +102,47 @@ fn neighborhood(obs: &WindowObservation, rect: [u16; 4]) -> Vec<&native::UiEleme
         .filter(|el| el.bounds.intersects(box_on_screen))
         .collect()
 }
+fn has_rich_body(obs: &WindowObservation) -> bool {
+    let content_top = obs.window.bounds.y + obs.window.bounds.height * 0.15;
+    let distinct_body: std::collections::HashSet<String> = obs
+        .elements
+        .iter()
+        .filter(|e| {
+            e.enabled
+                && e.bounds.is_valid()
+                && e.bounds.y >= content_top
+                && obs.window.bounds.intersects(e.bounds)
+                && matches!(
+                    e.role.as_str(),
+                    "AXLink"
+                        | "Hyperlink"
+                        | "AXButton"
+                        | "Button"
+                        | "AXCheckBox"
+                        | "CheckBox"
+                        | "AXRadioButton"
+                        | "RadioButton"
+                        | "AXTab"
+                        | "AXTabButton"
+                        | "TabItem"
+                        | "AXMenuItem"
+                        | "AXToolbarButton"
+                )
+        })
+        .map(|e| e.label.trim().to_ascii_lowercase())
+        .filter(|l| !l.is_empty())
+        .collect();
+    distinct_body.len() >= 5
+}
+
 /// Keep the first semantic decision and its native step loop independent
-/// from pixels. Only an unresolved read can consume the one-shot image grant.
+/// from pixels. Only an unresolved clarification on a sparse/non-rich surface
+/// can suggest a one-shot image review; completed answers never turn into
+/// screenshot prompts, and the model can always request `read_window(frame)`.
 pub(super) fn needed(grant: bool, obs: &WindowObservation, plan: &Plan) -> bool {
     grant
-        && matches!(plan, Plan::Answer { .. } | Plan::Clarify { .. })
+        && matches!(plan, Plan::Clarify { .. })
+        && !has_rich_body(obs)
         && native::grounding::needed(obs)
 }
 
@@ -127,41 +163,7 @@ pub(super) fn local_offer(obs: &WindowObservation, scope: agent::Profile) -> boo
         {
             return false;
         }
-        // Rich web or app surfaces with at least five distinct labeled
-        // interactive controls in the main content area (e.g. search results
-        // with links and buttons) should proceed directly to semantic planning
-        // rather than forcing a read-only screenshot prompt because of repeated
-        // action buttons elsewhere on the page.
-        let content_top = obs.window.bounds.y + obs.window.bounds.height * 0.15;
-        let distinct_body: std::collections::HashSet<String> = obs
-            .elements
-            .iter()
-            .filter(|e| {
-                e.enabled
-                    && e.bounds.is_valid()
-                    && e.bounds.y >= content_top
-                    && obs.window.bounds.intersects(e.bounds)
-                    && matches!(
-                        e.role.as_str(),
-                        "AXLink"
-                            | "Hyperlink"
-                            | "AXButton"
-                            | "Button"
-                            | "AXCheckBox"
-                            | "CheckBox"
-                            | "AXRadioButton"
-                            | "RadioButton"
-                            | "AXTab"
-                            | "AXTabButton"
-                            | "TabItem"
-                            | "AXMenuItem"
-                            | "AXToolbarButton"
-                    )
-            })
-            .map(|e| e.label.trim().to_ascii_lowercase())
-            .filter(|l| !l.is_empty())
-            .collect();
-        if distinct_body.len() >= 5 {
+        if has_rich_body(obs) {
             return false;
         }
     }
@@ -342,11 +344,23 @@ mod tests {
             });
         }
         assert!(!local_offer(&rich_web, agent::Profile::Task));
-        let read = Plan::Answer {
-            text: "unresolved".into(),
+        let answer = Plan::Answer {
+            text: "Browser is open in Google Chrome.".into(),
         };
-        assert!(!needed(false, &obs, &read));
-        assert!(needed(true, &obs, &read));
+        let clarify = Plan::Clarify {
+            question: "Which icon did you mean?".into(),
+            candidates: vec![],
+        };
+        // Completed answers never turn into a "Share one image" prompt, even on
+        // sparse windows like New Tab or rich web pages with repeated buttons.
+        assert!(!needed(false, &obs, &answer));
+        assert!(!needed(true, &obs, &answer));
+        assert!(!needed(true, &rich_web, &answer));
+        // Unresolved clarification on a sparse surface still offers a frame,
+        // while a rich web surface stays semantic.
+        assert!(!needed(false, &obs, &clarify));
+        assert!(needed(true, &obs, &clarify));
+        assert!(!needed(true, &rich_web, &clarify));
         assert!(!needed(
             true,
             &obs,

@@ -191,12 +191,17 @@ pub async fn propose(
     {
         return Err("Invalid continuation.");
     }
-    let contextual = (!voice_only || scoped_task) && !reading;
     let (scope, inputs) = {
         let mut s = lock_session(&state);
         if !s.current(expected_turn) {
             return Err("This request was stopped or superseded. Nothing was sent.");
         }
+        let voice_session_window = voice_task
+            && speech_window.is_none()
+            && speech_previous.is_none()
+            && s.target.session_owned_window
+            && s.target.selected_window.is_some();
+        let contextual = (!voice_only || scoped_task || voice_session_window) && !reading;
         if let Some(SpeechSharing::Continue { id }) = &speech_sharing {
             if s.voice_grant() != Some(*id) {
                 return Err("Voice window sharing ended. Review this request again.");
@@ -359,6 +364,7 @@ pub async fn propose(
                 s.target.last_observation = Some(obs);
                 s.target.last_window_bounds = Some(bounds);
                 s.target.resource_window = true;
+                s.target.session_owned_window = true;
             }
             s.reviews.undo = None;
         }
@@ -393,7 +399,9 @@ pub async fn propose(
             None
         } else if let Some(w) = resumed.as_ref() {
             Some(Scope::from(w))
-        } else if (voice_only && speech_window.is_none()) || kind == Some(Kind::Create) {
+        } else if (voice_only && speech_window.is_none() && !voice_session_window)
+            || kind == Some(Kind::Create)
+        {
             None
         } else {
             s.target.selected_window

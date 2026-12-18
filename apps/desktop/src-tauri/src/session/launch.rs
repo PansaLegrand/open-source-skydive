@@ -256,6 +256,7 @@ pub(super) fn attach_window_observation(s: &mut Session, obs: WindowObservation)
     s.target.last_window_bounds = Some(obs.window.bounds);
     s.target.last_observation = Some(obs);
     s.target.resource_window = true;
+    s.target.session_owned_window = true;
 }
 
 #[cfg(test)]
@@ -292,6 +293,7 @@ mod tests {
         attach_window_observation(&mut s, first.clone());
         assert_eq!(s.scope(), Some(Scope::from(&first.window)));
         assert!(s.target.resource_window);
+        assert!(s.target.session_owned_window);
         s.history.push(Turn {
             role: "user".into(),
             content: "click first link".into(),
