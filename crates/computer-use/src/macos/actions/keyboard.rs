@@ -344,6 +344,7 @@ fn post_click(source: &CfOwned, pt: CgPoint, click_state: i64) -> Result<()> {
             CGEventSetIntegerValueField(up.as_ptr(), CG_MOUSE_EVENT_CLICK_STATE, click_state);
         }
     }
+    crate::macos::record_agent_cursor(pt.x, pt.y);
     unsafe {
         CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
     }
@@ -430,6 +431,7 @@ pub(super) fn click_center(w: &WindowInfo, bounds: Rect, active: &impl Fn() -> b
     }
     .ok_or(BLOCKED)?;
     guard(active)?;
+    crate::macos::record_agent_cursor(pt.x, pt.y);
     unsafe {
         CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
     }

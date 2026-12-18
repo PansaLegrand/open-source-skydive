@@ -358,6 +358,26 @@ pub fn is_escape_down() -> bool {
     }
 }
 
+static AGENT_CURSOR: std::sync::Mutex<Option<(crate::Point, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn record_agent_cursor(x: f64, y: f64) {
+    if let Ok(mut guard) = AGENT_CURSOR.lock() {
+        *guard = Some((crate::Point { x, y }, std::time::Instant::now()));
+    }
+}
+
+pub(crate) fn matches_recent_agent_cursor(p: crate::Point) -> bool {
+    AGENT_CURSOR
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|(pt, at)| {
+            at.elapsed() < std::time::Duration::from_secs(30)
+                && (pt.x - p.x).hypot(pt.y - p.y) <= 2.0
+        })
+}
+
 unsafe fn ax_attr_result(el: *const c_void, attr: &str) -> Result<CfOwned, i32> {
     let key = cf_str(attr).ok_or(-1)?;
     // The key and retained element are identical across attempts. Copy

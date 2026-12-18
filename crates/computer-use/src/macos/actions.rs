@@ -68,14 +68,16 @@ pub(crate) fn activation_age_ms() -> Option<u64> {
         .min()
 }
 pub(crate) fn physical_input_age_ms() -> Option<u64> {
+    const CG_EVENT_SOURCE_HID_SYSTEM: i32 = 1;
     if !event_access() {
         return None;
     }
-    // kCGAnyInputEventType includes drags, scrolls and tablet events in
-    // addition to keystrokes, button presses and pointer movement.
-    let age = unsafe {
-        CGEventSourceSecondsSinceLastEventType(CG_EVENT_SOURCE_COMBINED_SESSION, u32::MAX)
-    };
+    // Query hardware HID state (kCGEventSourceStateHIDSystemState = 1) so
+    // real user keystrokes, button presses, drags, scrolls, tablet events and
+    // pointer movement preempt immediately without self-cancelling on
+    // permit-authorized private-source CGEventPost synthesis.
+    let age =
+        unsafe { CGEventSourceSecondsSinceLastEventType(CG_EVENT_SOURCE_HID_SYSTEM, u32::MAX) };
     if !age.is_finite() || age < 0.0 {
         return None;
     }

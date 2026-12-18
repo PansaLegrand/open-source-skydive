@@ -37,6 +37,28 @@ fn find_chrome_window() -> Option<WindowInfo> {
         .cloned()
 }
 
+fn is_search_hint(label: &str) -> bool {
+    let l = label.to_lowercase();
+    [
+        "search",
+        "query",
+        "find",
+        "recherch",
+        "buscar",
+        "suchen",
+        "cerca",
+        "pesquisar",
+        "zoeken",
+        "поиск",
+        "搜索",
+        "搜尋",
+        "検索",
+        "검색",
+    ]
+    .iter()
+    .any(|kw| l.contains(kw))
+}
+
 /// Pick the site's in-page search input (below Chrome's ~88pt tab/toolbar header
 /// so Chrome's top address bar is never mistaken for the website's search field).
 fn find_web_search_field(w: &WindowInfo, elements: &[UiElement]) -> Option<UiElement> {
@@ -50,15 +72,19 @@ fn find_web_search_field(w: &WindowInfo, elements: &[UiElement]) -> Option<UiEle
                 && !e.label.to_ascii_lowercase().contains("address and search")
         })
         .collect();
-    if let Some(best) = candidates.iter().find(|e| {
-        e.role == "AXSearchField" || {
-            let l = e.label.to_ascii_lowercase();
-            l.contains("search") || l.contains("query") || l.contains("find")
-        }
-    }) {
+    if let Some(best) = candidates
+        .iter()
+        .find(|e| e.role == "AXSearchField" || is_search_hint(&e.label))
+    {
         return Some((*best).clone());
     }
-    (candidates.len() == 1).then(|| candidates[0].clone())
+    if candidates.len() == 1 {
+        return Some(candidates[0].clone());
+    }
+    candidates
+        .iter()
+        .find(|e| e.bounds.y <= w.bounds.y + 260.0 && e.bounds.width >= 160.0)
+        .map(|e| (*e).clone())
 }
 
 fn find_collapsed_search_button(w: &WindowInfo, elements: &[UiElement]) -> Option<UiElement> {
@@ -69,7 +95,7 @@ fn find_collapsed_search_button(w: &WindowInfo, elements: &[UiElement]) -> Optio
             press::eligible(e)
                 && e.bounds.y >= web_top
                 && w.bounds.intersects(e.bounds)
-                && e.label.trim().eq_ignore_ascii_case("search")
+                && is_search_hint(e.label.trim())
         })
         .cloned()
 }
@@ -82,6 +108,8 @@ pub struct NormalChrome {
     obs: Option<Observation>,
     before_submit_title: String,
     expanded_button: bool,
+    step_completed: bool,
+    step_uncertain: bool,
 }
 
 impl NormalChrome {
@@ -139,22 +167,63 @@ impl Driver for NormalChrome {
                 Ok(())
             }
             Action::FocusField | Action::FillField => {
-                let win = find_chrome_window().ok_or(UNFOCUSED)?;
-                let el = self.field_el.clone().ok_or(NO_FIELD)?;
-                if focus_field(&win, &el, &|| current())? != Some(1) {
-                    return Err(CHANGED);
+                self.step_completed = false;
+                self.step_uncertain = false;
+                let mut win = find_chrome_window().ok_or(UNFOCUSED)?;
+                if !win.is_focused {
+                    crate::macos::focus_pid(win.pid);
+                    std::thread::sleep(Duration::from_millis(120));
+                    win = find_chrome_window().ok_or(UNFOCUSED)?;
+                }
+                let mut el = self.field_el.clone().ok_or(NO_FIELD)?;
+                // Live sites (like YouTube updating "YouTube" -> "(5) YouTube" or
+                // shifting masthead bounds by a few pixels) can invalidate the
+                // initial snapshot element before FillField runs; re-locate on the
+                // same focused Chrome window if needed.
+                let focused_res = match focus_field(&win, &el, &|| current()) {
+                    Ok(Some(1)) => Ok(Some(1)),
+                    _ => {
+                        let snap = Desktop
+                            .snapshot(Scope::from(&win), 1)
+                            .map_err(|_| CHANGED)?;
+                        let fresh_el =
+                            find_web_search_field(&snap.window, &snap.elements).ok_or(NO_FIELD)?;
+                        win = snap.window;
+                        el = fresh_el.clone();
+                        self.field_el = Some(fresh_el);
+                        focus_field(&win, &el, &|| current())
+                    }
+                };
+                match focused_res {
+                    Ok(Some(1)) => {}
+                    Ok(_) => {
+                        self.step_uncertain = true;
+                        return Err(CHANGED);
+                    }
+                    Err(e) => return Err(e),
                 }
                 if op.action == Action::FillField {
                     let input = TextInput::parse(op.goal.query(), false).map_err(|_| INVALID)?;
                     let fresh = find_chrome_window().ok_or(UNFOCUSED)?;
-                    if type_text(&fresh, &input, &|| current())? != Some(1) {
-                        return Err(CHANGED);
+                    match type_text(&fresh, &input, &|| current()) {
+                        Ok(Some(1)) => {}
+                        Ok(_) => {
+                            self.step_uncertain = true;
+                            return Err(CHANGED);
+                        }
+                        Err(e) => return Err(e),
                     }
                 }
+                self.step_completed = true;
                 Ok(())
             }
             Action::SubmitForm => {
-                let win = find_chrome_window().ok_or(UNFOCUSED)?;
+                let mut win = find_chrome_window().ok_or(UNFOCUSED)?;
+                if !win.is_focused {
+                    crate::macos::focus_pid(win.pid);
+                    std::thread::sleep(Duration::from_millis(100));
+                    win = find_chrome_window().ok_or(UNFOCUSED)?;
+                }
                 self.before_submit_title = win.title.clone();
                 let ret = KeyPress {
                     key: "return".into(),
@@ -251,8 +320,11 @@ impl Driver for NormalChrome {
                 Err(NO_FIELD)
             }
             Action::FocusField | Action::FillField => {
-                if !current() {
-                    return Err(CHANGED);
+                if self.step_uncertain {
+                    return Err(UNKNOWN);
+                }
+                if !self.step_completed {
+                    return Ok(self.obs.clone().unwrap_or_else(Observation::start));
                 }
                 let w = find_chrome_window().ok_or(UNFOCUSED)?;
                 self.pid = Some(w.pid);
@@ -299,7 +371,7 @@ impl Driver for NormalChrome {
                                 })
                                 .count();
                             if (title_changed || title_has_query) && result_links >= 1
-                                || (start.elapsed() > Duration::from_millis(1800)
+                                || (start.elapsed() > Duration::from_millis(6000)
                                     && result_links >= 3)
                             {
                                 self.window = Some(snap.window);

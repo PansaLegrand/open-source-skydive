@@ -41,13 +41,18 @@ impl Gesture {
             return None;
         }
         let after = crate::cursor_position()?;
-        let distance = (self.pointer.x - after.x).hypot(self.pointer.y - after.y);
-        if !distance.is_finite() {
+        let raw_distance = (self.pointer.x - after.x).hypot(self.pointer.y - after.y);
+        if !raw_distance.is_finite() {
             return None;
         }
-        // SAFETY: the bridge reads only event counts and elapsed seconds.
+        // SAFETY: the bridge reads only physical HID event counts and elapsed seconds.
         // Count catches movement away and back between two observations.
         let movements = unsafe { skydive_motion_count() }.wrapping_sub(self.moves);
+        let distance = if movements == 0 && crate::macos::matches_recent_agent_cursor(after) {
+            0.0
+        } else {
+            raw_distance
+        };
         let last_move = if movements == 0 {
             None
         } else {

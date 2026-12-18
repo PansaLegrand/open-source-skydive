@@ -47,16 +47,17 @@ public func skydiveEventAccess() -> Bool {
                    now: ProcessInfo.processInfo.systemUptime, probe: keyboardAccess)
 }
 
-// A single small pointer move at the end of a confirmation can settle before
-// the composer yields. Never discount a key, click, drag, scroll or tablet.
+// Query physical hardware HID state (.hidSystemState) so synthetic CGEventPost
+// actions created from .privateState never self-trigger physical takeover while
+// real user trackpad, mouse, and keyboard input still preempts immediately.
 @_cdecl("skydive_motion_count")
 public func skydiveMotionCount() -> UInt32 {
-  CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
+  CGEventSource.counterForEventType(.hidSystemState, eventType: .mouseMoved)
 }
 
 @_cdecl("skydive_motion_age")
 public func skydiveMotionAge() -> Double {
-  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .mouseMoved)
+  CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .mouseMoved)
 }
 
 @_cdecl("skydive_discrete_age")
@@ -67,7 +68,7 @@ public func skydiveDiscreteAge() -> Double {
     .tabletPointer, .tabletProximity]
   var earliest = Double.greatestFiniteMagnitude
   for event in discrete {
-    let age = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: event)
+    let age = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: event)
     guard age.isFinite, age >= 0 else { return -1 }
     earliest = min(earliest, age)
   }
