@@ -495,3 +495,99 @@ fn compact_panel_holds_the_verified_final_until_review_and_retires_it_on_onset()
     s.stop_all();
     assert!(s.voice_activity().is_none());
 }
+
+#[test]
+fn voice_tasks_share_universal_primitive_parity_and_onset_retires_pending_actions() {
+    let target = assist::tests::target();
+    let tools = [
+        agent::WindowTool::Press {
+            element_id: "ax:link1".into(),
+        },
+        agent::WindowTool::PressKey {
+            key: "space".into(),
+            modifiers: vec![],
+        },
+        agent::WindowTool::TypeText {
+            text: "hello world".into(),
+            submit: true,
+        },
+        agent::WindowTool::ClickPoint {
+            x: 500,
+            y: 350,
+            double_click: false,
+        },
+        agent::WindowTool::ScrollDown {
+            element_id: "ax:scroll1".into(),
+        },
+    ];
+    for tool in tools {
+        let mut s = Session::new();
+        let turn = s.begin_turn().unwrap();
+        s.target.selected_window = Some(Scope::from(&target));
+        s.reviews.pending_tool = Some(assist::PendingTool {
+            activation: None,
+            tool: tool.clone(),
+            expires: Instant::now() + Duration::from_secs(30),
+        });
+        let plan = Plan::WindowAction { tool };
+        // Accepted spoken task (handsfree consumed) runs identically to typed task.
+        assert_eq!(
+            s.automatic(turn, &plan, false),
+            Some(routine::Automatic::Window)
+        );
+        // Read-only voice guidance never runs automatically.
+        assert_eq!(s.automatic(turn, &plan, true), None);
+
+        // New speech onset immediately retires any pending universal tool while
+        // keeping explicit voice window consent available for a spoken correction.
+        s.target.last_observation = Some(WindowObservation {
+            window: target.clone(),
+            revision: 1,
+            captured_at_ms: 1,
+            elements: vec![],
+            cursor: None,
+            semantic_available: true,
+        });
+        s.voice.voice_scope = Some(VoiceScope {
+            id: turn,
+            planner: Arc::downgrade(&s.settings),
+            window: SpeechWindow {
+                id: target.id,
+                pid: target.pid,
+                title: target.title.clone(),
+                app_name: target.app_name.clone(),
+            },
+        });
+        let signal = Signal::new();
+        signal.ready.store(true, Ordering::Release);
+        let listen_turn = begin_listening(&mut s, turn, signal.clone()).unwrap();
+        // While listening, no mutation may run automatically.
+        assert_eq!(s.automatic(listen_turn, &plan, false), None);
+        apply(&mut s, &signal, packet(&signal, CommandEvent::Onset)).unwrap();
+        assert!(s.reviews.pending_tool.is_none());
+        assert_eq!(s.voice_grant(), Some(turn));
+        let paused = apply(
+            &mut s,
+            &signal,
+            packet(&signal, CommandEvent::Final("Wait.".into())),
+        )
+        .unwrap();
+        assert_eq!(paused.phase, "listening");
+        assert_eq!(s.voice_grant(), Some(turn));
+    }
+
+    // Dynamic non-sensitive title ticks keep listening alive; private/app/scope changes end it.
+    let mut updated = target.clone();
+    updated.title = "(1) Reports - Active".into();
+    assert!(window_safe_for_listening(&target, &updated));
+    for private_title in ["Password Manager", "Online Banking", "Credit Card Checkout"] {
+        updated.title = private_title.into();
+        assert!(!window_safe_for_listening(&target, &updated));
+    }
+    updated.title = target.title.clone();
+    updated.app_name = "Other App".into();
+    assert!(!window_safe_for_listening(&target, &updated));
+    updated.app_name = target.app_name.clone();
+    updated.id += 1;
+    assert!(!window_safe_for_listening(&target, &updated));
+}

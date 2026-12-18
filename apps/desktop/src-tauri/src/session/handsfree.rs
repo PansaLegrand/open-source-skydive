@@ -39,6 +39,13 @@ struct Packet {
     event: CommandEvent,
 }
 
+fn window_safe_for_listening(original: &WindowInfo, fresh: &WindowInfo) -> bool {
+    Scope::from(original) == Scope::from(fresh)
+        && fresh.app_name == original.app_name
+        && !native::privacy::sensitive(&fresh.title)
+        && !native::privacy::sensitive(&fresh.app_name)
+}
+
 fn pause(text: &str) -> bool {
     let words = text
         .trim()
@@ -486,7 +493,7 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             mic.check()?;
             if let Some(original) = &target {
                 let fresh = Desktop.resolve_window(Scope::from(original))?;
-                if fresh.title != original.title || fresh.app_name != original.app_name {
+                if !window_safe_for_listening(original, &fresh) {
                     return Err("The selected window changed. Listening ended.");
                 }
             }
