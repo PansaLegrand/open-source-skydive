@@ -349,10 +349,25 @@ pub(super) fn press_element(
         keyboard::click_center(w, el.bounds, active)?;
     }
 
-    let deadline = Instant::now() + Duration::from_millis(1200);
+    let deadline = Instant::now() + Duration::from_millis(2500);
     while Instant::now() < deadline {
         if !active() {
             return Ok(None);
+        }
+        // Check directly on our retained live AXWindow and pressed AXUIElement
+        // first—do not gate readback on re-matching CGWindowList title, which
+        // often lags or goes empty during browser SPA navigation.
+        if text(&root, "AXTitle") != before_title {
+            return Ok(Some(1));
+        }
+        if before_url.is_some() && traverse::active_web_url(&root) != before_url {
+            return Ok(Some(1));
+        }
+        if before_focus.is_some() && traverse::focused_element_hash(w.pid) != before_focus {
+            return Ok(Some(1));
+        }
+        if unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds) {
+            return Ok(Some(1));
         }
         let now_windows = list_windows(std::process::id());
         let same_pid_count = now_windows.iter().filter(|win| win.pid == w.pid).count();
@@ -362,23 +377,13 @@ pub(super) fn press_element(
         let current_win = now_windows
             .iter()
             .find(|win| win.id == w.id && win.pid == w.pid);
-        if let Some(fresh_win) = current_win {
-            if let Some(fresh_root) = ax_root(fresh_win) {
-                if text(&fresh_root, "AXTitle") != before_title {
-                    return Ok(Some(1));
-                }
-                if before_url.is_some() && traverse::active_web_url(&fresh_root) != before_url {
-                    return Ok(Some(1));
-                }
-                if before_focus.is_some() && traverse::focused_element_hash(w.pid) != before_focus {
-                    return Ok(Some(1));
-                }
-                if unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds) {
+        match current_win {
+            Some(fresh_win) => {
+                if !fresh_win.title.is_empty() && fresh_win.title != w.title {
                     return Ok(Some(1));
                 }
             }
-        } else {
-            return Ok(Some(1));
+            None => return Ok(Some(1)),
         }
         std::thread::sleep(Duration::from_millis(40));
     }
