@@ -51,7 +51,7 @@ xcrun swiftc -swift-version 5 -parse-as-library apps/desktop/src-tauri/src/voice
 .local/voice-check
 ~~~
 
-Use `npm run desktop` for raw typed debugging. For repeatable Mac testing, follow the [one-time signing setup](docs/desktop-preview.md#try-it-on-a-mac) and use `npm run dev:mac`. Save any unsent draft before restarting. The unqualified ZIP from `sh scripts/package-mac.sh` remains an ad-hoc CI artifact with a separate build identity.
+Use `npm run desktop` for raw typed debugging. For repeatable Mac testing, follow the [one-time signing setup](docs/desktop-preview.md#try-it-on-a-mac) and use `npm run dev:mac`. Save any unsent draft before restarting. Run `npm run check:access:mac` and `npm run check:chrome-ax:mac` against the installed signed preview whenever modifying macOS focus handoff, Accessibility traversal, browser actuation, or Quartz input synthesis (`cargo test` runs unsigned with `AXIsProcessTrusted() == false` and cannot catch WindowServer cooperative-activation or `CGEventTapLocation` regressions). The unqualified ZIP from `sh scripts/package-mac.sh` remains an ad-hoc CI artifact with a separate build identity.
 
 For a manual Live test use a trusted development shell with SKY_LIVE_URL, SKY_LIVE_KEY and SKY_LIVE_MODEL already set. Launch the packaged binary from that shell so it inherits those values.
 

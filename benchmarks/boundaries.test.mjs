@@ -89,3 +89,14 @@ test("source contract blocks hardcoded site tables, fixture control gates and pr
     );
   }
 });
+
+test("source contract blocks HID-level Quartz event taps that self-trigger physical takeover", () => {
+  for (const [file, snippet] of [
+    ["crates/computer-use/src/macos/actions/keyboard.rs", "CGEventPost(CG_HID_EVENT_TAP, down);"],
+    ["crates/computer-use/src/macos/actions/keyboard.rs", "const TAP: u32 = kCGHIDEventTap;"],
+    ["crates/computer-use/src/macos_access.swift", "CGEvent.tapCreate(tap: .cgHIDEventTap)"],
+  ]) {
+    assert.throws(() => checkSource(file, snippet), /session event tap/, snippet);
+  }
+  checkSource("crates/computer-use/src/macos/actions/keyboard.rs", "CGEventPost(CG_SESSION_EVENT_TAP, down);");
+});

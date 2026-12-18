@@ -19,6 +19,16 @@ export function checkSource(file, source) {
     assert.doesNotMatch(source, /case\s+["'](?:document|offer|permission|launch)["']\s*:/,
       "Final speech must pass through the agent before proposing a tool");
   }
+  if (file.endsWith(".rs") || file.endsWith(".swift")) {
+    // kCGHIDEventTap (0) injects upstream of .hidSystemState and pollutes
+    // physical HID takeover counters; always post synthetic events at
+    // kCGSessionEventTap (1) downstream of .hidSystemState (AGENT.md §3).
+    assert.doesNotMatch(
+      source,
+      /\b(?:CG_HID_EVENT_TAP|kCGHIDEventTap)\b|\.\s*cgHIDEventTap\b/,
+      `Do not post or tap at HID event tap in ${file}; use session event tap so synthetic input never self-triggers physical takeover (AGENT.md §3)`,
+    );
+  }
   if (!file.endsWith(".rs")) return;
   assert.doesNotMatch(source, /\b(?:MovePair|move_pair)\b/, file);
   // Prevent benchmark-shaped corridors: no hardcoded website tables, fixture-only
