@@ -50,14 +50,49 @@ pub(super) async fn run(
         return Err("Window switch interrupted.");
     }
     let has_spoken_source = spoken_source.is_some();
+    let fresh_turn = !advancing
+        && !continuing
+        && approved.is_none()
+        && !has_spoken_source
+        && attached.is_none()
+        && speech_window.is_none()
+        && !has_image
+        && !reading
+        && !smoke_requested();
     let mut obs = if let Some(source) = spoken_source {
         Some(focus::inspect_previous(window, source, rev).await?)
     } else if let Some(scope) = selected_window {
-        Some(
-            tauri::async_runtime::spawn_blocking(move || Desktop.snapshot(scope, rev))
-                .await
-                .map_err(|_| "Window inspection interrupted.")??,
-        )
+        let fetched = tauri::async_runtime::spawn_blocking(move || {
+            match Desktop.snapshot(scope, rev) {
+                Ok(obs) => Ok(Some(obs)),
+                Err(first_err) if fresh_turn => {
+                    // If the previously attached window was closed by the user,
+                    // detach cleanly rather than dead-ending new commands.
+                    if Desktop.resolve_window(scope).is_err() {
+                        return Ok(None);
+                    }
+                    // Live web pages can tick their tab title during inspection;
+                    // retry once before failing.
+                    std::thread::sleep(Duration::from_millis(120));
+                    Desktop
+                        .snapshot(scope, rev)
+                        .map(Some)
+                        .map_err(|_| first_err)
+                }
+                Err(err) => Err(err),
+            }
+        })
+        .await
+        .map_err(|_| "Window inspection interrupted.")??;
+        if fetched.is_none() {
+            let mut s = lock_session(&result_rt);
+            if s.current(id) && s.target.selected_window == Some(scope) {
+                s.target = Default::default();
+                s.history.clear();
+                s.reviews.undo = None;
+            }
+        }
+        fetched
     } else {
         None
     };

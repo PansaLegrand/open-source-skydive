@@ -157,39 +157,7 @@ pub(super) async fn execute(
         if let Some(pid) = chrome_pid {
             let rev = lock_session(rt).execution.revision + 1;
             tokio::task::spawn_blocking(move || {
-                let deadline = Instant::now() + Duration::from_millis(2500);
-                let mut fallback: Option<WindowObservation> = None;
-                while Instant::now() < deadline {
-                    if let Some(win) = native::list_windows()
-                        .into_iter()
-                        .find(|w| w.pid == pid && w.bounds.is_valid())
-                    {
-                        match Desktop.snapshot(Scope::from(&win), rev) {
-                            Ok(obs) => {
-                                if obs.check_disclosure().is_err() {
-                                    return None;
-                                }
-                                if obs.semantic_available && !obs.elements.is_empty() {
-                                    return Some(obs);
-                                }
-                                fallback = Some(obs);
-                            }
-                            Err(_) => {
-                                // Dynamic web pages often update their tab title while
-                                // AXEnhancedUserInterface warms up; retry cleanly and keep
-                                // a verified observation fallback if needed.
-                                if let Ok(obs) = native::observe_window(win.id, rev) {
-                                    if obs.check_disclosure().is_err() {
-                                        return None;
-                                    }
-                                    fallback = Some(obs);
-                                }
-                            }
-                        }
-                    }
-                    std::thread::sleep(Duration::from_millis(120));
-                }
-                fallback
+                launch::observe_attached_window(pid, None, rev, Duration::from_millis(2500))
             })
             .await
             .ok()
@@ -206,12 +174,7 @@ pub(super) async fn execute(
     }
     s.execution.pi = None;
     if let Some(obs) = attached_obs {
-        s.execution.revision = s.execution.revision.max(obs.revision);
-        s.target = Default::default();
-        s.target.selected_window = Some(Scope::from(&obs.window));
-        s.target.last_window_bounds = Some(obs.window.bounds);
-        s.target.last_observation = Some(obs);
-        s.target.resource_window = true;
+        launch::attach_window_observation(&mut s, obs);
     }
     s.record_tool_result(id, &result.as_ref().map(|r| r.text.clone()).map_err(|e| *e));
     result
