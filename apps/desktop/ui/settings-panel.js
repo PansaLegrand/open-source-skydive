@@ -20,6 +20,29 @@ export function bindSettingsPanel(
 
   $("settings").onclick = () => toggleSettings($("config").hidden);
   $("close").onclick = () => toggleSettings(false);
+  if ($("quick-connect")) $("quick-connect").onclick = () => toggleSettings(true);
+  if ($("sharing")) {
+    $("sharing").title = "Click to expand or collapse details";
+    $("sharing").onclick = () => {
+      $("sharing").dataset.open = $("sharing").dataset.open === "true" ? "false" : "true";
+      resize();
+    };
+  }
+  if ($("provider-preset")) {
+    const presets = {
+      kie: { protocol: "responses", base: "https://api.kie.ai/v1", model: "gpt-6-sol" },
+      openai: { protocol: "responses", base: "https://api.openai.com/v1", model: "gpt-5" },
+      local: { protocol: "chat", base: "http://127.0.0.1:11434/v1", model: "qwen2.5-vl" },
+    };
+    $("provider-preset").onchange = () => {
+      const p = presets[$("provider-preset").value];
+      if (!p) return;
+      $("protocol").value = p.protocol;
+      $("base").value = p.base;
+      $("model").value = p.model;
+      $("key").focus();
+    };
+  }
 
   async function connect(disconnect) {
     if (state.busy || state.issuing) return;

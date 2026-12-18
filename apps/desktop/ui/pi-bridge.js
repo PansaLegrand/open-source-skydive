@@ -104,6 +104,7 @@ export function taskActivity({ $, state, resize, status }) {
       log.append(item);
       $("activity-heading").textContent = "Activity · " + log.childElementCount;
       panel.hidden = false;
+      panel.open = true;
       log.scrollTop = log.scrollHeight;
     }
     status(label || (count ? "Checking the result…" : "Planning the next step…"));

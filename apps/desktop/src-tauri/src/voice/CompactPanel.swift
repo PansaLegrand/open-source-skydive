@@ -28,8 +28,8 @@ private enum Phase: Int32 {
   }
 }
 
-private let mint = NSColor(srgbRed: 0.71, green: 0.96, blue: 0.86, alpha: 1)
-private let ink = NSColor(srgbRed: 0.06, green: 0.18, blue: 0.21, alpha: 1)
+private let mint = NSColor(srgbRed: 0.42, green: 0.93, blue: 0.76, alpha: 1)
+private let ink = NSColor(srgbRed: 0.09, green: 0.095, blue: 0.11, alpha: 0.95)
 
 private final class FloatingPanel: NSPanel {
   override var canBecomeKey: Bool { false }
@@ -62,7 +62,8 @@ private final class Pill: NSView {
     let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 22, yRadius: 22)
     ink.setFill()
     path.fill()
-    mint.withAlphaComponent(0.55).setStroke()
+    NSColor.white.withAlphaComponent(0.16).setStroke()
+    path.lineWidth = 1
     path.stroke()
   }
 }

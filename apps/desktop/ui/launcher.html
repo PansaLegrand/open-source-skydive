@@ -13,7 +13,7 @@
         <form id="command" aria-label="Ask Skydive">
           <input
             id="request"
-            placeholder="What can I help with?"
+            placeholder="Ask or speak…"
             maxlength="1024"
             aria-label="Ask Skydive"
             spellcheck="false"
@@ -66,6 +66,7 @@
       </header>
 
       <p id="voice-activity" role="status" aria-atomic="true" hidden></p>
+      <button id="quick-connect" type="button" hidden>Connect model…</button>
       <button id="previous-window" type="button" hidden></button>
       <span id="context" hidden></span>
       <button id="detach-window" type="button" hidden>Remove window</button>
@@ -285,6 +286,15 @@
         <label><input type="checkbox" id="barge-in" disabled /> Use the microphone during replies to interrupt playback. Use headphones to avoid echo. This audio stays local.</label>
         <form id="credentials" autocomplete="off">
           <label
+            >Preset
+            <select id="provider-preset">
+              <option value="">Current / custom</option>
+              <option value="kie">Kie.ai · Responses</option>
+              <option value="openai">OpenAI · Responses</option>
+              <option value="local">Local · Ollama / llama.cpp</option>
+            </select>
+          </label>
+          <label
             >Connection type
             <select id="protocol">
               <option value="chat">Chat Completions</option>
@@ -293,10 +303,12 @@
           </label>
           <label
             >OpenAI-compatible API root (HTTPS or loopback HTTP)<input
-              type="password"
+              type="text"
+              inputmode="url"
+              spellcheck="false"
               autocomplete="off"
               id="base"
-              placeholder="Leave blank to keep current root"
+              placeholder="https://api.openai.com/v1 (leave blank to keep current)"
           /></label>
           <label
             >Model ID<input

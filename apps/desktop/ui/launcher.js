@@ -411,7 +411,7 @@ function renderStatus() {
     };
   }
 
-  $("request").placeholder = "What can I help with?";
+  $("request").placeholder = "Ask or speak…";
 }
 
 function idleMessage() {
@@ -515,6 +515,13 @@ function controls() {
     !state.session.previous_window ||
     !!state.session.selected_window ||
     !$("previous-window").onclick;
+  if ($("quick-connect")) {
+    $("quick-connect").hidden =
+      state.session.planner_connected ||
+      state.smokeMode ||
+      state.session.private ||
+      !choosing;
+  }
   $("detach-window").hidden = !choosing || !state.session.selected_window;
   $("sample").hidden =
     state.session.capabilities.platform !== "macos" ||
