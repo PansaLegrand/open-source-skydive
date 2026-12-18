@@ -84,7 +84,7 @@ fn decode<Op>(
         .as_array()
         .ok_or(BAD)?
         .iter()
-        .filter(|item| item["type"] != "reasoning");
+        .filter(|item| !chat::non_tool_item(item));
     let item = outputs.next().ok_or(BAD)?;
     if outputs.next().is_some() {
         return Err(BAD);

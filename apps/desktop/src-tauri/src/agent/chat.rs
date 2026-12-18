@@ -62,7 +62,20 @@ struct Stream<'a> {
     line: Vec<u8>,
     data: String,
     content: String,
+    commentary_ids: Vec<String>,
     previewed: bool,
+}
+
+pub(super) fn non_tool_item(item: &Value) -> bool {
+    if item["type"] == "reasoning" {
+        return true;
+    }
+    item["type"] == "message"
+        && item["role"] == "assistant"
+        && item["refusal"].is_null()
+        && !item["content"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|p| p["type"] == "refusal"))
 }
 
 pub(super) fn output_text(response: &Value) -> Answer<&str> {
@@ -72,10 +85,21 @@ pub(super) fn output_text(response: &Value) -> Answer<&str> {
     {
         return Err(INTERRUPTED);
     }
+    let items = response["output"].as_array().ok_or(INVALID)?;
+    let has_non_commentary_msg = items
+        .iter()
+        .any(|item| item["type"] == "message" && item["phase"] != "commentary");
     let mut result = None;
-    for item in response["output"].as_array().ok_or(INVALID)? {
+    for item in items {
         match item["type"].as_str() {
             Some("reasoning") => continue,
+            Some("message")
+                if has_non_commentary_msg
+                    && item["phase"] == "commentary"
+                    && item["role"] == "assistant" =>
+            {
+                continue;
+            }
             Some("message")
                 if result.is_none()
                     && item["role"] == "assistant"
@@ -95,6 +119,8 @@ pub(super) fn output_text(response: &Value) -> Answer<&str> {
 pub(super) fn inert_metadata(name: &str, msg: &Value) -> bool {
     (name.starts_with("response.metadata.")
         || name.starts_with("rate_limits.")
+        || name.starts_with("codex.")
+        || name.starts_with("responsesapi.")
         || matches!(
             name,
             "ping" | "keepalive" | "response.keepalive" | "response.ping"
@@ -160,7 +186,12 @@ impl Stream<'_> {
         }
         match msg["type"].as_str().ok_or(INVALID)? {
             "response.output_text.delta" => {
-                self.append(msg["delta"].as_str().ok_or(INVALID)?, obs, image, preview)?
+                let is_commentary = msg["item_id"]
+                    .as_str()
+                    .is_some_and(|id| self.commentary_ids.iter().any(|c| c == id));
+                if !is_commentary {
+                    self.append(msg["delta"].as_str().ok_or(INVALID)?, obs, image, preview)?;
+                }
             }
             "response.completed" => {
                 #[cfg(debug_assertions)]
@@ -179,6 +210,16 @@ impl Stream<'_> {
             "response.output_item.added" | "response.output_item.done" => {
                 if !matches!(msg["item"]["type"].as_str(), Some("message" | "reasoning")) {
                     return Err(INVALID);
+                }
+                if msg["type"] == "response.output_item.added"
+                    && msg["item"]["type"] == "message"
+                    && msg["item"]["phase"] == "commentary"
+                {
+                    if let Some(id) = msg["item"]["id"].as_str() {
+                        if self.commentary_ids.len() < 16 {
+                            self.commentary_ids.push(id.to_owned());
+                        }
+                    }
                 }
             }
             // Kie may send keepalives before response.created or between deltas.

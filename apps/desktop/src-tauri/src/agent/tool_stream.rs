@@ -55,7 +55,16 @@ impl Call {
     fn seal(&mut self, raw: &Value) -> Answer<()> {
         let raw = raw.as_str().ok_or(BAD)?;
         if !self.args.is_empty() && self.args != raw {
-            return Err(BAD);
+            let same_obj = matches!(
+                (
+                    serde_json::from_str::<Value>(&self.args),
+                    serde_json::from_str::<Value>(raw),
+                ),
+                (Ok(Value::Object(a)), Ok(Value::Object(b))) if a == b
+            );
+            if !same_obj {
+                return Err(BAD);
+            }
         }
         if self.args.is_empty() {
             self.append(raw)?;
@@ -195,7 +204,7 @@ impl Stream {
         match msg["type"].as_str().ok_or(BAD)? {
             "response.output_item.added" | "response.output_item.done" => {
                 let item = &msg["item"];
-                if item["type"] == "reasoning" {
+                if chat::non_tool_item(item) {
                     return Ok(None);
                 }
                 if item["type"] != "function_call" {
@@ -209,6 +218,12 @@ impl Stream {
                     self.call.append(s)?;
                 }
             }
+            "response.content_part.added" | "response.content_part.done" => {
+                if msg["part"]["type"] == "refusal" {
+                    return Err(BAD);
+                }
+            }
+            "response.output_text.delta" | "response.output_text.done" => {}
             "response.function_call_arguments.delta" => {
                 self.call.slot(msg)?;
                 self.call.append(msg["delta"].as_str().ok_or(BAD)?)?;
@@ -224,7 +239,7 @@ impl Stream {
                     .as_array()
                     .ok_or(BAD)?
                     .iter()
-                    .filter(|v| v["type"] != "reasoning");
+                    .filter(|v| !chat::non_tool_item(v));
                 let item = items.next().ok_or(BAD)?;
                 if items.next().is_some()
                     || item["type"] != "function_call"
@@ -332,5 +347,58 @@ mod tests {
                 ok
             );
         }
+    }
+
+    #[test]
+    fn responses_accepts_commentary_preamble_and_relay_telemetry_while_rejecting_refusals() {
+        let args = r#"{"host":"www.youtube.com","query":"sports"}"#;
+        let commentary = json!({
+            "type": "message",
+            "id": "msg_1",
+            "role": "assistant",
+            "status": "completed",
+            "phase": "commentary",
+            "content": [{"type": "output_text", "text": "I'll search YouTube for sports videos."}]
+        });
+        let call = json!({
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "request_search_scope",
+            "arguments": args,
+            "status": "completed"
+        });
+        let sse = [
+            json!({"type": "codex.rate_limits", "plan_type": "business"}),
+            json!({"type": "codex.response.metadata", "headers": {"x-etag": "1"}}),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "msg_1", "role": "assistant", "phase": "commentary"}}),
+            json!({"type": "response.content_part.added", "output_index": 0, "part": {"type": "output_text", "text": ""}}),
+            json!({"type": "response.output_text.delta", "output_index": 0, "delta": "I'll search YouTube."}),
+            json!({"type": "response.output_text.done", "output_index": 0}),
+            json!({"type": "response.content_part.done", "output_index": 0, "part": {"type": "output_text", "text": "I'll search YouTube."}}),
+            json!({"type": "response.output_item.done", "output_index": 0, "item": commentary}),
+            json!({"type": "response.output_item.added", "output_index": 1, "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "request_search_scope", "arguments": ""}}),
+            json!({"type": "response.function_call_arguments.delta", "output_index": 1, "item_id": "fc_1", "delta": args}),
+            json!({"type": "response.function_call_arguments.done", "output_index": 1, "item_id": "fc_1", "arguments": r#"{ "query": "sports", "host": "www.youtube.com" }"#}),
+            json!({"type": "response.output_item.done", "output_index": 1, "item": call}),
+            json!({"type": "responsesapi.websocket_timing", "timing_metrics": {"total_turn_time_s": 0.9}}),
+            json!({"type": "response.completed", "response": {"status": "completed", "output": [commentary, call]}}),
+        ]
+        .into_iter()
+        .map(event)
+        .collect::<String>();
+        let mut stream = Stream::new(Protocol::Responses);
+        let done = stream
+            .feed(sse.as_bytes(), &mut |_, _| {})
+            .unwrap()
+            .unwrap();
+        assert_eq!(done["status"], "completed");
+
+        // Refusal parts must still fail closed.
+        let refusal =
+            event(json!({"type": "response.content_part.added", "part": {"type": "refusal"}}));
+        assert!(Stream::new(Protocol::Responses)
+            .feed(refusal.as_bytes(), &mut |_, _| {})
+            .is_err());
     }
 }
