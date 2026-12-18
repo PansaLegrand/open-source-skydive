@@ -271,6 +271,10 @@ pub(crate) fn execute_semantic(
         SemanticOp::Edit(op) => buffer::edit(&action.window, &op, &still_current),
         SemanticOp::Press(el) => controls::press_element(&action.window, &el, &still_current),
         SemanticOp::PressKey(chord) => keyboard::press_key(&action.window, &chord, &still_current),
+        SemanticOp::TypeText(input) => keyboard::type_text(&action.window, &input, &still_current),
+        SemanticOp::ClickPoint(click) => {
+            keyboard::click_point(&action.window, &click, &still_current)
+        }
         SemanticOp::Scroll(op) => scroll::step(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,

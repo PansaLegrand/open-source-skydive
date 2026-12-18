@@ -90,6 +90,8 @@ impl Session {
                     }
                     WindowTool::Press { .. }
                     | WindowTool::PressKey { .. }
+                    | WindowTool::TypeText { .. }
+                    | WindowTool::ClickPoint { .. }
                     | WindowTool::EditText { .. }
                     | WindowTool::ScrollDown { .. }
                     | WindowTool::ScrollUp { .. } => self.scope().is_some(),

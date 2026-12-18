@@ -1,6 +1,7 @@
 //! Permit-checked macOS native keyboard chord and verified-center mouse click
 //! dispatch using private CGEvent sources so physical-takeover tracking remains clean.
 use super::*;
+use crate::input::{PointClick, TextInput};
 use crate::keys::KeyPress;
 
 const CG_EVENT_SOURCE_PRIVATE: i32 = -1;
@@ -8,10 +9,12 @@ const CG_HID_EVENT_TAP: u32 = 0;
 const CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 const CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
 const CG_MOUSE_BUTTON_LEFT: u32 = 0;
+const CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
 const CG_FLAG_SHIFT: u64 = 1 << 17;
 const CG_FLAG_CTRL: u64 = 1 << 18;
 const CG_FLAG_ALT: u64 = 1 << 19;
 const CG_FLAG_CMD: u64 = 1 << 20;
+const RETURN_KEYCODE: u16 = 0x24;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -34,7 +37,19 @@ unsafe extern "C" {
         mouse_button: u32,
     ) -> *const c_void;
     fn CGEventSetFlags(event: *const c_void, flags: u64);
+    fn CGEventKeyboardSetUnicodeString(
+        event: *const c_void,
+        string_length: usize,
+        unicode_string: *const u16,
+    );
+    fn CGEventSetIntegerValueField(event: *const c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *const c_void);
+    fn AXUIElementCopyElementAtPosition(
+        application: *const c_void,
+        x: f32,
+        y: f32,
+        element: *mut *const c_void,
+    ) -> i32;
 }
 
 fn mac_keycode(key: &str) -> Option<u16> {
@@ -125,6 +140,215 @@ pub(super) fn press_key(
         return Ok(None);
     }
     // Verify the target app/window still exists cleanly after the chord.
+    let still_present = list_windows(std::process::id())
+        .into_iter()
+        .any(|win| win.pid == w.pid);
+    Ok(still_present.then_some(1))
+}
+
+fn is_secure_or_sensitive_focus(pid: u32) -> bool {
+    let Some(app) = (unsafe { CfOwned::from_create(AXUIElementCreateApplication(pid as i32)) })
+    else {
+        return false;
+    };
+    let Some(focused) = (unsafe { ax_attr(app.as_ptr(), "AXFocusedUIElement") }) else {
+        return false;
+    };
+    if matches!(
+        unsafe { ax_string(focused.as_ptr(), "AXRole") }.as_deref(),
+        Some("AXSecureTextField")
+    ) || matches!(
+        unsafe { ax_string(focused.as_ptr(), "AXSubrole") }.as_deref(),
+        Some("AXSecureTextField")
+    ) {
+        return true;
+    }
+    for attr in ["AXTitle", "AXDescription", "AXPlaceholderValue"] {
+        if let Some(label) = unsafe { ax_string(focused.as_ptr(), attr) } {
+            if !label.trim().is_empty() && crate::privacy::sensitive(&label) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Type validated non-sensitive Unicode text into the currently focused control
+/// of the verified focused window, checking Stop and physical takeover between
+/// bounded chunks so interruption takes effect immediately.
+pub(super) fn type_text(
+    w: &WindowInfo,
+    input: &TextInput,
+    active: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    let validated = TextInput::parse(&input.text, input.submit)?;
+    let _root = check_scope(w, true)?;
+    if is_secure_or_sensitive_focus(w.pid) {
+        return Err(BLOCKED);
+    }
+    guard(active)?;
+    let source = unsafe { CfOwned::from_create(CGEventSourceCreate(CG_EVENT_SOURCE_PRIVATE)) }
+        .ok_or(BLOCKED)?;
+    let utf16: Vec<u16> = validated.text.encode_utf16().collect();
+    for chunk in utf16.chunks(16) {
+        guard(active)?;
+        let down =
+            unsafe { CfOwned::from_create(CGEventCreateKeyboardEvent(source.as_ptr(), 0, true)) }
+                .ok_or(BLOCKED)?;
+        let up =
+            unsafe { CfOwned::from_create(CGEventCreateKeyboardEvent(source.as_ptr(), 0, false)) }
+                .ok_or(BLOCKED)?;
+        unsafe {
+            CGEventKeyboardSetUnicodeString(down.as_ptr(), chunk.len(), chunk.as_ptr());
+            CGEventKeyboardSetUnicodeString(up.as_ptr(), chunk.len(), chunk.as_ptr());
+            CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+        }
+        std::thread::sleep(Duration::from_millis(12));
+        // Always post key-up so a late cancellation never leaves a key stuck.
+        unsafe {
+            CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+        }
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    if validated.submit {
+        guard(active)?;
+        let down = unsafe {
+            CfOwned::from_create(CGEventCreateKeyboardEvent(
+                source.as_ptr(),
+                RETURN_KEYCODE,
+                true,
+            ))
+        }
+        .ok_or(BLOCKED)?;
+        let up = unsafe {
+            CfOwned::from_create(CGEventCreateKeyboardEvent(
+                source.as_ptr(),
+                RETURN_KEYCODE,
+                false,
+            ))
+        }
+        .ok_or(BLOCKED)?;
+        unsafe {
+            CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+        }
+        std::thread::sleep(Duration::from_millis(24));
+        unsafe {
+            CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+        }
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    if !active() {
+        return Ok(None);
+    }
+    let still_present = list_windows(std::process::id())
+        .into_iter()
+        .any(|win| win.pid == w.pid);
+    Ok(still_present.then_some(1))
+}
+
+fn is_blocked_point_target(pid: u32, pt: CgPoint) -> bool {
+    let Some(app) = (unsafe { CfOwned::from_create(AXUIElementCreateApplication(pid as i32)) })
+    else {
+        return false;
+    };
+    let mut raw: *const c_void = std::ptr::null();
+    let status = unsafe {
+        AXUIElementCopyElementAtPosition(app.as_ptr(), pt.x as f32, pt.y as f32, &raw mut raw)
+    };
+    if status != AX_ERROR_SUCCESS {
+        return false;
+    }
+    let Some(hit) = (unsafe { CfOwned::from_create(raw) }) else {
+        return false;
+    };
+    if matches!(
+        unsafe { ax_string(hit.as_ptr(), "AXRole") }.as_deref(),
+        Some("AXSecureTextField")
+    ) || matches!(
+        unsafe { ax_string(hit.as_ptr(), "AXSubrole") }.as_deref(),
+        Some("AXSecureTextField")
+    ) {
+        return true;
+    }
+    for attr in ["AXTitle", "AXDescription"] {
+        if let Some(label) = unsafe { ax_string(hit.as_ptr(), attr) } {
+            if !label.trim().is_empty()
+                && (crate::privacy::sensitive(&label)
+                    || !crate::semantic::safe_control_label(&label))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn post_click(source: &CfOwned, pt: CgPoint, click_state: i64) -> Result<()> {
+    let down = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_LEFT_MOUSE_DOWN,
+            pt,
+            CG_MOUSE_BUTTON_LEFT,
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    let up = unsafe {
+        CfOwned::from_create(CGEventCreateMouseEvent(
+            source.as_ptr(),
+            CG_EVENT_LEFT_MOUSE_UP,
+            pt,
+            CG_MOUSE_BUTTON_LEFT,
+        ))
+    }
+    .ok_or(BLOCKED)?;
+    if click_state > 1 {
+        unsafe {
+            CGEventSetIntegerValueField(down.as_ptr(), CG_MOUSE_EVENT_CLICK_STATE, click_state);
+            CGEventSetIntegerValueField(up.as_ptr(), CG_MOUSE_EVENT_CLICK_STATE, click_state);
+        }
+    }
+    unsafe {
+        CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+    }
+    std::thread::sleep(Duration::from_millis(24));
+    unsafe {
+        CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+    }
+    Ok(())
+}
+
+/// Permit-checked coordinate click strictly inside the verified focused window
+/// bounds (normalized 1..=999), with AX hit-test veto against secure fields and
+/// consequential controls.
+pub(super) fn click_point(
+    w: &WindowInfo,
+    click: &PointClick,
+    active: &impl Fn() -> bool,
+) -> Result<Option<u64>> {
+    let validated = PointClick::parse(click.x, click.y, click.double_click)?;
+    let target = validated.screen_point(w.bounds).ok_or(CHANGED)?;
+    let _root = check_scope(w, true)?;
+    let pt = CgPoint {
+        x: target.x,
+        y: target.y,
+    };
+    if is_blocked_point_target(w.pid, pt) {
+        return Err(BLOCKED);
+    }
+    guard(active)?;
+    let source = unsafe { CfOwned::from_create(CGEventSourceCreate(CG_EVENT_SOURCE_PRIVATE)) }
+        .ok_or(BLOCKED)?;
+    post_click(&source, pt, 1)?;
+    if validated.double_click {
+        std::thread::sleep(Duration::from_millis(40));
+        guard(active)?;
+        post_click(&source, pt, 2)?;
+    }
+    std::thread::sleep(Duration::from_millis(80));
+    if !active() {
+        return Ok(None);
+    }
     let still_present = list_windows(std::process::id())
         .into_iter()
         .any(|win| win.pid == w.pid);

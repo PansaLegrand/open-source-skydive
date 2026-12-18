@@ -109,7 +109,11 @@ impl Step {
         let scope = Scope::from(&action.window);
         let refresh_after = matches!(
             action.op,
-            SemanticOp::Edit(_) | SemanticOp::Press(_) | SemanticOp::PressKey(_)
+            SemanticOp::Edit(_)
+                | SemanticOp::Press(_)
+                | SemanticOp::PressKey(_)
+                | SemanticOp::TypeText(_)
+                | SemanticOp::ClickPoint(_)
         )
         .then(|| action.window.clone());
         let (id, view, permit) = {
@@ -213,7 +217,10 @@ impl Step {
                 if let Some(mut task) = follow_up.filter(|task| task.more_steps() && safe()) {
                     if matches!(
                         intent,
-                        WindowTool::Press { .. } | WindowTool::PressKey { .. }
+                        WindowTool::Press { .. }
+                            | WindowTool::PressKey { .. }
+                            | WindowTool::TypeText { .. }
+                            | WindowTool::ClickPoint { .. }
                     ) {
                         if let Some(fresh) = refreshed_window {
                             task.update_window(fresh);

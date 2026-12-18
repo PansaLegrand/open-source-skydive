@@ -429,6 +429,24 @@ impl Host {
                     (SemanticOp::PressKey(chord), bounds, caption)
                 })
             }
+            WindowTool::TypeText { text, submit } => native::input::TextInput::parse(text, *submit)
+                .map(|input| {
+                    let caption = input.summary();
+                    let bounds = Rect {
+                        x: w.bounds.x + w.bounds.width / 2. - 64.,
+                        y: w.bounds.y + 36.,
+                        width: 128.,
+                        height: 36.,
+                    };
+                    (SemanticOp::TypeText(input), bounds, caption)
+                }),
+            WindowTool::ClickPoint { x, y, double_click } => {
+                native::input::PointClick::parse(*x, *y, *double_click).map(|click| {
+                    let caption = click.summary();
+                    let bounds = click.preview_bounds(w.bounds);
+                    (SemanticOp::ClickPoint(click), bounds, caption)
+                })
+            }
             WindowTool::EditText {
                 element_id,
                 mode,
@@ -689,7 +707,10 @@ impl Host {
                         return Err("Control changed. Repeat the command.");
                     }
                 }
-                SemanticOp::Resize { .. } | SemanticOp::PressKey(_) => {}
+                SemanticOp::Resize { .. }
+                | SemanticOp::PressKey(_)
+                | SemanticOp::TypeText(_)
+                | SemanticOp::ClickPoint(_) => {}
             }
             dispatch::Step {
                 target: self.target.clone(),
@@ -810,6 +831,8 @@ pub async fn start_assist(
             WindowTool::Wider { .. } | WindowTool::Narrower { .. } => true,
             WindowTool::Press { .. }
             | WindowTool::PressKey { .. }
+            | WindowTool::TypeText { .. }
+            | WindowTool::ClickPoint { .. }
             | WindowTool::ScrollDown { .. }
             | WindowTool::ScrollUp { .. }
             | WindowTool::Toggle { .. }

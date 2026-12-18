@@ -17,6 +17,7 @@ mod fake;
 #[cfg(any(windows, test))]
 mod file_rows;
 pub mod focus;
+pub mod input;
 pub mod keys;
 pub mod press;
 pub mod privacy;

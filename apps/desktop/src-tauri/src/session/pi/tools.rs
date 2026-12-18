@@ -273,6 +273,8 @@ pub(super) fn return_result(plan: Plan) -> Plan {
                 | Narrower { app: None }
                 | Press { .. }
                 | PressKey { .. }
+                | TypeText { .. }
+                | ClickPoint { .. }
                 | Toggle { .. }
                 | SelectRow { .. }
                 | SelectTab { .. }

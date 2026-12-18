@@ -36,6 +36,8 @@ pub enum SemanticOp {
     Edit(crate::buffer::Edit),
     Press(UiElement),
     PressKey(crate::keys::KeyPress),
+    TypeText(crate::input::TextInput),
+    ClickPoint(crate::input::PointClick),
     Scroll(crate::Scroll),
     SelectRow {
         name: String,
@@ -206,6 +208,17 @@ impl skydive_controller::ActionPolicy for SemanticAction {
             }
             SemanticOp::PressKey(chord)
                 if crate::keys::KeyPress::parse(&chord.key, &chord.modifiers).is_err() =>
+            {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::TypeText(input)
+                if crate::input::TextInput::parse(&input.text, input.submit).is_err() =>
+            {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::ClickPoint(click)
+                if crate::input::PointClick::parse(click.x, click.y, click.double_click)
+                    .is_err() =>
             {
                 skydive_controller::RiskTier::Consequential
             }
@@ -544,6 +557,51 @@ mod tests {
         assert!(eligible_binary_control("AXCheckBox", "Show details"));
         assert!(eligible_binary_control("CheckBox", "Wrap to Page"));
         assert!(eligible_binary_control("AXRadioButton", "Sort Order"));
+
+        let win = WindowInfo {
+            id: 1,
+            pid: 2,
+            app_name: "Test".into(),
+            title: "Test".into(),
+            bounds: sample("AXButton", true).bounds,
+            is_focused: true,
+        };
+        for invalid in [
+            SemanticOp::TypeText(crate::input::TextInput {
+                text: "my password is secret".into(),
+                submit: false,
+            }),
+            SemanticOp::TypeText(crate::input::TextInput {
+                text: "line1\nline2".into(),
+                submit: false,
+            }),
+            SemanticOp::ClickPoint(crate::input::PointClick {
+                x: 0,
+                y: 500,
+                double_click: false,
+            }),
+            SemanticOp::ClickPoint(crate::input::PointClick {
+                x: 500,
+                y: 1000,
+                double_click: true,
+            }),
+        ] {
+            let action = SemanticAction {
+                window: win.clone(),
+                op: invalid,
+            };
+            assert_eq!(action.risk_tier(), RiskTier::Consequential);
+        }
+        let valid_type = SemanticAction {
+            window: win.clone(),
+            op: SemanticOp::TypeText(crate::input::TextInput::parse("hello", true).unwrap()),
+        };
+        assert_eq!(valid_type.risk_tier(), RiskTier::Bounded);
+        let valid_click = SemanticAction {
+            window: win,
+            op: SemanticOp::ClickPoint(crate::input::PointClick::parse(500, 400, false).unwrap()),
+        };
+        assert_eq!(valid_click.risk_tier(), RiskTier::Bounded);
     }
 
     #[test]

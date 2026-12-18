@@ -313,6 +313,17 @@ pub(crate) fn restrict(
                         "maxItems": 2
                     }
                 })));
+                options.push(object(json!({
+                    "operation": {"type": "string", "enum": ["type_text"]},
+                    "text": {"type": "string", "minLength": 1, "maxLength": crate::native::input::MAX_TEXT_LEN},
+                    "submit": {"type": "boolean"}
+                })));
+                options.push(object(json!({
+                    "operation": {"type": "string", "enum": ["click_point"]},
+                    "x": {"type": "integer", "minimum": 1, "maximum": 999},
+                    "y": {"type": "integer", "minimum": 1, "maximum": 999},
+                    "double_click": {"type": "boolean"}
+                })));
             }
             true
         }
@@ -450,6 +461,8 @@ mod tests {
             r#"{"tool":{"operation":"press_key","key":"space","modifiers":[]}}"#,
             r#"{"tool":{"operation":"press_key","key":"[","modifiers":["cmd"]}}"#,
             r#"{"tool":{"operation":"press_key","key":"page_down","modifiers":[]}}"#,
+            r#"{"tool":{"operation":"type_text","text":"open source skydive","submit":true}}"#,
+            r#"{"tool":{"operation":"click_point","x":500,"y":300,"double_click":false}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
             assert!(crate::agent::validate(plan, Some(&obs), false).is_ok());
@@ -458,6 +471,10 @@ mod tests {
             r#"{"tool":{"operation":"press_key","key":"q","modifiers":["cmd"]}}"#,
             r#"{"tool":{"operation":"press_key","key":"w","modifiers":["cmd"]}}"#,
             r#"{"tool":{"operation":"press_key","key":"return","modifiers":["cmd"]}}"#,
+            r#"{"tool":{"operation":"type_text","text":"my password is 123","submit":false}}"#,
+            r#"{"tool":{"operation":"type_text","text":"line1\nline2","submit":false}}"#,
+            r#"{"tool":{"operation":"click_point","x":0,"y":500,"double_click":false}}"#,
+            r#"{"tool":{"operation":"click_point","x":500,"y":1000,"double_click":true}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
             assert!(crate::agent::validate(plan, Some(&obs), false).is_err());

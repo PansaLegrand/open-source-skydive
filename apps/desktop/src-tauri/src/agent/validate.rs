@@ -48,6 +48,20 @@ impl WindowTool {
                 let parsed = crate::native::keys::KeyPress::parse(key, modifiers)?;
                 return Ok(format!("Press {}", parsed.display_chord()));
             }
+            Self::TypeText { text, submit } => {
+                if obs.is_none() {
+                    return Err("Select a window before typing text.");
+                }
+                let parsed = crate::native::input::TextInput::parse(text, *submit)?;
+                return Ok(parsed.summary());
+            }
+            Self::ClickPoint { x, y, double_click } => {
+                if obs.is_none() {
+                    return Err("Select a window before clicking a point.");
+                }
+                let parsed = crate::native::input::PointClick::parse(*x, *y, *double_click)?;
+                return Ok(parsed.summary());
+            }
             Self::EditText { mode, text, .. } => {
                 if !crate::native::editor::valid_text(text) {
                     return Err("Invalid draft text.");

@@ -8,15 +8,21 @@ enum Case {
     Disclosure,
     Scroll,
     Press,
+    PressKey,
+    TypeText,
+    ClickPoint,
     Edit,
     Row,
     Resize,
 }
-const CASES: [Case; 7] = [
+const CASES: [Case; 10] = [
     Case::Tab,
     Case::Disclosure,
     Case::Scroll,
     Case::Press,
+    Case::PressKey,
+    Case::TypeText,
+    Case::ClickPoint,
     Case::Edit,
     Case::Row,
     Case::Resize,
@@ -57,7 +63,7 @@ fn setup(case: Case) -> (FakeDesktop, SemanticOp) {
             Case::Scroll => "ScrollBar",
             Case::Edit => "DraftBuffer",
             Case::Row => "AXRow",
-            Case::Resize => "Window",
+            Case::Resize | Case::PressKey | Case::TypeText | Case::ClickPoint => "Window",
         }
         .into(),
         value: None,
@@ -86,6 +92,13 @@ fn setup(case: Case) -> (FakeDesktop, SemanticOp) {
             before_state: 0,
         },
         Case::Press => SemanticOp::Press(item),
+        Case::PressKey => SemanticOp::PressKey(crate::keys::KeyPress::parse("space", &[]).unwrap()),
+        Case::TypeText => {
+            SemanticOp::TypeText(crate::input::TextInput::parse("hello world", true).unwrap())
+        }
+        Case::ClickPoint => {
+            SemanticOp::ClickPoint(crate::input::PointClick::parse(500, 300, false).unwrap())
+        }
         Case::Scroll => SemanticOp::Scroll(Scroll {
             element: item,
             down: true,
@@ -159,7 +172,9 @@ fn every_primitive_rejects_stop_stale_scope_stale_revision_and_changed_targets()
                 4 => frame.elements.push(crate::privacy::marker(&frame.window)),
                 _ => match case {
                     Case::Edit => fixture_state(&mut fake).buffers.get_mut(&9).unwrap().1 = (1, 2),
-                    Case::Resize => frame.window.bounds.x += 10.,
+                    Case::Resize | Case::PressKey | Case::TypeText | Case::ClickPoint => {
+                        frame.window.bounds.x += 10.
+                    }
                     _ => frame.elements[0].id = "replacement".into(),
                 },
             }
@@ -186,7 +201,9 @@ fn each_receipt_requires_new_evidence_even_if_stop_arrives_after_dispatch() {
                         0 => f.lose_readback = true,
                         1 => frame.window.pid += 1,
                         2 => match case {
-                            Case::Resize => frame.window.bounds.height += 1.,
+                            Case::Resize | Case::PressKey | Case::TypeText | Case::ClickPoint => {
+                                frame.window.bounds.height += 1.
+                            }
                             Case::Edit => fixture_state(f).buffers.get_mut(&9).unwrap().0.clear(),
                             _ => frame.elements[0].id = "replaced".into(),
                         },

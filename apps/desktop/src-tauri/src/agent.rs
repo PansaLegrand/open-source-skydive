@@ -222,6 +222,17 @@ pub enum WindowTool {
         #[serde(default)]
         modifiers: Vec<String>,
     },
+    TypeText {
+        text: String,
+        #[serde(default)]
+        submit: bool,
+    },
+    ClickPoint {
+        x: u16,
+        y: u16,
+        #[serde(default)]
+        double_click: bool,
+    },
     EditText {
         element_id: String,
         mode: crate::native::buffer::Mode,

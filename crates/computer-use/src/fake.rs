@@ -135,7 +135,13 @@ impl FakeDesktop {
             || obs.window != window
             || self.issued.contains(&id)
             || (!obs.semantic_available
-                && !matches!(op, SemanticOp::Resize { .. } | SemanticOp::PressKey(_)))
+                && !matches!(
+                    op,
+                    SemanticOp::Resize { .. }
+                        | SemanticOp::PressKey(_)
+                        | SemanticOp::TypeText(_)
+                        | SemanticOp::ClickPoint(_)
+                ))
         {
             return Err(STALE);
         }
@@ -181,6 +187,28 @@ impl FakeDesktop {
                 state
                     .values
                     .insert(format!("key:{}", parsed.display_chord()), 1.);
+            }
+            SemanticOp::TypeText(input) => {
+                let parsed =
+                    crate::input::TextInput::parse(&input.text, input.submit).map_err(|_| STALE)?;
+                state.values.insert(
+                    format!("typed:{}:{}", parsed.text, u8::from(parsed.submit)),
+                    1.,
+                );
+            }
+            SemanticOp::ClickPoint(click) => {
+                let parsed = crate::input::PointClick::parse(click.x, click.y, click.double_click)
+                    .map_err(|_| STALE)?;
+                parsed.screen_point(window.bounds).ok_or(STALE)?;
+                state.values.insert(
+                    format!(
+                        "click:{}:{}:{}",
+                        parsed.x,
+                        parsed.y,
+                        u8::from(parsed.double_click)
+                    ),
+                    1.,
+                );
             }
             SemanticOp::InvokeElement {
                 element_id,
@@ -294,6 +322,26 @@ impl FakeDesktop {
             SemanticOp::PressKey(chord) => {
                 let parsed = crate::keys::KeyPress::parse(&chord.key, &chord.modifiers).ok()?;
                 (value(&format!("key:{}", parsed.display_chord()))? == 1.).then_some(1)
+            }
+            SemanticOp::TypeText(input) => {
+                let parsed = crate::input::TextInput::parse(&input.text, input.submit).ok()?;
+                (value(&format!(
+                    "typed:{}:{}",
+                    parsed.text,
+                    u8::from(parsed.submit)
+                ))? == 1.)
+                    .then_some(1)
+            }
+            SemanticOp::ClickPoint(click) => {
+                let parsed =
+                    crate::input::PointClick::parse(click.x, click.y, click.double_click).ok()?;
+                (value(&format!(
+                    "click:{}:{}:{}",
+                    parsed.x,
+                    parsed.y,
+                    u8::from(parsed.double_click)
+                ))? == 1.)
+                    .then_some(1)
             }
             SemanticOp::SelectRow {
                 name,
