@@ -10,8 +10,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 mod create;
 mod request;
-mod xml;
 pub mod xlsx;
+mod xml;
 pub use create::docx;
 pub use request::{safe_name as safe_file_name, Request};
 pub use xlsx::{read_docx, read_xlsx, xlsx as create_xlsx, SheetData};

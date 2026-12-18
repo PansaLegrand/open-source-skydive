@@ -21,6 +21,7 @@ use ::windows::{
 // Bind the active menu chain to the foreground GUI thread's menu owner.
 // Keep this special handling completely out of ordinary window enumeration.
 fn menu(owner: &WindowInfo, focus: HWND) -> Result<Option<WindowInfo>, &'static str> {
+    let _pixels = super::resize::PhysicalPixels::enter().ok_or(LOST)?;
     let mut info = GUITHREADINFO {
         cbSize: size_of::<GUITHREADINFO>() as u32,
         ..Default::default()

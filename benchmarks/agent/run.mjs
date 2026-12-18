@@ -258,6 +258,15 @@ const liveTasks = [
 const suite = live ? [...offlineTasks, ...liveTasks] : offlineTasks;
 const results = [];
 let passed = 0;
+let skipped = 0;
+
+function executedTests(stdout = "") {
+  let total = 0;
+  for (const match of stdout.matchAll(/^test result: ok\. (\d+) passed; (\d+) failed;/gm)) {
+    total += Number(match[1]) + Number(match[2]);
+  }
+  return total;
+}
 
 console.log(`\nOpen Source Skydive · Agent Computer-Use Benchmark (${live ? "OFFLINE + LIVE KIE.AI" : "OFFLINE CONTRACT"})\n`);
 
@@ -269,12 +278,16 @@ for (const task of suite) {
     encoding: "utf8",
   });
   const ms = Date.now() - started;
-  const ok = proc.status === 0;
+  const isCargoTest = task.cmd[0] === "cargo" && task.cmd[1] === "test";
+  const skip = proc.status === 0 && isCargoTest && executedTests(proc.stdout) === 0;
+  const ok = proc.status === 0 && !skip;
   if (ok) passed += 1;
-  results.push({ id: task.id, name: task.name, ok, ms });
-  const badge = ok ? "PASS" : "FAIL";
-  console.log(`  [${badge}] ${task.id} (${(ms / 1000).toFixed(2)}s) · ${task.name}`);
-  if (!ok) {
+  if (skip) skipped += 1;
+  results.push({ id: task.id, name: task.name, ok, ...(skip ? { skipped: true } : {}), ms });
+  const badge = ok ? "PASS" : skip ? "SKIP" : "FAIL";
+  const suffix = skip ? ` [0 tests ran on ${process.platform}]` : "";
+  console.log(`  [${badge}] ${task.id} (${(ms / 1000).toFixed(2)}s) · ${task.name}${suffix}`);
+  if (!ok && !skip) {
     console.error(proc.stdout || "");
     console.error(proc.stderr || "");
   }
@@ -283,13 +296,17 @@ for (const task of suite) {
 const totalMs = results.reduce((sum, r) => sum + r.ms, 0);
 const summary = {
   mode: live ? "live" : "offline",
+  platform: process.platform,
   passed,
+  skipped,
   total: results.length,
   pass_rate: Number(((passed / results.length) * 100).toFixed(1)),
   total_ms: totalMs,
   tasks: results,
 };
-console.log(`\nScorecard: ${passed}/${results.length} passed (${summary.pass_rate}%) in ${(totalMs / 1000).toFixed(2)}s`);
+console.log(
+  `\nScorecard: ${passed}/${results.length} passed${skipped ? `, ${skipped} skipped` : ""} (${summary.pass_rate}%) in ${(totalMs / 1000).toFixed(2)}s`,
+);
 console.log(JSON.stringify(summary));
 
 if (passed !== results.length) {

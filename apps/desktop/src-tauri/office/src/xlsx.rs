@@ -96,9 +96,10 @@ fn validate_safe_formula(expr: &str) -> Result<&str> {
     if !(first.is_ascii_alphanumeric() || first == '(' || first == '-') {
         return Err("Unsupported or unsafe spreadsheet formula.");
     }
-    if trimmed.chars().any(|c| {
-        c.is_control() || matches!(c, '|' | '[' | ']' | '`' | '\\' | '{' | '}' | ';')
-    }) {
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '|' | '[' | ']' | '`' | '\\' | '{' | '}' | ';'))
+    {
         return Err("External links and DDE formulas are prohibited.");
     }
     let upper = trimmed.to_ascii_uppercase();
@@ -353,9 +354,7 @@ fn parse_workbook_sheets(parts: &Parts) -> Result<Vec<(String, String)>> {
     let mut r_reader = Reader::from_str(rels_xml);
     loop {
         match r_reader.read_event().map_err(|_| INVALID)? {
-            Event::Start(e) | Event::Empty(e)
-                if local_tag_name(e.name().0) == "Relationship" =>
-            {
+            Event::Start(e) | Event::Empty(e) if local_tag_name(e.name().0) == "Relationship" => {
                 let mut id = None;
                 let mut target = None;
                 let mut external = false;
@@ -660,8 +659,11 @@ mod tests {
 
     #[test]
     fn reads_created_docx_paragraphs() {
-        let bytes = super::super::docx(Some("Regional Memo"), "North region hit 14200.\n\nSouth region hit 9800.")
-            .expect("valid docx");
+        let bytes = super::super::docx(
+            Some("Regional Memo"),
+            "North region hit 14200.\n\nSouth region hit 9800.",
+        )
+        .expect("valid docx");
         let text = read_docx(&bytes).expect("readable docx");
         assert!(text.contains("Regional Memo"));
         assert!(text.contains("North region hit 14200."));

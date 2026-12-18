@@ -388,6 +388,7 @@ pub fn document_excerpt(expected: &WindowInfo) -> Result<String, &'static str> {
 }
 
 pub fn observe_window(window_id: u64, revision: u64) -> Result<WindowObservation, &'static str> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut window = find_window(window_id).ok_or("Selected window is no longer visible.")?;
     #[cfg(target_os = "macos")]
     macos::fill_missing_title(&mut window);

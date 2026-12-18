@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { plannerProfile } from "../release/planner.mjs";
+import { pythonCommand } from "../python.mjs";
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const {
   values: { live = false, show = false, model, temporary = false },
@@ -216,8 +217,10 @@ try {
     );
   const doc = join(dir, "North Pier daily sales.docx");
   const reviewed = readFileSync(join(dir, "reviewed.txt"), "utf8");
+  const py = pythonCommand(env);
   console.log(
-    local(process.platform === "win32" ? "python" : "python3", [
+    local(py.bin, [
+      ...py.prefix,
       "-I",
       "benchmarks/sales-report/check.py",
       doc,

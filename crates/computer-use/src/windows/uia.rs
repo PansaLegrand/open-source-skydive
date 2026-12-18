@@ -67,6 +67,9 @@ fn worker() -> Option<&'static SyncSender<Job>> {
             std::thread::Builder::new()
                 .name("skydive-uia".into())
                 .spawn(move || {
+                    let Some(_pixels) = super::resize::PhysicalPixels::enter() else {
+                        return;
+                    };
                     // SAFETY: fresh thread with no windows, no UI marshalling.
                     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
                         return;
@@ -405,7 +408,10 @@ fn inspect(
                                     return None;
                                 }
                                 if item.enabled
-                                    && crate::semantic::navigation(&item.role, &item.label)
+                                    && crate::semantic::eligible_binary_control(
+                                        &item.role,
+                                        &item.label,
+                                    )
                                 {
                                     let pattern: IUIAutomationSelectionItemPattern = child
                                         .GetCurrentPatternAs(UIA_SelectionItemPatternId)
@@ -483,6 +489,7 @@ const LOST: &str = "The selected native tab is no longer available.";
 pub(super) fn with_client<T>(
     f: impl FnOnce(&IUIAutomation2) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
+    let _pixels = super::resize::PhysicalPixels::enter().ok_or(LOST)?;
     struct Local;
     impl Drop for Local {
         fn drop(&mut self) {

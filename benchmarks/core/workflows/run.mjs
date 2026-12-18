@@ -11,6 +11,7 @@ import { build, openBridge } from "./bridge.mjs";
 import { openComposer } from "./composer.mjs";
 import { openSurface } from "./surface.mjs";
 import { fixtures } from "./fixtures.mjs";
+import { pythonCommand } from "../../python.mjs";
 import { documentReceipt, offlineCalculations } from "../../release/results.mjs";
 
 process.chdir(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -42,10 +43,11 @@ const settings = {
 record({ event: "run", ...settings });
 console.log("Workflow diagnostic · " + dir);
 
+const py = pythonCommand(clean);
 function verify(file, title, text) {
   const result = spawnSync(
-    process.platform === "win32" ? "python" : "python3",
-    ["benchmarks/core/workflows/verify.py", file],
+    py.bin,
+    [...py.prefix, "-I", "benchmarks/core/workflows/verify.py", file],
     { env: clean, input: JSON.stringify({ title, text }), encoding: "utf8", timeout: 8000 },
   );
   return documentReceipt(result);

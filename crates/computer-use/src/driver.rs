@@ -74,6 +74,7 @@ impl DisplaySurface for Desktop {
             .windows()
             .into_iter()
             .filter(|w| Scope::from(w) == scope);
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut win = matches
             .next()
             .filter(|w| w.bounds.is_valid() && matches.next().is_none())

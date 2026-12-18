@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { connect } from "./bridge.mjs";
 import { exercise } from "./scenario.mjs";
+import { pythonCommand } from "../python.mjs";
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
 const {
   values: { live = false, interactive = false, keynote = false, panel = false },
@@ -46,10 +47,11 @@ const report = {
 journal({ event: "run", ...report });
 console.log("Presentation trial ·", dir);
 
+const py = pythonCommand(clean);
 function verify(name, file, state, ...extra) {
   const result = spawnSync(
-    process.platform === "win32" ? "python" : "python3",
-    ["-IB", "benchmarks/presentation/verify/" + name + ".py", file, ...extra],
+    py.bin,
+    [...py.prefix, "-IB", "benchmarks/presentation/verify/" + name + ".py", file, ...extra],
     { env: clean, encoding: "utf8", input: JSON.stringify(state), timeout: 30000 },
   );
   assert.equal(result.status, 0, "Independent file check failed");

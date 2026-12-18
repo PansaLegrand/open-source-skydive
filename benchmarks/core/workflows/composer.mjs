@@ -16,6 +16,7 @@ const assets = new Map(
     "assist-panel.js",
     "live-panel.js",
     "voice-ui.js",
+    "voice-continuous.js",
     "sources-panel.js",
     "settings-panel.js",
     "consent-cards.js",

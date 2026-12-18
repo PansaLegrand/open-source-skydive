@@ -16,10 +16,33 @@ fn replace(kind: Option<&'static str>) -> Request {
     }
 }
 
+fn python_command() -> Command {
+    if cfg!(windows) {
+        for (bin, args) in [("python", &[][..]), ("py", &["-3"][..])] {
+            if Command::new(bin)
+                .args(args)
+                .args(["-I", "-c", "pass"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                let mut cmd = Command::new(bin);
+                cmd.args(args);
+                return cmd;
+            }
+        }
+        Command::new("python")
+    } else {
+        Command::new("python3")
+    }
+}
+
 fn fixtures(action: &str, path: &Path) {
     let tool =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/verify-document-copy.py");
-    let check = Command::new(if cfg!(windows) { "python" } else { "python3" })
+    let check = python_command()
         .arg("-I")
         .arg(tool)
         .arg(action)
@@ -252,7 +275,7 @@ fn sales_trial(rt: Runtime, plan: Plan, folder: &Path) {
     let out = folder.join(filename);
     let verifier =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../benchmarks/sales-report/check.py");
-    let mut scorer = Command::new(if cfg!(windows) { "python" } else { "python3" });
+    let mut scorer = python_command();
     for (key, _) in std::env::vars_os() {
         if key
             .to_string_lossy()
