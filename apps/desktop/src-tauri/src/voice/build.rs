@@ -85,6 +85,7 @@ pub fn compile() {
         "Foundation",
         "AVFoundation",
         "AVFAudio",
+        "CoreAudio",
         "Speech",
         "AppKit",
         "Carbon",

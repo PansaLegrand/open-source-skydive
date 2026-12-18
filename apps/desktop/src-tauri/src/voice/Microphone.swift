@@ -1,5 +1,6 @@
 // Opt-in desktop microphone bridge. There is no capture on SDK initialization.
 import AVFoundation
+import CoreAudio
 import Foundation
 
 public typealias CaptureActive = @convention(c) (UnsafeMutableRawPointer) -> Bool
@@ -140,8 +141,8 @@ final class VoiceFrames {
     gate.lock()
     defer { gate.unlock() }
     guard enabled, buffer.frameLength > 0,
-      buffer.format.sampleRate == inputFormat.sampleRate,
-      buffer.format.channelCount == inputFormat.channelCount,
+      buffer.format.channelCount > 0,
+      abs(buffer.format.sampleRate - inputFormat.sampleRate) < 1.0,
       downmixToMono(buffer)
     else { return }
     var pending = true
@@ -184,15 +185,74 @@ final class VoiceFrames {
 private final class MicrophoneSession {
   let engine: AVAudioEngine
   let sink: VoiceFrames
-  init(_ engine: AVAudioEngine, _ sink: VoiceFrames) {
+  let voiceProcessed: Bool
+  init(_ engine: AVAudioEngine, _ sink: VoiceFrames, voiceProcessed: Bool) {
     self.engine = engine
     self.sink = sink
+    self.voiceProcessed = voiceProcessed
   }
   func stop() {
     sink.invalidate()
-    engine.inputNode.removeTap(onBus: 0)
+    let input = engine.inputNode
+    input.removeTap(onBus: 0)
     engine.stop()
+    if voiceProcessed, #available(macOS 10.15, *) {
+      try? input.setVoiceProcessingEnabled(false)
+    }
+    engine.reset()
   }
+}
+
+private struct AudioDevicePair: Equatable {
+  let input: AudioDeviceID
+  let output: AudioDeviceID
+}
+
+private let vpioGate = NSLock()
+private var blockedVpioPair: AudioDevicePair?
+
+private func currentAudioDevicePair() -> AudioDevicePair {
+  var inDev = AudioDeviceID(0)
+  var outDev = AudioDeviceID(0)
+  var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+  var inAddr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  _ = AudioObjectGetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject), &inAddr, 0, nil, &size, &inDev)
+  size = UInt32(MemoryLayout<AudioDeviceID>.size)
+  var outAddr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  _ = AudioObjectGetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject), &outAddr, 0, nil, &size, &outDev)
+  return AudioDevicePair(input: inDev, output: outDev)
+}
+
+private func isVpioBlocked(for pair: AudioDevicePair) -> Bool {
+  vpioGate.lock()
+  defer { vpioGate.unlock() }
+  return blockedVpioPair == pair
+}
+
+private func markVpioBlocked(for pair: AudioDevicePair) {
+  vpioGate.lock()
+  blockedVpioPair = pair
+  vpioGate.unlock()
+}
+
+private func teardownFailedEngine(_ engine: AVAudioEngine, voiceProcessed: Bool) {
+  let input = engine.inputNode
+  input.removeTap(onBus: 0)
+  engine.stop()
+  if voiceProcessed, #available(macOS 10.15, *) {
+    try? input.setVoiceProcessingEnabled(false)
+  }
+  engine.reset()
 }
 
 private func startMicrophoneEngine(
@@ -215,32 +275,50 @@ private func startMicrophoneEngine(
         vpEnabled = true
       }
     } catch {
+      teardownFailedEngine(engine, voiceProcessed: true)
       return (5, nil)
     }
-    guard vpEnabled else { return (5, nil) }
+    guard vpEnabled else {
+      teardownFailedEngine(engine, voiceProcessed: true)
+      return (5, nil)
+    }
   }
   let hardware = input.inputFormat(forBus: 0)
   let format = input.outputFormat(forBus: 0)
   guard hardware.channelCount > 0, hardware.sampleRate > 0,
     format.channelCount > 0, format.sampleRate > 0
-  else { return (5, nil) }
+  else {
+    teardownFailedEngine(engine, voiceProcessed: vpEnabled)
+    return (5, nil)
+  }
   if vpEnabled {
     let mixer = engine.mainMixerNode
     mixer.outputVolume = 0.0
     engine.connect(input, to: mixer, format: format)
   }
-  guard let sink = VoiceFrames(format: format, voiceProcessed: vpEnabled, context: context, send: send)
-  else { return (5, nil) }
-  let session = MicrophoneSession(engine, sink)
+  guard
+    let sink = VoiceFrames(
+      format: format, voiceProcessed: vpEnabled, context: context, send: send)
+  else {
+    teardownFailedEngine(engine, voiceProcessed: vpEnabled)
+    return (5, nil)
+  }
+  let session = MicrophoneSession(engine, sink, voiceProcessed: vpEnabled)
   let requested = AVAudioFrameCount(max(1, format.sampleRate / 50))
   input.installTap(onBus: 0, bufferSize: requested, format: format) { buffer, _ in
     sink.receive(buffer)
   }
   do {
     engine.prepare()
-    guard active(context) else { session.stop(); return (7, nil) }
+    guard active(context) else {
+      session.stop()
+      return (7, nil)
+    }
     try engine.start()
-    guard active(context) else { session.stop(); return (7, nil) }
+    guard active(context) else {
+      session.stop()
+      return (7, nil)
+    }
     return (0, session)
   } catch {
     session.stop()
@@ -282,21 +360,43 @@ public func skydiveMicStart(
   guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return 4 }
   guard active(context) else { return 7 }
 
-  let (vpCode, vpSession) = startMicrophoneEngine(
-    voiceProcessing: true, context: context, send: send, active: active)
-  if vpCode == 0, let session = vpSession {
-    handle.pointee = Unmanaged.passRetained(session).toOpaque()
-    return 0
+  let wantVpio = ProcessInfo.processInfo.environment["SKYDIVE_MACOS_VPIO"] == "1"
+  let pair = currentAudioDevicePair()
+  if wantVpio, !isVpioBlocked(for: pair) {
+    var vpResult: (Int32, MicrophoneSession?) = (5, nil)
+    autoreleasepool {
+      vpResult = startMicrophoneEngine(
+        voiceProcessing: true, context: context, send: send, active: active)
+    }
+    if vpResult.0 == 0, let session = vpResult.1 {
+      handle.pointee = Unmanaged.passRetained(session).toOpaque()
+      return 0
+    }
+    if vpResult.0 == 7 { return 7 }
+    markVpioBlocked(for: pair)
   }
-  if vpCode == 7 { return 7 }
 
-  let (rawCode, rawSession) = startMicrophoneEngine(
-    voiceProcessing: false, context: context, send: send, active: active)
-  if rawCode == 0, let session = rawSession {
-    handle.pointee = Unmanaged.passRetained(session).toOpaque()
-    return 0
+  // CoreAudio can briefly report 0 channels while settling after tearing down
+  // a failed VoiceProcessingIO aggregate or switching Bluetooth profiles.
+  var lastCode: Int32 = 5
+  for attempt in 0..<8 {
+    if attempt > 0 {
+      guard active(context) else { return 7 }
+      Thread.sleep(forTimeInterval: 0.06)
+    }
+    var rawResult: (Int32, MicrophoneSession?) = (5, nil)
+    autoreleasepool {
+      rawResult = startMicrophoneEngine(
+        voiceProcessing: false, context: context, send: send, active: active)
+    }
+    if rawResult.0 == 0, let session = rawResult.1 {
+      handle.pointee = Unmanaged.passRetained(session).toOpaque()
+      return 0
+    }
+    if rawResult.0 == 7 { return 7 }
+    lastCode = rawResult.0
   }
-  return rawCode
+  return lastCode
 }
 
 @_cdecl("skydive_mic_stop")
