@@ -64,7 +64,7 @@
       ]
     },
     "progress": {
-      "instruction": "Continue the original goal in the same verified window. Compare current IDs, observations and VERIFIED_STEPS. Respond when done. If work remains, use one applicable action. Do not change the goal. Never chain undo. A further scroll is allowed only after verified movement. Request separate review before editing text.",
+      "instruction": "Continue the original goal in the same verified window. Compare current IDs, observations and VERIFIED_STEPS. Respond when done. If work remains, use one applicable action. Do not change the goal. Never chain undo. Use window_step (or window_action for the final step) with type_text to type plain non-sensitive text into a focused form field, search box, or address bar without breaking the workflow; use edit_draft only when revising or replacing text in a document draft body.",
       "decisions": [
         "answer",
         "guide_element",

@@ -15,7 +15,10 @@ impl skydive_controller::ActionPolicy for SimulatedResize {
     }
 }
 
-const LIMIT: usize = 10;
+// Rolling history window sent to the planner so long tasks stay within LLM
+// context limits without capping the total number of verified steps.
+// TODO: Replace rolling window with structured LLM history compression.
+pub(crate) const ROLLING_WINDOW: usize = 20;
 const STALE: &str = "The task changed or expired. Review the current window and ask again.";
 const BLOCKED: &str = "This step exceeds the approved window task. No further action ran.";
 
@@ -24,6 +27,7 @@ pub(crate) struct Task {
     window: WindowInfo,
     date: Option<time::Date>,
     last_effect: Option<Instant>,
+    total_verified: usize,
     verified: Vec<(WindowTool, String)>,
     // Native evidence only. A model never supplies a scroll position.
     scroll: Option<Box<(WindowInfo, native::Scroll)>>,
@@ -60,6 +64,7 @@ impl Task {
             window: window.clone(),
             date,
             last_effect: None,
+            total_verified: 0,
             verified: vec![],
             scroll: None,
             missed: 0,
@@ -179,17 +184,33 @@ impl Task {
             .map(|(tool, message)| json!({"tool":tool,"verified":message}))
             .collect();
         let constraint = if self.scroll.is_some() {
-            "Verified scroll movement. Repetition is permitted only on the same bar in the same direction."
+            "Verified scroll movement. Immediate scroll repetition must continue on the same bar in the same direction."
         } else {
             ""
         };
-        let remaining = LIMIT.saturating_sub(self.verified.len());
+        let window_note = if self.total_verified > self.verified.len() {
+            format!(
+                " (showing latest {} of {} completed steps; earlier steps omitted)",
+                self.verified.len(),
+                self.total_verified
+            )
+        } else {
+            String::new()
+        };
         let miss = self
             .last_miss
             .as_deref()
             .map(|m| format!("\nPrior attempt notice: {m}"))
             .unwrap_or_default();
-        format!("VERIFIED_STEPS {}\nOriginal request: {}\nRemaining action budget: {remaining}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal)
+        format!("VERIFIED_STEPS{window_note} {}\nOriginal request: {}\nCompleted steps: {}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
+    }
+    pub(super) fn push_verified(&mut self, tool: WindowTool, message: String) {
+        self.total_verified += 1;
+        self.verified.push((tool, message));
+        if self.verified.len() > ROLLING_WINDOW {
+            let excess = self.verified.len() - ROLLING_WINDOW;
+            self.verified.drain(0..excess);
+        }
     }
     /// Update the tracked window metadata after a verified in-window navigation
     /// (such as clicking a link in a browser) while keeping `(id, pid, app_name)`
@@ -204,12 +225,12 @@ impl Task {
         }
     }
     pub(super) fn has_room(&self) -> bool {
-        self.verified.len() + 1 < LIMIT
+        true
     }
     pub(crate) fn allow(&self, proposal: &Plan) -> Answer<()> {
         let (tool, more) = match proposal {
             Plan::Answer { .. } | Plan::Clarify { .. } | Plan::GuideElement { .. } => return Ok(()),
-            Plan::EditDraft { .. } if self.verified.len() < LIMIT => return Ok(()),
+            Plan::EditDraft { .. } => return Ok(()),
             Plan::WindowStep { tool } => (tool, true),
             Plan::WindowAction { tool } => (tool, false),
             _ => return Err(BLOCKED),
@@ -217,9 +238,8 @@ impl Task {
         self.allow_tool(tool, more)
     }
 
-    fn allow_tool(&self, tool: &WindowTool, more: bool) -> Answer<()> {
-        if self.verified.len() + 1 + usize::from(more) > LIMIT
-            || tool.width_app().is_some()
+    fn allow_tool(&self, tool: &WindowTool, _more: bool) -> Answer<()> {
+        if tool.width_app().is_some()
             || matches!(
                 tool,
                 WindowTool::Undo
@@ -230,26 +250,22 @@ impl Task {
         {
             return Err(BLOCKED);
         }
-        // A continuation must be adjacent. Switching bars or direction
-        // without an intervening operation is not forward progress.
-        // Scroll continuation requires an active baseline on the same bar and
-        // direction; scroll-bar IDs never double as press/toggle targets.
+        // Adjacent scroll repetitions (ignoring pure window resizes) require
+        // the same bar, same direction, and an active scroll baseline. After an
+        // intervening interactive step (such as clicking, toggling, typing, or
+        // switching tabs), a fresh scroll sequence may begin.
+        // Scroll-bar IDs never double as press/toggle targets.
         if scroll_tool(tool).is_some() {
             if let Some((last, _)) = self
                 .verified
-                .last()
+                .iter()
+                .rev()
+                .find(|(t, _)| !matches!(t, WindowTool::Wider { .. } | WindowTool::Narrower { .. }))
                 .filter(|(t, _)| scroll_tool(t).is_some())
             {
                 return (tool == last && self.scroll.is_some())
                     .then_some(())
                     .ok_or(BLOCKED);
-            }
-            if self
-                .verified
-                .iter()
-                .any(|(old, _)| scroll_tool(old).is_some())
-            {
-                return Err(BLOCKED);
             }
         } else if self
             .verified
@@ -353,7 +369,8 @@ impl Session {
         {
             task.last_effect = Some(Instant::now());
             task.last_miss = None;
-            task.verified.push((tool, message.to_owned()));
+            task.missed = 0;
+            task.push_verified(tool, message.to_owned());
             self.execution.window_task = Some(Progress::Ready {
                 turn,
                 task,
@@ -641,20 +658,26 @@ mod tests {
             element_id: "details".into(),
         };
         assert!(next.allow(&Plan::WindowStep { tool: tool.clone() }).is_ok());
-        next.verified.push((tool, "Details verified".into()));
-        for i in 2..LIMIT - 1 {
+        next.push_verified(tool, "Details verified".into());
+        // No artificial hard step cap: 25+ steps run cleanly while the prompt
+        // keeps a rolling window of only the latest 20 verified steps.
+        for i in 2..=26 {
             let step = WindowTool::SelectTab {
                 element_id: format!("tab-{i}"),
             };
             assert!(next.allow(&Plan::WindowStep { tool: step.clone() }).is_ok());
-            next.verified.push((step, "Tab selected".into()));
+            next.push_verified(step, format!("Tab {i} selected"));
         }
+        assert_eq!(next.total_verified, 27);
+        assert_eq!(next.verified.len(), ROLLING_WINDOW);
+        let prompt = next.prompt();
+        assert!(prompt.contains("latest 20 of 27 completed steps"));
+        assert!(!prompt.contains("Details verified"));
+        assert!(prompt.contains("Tab 26 selected"));
         let last = WindowTool::SelectTab {
-            element_id: "tab".into(),
+            element_id: "tab-27".into(),
         };
-        assert!(next
-            .allow(&Plan::WindowStep { tool: last.clone() })
-            .is_err());
+        assert!(next.allow(&Plan::WindowStep { tool: last.clone() }).is_ok());
         assert!(next.allow(&Plan::WindowAction { tool: last }).is_ok());
 
         // Navigation title evolution keeps the same window identity and rejects sensitive titles.

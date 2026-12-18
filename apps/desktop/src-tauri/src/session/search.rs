@@ -183,4 +183,6 @@ pub(super) async fn execute(
 #[cfg(test)]
 mod follow_up_tests;
 #[cfg(test)]
+mod long_horizon_tests;
+#[cfg(test)]
 pub(super) mod tests;

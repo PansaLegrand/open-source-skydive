@@ -50,7 +50,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tokio::task::AbortHandle;
 
-const MAX_HISTORY_TURNS: usize = 6;
+// Rolling window keeps the latest 20 messages (10 user/assistant exchanges)
+// so long conversations stay within model context limits.
+// TODO: Replace rolling window with structured LLM conversation compression.
+const MAX_HISTORY_MESSAGES: usize = 20;
 const DEFAULT_INK: &str = "#ffe05c";
 
 fn hash_str(s: &str) -> u64 {
@@ -333,9 +336,8 @@ impl Session {
             role: "assistant".into(),
             content: assistant_summary.chars().take(500).collect(),
         });
-        let max_msgs = MAX_HISTORY_TURNS * 2;
-        if self.history.len() > max_msgs {
-            let excess = self.history.len() - max_msgs;
+        if self.history.len() > MAX_HISTORY_MESSAGES {
+            let excess = self.history.len() - MAX_HISTORY_MESSAGES;
             self.history.drain(0..excess);
         }
     }

@@ -89,7 +89,7 @@ async fn ten_steps_require_ten_distinct_single_use_receipts_and_a_terminal_actio
             assert!(task.prompt().contains(GOAL));
             assert!(task.prompt().contains("same direction"));
             let more = Plan::WindowStep { tool: down() };
-            assert_eq!(task.allow(&more).is_ok(), step < 10);
+            assert!(task.allow(&more).is_ok());
             for tool in [
                 WindowTool::ScrollUp {
                     element_id: BAR.into(),

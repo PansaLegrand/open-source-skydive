@@ -7,7 +7,9 @@ use agent::{
 };
 use serde_json::{json, Value};
 
-pub(in crate::session) const LIMIT: usize = 8;
+// Rolling window of recent tool receipts sent to the planner (no hard step cap).
+// TODO: Replace rolling window with structured LLM conversation compression.
+const ROLLING_WINDOW: usize = 20;
 const MAX_RECOVERABLE_ERRORS: u8 = 2;
 const INVALID: &str = "Invalid or expired tool receipt. Execution stopped.";
 pub(in crate::session) trait Channel {
@@ -89,11 +91,7 @@ pub(in crate::session) async fn drive(
         if !matches!(call, Call::Model { results } if results == proofs) || !device.current() {
             return Err(INVALID);
         }
-        let mut snapshot = device.snapshot();
-        if proofs.len() >= LIMIT && snapshot.state == Status::Working {
-            snapshot =
-                Snapshot::blocked(json!({"limit_reached":true,"last_observation":snapshot.facts}));
-        }
+        let snapshot = device.snapshot();
         // A verified result restores the parent tool menu. The next model
         // turn sees eligible capabilities, never a blind yes/no continuation.
         if worker.may_continue() && snapshot.state == Status::Verified {
@@ -105,11 +103,12 @@ pub(in crate::session) async fn drive(
                 text: String::new(),
             });
         }
+        let recent_start = receipts.len().saturating_sub(ROLLING_WINDOW);
         let view = ModelView {
             task,
             scope: &scope,
             snapshot: &snapshot,
-            receipts: &receipts,
+            receipts: &receipts[recent_start..],
             prior: &prior,
         };
         let f = match decide(device, planner, view).await {
