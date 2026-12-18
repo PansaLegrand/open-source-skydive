@@ -1,12 +1,67 @@
 //! Bounded universal text-typing and normalized window-coordinate click
 //! specifications. Every payload is validated locally before acquiring a
 //! controller permit, and re-validated in the native actuator.
-use crate::{Point, Rect};
+use crate::{
+    Desktop, Point, Rect, Scope, SemanticSurface, UiElement, WindowInfo, WindowObservation,
+};
 use serde::{Deserialize, Serialize};
 
-pub const MAX_TEXT_LEN: usize = 400;
+pub const MAX_TEXT_LEN: usize = 2000;
 pub const INVALID_TEXT: &str = "That text input is empty, too long, sensitive, or unsupported.";
 pub const INVALID_POINT: &str = "Click coordinates must be inside the window (1..=999).";
+pub const FIELD_CHANGED: &str = "Editable field unavailable, ambiguous, or changed.";
+
+pub fn focusable_field(el: &UiElement) -> bool {
+    el.enabled
+        && !el.id.is_empty()
+        && el.bounds.is_valid()
+        && matches!(
+            el.role.as_str(),
+            "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField" | "Edit" | "ComboBox"
+        )
+        && !crate::privacy::sensitive(&el.label)
+        && !el.label.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "pin"
+                    | "cvv"
+                    | "cvc"
+                    | "otp"
+                    | "totp"
+                    | "passkey"
+                    | "password"
+                    | "pwd"
+                    | "ccnumber"
+                    | "iban"
+                    | "2fa"
+            )
+        })
+}
+
+pub fn read_field(w: &WindowInfo, id: &str) -> Result<UiElement, &'static str> {
+    let snapshot = Desktop.snapshot(Scope::from(w), 0)?;
+    focus_review(&snapshot, w, id)
+}
+
+pub(crate) fn focus_review(
+    snapshot: &WindowObservation,
+    w: &WindowInfo,
+    id: &str,
+) -> Result<UiElement, &'static str> {
+    snapshot.check_disclosure()?;
+    if !snapshot.window.is_focused || &snapshot.window != w || !snapshot.semantic_available {
+        return Err(FIELD_CHANGED);
+    }
+    let mut candidates = snapshot.elements.iter().filter(|e| e.id == id);
+    let el = candidates
+        .next()
+        .filter(|el| focusable_field(el))
+        .ok_or(FIELD_CHANGED)?;
+    if candidates.next().is_some() {
+        return Err(FIELD_CHANGED);
+    }
+    Ok(el.clone())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TextInput {
@@ -16,15 +71,18 @@ pub struct TextInput {
 }
 
 impl TextInput {
-    /// Validate plain single-line text for typing into the currently focused
-    /// non-sensitive control. Rejects secrets, control characters, and bidi
-    /// spoofing overrides; explicit Enter submission uses `submit: true`.
+    /// Validate plain text (including `\n` line breaks, posted via Shift+Return
+    /// so multi-line bodies never prematurely submit forms) for typing into the
+    /// currently focused non-sensitive control. Rejects secrets, non-newline
+    /// control characters, and bidi spoofing overrides; explicit Enter
+    /// submission uses `submit: true`.
     pub fn parse(text: &str, submit: bool) -> Result<Self, &'static str> {
-        if text.is_empty()
-            || text.trim().is_empty()
-            || text.chars().count() > MAX_TEXT_LEN
-            || text.chars().any(|c| {
-                c.is_control()
+        let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+        if normalized.is_empty()
+            || normalized.trim().is_empty()
+            || normalized.chars().count() > MAX_TEXT_LEN
+            || normalized.chars().any(|c| {
+                (c.is_control() && c != '\n')
                     || matches!(
                         c,
                         '\u{200b}'..='\u{200f}'
@@ -33,12 +91,12 @@ impl TextInput {
                             | '\u{feff}'
                     )
             })
-            || crate::privacy::sensitive(text)
+            || crate::privacy::sensitive(&normalized)
         {
             return Err(INVALID_TEXT);
         }
         Ok(Self {
-            text: text.to_owned(),
+            text: normalized,
             submit,
         })
     }
@@ -124,11 +182,12 @@ mod tests {
 
         let plain = TextInput::parse("hello world", false).unwrap();
         assert_eq!(plain.summary(), "Type 11 characters");
+        let multi = TextInput::parse("Hi Team,\r\n\r\nQ4 Summary", false).unwrap();
+        assert_eq!(multi.text, "Hi Team,\n\nQ4 Summary");
 
         for bad in [
             "",
             "   ",
-            "line1\nline2",
             "tab\there",
             "my password is 123",
             "api_key=sk-test-1234",

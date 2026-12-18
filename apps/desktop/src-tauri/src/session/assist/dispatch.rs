@@ -111,6 +111,7 @@ impl Step {
             action.op,
             SemanticOp::Edit(_)
                 | SemanticOp::Press(_)
+                | SemanticOp::FocusField(_)
                 | SemanticOp::PressKey(_)
                 | SemanticOp::TypeText(_)
                 | SemanticOp::ClickPoint(_)
@@ -218,6 +219,7 @@ impl Step {
                     if matches!(
                         intent,
                         WindowTool::Press { .. }
+                            | WindowTool::FocusField { .. }
                             | WindowTool::PressKey { .. }
                             | WindowTool::TypeText { .. }
                             | WindowTool::ClickPoint { .. }

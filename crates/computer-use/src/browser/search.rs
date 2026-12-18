@@ -4,7 +4,11 @@ use skydive_controller::{ActionPermit, ActionPolicy, RiskTier};
 #[cfg(target_os = "macos")]
 mod chrome;
 #[cfg(target_os = "macos")]
+mod normal;
+#[cfg(target_os = "macos")]
 pub use chrome::Chrome;
+#[cfg(target_os = "macos")]
+pub use normal::NormalChrome;
 
 type Result<T> = std::result::Result<T, &'static str>;
 pub const INVALID: &str = "Provide a valid public hostname and non-sensitive search query.";

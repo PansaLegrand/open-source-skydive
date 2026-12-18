@@ -16,8 +16,11 @@ mod scroll;
 // Re-export observations only. All semantic writes go through
 // execute_semantic, which owns the permit and takeover check.
 pub(crate) use buffer::{read_buffer, verify_pages_body};
-pub(crate) use controls::{control_target, review_control, visible_controls};
+pub(crate) use controls::{
+    control_target, focus_field, press_element, review_control, visible_controls,
+};
 pub(crate) use finder::{review_choices, review_rows, row_target, tracked_row, visible_rows};
+pub(crate) use keyboard::{press_key, type_text};
 pub(crate) use scroll::read_scroll;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -270,6 +273,7 @@ pub(crate) fn execute_semantic(
     match action.op {
         SemanticOp::Edit(op) => buffer::edit(&action.window, &op, &still_current),
         SemanticOp::Press(el) => controls::press_element(&action.window, &el, &still_current),
+        SemanticOp::FocusField(el) => controls::focus_field(&action.window, &el, &still_current),
         SemanticOp::PressKey(chord) => keyboard::press_key(&action.window, &chord, &still_current),
         SemanticOp::TypeText(input) => keyboard::type_text(&action.window, &input, &still_current),
         SemanticOp::ClickPoint(click) => {

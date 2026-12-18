@@ -117,7 +117,7 @@ export function bindConsentCards(
     cleanReview();
     status(
       search
-        ? "Searching " + search.host + " for “" + search.query + "” in signed-out Chrome… Move the pointer or press Stop to interrupt."
+        ? "Searching " + search.host + " for “" + search.query + "” in Chrome… Move the pointer or press Stop to interrupt."
         : blank
           ? "Creating and checking the new document…"
           : appName

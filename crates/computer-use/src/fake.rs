@@ -181,6 +181,12 @@ impl FakeDesktop {
                 }
                 state.values.insert(el.id.clone(), 1.);
             }
+            SemanticOp::FocusField(el) => {
+                if crate::input::focus_review(&obs, &window, &el.id)? != *el {
+                    return Err(STALE);
+                }
+                state.values.insert(format!("focus:{}", el.id), 1.);
+            }
             SemanticOp::PressKey(chord) => {
                 let parsed = crate::keys::KeyPress::parse(&chord.key, &chord.modifiers)
                     .map_err(|_| STALE)?;
@@ -319,6 +325,11 @@ impl FakeDesktop {
                 == *el
                 && value(&el.id)? == 1.)
                 .then_some(1),
+            SemanticOp::FocusField(el) => {
+                (crate::input::focus_review(after, &after.window, &el.id).ok()? == *el
+                    && value(&format!("focus:{}", el.id))? == 1.)
+                    .then_some(1)
+            }
             SemanticOp::PressKey(chord) => {
                 let parsed = crate::keys::KeyPress::parse(&chord.key, &chord.modifiers).ok()?;
                 (value(&format!("key:{}", parsed.display_chord()))? == 1.).then_some(1)

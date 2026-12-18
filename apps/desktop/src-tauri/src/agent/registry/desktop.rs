@@ -189,6 +189,14 @@ fn element_actions(available: &[&crate::native::UiElement]) -> Vec<Value> {
             .collect(),
     );
     add(
+        &["focus_field"],
+        available
+            .iter()
+            .filter(|e| crate::native::input::focusable_field(e))
+            .map(|e| &e.id)
+            .collect(),
+    );
+    add(
         &["scroll_down", "scroll_up"],
         available
             .iter()
@@ -472,6 +480,7 @@ mod tests {
             r#"{"tool":{"operation":"press_key","key":"[","modifiers":["cmd"]}}"#,
             r#"{"tool":{"operation":"press_key","key":"page_down","modifiers":[]}}"#,
             r#"{"tool":{"operation":"type_text","text":"open source skydive","submit":true}}"#,
+            r#"{"tool":{"operation":"type_text","text":"Hi Team,\n\nQ4 Summary","submit":false}}"#,
             r#"{"tool":{"operation":"click_point","x":500,"y":300,"double_click":false}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
@@ -482,7 +491,7 @@ mod tests {
             r#"{"tool":{"operation":"press_key","key":"w","modifiers":["cmd"]}}"#,
             r#"{"tool":{"operation":"press_key","key":"return","modifiers":["cmd"]}}"#,
             r#"{"tool":{"operation":"type_text","text":"my password is 123","submit":false}}"#,
-            r#"{"tool":{"operation":"type_text","text":"line1\nline2","submit":false}}"#,
+            r#"{"tool":{"operation":"type_text","text":"tab\there","submit":false}}"#,
             r#"{"tool":{"operation":"click_point","x":0,"y":500,"double_click":false}}"#,
             r#"{"tool":{"operation":"click_point","x":500,"y":1000,"double_click":true}}"#,
         ] {

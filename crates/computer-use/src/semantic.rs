@@ -35,6 +35,7 @@ pub fn has_binary_control_shape(el: &UiElement) -> bool {
 pub enum SemanticOp {
     Edit(crate::buffer::Edit),
     Press(UiElement),
+    FocusField(UiElement),
     PressKey(crate::keys::KeyPress),
     TypeText(crate::input::TextInput),
     ClickPoint(crate::input::PointClick),
@@ -204,6 +205,9 @@ impl skydive_controller::ActionPolicy for SemanticAction {
                 skydive_controller::RiskTier::Consequential
             }
             SemanticOp::Press(el) if !crate::press::eligible(el) => {
+                skydive_controller::RiskTier::Consequential
+            }
+            SemanticOp::FocusField(el) if !crate::input::focusable_field(el) => {
                 skydive_controller::RiskTier::Consequential
             }
             SemanticOp::PressKey(chord)
@@ -572,9 +576,14 @@ mod tests {
                 submit: false,
             }),
             SemanticOp::TypeText(crate::input::TextInput {
-                text: "line1\nline2".into(),
+                text: "tab\there".into(),
                 submit: false,
             }),
+            SemanticOp::FocusField(UiElement {
+                label: "Password".into(),
+                ..sample("AXTextField", true)
+            }),
+            SemanticOp::FocusField(sample("AXSecureTextField", true)),
             SemanticOp::ClickPoint(crate::input::PointClick {
                 x: 0,
                 y: 500,

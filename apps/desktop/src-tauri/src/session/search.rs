@@ -119,7 +119,7 @@ pub(super) async fn execute(
         (goal, task, s.settings.clone())
     };
     let _guard = IssuingGuard { rt: rt.clone() };
-    if !native::browser::search::Chrome::installed() {
+    if !native::browser::search::NormalChrome::installed() {
         return Err(UNAVAILABLE);
     }
     // There is no approval click to wait for. Monitor actual input from
@@ -128,7 +128,7 @@ pub(super) async fn execute(
     let start = Instant::now();
     let stop = interruption::Watch::default();
     let guard = stop.clone();
-    let driver = Arc::new(Mutex::new(native::browser::search::Chrome::default()));
+    let driver = Arc::new(Mutex::new(native::browser::search::NormalChrome::default()));
     let session = conversation::SessionRun {
         rt: rt.clone(),
         turn: id,
@@ -144,12 +144,6 @@ pub(super) async fn execute(
         result = result.map_err(|reason| stop.reason(reason, opened));
     }
     let chrome_pid = driver.lock().ok().and_then(|tab| tab.pid());
-    #[cfg(not(test))]
-    if let Some(tab) = Arc::into_inner(driver) {
-        tab.into_inner()
-            .unwrap_or_else(|e| e.into_inner())
-            .hand_back();
-    }
     // Keep the newly opened results window attached to the session so follow-up
     // commands (e.g. "open the first video" or "open the one of red bull")
     // observe and act directly on this page.

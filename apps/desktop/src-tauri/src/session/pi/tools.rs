@@ -271,6 +271,7 @@ pub(super) fn return_result(plan: Plan) -> Plan {
                 tool @ (Wider { app: None }
                 | Narrower { app: None }
                 | Press { .. }
+                | FocusField { .. }
                 | PressKey { .. }
                 | TypeText { .. }
                 | ClickPoint { .. }

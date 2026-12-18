@@ -28,6 +28,7 @@ impl WindowTool {
     pub fn element_id(&self) -> Option<&str> {
         match self {
             Self::Press { element_id }
+            | Self::FocusField { element_id }
             | Self::EditText { element_id, .. }
             | Self::ScrollDown { element_id }
             | Self::ScrollUp { element_id }
@@ -41,6 +42,7 @@ impl WindowTool {
         let verb = match self {
             Self::RequestSearchScope { .. } => return Err("Review a public search separately."),
             Self::Press { .. } => "Click",
+            Self::FocusField { .. } => "Focus",
             Self::PressKey { key, modifiers } => {
                 if obs.is_none() {
                     return Err("Select a window before sending a keyboard shortcut.");
@@ -108,6 +110,7 @@ impl WindowTool {
                     && el.bounds.height > el.bounds.width
             }
             Self::Press { .. } => crate::native::press::eligible(el),
+            Self::FocusField { .. } => crate::native::input::focusable_field(el),
             Self::EditText { .. } => el.role == "DraftBuffer" && el.id.starts_with("draft:"),
             Self::SelectRow { .. } => el.role == "AXRow",
             Self::Toggle { .. } => control_kind(&el.role) == Some(ControlKind::Toggle),

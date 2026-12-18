@@ -8,6 +8,7 @@ enum Case {
     Disclosure,
     Scroll,
     Press,
+    FocusField,
     PressKey,
     TypeText,
     ClickPoint,
@@ -15,11 +16,12 @@ enum Case {
     Row,
     Resize,
 }
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case::Tab,
     Case::Disclosure,
     Case::Scroll,
     Case::Press,
+    Case::FocusField,
     Case::PressKey,
     Case::TypeText,
     Case::ClickPoint,
@@ -60,6 +62,7 @@ fn setup(case: Case) -> (FakeDesktop, SemanticOp) {
             Case::Tab => "TabItem",
             Case::Disclosure => "AXDisclosureTriangle",
             Case::Press => "Button",
+            Case::FocusField => "AXTextField",
             Case::Scroll => "ScrollBar",
             Case::Edit => "DraftBuffer",
             Case::Row => "AXRow",
@@ -92,6 +95,7 @@ fn setup(case: Case) -> (FakeDesktop, SemanticOp) {
             before_state: 0,
         },
         Case::Press => SemanticOp::Press(item),
+        Case::FocusField => SemanticOp::FocusField(item),
         Case::PressKey => SemanticOp::PressKey(crate::keys::KeyPress::parse("space", &[]).unwrap()),
         Case::TypeText => {
             SemanticOp::TypeText(crate::input::TextInput::parse("hello world", true).unwrap())

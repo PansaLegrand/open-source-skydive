@@ -89,6 +89,7 @@ impl Session {
                         self.scope().is_some() || self.target.suggestion.is_some()
                     }
                     WindowTool::Press { .. }
+                    | WindowTool::FocusField { .. }
                     | WindowTool::PressKey { .. }
                     | WindowTool::TypeText { .. }
                     | WindowTool::ClickPoint { .. }

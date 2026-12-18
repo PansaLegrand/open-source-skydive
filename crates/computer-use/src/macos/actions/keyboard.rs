@@ -102,7 +102,7 @@ fn mac_flags(modifiers: &[String]) -> u64 {
 
 /// Dispatch one validated keyboard chord to the verified focused window under
 /// active Stop and physical-takeover protection.
-pub(super) fn press_key(
+pub(crate) fn press_key(
     w: &WindowInfo,
     chord: &KeyPress,
     active: &impl Fn() -> bool,
@@ -176,7 +176,7 @@ fn is_secure_or_sensitive_focus(pid: u32) -> bool {
 /// Type validated non-sensitive Unicode text into the currently focused control
 /// of the verified focused window, checking Stop and physical takeover between
 /// bounded chunks so interruption takes effect immediately.
-pub(super) fn type_text(
+pub(crate) fn type_text(
     w: &WindowInfo,
     input: &TextInput,
     active: &impl Fn() -> bool,
@@ -189,26 +189,62 @@ pub(super) fn type_text(
     guard(active)?;
     let source = unsafe { CfOwned::from_create(CGEventSourceCreate(CG_EVENT_SOURCE_PRIVATE)) }
         .ok_or(BLOCKED)?;
-    let utf16: Vec<u16> = validated.text.encode_utf16().collect();
-    for chunk in utf16.chunks(16) {
-        guard(active)?;
-        let down =
-            unsafe { CfOwned::from_create(CGEventCreateKeyboardEvent(source.as_ptr(), 0, true)) }
-                .ok_or(BLOCKED)?;
-        let up =
-            unsafe { CfOwned::from_create(CGEventCreateKeyboardEvent(source.as_ptr(), 0, false)) }
-                .ok_or(BLOCKED)?;
-        unsafe {
-            CGEventKeyboardSetUnicodeString(down.as_ptr(), chunk.len(), chunk.as_ptr());
-            CGEventKeyboardSetUnicodeString(up.as_ptr(), chunk.len(), chunk.as_ptr());
-            CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+    let lines: Vec<&str> = validated.text.split('\n').collect();
+    for (line_idx, line) in lines.iter().enumerate() {
+        if line_idx > 0 {
+            guard(active)?;
+            // Use Shift+Return for internal line breaks so multi-line email/chat
+            // bodies never prematurely submit a form before `submit: true`.
+            let down = unsafe {
+                CfOwned::from_create(CGEventCreateKeyboardEvent(
+                    source.as_ptr(),
+                    RETURN_KEYCODE,
+                    true,
+                ))
+            }
+            .ok_or(BLOCKED)?;
+            let up = unsafe {
+                CfOwned::from_create(CGEventCreateKeyboardEvent(
+                    source.as_ptr(),
+                    RETURN_KEYCODE,
+                    false,
+                ))
+            }
+            .ok_or(BLOCKED)?;
+            unsafe {
+                CGEventSetFlags(down.as_ptr(), CG_FLAG_SHIFT);
+                CGEventSetFlags(up.as_ptr(), CG_FLAG_SHIFT);
+                CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+            }
+            std::thread::sleep(Duration::from_millis(18));
+            unsafe {
+                CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+            }
+            std::thread::sleep(Duration::from_millis(18));
         }
-        std::thread::sleep(Duration::from_millis(12));
-        // Always post key-up so a late cancellation never leaves a key stuck.
-        unsafe {
-            CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+        let utf16: Vec<u16> = line.encode_utf16().collect();
+        for chunk in utf16.chunks(16) {
+            guard(active)?;
+            let down = unsafe {
+                CfOwned::from_create(CGEventCreateKeyboardEvent(source.as_ptr(), 0, true))
+            }
+            .ok_or(BLOCKED)?;
+            let up = unsafe {
+                CfOwned::from_create(CGEventCreateKeyboardEvent(source.as_ptr(), 0, false))
+            }
+            .ok_or(BLOCKED)?;
+            unsafe {
+                CGEventKeyboardSetUnicodeString(down.as_ptr(), chunk.len(), chunk.as_ptr());
+                CGEventKeyboardSetUnicodeString(up.as_ptr(), chunk.len(), chunk.as_ptr());
+                CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+            }
+            std::thread::sleep(Duration::from_millis(12));
+            // Always post key-up so a late cancellation never leaves a key stuck.
+            unsafe {
+                CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+            }
+            std::thread::sleep(Duration::from_millis(12));
         }
-        std::thread::sleep(Duration::from_millis(12));
     }
     if validated.submit {
         guard(active)?;

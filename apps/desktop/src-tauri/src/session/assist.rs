@@ -417,6 +417,13 @@ impl Host {
                 let bounds = el.bounds;
                 (SemanticOp::Press(el), bounds, caption)
             }),
+            WindowTool::FocusField { element_id } => {
+                native::input::read_field(&w, element_id).map(|el| {
+                    let caption = format!("Focus {}", el.label);
+                    let bounds = el.bounds;
+                    (SemanticOp::FocusField(el), bounds, caption)
+                })
+            }
             WindowTool::PressKey { key, modifiers } => {
                 native::keys::KeyPress::parse(key, modifiers).map(|chord| {
                     let caption = format!("Press {}", chord.display_chord());
@@ -668,6 +675,11 @@ impl Host {
                         return Err(CHANGED);
                     }
                 }
+                SemanticOp::FocusField(el) => {
+                    if native::input::read_field(&fresh, &el.id)? != *el {
+                        return Err(CHANGED);
+                    }
+                }
                 SemanticOp::Scroll(scroll) => {
                     if native::Scroll::read(&fresh, &scroll.element.id, scroll.down)? != *scroll {
                         return Err(CHANGED);
@@ -830,6 +842,7 @@ pub async fn start_assist(
         let supported = match typed {
             WindowTool::Wider { .. } | WindowTool::Narrower { .. } => true,
             WindowTool::Press { .. }
+            | WindowTool::FocusField { .. }
             | WindowTool::PressKey { .. }
             | WindowTool::TypeText { .. }
             | WindowTool::ClickPoint { .. }

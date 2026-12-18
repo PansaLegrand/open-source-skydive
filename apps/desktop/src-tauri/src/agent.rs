@@ -217,6 +217,9 @@ pub enum WindowTool {
     Press {
         element_id: String,
     },
+    FocusField {
+        element_id: String,
+    },
     PressKey {
         key: String,
         #[serde(default)]
