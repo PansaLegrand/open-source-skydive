@@ -574,8 +574,8 @@ fn live_universal_primitives_type_click_and_switch_app() {
         .build()
         .unwrap();
 
-    // 1. Typing text into a focused control via TypeText (or EditDraft).
-    let type_plan = rt
+    // 1. Typing text into a control via TypeText (optionally preceded by FocusField("ax:body")).
+    let mut type_plan = rt
         .block_on(agent::plan_with_menu(
             &cfg,
             "type meeting agenda and press enter",
@@ -588,7 +588,42 @@ fn live_universal_primitives_type_click_and_switch_app() {
             |_| {},
         ))
         .unwrap();
-    eprintln!("live type_text plan: {type_plan:?}");
+    eprintln!("live type_text step 1 plan: {type_plan:?}");
+    if matches!(
+        type_plan,
+        Plan::WindowAction {
+            tool: agent::WindowTool::FocusField { ref element_id }
+        } | Plan::WindowStep {
+            tool: agent::WindowTool::FocusField { ref element_id }
+        } if element_id == "ax:body"
+    ) {
+        let mut wt = window_task::Task::new(
+            "type meeting agenda and press enter",
+            &notes_obs.window,
+            None,
+        )
+        .unwrap();
+        wt.push_verified(
+            agent::WindowTool::FocusField {
+                element_id: "ax:body".into(),
+            },
+            "Focused “Note Body”.".into(),
+        );
+        type_plan = rt
+            .block_on(agent::plan_with_menu(
+                &cfg,
+                &wt.prompt(),
+                &[],
+                &ctx,
+                Some(&notes_obs),
+                None,
+                agent::Menu::reference(agent::Profile::Progress),
+                true,
+                |_| {},
+            ))
+            .unwrap();
+        eprintln!("live type_text step 2 plan: {type_plan:?}");
+    }
     assert!(
         matches!(
             type_plan,
@@ -778,31 +813,29 @@ fn live_visual_task_and_multi_step_browser_navigation() {
         "live browser nav step1 ({}ms): {step1:?}",
         t1.elapsed().as_millis()
     );
+    let step1_tool = match &step1 {
+        Plan::WindowStep { tool } | Plan::WindowAction { tool } => tool.clone(),
+        other => panic!("Expected window focus action for step 1, got: {other:?}"),
+    };
     assert!(
         matches!(
-            step1,
-            Plan::WindowStep {
-                tool: agent::WindowTool::PressKey { ref key, .. }
-            } | Plan::WindowAction {
-                tool: agent::WindowTool::PressKey { ref key, .. }
-            } if key == "l"
+            &step1_tool,
+            agent::WindowTool::FocusField { element_id } if element_id == "ax:addr"
         ) || matches!(
-            step1,
-            Plan::WindowStep {
-                tool: agent::WindowTool::ClickPoint { .. }
-            } | Plan::WindowAction {
-                tool: agent::WindowTool::ClickPoint { .. }
-            }
-        ),
-        "Expected PressKey cmd+l or ClickPoint on address bar for step 1, got: {step1:?}"
+            &step1_tool,
+            agent::WindowTool::PressKey { key, .. } if key == "l"
+        ) || matches!(&step1_tool, agent::WindowTool::ClickPoint { .. }),
+        "Expected FocusField('ax:addr'), PressKey cmd+l, or ClickPoint on address bar for step 1, got: {step1:?}"
     );
 
-    let step2_prompt = "VERIFIED_STEPS [{\"tool\":{\"operation\":\"press_key\",\"key\":\"l\",\"modifiers\":[\"cmd\"]},\"verified\":\"Verified Press cmd+l.\"}]\nOriginal request: go to github.com\nRemaining action budget: 9. Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.";
+    let mut wt = window_task::Task::new("go to github.com", &safari_obs.window, None).unwrap();
+    wt.push_verified(step1_tool, "Focused “Address and Search”.".into());
+    let step2_prompt = wt.prompt();
     let t2 = std::time::Instant::now();
     let step2 = rt
         .block_on(agent::plan_with_menu(
             &cfg,
-            step2_prompt,
+            &step2_prompt,
             &[],
             &ctx,
             Some(&safari_obs),

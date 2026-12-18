@@ -11,10 +11,13 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 mod create;
 mod request;
 mod xml;
+pub mod xlsx;
 pub use create::docx;
 pub use request::{safe_name as safe_file_name, Request};
+pub use xlsx::{read_docx, read_xlsx, xlsx as create_xlsx, SheetData};
 
 type Result<T> = std::result::Result<T, &'static str>;
+const CREATE_ERR: &str = "Could not prepare the spreadsheet package.";
 const INVALID: &str = "This is not a supported Word or PowerPoint package.";
 const PROTECTED: &str = "Encrypted, signed or active-content documents are unsupported.";
 const LIMIT: &str = "The document exceeds the safe local editing limits.";

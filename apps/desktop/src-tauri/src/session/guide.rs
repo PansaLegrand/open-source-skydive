@@ -29,6 +29,15 @@ pub(crate) fn summarize_plan(plan: &Plan) -> String {
         Plan::WindowAction {
             tool: crate::agent::WindowTool::RequestSearchScope { host, query },
         } => format!("Searched {host} for “{query}”"),
+        Plan::WindowAction {
+            tool: crate::agent::WindowTool::ReadFolder { path, file },
+        } => match file {
+            Some(f) => format!("Read “{f}” in {path}"),
+            None => format!("Read files in {path}"),
+        },
+        Plan::WindowAction {
+            tool: crate::agent::WindowTool::ExportExcel { filename, .. },
+        } => format!("Exported Excel workbook “{filename}”"),
         Plan::WindowStep { tool } | Plan::WindowAction { tool } => format!("Proposed {tool:?}"),
         Plan::WriteDocument { title, .. } => match title {
             Some(t) => format!("Prepared Word document “{t}.docx”"),

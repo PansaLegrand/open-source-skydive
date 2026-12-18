@@ -160,6 +160,27 @@ impl PointClick {
         }
     }
 
+    pub fn check_observation(&self, obs: &WindowObservation) -> Result<(), &'static str> {
+        obs.check_disclosure()?;
+        let pt = self.screen_point(obs.window.bounds).ok_or(INVALID_POINT)?;
+        let blocked = obs.elements.iter().any(|el| {
+            let b = el.bounds;
+            b.is_valid()
+                && pt.x >= b.x - 2.0
+                && pt.x <= b.x + b.width + 2.0
+                && pt.y >= b.y - 2.0
+                && pt.y <= b.y + b.height + 2.0
+                && (matches!(el.role.as_str(), "ProtectedSurface" | "AXSecureTextField")
+                    || crate::privacy::sensitive(&el.label)
+                    || (!el.label.trim().is_empty()
+                        && !crate::semantic::safe_control_label(&el.label)))
+        });
+        if blocked {
+            return Err("Click target overlaps a consequential or protected control.");
+        }
+        Ok(())
+    }
+
     pub fn summary(&self) -> String {
         if self.double_click {
             format!("Double-click ({}, {})", self.x, self.y)
@@ -220,5 +241,37 @@ mod tests {
                 "must reject ({x}, {y})"
             );
         }
+
+        // Consequential controls (such as "Send" or "Delete") cannot be bypassed via ClickPoint.
+        let obs = WindowObservation {
+            window: WindowInfo {
+                id: 1,
+                pid: 2,
+                app_name: "Google Chrome".into(),
+                title: "Gmail".into(),
+                bounds: w,
+                is_focused: true,
+            },
+            revision: 1,
+            captured_at_ms: 1,
+            elements: vec![UiElement {
+                id: "ax:send".into(),
+                role: "AXButton".into(),
+                label: "Send".into(),
+                value: None,
+                bounds: Rect {
+                    x: 580.0,
+                    y: 230.0,
+                    width: 80.0,
+                    height: 36.0,
+                },
+                enabled: true,
+            }],
+            cursor: None,
+            semantic_available: true,
+        };
+        assert!(click.check_observation(&obs).is_err());
+        let safe_click = PointClick::parse(200, 250, false).unwrap();
+        assert!(safe_click.check_observation(&obs).is_ok());
     }
 }

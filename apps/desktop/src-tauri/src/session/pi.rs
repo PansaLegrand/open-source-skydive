@@ -76,6 +76,10 @@ pub enum Reply {
     },
     Granted {
         turn: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        window_actions: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_inspect: bool,
     },
     InspectControl {
         element_id: String,
@@ -360,7 +364,14 @@ impl tools::Channel for Bridge<'_> {
     async fn request(&mut self, reply: Option<Reply>) -> Answer<Call> {
         if reply.is_none() && self.reply.is_some() {
             return self
-                .exchange(None, Some(Reply::Granted { turn: self.turn }))
+                .exchange(
+                    None,
+                    Some(Reply::Granted {
+                        turn: self.turn,
+                        window_actions: false,
+                        can_inspect: false,
+                    }),
+                )
                 .await;
         }
         self.functions = Some("tools");
@@ -416,8 +427,15 @@ impl Bridge<'_> {
         let prior = self.prior();
         let mut call = match self.after {
             None if self.reply.is_some() => {
-                self.exchange(None, Some(Reply::Granted { turn: self.turn }))
-                    .await?
+                self.exchange(
+                    None,
+                    Some(Reply::Granted {
+                        turn: self.turn,
+                        window_actions: self.profile == agent::Profile::Task && self.can_step,
+                        can_inspect,
+                    }),
+                )
+                .await?
             }
             None => self.exchange(Some((task, can_inspect)), None).await?,
             Some(receipt) => {

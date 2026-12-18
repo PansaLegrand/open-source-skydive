@@ -205,6 +205,13 @@ pub enum SourceKind {
     Excerpt,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExcelSheet {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+}
+
 /// The model can name an operation and an observed ID. Display text, scope,
 /// permissions and coordinates are all derived independently by the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +220,16 @@ pub enum WindowTool {
     RequestSearchScope {
         host: String,
         query: String,
+    },
+    ReadFolder {
+        path: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
+    ExportExcel {
+        folder: String,
+        filename: String,
+        sheets: Vec<ExcelSheet>,
     },
     Press {
         element_id: String,

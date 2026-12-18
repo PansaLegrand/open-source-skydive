@@ -78,6 +78,39 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
                 tool: WindowTool::RequestSearchScope { host, query },
             })
         }),
+        "read_folder" => (1, |raw| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                path: String,
+                file: Option<String>,
+            }
+            let Args { path, file } = serde_json::from_str(raw).map_err(|_| INVALID)?;
+            Ok(Plan::WindowAction {
+                tool: WindowTool::ReadFolder { path, file },
+            })
+        }),
+        "export_excel" => (1, |raw| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                folder: String,
+                filename: String,
+                sheets: Vec<crate::agent::ExcelSheet>,
+            }
+            let Args {
+                folder,
+                filename,
+                sheets,
+            } = serde_json::from_str(raw).map_err(|_| INVALID)?;
+            Ok(Plan::WindowAction {
+                tool: WindowTool::ExportExcel {
+                    folder,
+                    filename,
+                    sheets,
+                },
+            })
+        }),
         "open_app" => (1, typed!(OpenApp,app:String)),
         "open_for_task" => (1, typed!(OpenForTask,app:String)),
         "create_document" => (1, typed!(CreateDocument,app:String,body:Option<String>)),
@@ -110,6 +143,29 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
     let nullable = json!({"type":["string","null"]});
     let props = match name {
         "request_search_scope" => json!({"host":string,"query":string}),
+        "read_folder" => json!({"path":string,"file":nullable}),
+        "export_excel" => json!({
+            "folder": string,
+            "filename": string,
+            "sheets": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": object(json!({
+                    "name": string,
+                    "rows": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 2000,
+                        "items": {
+                            "type": "array",
+                            "items": string,
+                            "maxItems": 64
+                        }
+                    }
+                }))
+            }
+        }),
         "move_files" => {
             json!({"folder":nullable,"count":{"type":["integer","null"],"minimum":1,"maximum":32}})
         }

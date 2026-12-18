@@ -31,6 +31,7 @@ pub(crate) mod sources;
 #[cfg(all(test, debug_assertions))]
 mod studio;
 pub(crate) mod window_task;
+pub(crate) mod workspace;
 use crate::{
     agent::{self, Answer, Plan, Settings, Turn},
     launcher, listening, live,
@@ -883,6 +884,11 @@ pub async fn apply_proposal(
     }
     if lock_session(&state).reviews.search.is_some() {
         return search::apply(app, Arc::clone(&state), id, reviewed_task)
+            .await
+            .map(document::Applied::Agent);
+    }
+    if lock_session(&state).reviews.workspace.is_some() {
+        return workspace::apply(app, Arc::clone(&state), id, reviewed_task)
             .await
             .map(document::Applied::Agent);
     }

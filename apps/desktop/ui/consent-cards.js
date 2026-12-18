@@ -107,7 +107,7 @@ export function bindConsentCards(
     return true;
   }
 
-  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = null, launchOnly = false } = {}) {
+  async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = null, launchOnly = false, workspaceLabel = "" } = {}) {
     if (state.issuing || state.busy || id !== state.proposalId) return;
     const draft = $("request").value;
     const generation = state.epoch;
@@ -116,13 +116,15 @@ export function bindConsentCards(
     controls();
     cleanReview();
     status(
-      search
-        ? "Searching " + search.host + " for “" + search.query + "” in Chrome… Move the pointer or press Stop to interrupt."
-        : blank
-          ? "Creating and checking the new document…"
-          : appName
-            ? "Opening " + appName + "…"
-            : "Requesting the app launch…",
+      workspaceLabel
+        ? workspaceLabel
+        : search
+          ? "Searching " + search.host + " for “" + search.query + "” in Chrome… Move the pointer or press Stop to interrupt."
+          : blank
+            ? "Creating and checking the new document…"
+            : appName
+              ? "Opening " + appName + "…"
+              : "Requesting the app launch…",
     );
     try {
       const result = await invoke("apply_proposal", reviewedTask === null ? { id } : { id, reviewedTask });
@@ -770,6 +772,25 @@ export function bindConsentCards(
       return runSiteSearch(reply, originalTask, {
         state, $, invoke, status, controls, resize, hasVoice, stopAll, choice, applyLaunch,
       });
+    } else if (
+      plan.kind === "window_action" &&
+      (plan.tool?.operation === "read_folder" || plan.tool?.operation === "export_excel")
+    ) {
+      if (
+        reply.automatic === "workspace" &&
+        !state.image &&
+        !hasVoice() &&
+        state.session.turn_id === id
+      ) {
+        const workspaceLabel =
+          plan.tool.operation === "export_excel"
+            ? "Creating and verifying " + plan.tool.filename + "…"
+            : "Reading files in folder…";
+        return applyLaunch(id, { workspaceLabel });
+      }
+      heading.textContent = "Workspace step expired";
+      body.textContent = "Submit the request again to run this step.";
+      status("Nothing changed.");
     } else if (plan.kind === "window_action") {
       if (state.session.capabilities.platform === "macos" && !state.session.capabilities.accessibility)
         return showPermission("accessibility");

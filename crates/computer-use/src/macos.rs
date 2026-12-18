@@ -415,6 +415,7 @@ fn is_interactive_role(role: &str) -> bool {
             | "AXPopUpButton"
             | "AXMenuButton"
             | "AXMenuItem"
+            | "AXMenuBarItem"
             | "AXCheckBox"
             | "AXRadioButton"
             | "AXTextField"

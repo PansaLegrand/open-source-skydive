@@ -247,6 +247,12 @@ impl Plan {
             Self::WindowAction {
                 tool: super::WindowTool::RequestSearchScope { .. },
             } => "request_search_scope",
+            Self::WindowAction {
+                tool: super::WindowTool::ReadFolder { .. },
+            } => "read_folder",
+            Self::WindowAction {
+                tool: super::WindowTool::ExportExcel { .. },
+            } => "export_excel",
             Self::WindowAction { .. } => "window_action",
             Self::WindowStep { .. } => "window_step",
             Self::InspectControl { .. } => "inspect_control",

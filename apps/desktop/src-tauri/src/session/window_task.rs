@@ -26,6 +26,7 @@ pub(crate) struct Task {
     goal: String,
     window: WindowInfo,
     date: Option<time::Date>,
+    prior_results: Vec<serde_json::Value>,
     last_effect: Option<Instant>,
     total_verified: usize,
     verified: Vec<(WindowTool, String)>,
@@ -63,6 +64,7 @@ impl Task {
             goal: goal.into(),
             window: window.clone(),
             date,
+            prior_results: vec![],
             last_effect: None,
             total_verified: 0,
             verified: vec![],
@@ -135,6 +137,10 @@ impl Task {
         self.terminal = true;
         self
     }
+    pub(super) fn with_prior(mut self, prior: Vec<serde_json::Value>) -> Self {
+        self.prior_results = prior;
+        self
+    }
     pub(super) fn more_steps(&self) -> bool {
         !self.terminal
     }
@@ -197,12 +203,17 @@ impl Task {
         } else {
             String::new()
         };
+        let prior = if self.prior_results.is_empty() {
+            String::new()
+        } else {
+            format!("\nVERIFIED_SCOPE_RESULTS: {}", json!(self.prior_results))
+        };
         let miss = self
             .last_miss
             .as_deref()
             .map(|m| format!("\nPrior attempt notice: {m}"))
             .unwrap_or_default();
-        format!("VERIFIED_STEPS{window_note} {}\nOriginal request: {}\nCompleted steps: {}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
+        format!("VERIFIED_STEPS{window_note} {}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
     }
     pub(super) fn push_verified(&mut self, tool: WindowTool, message: String) {
         self.total_verified += 1;
@@ -245,6 +256,8 @@ impl Task {
                 WindowTool::Undo
                     | WindowTool::UndoResize
                     | WindowTool::RequestSearchScope { .. }
+                    | WindowTool::ReadFolder { .. }
+                    | WindowTool::ExportExcel { .. }
                     | WindowTool::EditText { .. }
             )
         {

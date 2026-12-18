@@ -466,6 +466,25 @@ impl WorkspaceApp {
                     Err("Already at top of checklist.")
                 }
             }
+            agent::WindowTool::FocusField { element_id }
+                if !self.modal_open && self.tab == Tab::Notes =>
+            {
+                match element_id.as_str() {
+                    "ax:field-title" => {
+                        self.focused = FocusedField::Title;
+                        Ok("Verified Focus Title field.".into())
+                    }
+                    "ax:field-summary" => {
+                        self.focused = FocusedField::Summary;
+                        Ok("Verified Focus Summary field.".into())
+                    }
+                    "ax:field-owner" => {
+                        self.focused = FocusedField::Owner;
+                        Ok("Verified Focus Owner field.".into())
+                    }
+                    _ => Err("Unknown editable field on Notes tab."),
+                }
+            }
             agent::WindowTool::ClickPoint { x, y, .. } => {
                 let click = native::input::PointClick::parse(*x, *y, false)?;
                 let pt = click.screen_point(wb).ok_or("Point outside window.")?;

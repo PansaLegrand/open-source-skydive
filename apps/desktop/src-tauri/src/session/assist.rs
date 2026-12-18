@@ -409,8 +409,10 @@ impl Host {
         let mut undo_after = None;
 
         let prepared: Answer<(SemanticOp, Rect, String)> = match &intent {
-            WindowTool::RequestSearchScope { .. } => {
-                Err("This request requires a separate search review.")
+            WindowTool::RequestSearchScope { .. }
+            | WindowTool::ReadFolder { .. }
+            | WindowTool::ExportExcel { .. } => {
+                Err("This request requires a separate scoped review.")
             }
             WindowTool::Press { element_id } => native::press::read(&w, element_id).map(|el| {
                 let caption = format!("Click {}", el.label);

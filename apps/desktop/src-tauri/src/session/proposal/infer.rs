@@ -505,7 +505,8 @@ pub(super) async fn run(
                 &input,
                 &snapshot.ok_or("Missing window.")?.window,
                 request_date,
-            )?;
+            )?
+            .with_prior(lock_session(&result_rt).execution.goal.history());
             run.allow(&result)?;
             progress = Some(run);
         }
@@ -603,7 +604,8 @@ pub(super) async fn run(
         let w = &obs.as_ref().ok_or("Select a window for this task.")?.window;
         let mut run = match progress {
             Some(run) => run,
-            None => window_task::Task::new(&input, w, request_date)?,
+            None => window_task::Task::new(&input, w, request_date)?
+                .with_prior(lock_session(&result_rt).execution.goal.history()),
         };
         run.paused = Some(paused.take().ok_or("Missing Pi follow-up.")?);
         remaining = Some(run);

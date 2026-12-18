@@ -255,6 +255,7 @@ pub(super) fn walk_with_budget(
                                         "AXLink"
                                             | "AXButton"
                                             | "AXMenuItem"
+                                            | "AXMenuBarItem"
                                             | "AXTab"
                                             | "AXTabButton"
                                             | "AXToolbarButton"

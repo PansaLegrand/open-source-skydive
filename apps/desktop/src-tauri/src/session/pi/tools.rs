@@ -212,7 +212,10 @@ pub(super) fn accepts(plan: &Plan) -> bool {
     match plan {
         Plan::OpenApp { .. }
         | Plan::WindowAction {
-            tool: agent::WindowTool::RequestSearchScope { .. },
+            tool:
+                agent::WindowTool::RequestSearchScope { .. }
+                | agent::WindowTool::ReadFolder { .. }
+                | agent::WindowTool::ExportExcel { .. },
         } => true,
         Plan::CreateDocument { app, .. } => native::editor::Open::supports(app),
         _ => false,
@@ -299,6 +302,9 @@ impl<'a> Receipt<'a> {
                 Snapshot::blocked(json!({"verified":false,"effect":"not confirmed","retry":false}))
             }
         };
+        Self { rt, turn, state }
+    }
+    pub(in crate::session) fn from_snapshot(rt: &'a Runtime, turn: u64, state: Snapshot) -> Self {
         Self { rt, turn, state }
     }
 }

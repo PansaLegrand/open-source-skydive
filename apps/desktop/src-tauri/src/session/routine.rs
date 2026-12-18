@@ -11,6 +11,7 @@ pub enum Automatic {
     Blank,
     Launch,
     Search,
+    Workspace,
     Handoff,
     Window,
 }
@@ -74,6 +75,17 @@ impl Session {
             {
                 Some(Automatic::Search)
             }
+            Plan::WindowAction {
+                tool: tool @ (WindowTool::ReadFolder { .. } | WindowTool::ExportExcel { .. }),
+            } if self
+                .reviews
+                .workspace
+                .as_ref()
+                .is_some_and(|pending| pending.matches(self, id, tool))
+                && self.execution.goal.room() =>
+            {
+                Some(Automatic::Workspace)
+            }
             Plan::WindowAction { tool }
                 if tool.width_app().is_none()
                     && self.reviews.pending_tool.as_ref().is_some_and(|pending| {
@@ -81,7 +93,9 @@ impl Session {
                     }) =>
             {
                 let bound = match tool {
-                    WindowTool::RequestSearchScope { .. } => false,
+                    WindowTool::RequestSearchScope { .. }
+                    | WindowTool::ReadFolder { .. }
+                    | WindowTool::ExportExcel { .. } => false,
                     WindowTool::Wider { .. }
                     | WindowTool::Narrower { .. }
                     | WindowTool::Undo

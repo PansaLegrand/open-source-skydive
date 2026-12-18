@@ -250,7 +250,7 @@ fn press_node(
     let is_link = expected.role == "AXLink";
     let is_web_clickable = matches!(
         expected.role.as_str(),
-        "AXLink" | "AXButton" | "AXToolbarButton" | "AXMenuItem"
+        "AXLink" | "AXButton" | "AXToolbarButton" | "AXMenuItem" | "AXMenuBarItem"
     );
     walk_rich_elements(w, start, |node, item| {
         if item
@@ -402,7 +402,10 @@ pub(crate) fn press_element(
     if has_ax_press {
         let response = unsafe { AXUIElementPerformAction(node.as_ptr(), press.as_ptr()) };
         if response == AX_ERROR_ACTION_UNSUPPORTED
-            && matches!(el.role.as_str(), "AXLink" | "AXButton")
+            && matches!(
+                el.role.as_str(),
+                "AXLink" | "AXButton" | "AXMenuItem" | "AXMenuBarItem" | "AXToolbarButton"
+            )
         {
             keyboard::click_center(w, el.bounds, active)?;
         } else if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {

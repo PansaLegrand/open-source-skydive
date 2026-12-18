@@ -344,6 +344,28 @@ pub(super) fn finish(
                 search::stage(&mut s, id, &task, host, query)?;
                 s.execution.agent = launch_waiter;
             }
+            Plan::WindowAction {
+                tool:
+                    tool
+                    @ (agent::WindowTool::ReadFolder { .. } | agent::WindowTool::ExportExcel { .. }),
+            } => {
+                if has_image
+                    || grounded
+                    || reading
+                    || continuing
+                    || advancing
+                    || resumed_guide
+                    || kind.is_some()
+                    || (voice_only && !voice_task)
+                    || smoke_requested()
+                    || consent_card.is_some()
+                    || remaining.is_some()
+                {
+                    return Err("Run folder and spreadsheet steps without an attached image.");
+                }
+                workspace::stage(&mut s, id, &task, tool)?;
+                s.execution.agent = launch_waiter;
+            }
             Plan::OpenForTask { app } => {
                 let worker = launch_waiter.ok_or("Missing Pi launch follow-up.")?;
                 if continuing

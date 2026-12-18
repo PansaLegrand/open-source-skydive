@@ -31,7 +31,8 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
         throw Error("Stale continuation");
       granted = false;
       scope = "task";
-      canInspect = canStep = false;
+      canStep = grant.window_actions === true;
+      canInspect = canStep && grant.can_inspect === true;
       return { content: [text("Verified result")], details: { turn:grant.turn } };
     },
   };

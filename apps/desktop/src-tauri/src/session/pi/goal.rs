@@ -3,7 +3,7 @@
 use super::*;
 use serde_json::{json, Value};
 
-const MAX_SCOPES: usize = 4;
+const MAX_SCOPES: usize = 12;
 #[derive(Default)]
 pub(in crate::session) struct Goal {
     completed: Vec<Value>,
@@ -24,13 +24,13 @@ impl Goal {
         }
     }
 
-    pub(super) fn history(&self) -> Vec<Value> {
+    pub(in crate::session) fn history(&self) -> Vec<Value> {
         self.completed.clone()
     }
     pub(in crate::session) fn initial(&self) -> bool {
         self.completed.is_empty() && self.pending.is_none()
     }
-    pub(super) fn room(&self) -> bool {
+    pub(in crate::session) fn room(&self) -> bool {
         self.completed.len() + 1 < MAX_SCOPES && self.pending.is_none()
     }
     #[cfg(test)]
@@ -58,6 +58,8 @@ impl Goal {
                     | "open_for_task"
                     | "write_document"
                     | "edit_document_copy"
+                    | "read_folder"
+                    | "export_excel"
                     | "move_files"
             ) || (has_resource_window
                 && matches!(name, "window_action" | "window_step" | "guide_element"))
@@ -80,6 +82,25 @@ impl Goal {
                     }) && scope["approved_query"]
                         .as_str()
                         .is_some_and(|value| value.to_lowercase() == query.to_lowercase())
+                }
+                Plan::WindowAction {
+                    tool: agent::WindowTool::ReadFolder { path, file },
+                } => {
+                    scope["workspace_op"] == "read_folder"
+                        && scope["folder"].as_str() == Some(path.as_str())
+                        && scope["file"].as_str() == file.as_deref()
+                }
+                Plan::WindowAction {
+                    tool:
+                        agent::WindowTool::ExportExcel {
+                            folder, filename, ..
+                        },
+                } => {
+                    scope["workspace_op"] == "export_excel"
+                        && scope["filename"].as_str() == Some(filename.as_str())
+                        && scope["folder"]
+                            .as_str()
+                            .is_some_and(|f| f == folder || f.ends_with(folder))
                 }
                 _ => false,
             }

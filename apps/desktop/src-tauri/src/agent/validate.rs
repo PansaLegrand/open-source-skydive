@@ -41,6 +41,9 @@ impl WindowTool {
     pub fn describe(&self, obs: Option<&WindowObservation>) -> Answer<String> {
         let verb = match self {
             Self::RequestSearchScope { .. } => return Err("Review a public search separately."),
+            Self::ReadFolder { .. } | Self::ExportExcel { .. } => {
+                return Err("Review local folder and spreadsheet operations separately.");
+            }
             Self::Press { .. } => "Click",
             Self::FocusField { .. } => "Focus",
             Self::PressKey { key, modifiers } => {
@@ -58,10 +61,11 @@ impl WindowTool {
                 return Ok(parsed.summary());
             }
             Self::ClickPoint { x, y, double_click } => {
-                if obs.is_none() {
+                let Some(obs) = obs else {
                     return Err("Select a window before clicking a point.");
-                }
+                };
                 let parsed = crate::native::input::PointClick::parse(*x, *y, *double_click)?;
+                parsed.check_observation(obs)?;
                 return Ok(parsed.summary());
             }
             Self::EditText { mode, text, .. } => {
@@ -375,6 +379,8 @@ pub(super) fn validate_scoped(
                         | WindowTool::UndoResize
                         | WindowTool::EditText { .. }
                         | WindowTool::RequestSearchScope { .. }
+                        | WindowTool::ReadFolder { .. }
+                        | WindowTool::ExportExcel { .. }
                 )
             {
                 return Err("A sequence requires a selected window and distinct supported steps.");
@@ -396,6 +402,102 @@ pub(super) fn validate_scoped(
                 tool: WindowTool::RequestSearchScope {
                     host: goal.host().into(),
                     query,
+                },
+            }
+        }
+        Plan::WindowAction {
+            tool: WindowTool::ReadFolder { path, file },
+        } => {
+            if has_image {
+                return Err("Images cannot authorize reading local folders.");
+            }
+            let Some(clean_path) = normalize_single_line(&path, 1024) else {
+                return Err("Provide a valid absolute or ~/ folder path.");
+            };
+            if clean_path.chars().any(|c| {
+                matches!(
+                    c,
+                    '\u{fffe}' | '\u{ffff}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+            }) {
+                return Err("The folder path contains unsupported characters.");
+            }
+            let clean_file = match file.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(name) => {
+                    if name.len() > 180
+                        || name.starts_with('.')
+                        || name.contains(['/', '\\', ':'])
+                        || matches!(name, "." | "..")
+                        || name.chars().any(char::is_control)
+                        || crate::native::privacy::sensitive(name)
+                    {
+                        return Err(
+                            "Choose a single non-sensitive filename without path separators.",
+                        );
+                    }
+                    Some(name.to_owned())
+                }
+            };
+            Plan::WindowAction {
+                tool: WindowTool::ReadFolder {
+                    path: clean_path,
+                    file: clean_file,
+                },
+            }
+        }
+        Plan::WindowAction {
+            tool:
+                WindowTool::ExportExcel {
+                    folder,
+                    filename,
+                    sheets,
+                },
+        } => {
+            if has_image {
+                return Err("Images cannot authorize spreadsheet creation.");
+            }
+            let Some(clean_folder) = normalize_single_line(&folder, 1024) else {
+                return Err("Provide a valid destination folder path.");
+            };
+            if clean_folder.chars().any(|c| {
+                matches!(
+                    c,
+                    '\u{fffe}' | '\u{ffff}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+            }) {
+                return Err("The destination folder path contains unsupported characters.");
+            }
+            let Some(clean_name) = normalize_single_line(&filename, 140) else {
+                return Err("Choose a short .xlsx filename without control characters.");
+            };
+            let stem = clean_name
+                .strip_suffix(".xlsx")
+                .or_else(|| clean_name.strip_suffix(".XLSX"))
+                .unwrap_or(&clean_name)
+                .trim();
+            if stem.is_empty()
+                || stem.len() > 100
+                || stem.starts_with('.')
+                || stem.contains(['/', '\\', ':'])
+                || !skydive_office_copies::safe_file_name(stem)
+                || crate::native::privacy::sensitive(stem)
+            {
+                return Err("The spreadsheet filename contains invalid or sensitive characters.");
+            }
+            let office_sheets: Vec<skydive_office_copies::SheetData> = sheets
+                .iter()
+                .map(|s| skydive_office_copies::SheetData {
+                    name: s.name.clone(),
+                    rows: s.rows.clone(),
+                })
+                .collect();
+            skydive_office_copies::create_xlsx(&office_sheets)?;
+            Plan::WindowAction {
+                tool: WindowTool::ExportExcel {
+                    folder: clean_folder,
+                    filename: format!("{stem}.xlsx"),
+                    sheets,
                 },
             }
         }

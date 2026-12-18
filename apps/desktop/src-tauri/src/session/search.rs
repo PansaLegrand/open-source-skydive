@@ -182,3 +182,5 @@ mod follow_up_tests;
 mod long_horizon_tests;
 #[cfg(test)]
 pub(super) mod tests;
+#[cfg(test)]
+mod workspace_bench;
