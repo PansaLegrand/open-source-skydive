@@ -5,9 +5,8 @@ use super::{
     element_id, is_interactive_role, prepare_ax, CFArrayGetCount, CFArrayGetTypeID,
     CFArrayGetValueAtIndex, CFGetTypeID, CFHash, CfOwned, UiElement, WindowInfo, AX_ERROR_SUCCESS,
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
@@ -17,11 +16,13 @@ extern "C" {
     static kCFBooleanTrue: *const c_void;
     fn CFURLGetTypeID() -> usize;
     fn CFURLGetString(url: *const c_void) -> *const c_void;
+    fn AXUIElementPerformAction(element: *const c_void, action: *const c_void) -> i32;
     fn AXUIElementSetAttributeValue(
         el: *const c_void,
         attr: *const c_void,
         value: *const c_void,
     ) -> i32;
+    fn skydive_activate_pid(pid: i32);
 }
 
 #[derive(Clone, Copy)]
@@ -45,54 +46,73 @@ impl WalkBudget {
     };
 
     pub const RICH: Self = Self {
-        max_depth: 32,
-        max_nodes: 2400,
-        max_elements: 120,
-        max_children: 128,
-        limit: Duration::from_millis(1200),
+        max_depth: 36,
+        max_nodes: 4000,
+        max_elements: 260,
+        max_children: 160,
+        limit: Duration::from_millis(1400),
         prioritize_web: true,
     };
 }
 
-/// Lazily enable `AXEnhancedUserInterface` once per observed process so Chromium,
-/// Electron and WebView surfaces expose their DOM (`AXWebArea`) accessibility tree.
-/// Returns `true` when freshly enabled for `pid`.
-pub(super) fn ensure_enhanced_ui(app: *const c_void, pid: u32) -> bool {
-    static ENHANCED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
-    let lock = ENHANCED.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut seen = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.contains(&pid) {
-        return false;
-    }
-    if seen.len() >= 256 {
-        seen.clear();
-    }
-    seen.insert(pid);
-    drop(seen);
-    if let Some(attr) = cf_str("AXEnhancedUserInterface") {
-        // SAFETY: `app` is a validated AXUIElement; `kCFBooleanTrue` is a static CFBoolean.
-        unsafe {
-            let _ = AXUIElementSetAttributeValue(app, attr.as_ptr(), kCFBooleanTrue);
+/// Ensure `AXManualAccessibility` and `AXEnhancedUserInterface` are active on
+/// `app` so Chromium, Electron and WebView processes expose their live DOM
+/// (`AXWebArea`) accessibility tree even across newly opened tabs or idle resets.
+/// Returns `true` when accessibility was freshly activated on this call.
+pub(super) fn ensure_enhanced_ui(app: *const c_void, _pid: u32) -> bool {
+    let already_manual = unsafe {
+        ax_attr(app, "AXManualAccessibility").and_then(|v| super::cf_to_bool(v.as_ptr()))
+    } == Some(true);
+    let already_enhanced = unsafe {
+        ax_attr(app, "AXEnhancedUserInterface").and_then(|v| super::cf_to_bool(v.as_ptr()))
+    } == Some(true);
+    if !already_manual {
+        if let Some(attr) = cf_str("AXManualAccessibility") {
+            unsafe {
+                let _ = AXUIElementSetAttributeValue(app, attr.as_ptr(), kCFBooleanTrue);
+            }
         }
     }
-    true
+    if !already_enhanced {
+        if let Some(attr) = cf_str("AXEnhancedUserInterface") {
+            // SAFETY: `app` is a validated AXUIElement; `kCFBooleanTrue` is a static CFBoolean.
+            unsafe {
+                let _ = AXUIElementSetAttributeValue(app, attr.as_ptr(), kCFBooleanTrue);
+            }
+        }
+    }
+    !(already_manual || already_enhanced)
 }
 
-/// Request frontmost activation for a specific child process PID via macOS
-/// Accessibility (`AXFrontmost`), used when a newly spawned browser window
-/// must take foreground focus even if Skydive is in non-activating panel mode.
+/// Request frontmost activation for a specific child process PID via AppKit
+/// (`NSRunningApplication.activate` with `yieldActivation` on macOS 14+) plus
+/// Accessibility (`AXFrontmost` and `AXRaise`) so Chrome/target windows gain
+/// real keyboard focus reliably under macOS Cooperative Window Activation.
 pub(crate) fn focus_pid(pid: u32) {
     if pid == 0 || pid == std::process::id() {
         return;
     }
-    let Some(app) =
-        (unsafe { CfOwned::from_create(super::AXUIElementCreateApplication(pid as i32)) })
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return;
+    };
+    unsafe {
+        skydive_activate_pid(raw_pid);
+    }
+    let Some(app) = (unsafe { CfOwned::from_create(super::AXUIElementCreateApplication(raw_pid)) })
     else {
         return;
     };
+    let _ = unsafe { super::AXUIElementSetMessagingTimeout(app.as_ptr(), 0.25) };
     if let Some(attr) = cf_str("AXFrontmost") {
         unsafe {
             let _ = AXUIElementSetAttributeValue(app.as_ptr(), attr.as_ptr(), kCFBooleanTrue);
+        }
+    }
+    if let Some(win) = unsafe { ax_attr(app.as_ptr(), "AXFocusedWindow") } {
+        if let Some(raise) = cf_str("AXRaise") {
+            unsafe {
+                let _ = AXUIElementPerformAction(win.as_ptr(), raise.as_ptr());
+            }
         }
     }
 }
@@ -158,13 +178,20 @@ fn should_prioritize(node: &CfOwned, role: &str, inside_web: bool) -> bool {
             "AXWebArea" | "AXDocument" | "AXScrollArea" | "AXSplitGroup"
         );
     }
-    if matches!(role, "AXHeading" | "AXList") {
+    // Prioritize form inputs and top search/banner landmarks so pages with
+    // hundreds of main-feed links (like YouTube or e-commerce grids) never
+    // exhaust `max_elements` before visiting the header search bar, while
+    // letting main content walk in natural top-to-bottom BFS order.
+    if matches!(
+        role,
+        "AXSearchField" | "AXTextField" | "AXComboBox" | "AXTextArea"
+    ) {
         return true;
     }
     if role == "AXGroup" {
         return matches!(
             unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref(),
-            Some("AXLandmarkMain" | "AXDocumentArticle")
+            Some("AXLandmarkSearch" | "AXLandmarkBanner")
         );
     }
     false
@@ -245,9 +272,18 @@ pub(super) fn walk_with_budget(
                     {
                         complete = false;
                     }
+                    let identifier = unsafe {
+                        ax_string(node.as_ptr(), "AXIdentifier")
+                            .or_else(|| ax_string(node.as_ptr(), "AXDOMIdentifier"))
+                    };
+                    let is_field = matches!(
+                        role.as_str(),
+                        "AXSearchField" | "AXTextField" | "AXComboBox" | "AXTextArea"
+                    );
                     let mut label = unsafe {
                         title
                             .or_else(|| ax_string(node.as_ptr(), "AXDescription"))
+                            .or_else(|| ax_string(node.as_ptr(), "AXPlaceholderValue"))
                             .or_else(|| {
                                 (budget.prioritize_web
                                     && matches!(
@@ -264,6 +300,12 @@ pub(super) fn walk_with_budget(
                                 .flatten()
                             })
                             .or_else(|| ax_string(node.as_ptr(), "AXHelp"))
+                            .or_else(|| {
+                                is_field
+                                    .then(|| identifier.clone())
+                                    .flatten()
+                                    .filter(|id| !id.trim().is_empty())
+                            })
                             .or_else(|| ax_string(node.as_ptr(), "AXRoleDescription"))
                     }
                     .unwrap_or_else(|| role.trim_start_matches("AX").to_owned());
@@ -272,7 +314,6 @@ pub(super) fn walk_with_budget(
                         && role == "AXLink"
                         && (label.is_empty() || label.eq_ignore_ascii_case("link"));
                     if !skip_empty_link {
-                        let identifier = unsafe { ax_string(node.as_ptr(), "AXIdentifier") };
                         let native = unsafe { CFHash(node.as_ptr()) };
                         let id =
                             element_id(window, &path, &role, &label, identifier.as_deref(), native);

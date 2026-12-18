@@ -11,7 +11,7 @@ use crate::{
     keys::KeyPress,
     list_windows,
     macos::actions::{focus_field, press_element, press_key, type_text},
-    press, Desktop, Scope, SemanticSurface, UiElement, WindowInfo,
+    observe_window, press, UiElement, WindowInfo,
 };
 use std::{
     collections::hash_map::DefaultHasher,
@@ -29,10 +29,22 @@ fn hash_id(s: &str) -> u64 {
     h.finish().max(1)
 }
 
+fn is_browser_frame(w: &WindowInfo) -> bool {
+    w.bounds.width >= 360.0 && w.bounds.height >= 240.0
+}
+
 fn find_chrome_window() -> Option<WindowInfo> {
     let wins = list_windows();
     wins.iter()
-        .find(|w| w.app_name == "Google Chrome" && w.is_focused)
+        .find(|w| w.app_name == "Google Chrome" && w.is_focused && is_browser_frame(w))
+        .or_else(|| {
+            wins.iter()
+                .find(|w| w.app_name == "Google Chrome" && w.is_focused)
+        })
+        .or_else(|| {
+            wins.iter()
+                .find(|w| w.app_name == "Google Chrome" && is_browser_frame(w))
+        })
         .or_else(|| wins.iter().find(|w| w.app_name == "Google Chrome"))
         .cloned()
 }
@@ -59,17 +71,22 @@ fn is_search_hint(label: &str) -> bool {
     .any(|kw| l.contains(kw))
 }
 
-/// Pick the site's in-page search input (below Chrome's ~88pt tab/toolbar header
+/// Pick the site's in-page search input (below Chrome's ~74pt tab/toolbar header
 /// so Chrome's top address bar is never mistaken for the website's search field).
-fn find_web_search_field(w: &WindowInfo, elements: &[UiElement]) -> Option<UiElement> {
-    let web_top = w.bounds.y + 88.0;
+pub fn find_web_search_field(w: &WindowInfo, elements: &[UiElement]) -> Option<UiElement> {
+    let web_top = w.bounds.y + 74.0;
     let candidates: Vec<&UiElement> = elements
         .iter()
         .filter(|e| {
+            let lower = e.label.to_ascii_lowercase();
             focusable_field(e)
                 && e.bounds.y >= web_top
                 && w.bounds.intersects(e.bounds)
-                && !e.label.to_ascii_lowercase().contains("address and search")
+                && !lower.contains("address and search")
+                && !lower.contains("address bar")
+                && !lower.contains("adresse et de recherche")
+                && !lower.contains("adresses et de recherche")
+                && !lower.contains("omnibox")
         })
         .collect();
     if let Some(best) = candidates
@@ -145,6 +162,9 @@ impl Driver for NormalChrome {
                 if !Self::installed() {
                     return Err("Google Chrome is not installed in Applications.");
                 }
+                if let Some(existing) = find_chrome_window() {
+                    crate::macos::focus_pid(existing.pid);
+                }
                 let status = Command::new("/usr/bin/open")
                     .args(["-a", "Google Chrome"])
                     .status()
@@ -152,9 +172,15 @@ impl Driver for NormalChrome {
                 if !status.success() {
                     return Err("Could not open Google Chrome.");
                 }
+                if let Some(opened) = find_chrome_window() {
+                    crate::macos::focus_pid(opened.pid);
+                }
                 Ok(())
             }
             Action::Navigate => {
+                if let Some(existing) = find_chrome_window() {
+                    crate::macos::focus_pid(existing.pid);
+                }
                 let url = format!("https://{}/", op.goal.host());
                 let status = Command::new("/usr/bin/open")
                     .args(["-a", "Google Chrome", &url])
@@ -162,6 +188,9 @@ impl Driver for NormalChrome {
                     .map_err(|_| CHANGED)?;
                 if !status.success() {
                     return Err(CHANGED);
+                }
+                if let Some(opened) = find_chrome_window() {
+                    crate::macos::focus_pid(opened.pid);
                 }
                 self.expanded_button = false;
                 Ok(())
@@ -183,9 +212,7 @@ impl Driver for NormalChrome {
                 let focused_res = match focus_field(&win, &el, &|| current()) {
                     Ok(Some(1)) => Ok(Some(1)),
                     _ => {
-                        let snap = Desktop
-                            .snapshot(Scope::from(&win), 1)
-                            .map_err(|_| CHANGED)?;
+                        let snap = observe_window(win.id, 1).map_err(|_| CHANGED)?;
                         let fresh_el =
                             find_web_search_field(&snap.window, &snap.elements).ok_or(NO_FIELD)?;
                         win = snap.window;
@@ -204,7 +231,9 @@ impl Driver for NormalChrome {
                 }
                 if op.action == Action::FillField {
                     let input = TextInput::parse(op.goal.query(), false).map_err(|_| INVALID)?;
-                    let fresh = find_chrome_window().ok_or(UNFOCUSED)?;
+                    let fresh = find_chrome_window()
+                        .filter(|f| f.id == win.id && f.pid == win.pid)
+                        .ok_or(UNFOCUSED)?;
                     match type_text(&fresh, &input, &|| current()) {
                         Ok(Some(1)) => {}
                         Ok(_) => {
@@ -284,7 +313,7 @@ impl Driver for NormalChrome {
                         continue;
                     }
                     self.pid = Some(w.pid);
-                    if let Ok(snap) = Desktop.snapshot(Scope::from(&w), 1) {
+                    if let Ok(snap) = observe_window(w.id, 1) {
                         let title_lower = snap.window.title.to_ascii_lowercase();
                         let still_blank = title_lower.is_empty()
                             || title_lower.starts_with("new tab")
@@ -295,9 +324,8 @@ impl Driver for NormalChrome {
                             {
                                 // Brief hydration settle for heavy SPA mastheads (e.g. YouTube)
                                 // so re-rendering does not drop focus right as FillField clicks.
-                                std::thread::sleep(Duration::from_millis(250));
-                                let (win_now, field_el) = Desktop
-                                    .snapshot(Scope::from(&snap.window), 1)
+                                std::thread::sleep(Duration::from_millis(400));
+                                let (win_now, field_el) = observe_window(snap.window.id, 1)
                                     .ok()
                                     .and_then(|s2| {
                                         find_web_search_field(&s2.window, &s2.elements)
@@ -362,7 +390,7 @@ impl Driver for NormalChrome {
                     }
                     if let Some(w) = find_chrome_window() {
                         self.pid = Some(w.pid);
-                        if let Ok(snap) = Desktop.snapshot(Scope::from(&w), 1) {
+                        if let Ok(snap) = observe_window(w.id, 1) {
                             let title_changed = !snap.window.title.is_empty()
                                 && snap.window.title != self.before_submit_title;
                             let title_has_query = snap
@@ -410,4 +438,99 @@ impl Driver for NormalChrome {
             }
         }
     }
+}
+
+/// Exercise the exact macOS Accessibility + private-source CGEvent search stack
+/// (`observe_window` -> `find_web_search_field` -> `focus_field` -> `type_text` ->
+/// `press_key(Return)` -> `observe_window` results readback) against an isolated
+/// disposable Chrome PID (`--user-data-dir=/tmp/...`), never touching personal windows.
+pub fn verify_ax_search_for_pid(target_pid: u32, query: &str) -> Result<usize> {
+    let find_pid_win = || {
+        let wins = list_windows();
+        wins.iter()
+            .find(|w| w.pid == target_pid && w.is_focused && is_browser_frame(w))
+            .or_else(|| wins.iter().find(|w| w.pid == target_pid && w.is_focused))
+            .or_else(|| {
+                wins.iter()
+                    .find(|w| w.pid == target_pid && is_browser_frame(w))
+            })
+            .or_else(|| wins.iter().find(|w| w.pid == target_pid))
+            .cloned()
+    };
+    let start = Instant::now();
+    let mut found_field = None;
+    while start.elapsed() < Duration::from_secs(12) {
+        let Some(w) = find_pid_win() else {
+            std::thread::sleep(Duration::from_millis(120));
+            continue;
+        };
+        if !w.is_focused {
+            crate::macos::focus_pid(target_pid);
+            std::thread::sleep(Duration::from_millis(120));
+            continue;
+        }
+        if let Ok(snap) = observe_window(w.id, 1) {
+            if let Some(el) = find_web_search_field(&snap.window, &snap.elements) {
+                std::thread::sleep(Duration::from_millis(300));
+                let pair = observe_window(snap.window.id, 1)
+                    .ok()
+                    .and_then(|s2| {
+                        find_web_search_field(&s2.window, &s2.elements).map(|f2| (s2.window, f2))
+                    })
+                    .unwrap_or((snap.window, el));
+                found_field = Some(pair);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let (win, field_el) = found_field.ok_or(NO_FIELD)?;
+    let before_title = win.title.clone();
+    let gesture = crate::focus::Gesture::capture().ok_or(CHANGED)?;
+    let active = || gesture.check_active_takeover() == Some(true);
+    if focus_field(&win, &field_el, &active)? != Some(1) {
+        return Err(CHANGED);
+    }
+    let fresh = find_pid_win()
+        .filter(|f| f.id == win.id && f.pid == win.pid)
+        .ok_or(UNFOCUSED)?;
+    let input = TextInput::parse(query, false).map_err(|_| INVALID)?;
+    if type_text(&fresh, &input, &active)? != Some(1) {
+        return Err(CHANGED);
+    }
+    let fresh2 = find_pid_win()
+        .filter(|f| f.id == win.id && f.pid == win.pid)
+        .ok_or(UNFOCUSED)?;
+    let ret = KeyPress {
+        key: "return".into(),
+        modifiers: vec![],
+    };
+    if press_key(&fresh2, &ret, &active)? != Some(1) {
+        return Err(CHANGED);
+    }
+    let query_lower = query.to_ascii_lowercase();
+    let submit_start = Instant::now();
+    while submit_start.elapsed() < Duration::from_secs(8) {
+        if let Some(w) = find_pid_win() {
+            if let Ok(snap) = observe_window(w.id, 1) {
+                let title_has_query = snap
+                    .window
+                    .title
+                    .to_ascii_lowercase()
+                    .contains(&query_lower);
+                let title_changed =
+                    !snap.window.title.is_empty() && snap.window.title != before_title;
+                let links = snap
+                    .elements
+                    .iter()
+                    .filter(|e| e.enabled && e.role == "AXLink" && !e.label.trim().is_empty())
+                    .count();
+                if (title_has_query || title_changed) && links >= 2 {
+                    return Ok(links);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Err(UNKNOWN)
 }

@@ -160,3 +160,48 @@ public func focusExisting(_ pid: Int32, _ context: UnsafeRawPointer,
         }
     }
 }
+
+@_cdecl("skydive_activate_pid")
+public func skydiveActivatePid(_ pid: Int32) {
+    autoreleasepool {
+        guard pid > 0, pid != getpid(),
+              let target = NSRunningApplication(processIdentifier: pid),
+              !target.isTerminated else { return }
+        let activate = {
+            let source = NSApplication.shared
+            _ = target.unhide()
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                if #available(macOS 14.0, *) {
+                    source.yieldActivation(to: target)
+                    _ = target.activate(from: .current, options: [.activateAllWindows])
+                }
+                if !target.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() {
+                    source.hide(nil)
+                    if source.isHidden { source.unhideWithoutActivation() }
+                }
+            }
+            if !target.isActive {
+                if #available(macOS 14.0, *) {
+                    source.yieldActivation(to: target)
+                    if !target.activate(from: .current, options: [.activateAllWindows]) {
+                        _ = target.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                    }
+                } else {
+                    _ = target.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                }
+            }
+        }
+        if Thread.isMainThread {
+            activate()
+        } else {
+            DispatchQueue.main.sync(execute: activate)
+        }
+    }
+}
+
+@_cdecl("skydive_frontmost_pid")
+public func skydiveFrontmostPid() -> Int32 {
+    autoreleasepool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    }
+}

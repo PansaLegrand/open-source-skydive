@@ -105,7 +105,15 @@ const sources = bindSourcesPanel(ui, {
 });
 const { clearImage, refreshWindows, changeScope, renderPrevious } = sources;
 const { toggleSettings } = bindSettingsPanel(ui, { idleMessage, menu, changeScope });
-const cards = bindConsentCards(ui, { speaker, assist, review, requestPlan, clearImage, onTurnSettled });
+const cards = bindConsentCards(ui, {
+  speaker,
+  assist,
+  review,
+  requestPlan,
+  clearImage,
+  onTurnSettled,
+  revealDecision,
+});
 const { showProposal } = cards;
 const voice = bindVoiceUI(ui, {
   speaker,

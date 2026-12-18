@@ -5,7 +5,10 @@ use crate::input::{PointClick, TextInput};
 use crate::keys::KeyPress;
 
 const CG_EVENT_SOURCE_PRIVATE: i32 = -1;
-const CG_HID_EVENT_TAP: u32 = 0;
+// Post permit-authorized private-source events at the login-session tap (`1`)
+// downstream of `.hidSystemState` (`0`) so synthetic clicks and keystrokes
+// deliver to the focused app without polluting physical HID takeover counters.
+const CG_SESSION_EVENT_TAP: u32 = 1;
 const CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 const CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
 const CG_MOUSE_BUTTON_LEFT: u32 = 0;
@@ -128,12 +131,12 @@ pub(crate) fn press_key(
     }
     guard(active)?;
     unsafe {
-        CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+        CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
     }
     std::thread::sleep(Duration::from_millis(24));
     // Always post key-up so a late cancellation never leaves a key stuck down.
     unsafe {
-        CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+        CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
     }
     std::thread::sleep(Duration::from_millis(80));
     if !active() {
@@ -214,11 +217,11 @@ pub(crate) fn type_text(
             unsafe {
                 CGEventSetFlags(down.as_ptr(), CG_FLAG_SHIFT);
                 CGEventSetFlags(up.as_ptr(), CG_FLAG_SHIFT);
-                CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+                CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
             }
             std::thread::sleep(Duration::from_millis(18));
             unsafe {
-                CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+                CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
             }
             std::thread::sleep(Duration::from_millis(18));
         }
@@ -236,12 +239,12 @@ pub(crate) fn type_text(
             unsafe {
                 CGEventKeyboardSetUnicodeString(down.as_ptr(), chunk.len(), chunk.as_ptr());
                 CGEventKeyboardSetUnicodeString(up.as_ptr(), chunk.len(), chunk.as_ptr());
-                CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+                CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
             }
             std::thread::sleep(Duration::from_millis(12));
             // Always post key-up so a late cancellation never leaves a key stuck.
             unsafe {
-                CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+                CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
             }
             std::thread::sleep(Duration::from_millis(12));
         }
@@ -265,11 +268,11 @@ pub(crate) fn type_text(
         }
         .ok_or(BLOCKED)?;
         unsafe {
-            CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+            CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
         }
         std::thread::sleep(Duration::from_millis(24));
         unsafe {
-            CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+            CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
         }
     }
     std::thread::sleep(Duration::from_millis(80));
@@ -346,11 +349,11 @@ fn post_click(source: &CfOwned, pt: CgPoint, click_state: i64) -> Result<()> {
     }
     crate::macos::record_agent_cursor(pt.x, pt.y);
     unsafe {
-        CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+        CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
     }
     std::thread::sleep(Duration::from_millis(24));
     unsafe {
-        CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+        CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
     }
     Ok(())
 }
@@ -433,11 +436,11 @@ pub(super) fn click_center(w: &WindowInfo, bounds: Rect, active: &impl Fn() -> b
     guard(active)?;
     crate::macos::record_agent_cursor(pt.x, pt.y);
     unsafe {
-        CGEventPost(CG_HID_EVENT_TAP, down.as_ptr());
+        CGEventPost(CG_SESSION_EVENT_TAP, down.as_ptr());
     }
     std::thread::sleep(Duration::from_millis(24));
     unsafe {
-        CGEventPost(CG_HID_EVENT_TAP, up.as_ptr());
+        CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
     }
     Ok(())
 }

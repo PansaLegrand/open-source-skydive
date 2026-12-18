@@ -205,6 +205,22 @@ fn main() {
         );
         return;
     }
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    let chrome_ax_verify = if std::env::args().nth(1).as_deref() == Some("--verify-chrome-ax") {
+        let args: Vec<String> = std::env::args().collect();
+        let pid = args.get(2).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        let query = args.get(3).cloned().unwrap_or_else(|| "sports".to_owned());
+        if pid == 0 {
+            println!(
+                "{}",
+                serde_json::json!({ "ok": false, "error": "invalid pid" })
+            );
+            std::process::exit(1);
+        }
+        Some((pid, query))
+    } else {
+        None
+    };
     if std::env::args().nth(1).as_deref() == Some("--verify-voice-model") {
         match voice::verify_bundled_model() {
             Ok(()) => println!("Verified local Whisper Base. No microphone opened."),
@@ -281,6 +297,41 @@ fn main() {
             }
             symbol::install(app.handle(), loop_runtime.clone());
             session::spawn_native_loop(app.handle().clone(), loop_runtime);
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Some((pid, query)) = chrome_ax_verify {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    use std::io::Write;
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    if let Some(composer) = handle.get_webview_window("main") {
+                        let _ = composer.show();
+                        let _ = composer.set_focus();
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        if composer.is_focused().unwrap_or(false) {
+                            let _ = symbol::yield_composer(&composer);
+                            std::thread::sleep(std::time::Duration::from_millis(80));
+                        }
+                    }
+                    let code = match native::browser::search::verify_ax_search_for_pid(pid, &query)
+                    {
+                        Ok(links) => {
+                            println!(
+                                "{}",
+                                serde_json::json!({ "ok": true, "resultLinks": links })
+                            );
+                            0
+                        }
+                        Err(reason) => {
+                            println!("{}", serde_json::json!({ "ok": false, "error": reason }));
+                            1
+                        }
+                    };
+                    let _ = std::io::stdout().flush();
+                    let _ = std::io::stderr().flush();
+                    symbol::close();
+                    std::process::exit(code);
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

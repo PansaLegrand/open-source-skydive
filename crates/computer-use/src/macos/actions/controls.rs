@@ -300,21 +300,32 @@ pub(crate) fn focus_field(
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
     let mut id_hits = 0usize;
+    let near_bounds = |a: Rect, b: Rect| {
+        (a.x - b.x).abs() <= 6.0
+            && (a.y - b.y).abs() <= 6.0
+            && (a.width - b.width).abs() <= 6.0
+            && (a.height - b.height).abs() <= 6.0
+    };
     walk_rich_elements(w, start, |node, item| {
         if item.id == el.id {
             id_hits += 1;
-            if item == *el {
+            if item.role == el.role
+                && item.label == el.label
+                && item.enabled == el.enabled
+                && near_bounds(item.bounds, el.bounds)
+            {
                 found = unsafe { CfOwned::from_retain(node.as_ptr()) };
             }
         }
     });
     let node = found.ok_or(CHANGED)?;
+    let live_bounds = unsafe { ax_bounds(node.as_ptr()) }.ok_or(CHANGED)?;
     if id_hits != 1
         || !identity(&node, w.pid)
-        || !inside(w.bounds, el.bounds)
+        || !inside(w.bounds, live_bounds)
         || unsafe { ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
             != Some(true)
-        || unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds)
+        || !near_bounds(live_bounds, el.bounds)
         || matches!(
             unsafe { ax_string(node.as_ptr(), "AXRole") }.as_deref(),
             Some("AXSecureTextField")
@@ -331,12 +342,14 @@ pub(crate) fn focus_field(
     if let Some(attr) = cf_str("AXFocused") {
         let status =
             unsafe { AXUIElementSetAttributeValue(node.as_ptr(), attr.as_ptr(), kCFBooleanTrue) };
+        let node_hash = unsafe { CFHash(node.as_ptr()) };
         set_via_ax = status == AX_ERROR_SUCCESS
             && unsafe { ax_attr(node.as_ptr(), "AXFocused").and_then(|v| cf_to_bool(v.as_ptr())) }
-                == Some(true);
+                == Some(true)
+            && traverse::focused_element_hash(w.pid) == Some(node_hash);
     }
     if !set_via_ax {
-        keyboard::click_center(w, el.bounds, active)?;
+        keyboard::click_center(w, live_bounds, active)?;
     }
     std::thread::sleep(Duration::from_millis(60));
     if !active() {

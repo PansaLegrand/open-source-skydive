@@ -4,6 +4,8 @@ use super::*;
 use native::browser::search::Goal;
 #[cfg(any(test, target_os = "macos"))]
 use native::browser::search::{Driver, Observation, Phase, CHANGED, UNKNOWN};
+#[cfg(target_os = "macos")]
+use tauri::{Emitter, Manager};
 
 const STALE: &str = "This search expired or changed. Ask again.";
 const UNAVAILABLE: &str =
@@ -98,15 +100,26 @@ pub(super) async fn apply(
         // This owner must outlive the WebView request, including Stop during dispatch.
         tokio::spawn(async move {
             let mut worker = pi::Bridge::for_task(&rt, &app, id)?;
-            execute(&rt, id, task, &mut worker).await
+            execute_with_app(Some(&app), &rt, id, task, &mut worker).await
         })
         .await
         .map_err(|_| UNKNOWN)?
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
 pub(super) async fn execute(
+    rt: &Runtime,
+    id: u64,
+    task: Option<String>,
+    worker: &mut impl Channel,
+) -> Answer<pi::tools::Report> {
+    execute_with_app(None, rt, id, task, worker).await
+}
+
+#[cfg(target_os = "macos")]
+async fn execute_with_app(
+    app: Option<&AppHandle>,
     rt: &Runtime,
     id: u64,
     task: Option<String>,
@@ -124,6 +137,15 @@ pub(super) async fn execute(
     }
     if !native::capabilities().global_stop || native::physical_input_age_ms().is_none() {
         return Err(interruption::ACCESS);
+    }
+    if let Some(app) = app {
+        if let Some(composer) = app.get_webview_window("main") {
+            if composer.is_focused().unwrap_or(false) {
+                let _ = crate::symbol::yield_composer(&composer);
+                let _ = app.emit_to("main", "symbol:yielded", id);
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+        }
     }
     // Keep Stop, double-Escape, access and timeout active across the entire
     // search, while scoping physical pointer/key takeover to the short active

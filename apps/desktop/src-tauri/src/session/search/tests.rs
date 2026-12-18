@@ -191,6 +191,7 @@ impl Drop for Worker {
 enum Fault {
     None,
     Stale,
+    NoField,
     Missing,
     Late,
     OtherTab,
@@ -246,6 +247,9 @@ impl Driver for Fake {
         Ok(())
     }
     fn readback(&mut self, op: &Operation, _: &dyn Fn() -> bool) -> Answer<Observation> {
+        if op.action() == Action::Navigate && self.fault == Fault::NoField {
+            return Err(native::browser::search::NO_FIELD);
+        }
         if op.action() == Action::SubmitForm && self.fault == Fault::Missing {
             return Err(UNKNOWN);
         }
@@ -639,6 +643,7 @@ async fn direct_search_issues_four_permits_and_fails_closed_on_every_fault() {
     for (fault, expected, success) in [
         (None, full.as_slice(), true),
         (Stale, &full[..2], false),
+        (NoField, &full[..2], false),
         (Late, &full[..3], false),
         (Missing, full.as_slice(), false),
         (OtherTab, &full[..2], false),
@@ -681,5 +686,18 @@ async fn direct_search_issues_four_permits_and_fails_closed_on_every_fault() {
             "fault result={result:?}"
         );
         assert_eq!(driver.lock().unwrap().log, expected);
+        let state = lock_session(&rt).controller.state();
+        if fault == Missing {
+            assert!(
+                matches!(state, ControllerState::PendingReconciliation { .. }),
+                "uncertain post-submit outcome must lock for reconciliation: {state:?}"
+            );
+        } else if fault == NoField {
+            assert_eq!(
+                state,
+                ControllerState::Idle,
+                "definitive NO_FIELD before typing must return Idle without Check-what-happened lock"
+            );
+        }
     }
 }

@@ -31,6 +31,7 @@
     "bench:offline-voice": "node scripts/bench-offline-voice.mjs",
     "setup:preview:mac": "node scripts/mac-preview/manage.mjs setup",
     "check:access:mac": "node scripts/mac-preview/manage.mjs access",
+    "check:chrome-ax:mac": "node scripts/mac-preview/verify-chrome-ax.mjs",
     "verify:preview:mac": "node scripts/mac-preview/manage.mjs verify",
     "dev:mac": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && node scripts/mac-preview/manage.mjs run",
     "build:preview:mac": "cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml && sh scripts/package-mac.sh --preview",

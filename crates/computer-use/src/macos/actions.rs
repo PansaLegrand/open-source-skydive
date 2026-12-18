@@ -85,9 +85,14 @@ pub(crate) fn physical_input_age_ms() -> Option<u64> {
 }
 
 fn same_view(expected: &WindowInfo, observed: &WindowInfo) -> bool {
+    let title_ok = observed.title == expected.title
+        || (expected.app_name == "Google Chrome"
+            && observed.app_name == "Google Chrome"
+            && super::chrome_base_title(&observed.title)
+                == super::chrome_base_title(&expected.title));
     observed.id == expected.id
         && observed.pid == expected.pid
-        && observed.title == expected.title
+        && title_ok
         && observed.app_name == expected.app_name
         && observed.bounds == expected.bounds
 }

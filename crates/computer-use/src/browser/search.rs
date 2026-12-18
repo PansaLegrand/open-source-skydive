@@ -8,7 +8,7 @@ mod normal;
 #[cfg(target_os = "macos")]
 pub use chrome::Chrome;
 #[cfg(target_os = "macos")]
-pub use normal::NormalChrome;
+pub use normal::{find_web_search_field, verify_ax_search_for_pid, NormalChrome};
 
 type Result<T> = std::result::Result<T, &'static str>;
 pub const INVALID: &str = "Provide a valid public hostname and non-sensitive search query.";

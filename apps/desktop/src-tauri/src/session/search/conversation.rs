@@ -81,7 +81,11 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
             revision: s.execution.revision,
             ..view
         };
-        let proof = observed.as_ref().ok().map(|o| u64::from(op.verified(o)));
+        let proof = match &observed {
+            Ok(o) => Some(u64::from(op.verified(o))),
+            Err(e) if *e == UNKNOWN => None,
+            Err(_) => Some(0),
+        };
         let decision = s.controller.observe(action, after, proof);
         if !s.current(self.turn) || !(self.uninterrupted)() {
             return Err(CHANGED);

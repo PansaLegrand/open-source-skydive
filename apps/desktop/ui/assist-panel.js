@@ -27,7 +27,10 @@ export function bindAssistPanel(
   }
 
   function yielded({ payload }) {
-    if (state.assisting && payload > assistStartedAt && (assistToken === null || assistToken === payload)) {
+    if (
+      (state.assisting && payload > assistStartedAt && (assistToken === null || assistToken === payload)) ||
+      (state.issuing && payload === state.session.turn_id)
+    ) {
       state.hiddenComposer = true;
       state.yieldedByAssist = true;
     }

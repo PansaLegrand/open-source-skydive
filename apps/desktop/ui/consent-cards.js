@@ -54,7 +54,7 @@ export function createReview({ state, $ }, clearPreview) {
 
 export function bindConsentCards(
   { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll },
-  { speaker, assist, review, requestPlan, clearImage, onTurnSettled },
+  { speaker, assist, review, requestPlan, clearImage, onTurnSettled, revealDecision },
 ) {
   const { enterAssist, beginAssist } = assist;
   const { cleanReview, choice, showChecks } = review;
@@ -156,6 +156,7 @@ export function bindConsentCards(
         $("body").textContent = result.text;
         if (!result.text) $("details").textContent = "Native result verified. Model reply unavailable.";
         status("");
+        if (spoken && (appName || search || blank)) state.yieldedByAssist = true;
         shouldSettle = true;
         return;
       }
@@ -179,6 +180,7 @@ export function bindConsentCards(
       if (next) state.session = next;
       renderStatus();
       status(e, true);
+      if (!spoken && state.hiddenComposer && state.yieldedByAssist) revealDecision?.();
       if (spoken) shouldSettle = true;
     } finally {
       state.issuing = false;

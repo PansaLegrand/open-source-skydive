@@ -183,7 +183,7 @@ Pi narrows the model’s choices to the current task. **Share text only** offers
 
 The main planner streams Responses and Chat Completions tool calls. A read-only preview can appear while the host waits for verified completion. Run `npm run bench:pi:tools` for both local transports. The streaming comparison path also accepts Kie heartbeats. A keepalive alone cannot trigger an action. [Evidence](docs/benchmarks.md#kie-heartbeat-comparison)
 
-In isolated Chrome, Skydive can fill a local filter, scroll to results, open an observed link and read the verified destination. The developer trial uses sample data in a disposable profile. [Evidence](docs/benchmarks.md#isolated-browser-primitives)
+In isolated Chrome, Skydive can fill a local filter, scroll to results, open an observed link and read the verified destination. The developer trial uses sample data in a disposable profile. On macOS with a signed preview (`npm run dev:mac`), `npm run check:chrome-ax:mac` exercises cooperative composer focus handoff, Chromium accessibility activation, header search discovery on a 220-card SPA, session-tap typing and verified results in an isolated non-headless Google Chrome window without touching personal profiles. [Evidence](docs/benchmarks.md#isolated-browser-primitives)
 
 **Try the browser-to-Word demo.** Run `npm run demo:report -- --show` with Chrome. Watch Pi filter a sample archive, scroll, open the requested report and write a checked Word file. This local replay uses scripted model responses. The separate live Terra run completed in 96 seconds. [Evidence](docs/benchmarks.md#pi-chrome-to-word)
 

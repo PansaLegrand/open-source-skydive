@@ -319,16 +319,28 @@ pub(super) fn on_screen_windows(self_pid: u32) -> Vec<WindowInfo> {
 pub fn list_windows(self_pid: u32) -> Vec<WindowInfo> {
     let mut result = on_screen_windows(self_pid);
     // Front-to-back order is not focus, especially when the launcher is excluded.
+    // Prefer a unique non-empty title match first; otherwise, when multiple
+    // windows of the focused PID share identical bounds and CoreGraphics
+    // withholds `kCGWindowName` as "", the topmost Z-order match is active.
     if let Some((pid, bounds, title)) = focused_window() {
-        let mut hits = result
-            .iter_mut()
-            .filter(|w| w.pid == pid && matches_scope(w, bounds, &title));
-        if let Some(first) = hits.next() {
-            if hits.next().is_none() {
-                first.is_focused = true;
-                if first.title.is_empty() && !title.is_empty() {
-                    first.title = title;
-                }
+        let exact_titled = (!title.is_empty())
+            .then(|| {
+                let mut hits = result.iter().enumerate().filter(|(_, w)| {
+                    w.pid == pid && !w.title.is_empty() && matches_scope(w, bounds, &title)
+                });
+                let (idx, _) = hits.next()?;
+                hits.next().is_none().then_some(idx)
+            })
+            .flatten();
+        let chosen = exact_titled.or_else(|| {
+            result
+                .iter()
+                .position(|w| w.pid == pid && matches_scope(w, bounds, &title))
+        });
+        if let Some(idx) = chosen {
+            result[idx].is_focused = true;
+            if result[idx].title.is_empty() && !title.is_empty() {
+                result[idx].title = title;
             }
         }
     }
@@ -455,34 +467,51 @@ fn is_interactive_role(role: &str) -> bool {
 
 // Limit individual messaging calls on each AX object rather than changing the
 // application's or other sessions' global timeout. Never cast a non-element.
-fn prepare_ax(el: *const c_void) -> bool {
+fn prepare_ax_timeout(el: *const c_void, secs: f32) -> bool {
     unsafe {
         !el.is_null()
             && CFGetTypeID(el) == AXUIElementGetTypeID()
-            && AXUIElementSetMessagingTimeout(el, 0.04) == AX_ERROR_SUCCESS
+            && AXUIElementSetMessagingTimeout(el, secs) == AX_ERROR_SUCCESS
     }
 }
 
+fn prepare_ax(el: *const c_void) -> bool {
+    prepare_ax_timeout(el, 0.12)
+}
+
 fn focused_window() -> Option<(u32, Rect, String)> {
+    unsafe extern "C" {
+        fn skydive_frontmost_pid() -> i32;
+    }
     unsafe {
         if AXIsProcessTrusted() == 0 {
             return None;
         }
         let system = CfOwned::from_create(AXUIElementCreateSystemWide())?;
-        // Do not alter the process-wide timeout on the system AX object.
-        let app = ax_attr(system.as_ptr(), "AXFocusedApplication")?;
-        if !prepare_ax(app.as_ptr()) {
-            return None;
-        }
+        // Use a 250ms timeout on app/window root resolution so heavy browsers
+        // loading SPAs (e.g. YouTube) do not time out at 40ms and report unfocused.
         let mut pid = 0;
-        if AXUIElementGetPid(app.as_ptr(), &raw mut pid) != AX_ERROR_SUCCESS
-            || pid <= 0
-            || pid as u32 == std::process::id()
-        {
+        let app = ax_attr(system.as_ptr(), "AXFocusedApplication")
+            .filter(|a| {
+                prepare_ax_timeout(a.as_ptr(), 0.25)
+                    && AXUIElementGetPid(a.as_ptr(), &raw mut pid) == AX_ERROR_SUCCESS
+                    && pid > 0
+            })
+            .or_else(|| {
+                let front = skydive_frontmost_pid();
+                if front <= 0 {
+                    return None;
+                }
+                pid = front;
+                let a = CfOwned::from_create(AXUIElementCreateApplication(front))?;
+                prepare_ax_timeout(a.as_ptr(), 0.25).then_some(a)
+            })?;
+        if pid <= 0 || pid as u32 == std::process::id() {
             return None;
         }
-        let win = ax_attr(app.as_ptr(), "AXFocusedWindow")?;
-        if !prepare_ax(win.as_ptr()) {
+        let win = ax_attr(app.as_ptr(), "AXFocusedWindow")
+            .or_else(|| ax_attr(app.as_ptr(), "AXMainWindow"))?;
+        if !prepare_ax_timeout(win.as_ptr(), 0.25) {
             return None;
         }
         Some((
@@ -491,6 +520,12 @@ fn focused_window() -> Option<(u32, Rect, String)> {
             ax_string(win.as_ptr(), "AXTitle").unwrap_or_default(),
         ))
     }
+}
+
+fn chrome_base_title(s: &str) -> &str {
+    s.find(" - Google Chrome")
+        .or_else(|| s.find(" – Google Chrome"))
+        .map_or(s, |idx| &s[..idx])
 }
 
 // AX does not publish a CGWindowID for every window. Accept only one candidate
@@ -505,11 +540,7 @@ fn matches_scope(window: &WindowInfo, other: Rect, title: &str) -> bool {
             || title.is_empty()
             || window.title == title
             || (window.app_name == "Google Chrome"
-                && title
-                    .strip_prefix(window.title.as_str())
-                    .is_some_and(|rest| {
-                        rest.starts_with(" - Google Chrome") || rest.starts_with(" – Google Chrome")
-                    })))
+                && chrome_base_title(&window.title) == chrome_base_title(title)))
 }
 
 /// Populate `window.title` from macOS Accessibility (`AXTitle`) when CoreGraphics
@@ -533,10 +564,27 @@ fn ax_root_with_enhanced(window: &WindowInfo, enhance: bool) -> Option<(CfOwned,
         let app = CfOwned::from_create(AXUIElementCreateApplication(
             i32::try_from(window.pid).ok()?,
         ))?;
-        if !prepare_ax(app.as_ptr()) {
+        if !prepare_ax_timeout(app.as_ptr(), 0.25) {
             return None;
         }
         let freshly_enhanced = enhance && traverse::ensure_enhanced_ui(app.as_ptr(), window.pid);
+        if window.is_focused {
+            if let Some(focused) = ax_attr(app.as_ptr(), "AXFocusedWindow")
+                .or_else(|| ax_attr(app.as_ptr(), "AXMainWindow"))
+            {
+                if prepare_ax(focused.as_ptr())
+                    && ax_attr(focused.as_ptr(), "AXMinimized").and_then(|v| cf_to_bool(v.as_ptr()))
+                        != Some(true)
+                {
+                    if let Some(bounds) = ax_bounds(focused.as_ptr()) {
+                        let title = ax_string(focused.as_ptr(), "AXTitle").unwrap_or_default();
+                        if matches_scope(window, bounds, &title) {
+                            return Some((focused, freshly_enhanced));
+                        }
+                    }
+                }
+            }
+        }
         let windows = ax_attr(app.as_ptr(), "AXWindows")?;
         if CFGetTypeID(windows.as_ptr()) != CFArrayGetTypeID() {
             return None;
@@ -546,10 +594,15 @@ fn ax_root_with_enhanced(window: &WindowInfo, enhance: bool) -> Option<(CfOwned,
             return None;
         }
         let mut root = None;
+        let mut ambiguous = false;
         for i in 0..count {
             let candidate = CFArrayGetValueAtIndex(windows.as_ptr(), i);
             if !prepare_ax(candidate) {
                 return None;
+            }
+            if ax_attr(candidate, "AXMinimized").and_then(|v| cf_to_bool(v.as_ptr())) == Some(true)
+            {
+                continue;
             }
             // A missing candidate frame may be the intended window. Do not
             // silently substitute a different candidate at the same location.
@@ -562,9 +615,28 @@ fn ax_root_with_enhanced(window: &WindowInfo, enhance: bool) -> Option<(CfOwned,
                 continue;
             }
             if root.is_some() {
-                return None;
+                ambiguous = true;
+                break;
             }
             root = CfOwned::from_retain(candidate);
+        }
+        // When another Desktop Space holds a second maximized window of the same
+        // app with identical geometry, AXFocusedWindow uniquely identifies the
+        // frontmost active window when `window.is_focused` is true.
+        if ambiguous {
+            root = None;
+            if window.is_focused {
+                if let Some(focused) = ax_attr(app.as_ptr(), "AXFocusedWindow") {
+                    if prepare_ax(focused.as_ptr()) {
+                        if let Some(bounds) = ax_bounds(focused.as_ptr()) {
+                            let title = ax_string(focused.as_ptr(), "AXTitle").unwrap_or_default();
+                            if matches_scope(window, bounds, &title) {
+                                root = Some(focused);
+                            }
+                        }
+                    }
+                }
+            }
         }
         root.map(|r| (r, freshly_enhanced))
     }
