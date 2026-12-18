@@ -56,6 +56,7 @@ pub(crate) struct ReviewLedger {
     pub(super) files: Option<organize::Request>,
     pub(super) file_undo: Option<u64>,
     pub(super) consent: Option<consent::Pending>,
+    pub(super) consequential: Option<confirm::PendingConfirmation>,
     pub(super) pending_tool: Option<assist::PendingTool>,
     pub(super) control_review: Option<assist::ControlReview>,
     pub(super) pending_action: Option<(u64, Armed<launcher::Launch>, View, Instant)>,
@@ -103,6 +104,7 @@ impl ReviewLedger {
         self.transfer = None;
         self.files = None;
         self.consent = None;
+        self.consequential = None;
         self.pending_tool = None;
         self.control_review = None;
         self.pending_action = None;

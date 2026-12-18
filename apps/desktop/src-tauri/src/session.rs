@@ -7,6 +7,7 @@ pub(crate) mod assist;
 pub(crate) mod choices;
 #[cfg(all(test, debug_assertions))]
 pub(crate) mod composition;
+mod confirm;
 mod consent;
 pub(crate) mod continuation;
 pub(crate) mod copies;

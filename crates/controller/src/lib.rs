@@ -79,13 +79,48 @@ pub enum ControllerState {
     PendingReconciliation { id: u64, view: View },
 }
 
+/// Binds a consequential (Tier 2) operation to the exact destination and final
+/// payload shown to the user at confirmation time. Zero hashes are rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PayloadBinding {
+    pub destination_hash: u64,
+    pub payload_hash: u64,
+}
+
+impl PayloadBinding {
+    pub const fn is_valid(self) -> bool {
+        self.destination_hash != 0 && self.payload_hash != 0
+    }
+}
+
 /// Operation intent stays in Rust. There is deliberately no public constructor,
-/// clone, serialization or payload substitution API on either ticket.
+/// clone, serialization or payload substitution API on any ticket or approval.
 #[derive(Debug)]
 pub struct Armed<T> {
     id: u64,
     nonce: u64,
     operation: T,
+}
+
+/// A staged Tier 2 operation awaiting explicit human confirmation of its exact
+/// destination, payload and live view.
+#[derive(Debug)]
+pub struct ArmedConsequential<T> {
+    id: u64,
+    nonce: u64,
+    binding: PayloadBinding,
+    operation: T,
+}
+
+/// Single-use linear proof that a human explicitly confirmed the exact
+/// destination and payload for one armed Tier 2 operation.
+#[must_use]
+#[derive(Debug)]
+pub struct HumanConfirmation {
+    id: u64,
+    nonce: u64,
+    view: View,
+    binding: PayloadBinding,
 }
 
 #[must_use]
@@ -197,6 +232,93 @@ impl Controller {
         if !ticket.operation.risk_tier().permits_action() {
             self.cancel_through(ticket.id);
             return Err(Decision::Cancelled);
+        }
+        match self.dispatch(ticket.id, current) {
+            Decision::Permit => Ok(ActionPermit {
+                id: ticket.id,
+                view: current,
+                operation: ticket.operation,
+            }),
+            other => Err(other),
+        }
+    }
+
+    /// Stage a Tier 2 consequential operation bound to exact non-zero
+    /// destination and payload hashes. Cannot be authorized without a matching
+    /// one-use `HumanConfirmation`.
+    pub fn arm_consequential<T: ActionPolicy>(
+        &mut self,
+        id: u64,
+        view: View,
+        expected: u64,
+        binding: PayloadBinding,
+        operation: T,
+    ) -> Option<ArmedConsequential<T>> {
+        if operation.risk_tier() != RiskTier::Consequential
+            || !binding.is_valid()
+            || !self.arm(id, Mode::Act, view, expected)
+        {
+            return None;
+        }
+        Some(ArmedConsequential {
+            id,
+            nonce: self.active?.nonce,
+            binding,
+            operation,
+        })
+    }
+
+    /// Mint a one-use confirmation token only when the trusted host confirms
+    /// the exact live view, destination hash, and payload hash of an active
+    /// armed Tier 2 ticket. Never call from silence, a timer, or model prose.
+    pub fn confirm_consequential<T: ActionPolicy>(
+        &self,
+        ticket: &ArmedConsequential<T>,
+        current: View,
+        confirmed_binding: PayloadBinding,
+    ) -> Option<HumanConfirmation> {
+        let active = self.active?;
+        if active.issued
+            || active.mode != Mode::Act
+            || active.id != ticket.id
+            || active.nonce != ticket.nonce
+            || active.view != current
+            || !confirmed_binding.is_valid()
+            || confirmed_binding != ticket.binding
+            || ticket.operation.risk_tier() != RiskTier::Consequential
+        {
+            return None;
+        }
+        Some(HumanConfirmation {
+            id: ticket.id,
+            nonce: ticket.nonce,
+            view: current,
+            binding: confirmed_binding,
+        })
+    }
+
+    /// Consume both the armed Tier 2 ticket and its matching one-use human
+    /// confirmation immediately before dispatch. Any edit, cancellation, or
+    /// view change cancels the ticket and refuses dispatch.
+    pub fn authorize_consequential<T: ActionPolicy>(
+        &mut self,
+        ticket: ArmedConsequential<T>,
+        confirmation: HumanConfirmation,
+        current: View,
+    ) -> Result<ActionPermit<T>, Decision> {
+        if self.active.is_none_or(|p| p.nonce != ticket.nonce)
+            || confirmation.id != ticket.id
+            || confirmation.nonce != ticket.nonce
+            || confirmation.binding != ticket.binding
+            || !ticket.binding.is_valid()
+            || ticket.operation.risk_tier() != RiskTier::Consequential
+        {
+            self.cancel_through(ticket.id);
+            return Err(Decision::Cancelled);
+        }
+        if confirmation.view != current {
+            self.cancel_through(ticket.id);
+            return Err(Decision::Refresh);
         }
         match self.dispatch(ticket.id, current) {
             Decision::Permit => Ok(ActionPermit {

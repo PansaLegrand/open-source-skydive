@@ -239,3 +239,109 @@ fn only_bounded_operations_can_receive_a_permit_and_risk_is_rechecked() {
         .arm_action(3, Mode::Act, BEFORE, 1, Change(&risk))
         .is_none());
 }
+
+#[test]
+fn consequential_actions_require_exact_payload_binding_fresh_confirmation_and_reconciliation() {
+    use skydive_controller::{ActionPolicy, PayloadBinding, RiskTier};
+    #[derive(Debug)]
+    struct SendOp(&'static str);
+    impl ActionPolicy for SendOp {
+        fn risk_tier(&self) -> RiskTier {
+            RiskTier::Consequential
+        }
+    }
+    let valid = PayloadBinding {
+        destination_hash: 0xAA11,
+        payload_hash: 0xBB22,
+    };
+    let wrong_dest = PayloadBinding {
+        destination_hash: 0xAA99,
+        payload_hash: 0xBB22,
+    };
+    let wrong_payload = PayloadBinding {
+        destination_hash: 0xAA11,
+        payload_hash: 0xBB99,
+    };
+
+    // Zero hashes and non-consequential ops cannot arm via arm_consequential.
+    let mut c = Controller::default();
+    assert!(c
+        .arm_consequential(
+            1,
+            BEFORE,
+            1,
+            PayloadBinding {
+                destination_hash: 0,
+                payload_hash: 1,
+            },
+            SendOp("mail"),
+        )
+        .is_none());
+    assert!(c
+        .arm_consequential(1, BEFORE, 1, valid, Example("bounded"))
+        .is_none());
+
+    // Wrong destination, wrong payload, or stale view cannot mint confirmation.
+    let ticket = c
+        .arm_consequential(1, BEFORE, 1, valid, SendOp("mail"))
+        .unwrap();
+    assert!(c
+        .confirm_consequential(&ticket, BEFORE, wrong_dest)
+        .is_none());
+    assert!(c
+        .confirm_consequential(&ticket, BEFORE, wrong_payload)
+        .is_none());
+    assert!(c.confirm_consequential(&ticket, AFTER, valid).is_none());
+
+    // Cancellation before authorize revokes even a previously minted confirmation.
+    let confirm = c.confirm_consequential(&ticket, BEFORE, valid).unwrap();
+    c.cancel_through(1);
+    assert_eq!(
+        c.authorize_consequential(ticket, confirm, BEFORE)
+            .unwrap_err(),
+        Cancelled
+    );
+
+    // View shift between confirmation and dispatch rejects with Refresh.
+    let ticket = c
+        .arm_consequential(2, BEFORE, 1, valid, SendOp("mail"))
+        .unwrap();
+    let confirm = c.confirm_consequential(&ticket, BEFORE, valid).unwrap();
+    assert_eq!(
+        c.authorize_consequential(ticket, confirm, AFTER)
+            .unwrap_err(),
+        Refresh
+    );
+
+    // Confirmation from another controller/ticket cannot authorize this ticket.
+    let mut other = Controller::default();
+    let other_ticket = other
+        .arm_consequential(1, BEFORE, 1, valid, SendOp("other"))
+        .unwrap();
+    let foreign_confirm = other
+        .confirm_consequential(&other_ticket, BEFORE, valid)
+        .unwrap();
+    let ticket = c
+        .arm_consequential(3, BEFORE, 1, valid, SendOp("mail"))
+        .unwrap();
+    assert_eq!(
+        c.authorize_consequential(ticket, foreign_confirm, BEFORE)
+            .unwrap_err(),
+        Cancelled
+    );
+
+    // Happy path + Unknown outcome locks controller until explicit reconciliation.
+    let ticket = c
+        .arm_consequential(4, BEFORE, 1, valid, SendOp("mail"))
+        .unwrap();
+    let confirm = c.confirm_consequential(&ticket, BEFORE, valid).unwrap();
+    let permit = c.authorize_consequential(ticket, confirm, BEFORE).unwrap();
+    assert_eq!(permit.id(), 4);
+    assert_eq!(permit.into_operation().0, "mail");
+    assert_eq!(c.observe(4, AFTER, None), Unknown);
+    assert!(c
+        .arm_consequential(5, AFTER, 1, valid, SendOp("mail2"))
+        .is_none());
+    assert!(c.acknowledge_reconciled(4));
+    assert_eq!(c.state(), ControllerState::Idle);
+}
