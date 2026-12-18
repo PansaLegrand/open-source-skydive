@@ -178,6 +178,7 @@ export function bindAssistPanel(
       controls();
       status(err, true);
       revealDecision();
+      if (!assistDraft && state.voiceDraft) void onTurnSettled?.(state.session.turn_id);
     }
   }
 
@@ -221,8 +222,8 @@ export function bindAssistPanel(
       ) {
         return requestPlan(grant.goal, ++state.epoch, null, payload.token);
       }
-      if (payload.phase === "done" && current && !current.pending_reconciliation_id) {
-        void onTurnSettled?.(payload.token);
+      if ((payload.phase === "done" || payload.phase === "error") && current && !current.pending_reconciliation_id) {
+        void onTurnSettled?.(current.turn_id);
       }
     }
     status(payload.message, payload.phase === "error");

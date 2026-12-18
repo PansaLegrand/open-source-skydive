@@ -17,14 +17,37 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
         (self.uninterrupted)() && lock_session(&self.rt).current(self.turn)
     }
     fn issue(&self, driver: &mut impl Driver, op: Operation) -> Answer<Observation> {
+        self.issue_scoped(driver, op, &|_| Ok(()))
+    }
+
+    fn issue_scoped(
+        &self,
+        driver: &mut impl Driver,
+        op: Operation,
+        step_scope: &dyn Fn(bool) -> Answer<()>,
+    ) -> Answer<Observation> {
+        let posts_input = matches!(
+            op.action(),
+            Action::FocusField | Action::FillField | Action::SubmitForm
+        );
+        if posts_input {
+            step_scope(true)?;
+        }
         let before = op.before();
         let current = || self.current();
         if !current() || driver.observe(&self.goal)? != *before || !current() {
+            if posts_input {
+                let _ = step_scope(false);
+            }
             return Err(CHANGED);
         }
         let (permit, view, action) = {
             let mut s = lock_session(&self.rt);
             if !s.current(self.turn) || !(self.uninterrupted)() || !s.execution.issuing {
+                drop(s);
+                if posts_input {
+                    let _ = step_scope(false);
+                }
                 return Err(CHANGED);
             }
             let action = s.alloc_id();
@@ -47,6 +70,9 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
             )
         };
         let sent = driver.perform(permit, &current);
+        if posts_input {
+            let _ = step_scope(false);
+        }
         // Reconcile even if the IPC requester stopped or dispatch was uncertain.
         let observed = driver.readback(&op, &current);
         let mut s = lock_session(&self.rt);
@@ -88,12 +114,28 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
     /// single-use controller permit, takeover check, and independent readback
     /// for every step, then hand the verified `Results` state to Pi so it can
     /// resume the parent goal or answer without 4 redundant 1-option LLM turns.
+    #[cfg(test)]
     pub async fn run_direct<D: Driver + Send + 'static>(
         &self,
         driver: Arc<Mutex<D>>,
         worker: &mut impl Channel,
         planner: &impl Planner,
     ) -> Answer<tools::Report> {
+        self.run_direct_scoped(driver, worker, planner, |_| Ok(()))
+            .await
+    }
+
+    pub async fn run_direct_scoped<D, S>(
+        &self,
+        driver: Arc<Mutex<D>>,
+        worker: &mut impl Channel,
+        planner: &impl Planner,
+        step_scope: S,
+    ) -> Answer<tools::Report>
+    where
+        D: Driver + Send + 'static,
+        S: Fn(bool) -> Answer<()> + Send + 'static,
+    {
         let native = self.clone();
         let device = driver.clone();
         let obs = tokio::task::spawn_blocking(move || {
@@ -109,7 +151,7 @@ impl<P: Fn() -> bool + Clone + Send + 'static> SessionRun<P> {
                 }
                 let op = action.bind(&obs, &native.goal).ok_or(STALE)?;
                 let mut d = device.lock().map_err(|_| UNKNOWN)?;
-                obs = native.issue(&mut *d, op)?;
+                obs = native.issue_scoped(&mut *d, op, &step_scope)?;
             }
             Ok(obs)
         })

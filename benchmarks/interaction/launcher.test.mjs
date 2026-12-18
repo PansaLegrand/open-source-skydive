@@ -219,6 +219,11 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         launches.push(args);
         effects.push(args.id);
         const step=plans.find(p=>p.id===args.id);
+        if (state.applyError) {
+          const err=state.applyError;
+          delete state.applyError;
+          throw err;
+        }
         if (state.agentReply) return state.agentReply;
         if (step?.answer?.review?.blocker) {
           assert.deepEqual(args, {id:step.id,reviewedTask:step.args.task});

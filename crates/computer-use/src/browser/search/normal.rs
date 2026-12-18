@@ -290,11 +290,22 @@ impl Driver for NormalChrome {
                             || title_lower.starts_with("new tab")
                             || title_lower.starts_with("about:blank");
                         if !still_blank {
-                            if let Some(field_el) =
+                            if let Some(first_el) =
                                 find_web_search_field(&snap.window, &snap.elements)
                             {
+                                // Brief hydration settle for heavy SPA mastheads (e.g. YouTube)
+                                // so re-rendering does not drop focus right as FillField clicks.
+                                std::thread::sleep(Duration::from_millis(250));
+                                let (win_now, field_el) = Desktop
+                                    .snapshot(Scope::from(&snap.window), 1)
+                                    .ok()
+                                    .and_then(|s2| {
+                                        find_web_search_field(&s2.window, &s2.elements)
+                                            .map(|f2| (s2.window, f2))
+                                    })
+                                    .unwrap_or((snap.window, first_el));
                                 let field_hash = hash_id(&field_el.id);
-                                self.window = Some(snap.window);
+                                self.window = Some(win_now);
                                 self.field_el = Some(field_el);
                                 let next = Observation {
                                     tab: op.before.tab,
@@ -370,7 +381,14 @@ impl Driver for NormalChrome {
                                         && !e.label.trim().is_empty()
                                 })
                                 .count();
-                            if (title_changed || title_has_query) && result_links >= 1
+                            let settled_query_results = title_has_query
+                                && result_links >= 2
+                                && start.elapsed() >= Duration::from_millis(700);
+                            let settled_title_results = (title_changed || title_has_query)
+                                && result_links >= 1
+                                && start.elapsed() >= Duration::from_millis(1800);
+                            if settled_query_results
+                                || settled_title_results
                                 || (start.elapsed() > Duration::from_millis(6000)
                                     && result_links >= 3)
                             {

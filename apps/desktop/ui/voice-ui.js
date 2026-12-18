@@ -537,6 +537,7 @@ export function bindVoiceUI(
     state.planning = true;
     controls();
     resize();
+    let retryListening = false;
     try {
       const fresh = await invoke("session_status");
       if (generation !== state.epoch) return;
@@ -611,7 +612,7 @@ export function bindVoiceUI(
       if (generation !== state.epoch) return;
       if (next && next.turn_id >= state.session.turn_id) state.session = next;
       voiceScope = null;
-      continuous.disarm();
+      retryListening = !reviewFirst();
       // Native errors are static diagnostics. Never stringify IPC exceptions.
       status(typeof error === "string" ? error : "Request interrupted. Transcript retained.", true);
     } finally {
@@ -620,6 +621,7 @@ export function bindVoiceUI(
         renderStatus();
         controls();
         resize();
+        if (retryListening) void continuous.maybeResume(state.session.turn_id);
       }
     }
   }
@@ -703,11 +705,13 @@ export function bindVoiceUI(
       if ((phase === "listening" || phase === "discarded") && turn === lastVoiceOnset)
         lastVoiceFinal = turn;
       if (state.voiceDraft && !currentSpeechCard(state.session) && !state.planning) cleanReview();
-      status(
-        phase === "listening" && next.voice_activity === "unclear"
-          ? ""
-          : text || "Listening on this device. Say Stop to finish.",
-      );
+      if (!(phase === "listening" && $("result").dataset.error === "true" && $("result").dataset.voiceTurn === undefined)) {
+        status(
+          phase === "listening" && next.voice_activity === "unclear"
+            ? ""
+            : text || "Listening on this device. Say Stop to finish.",
+        );
+      }
     }
     renderStatus();
     controls();
@@ -732,6 +736,7 @@ export function bindVoiceUI(
       return;
     state.switchingToVoice = true;
     const priorTurn = state.session.turn_id;
+    let retryListening = false;
     try {
       const stopping = stopAll("Planning stopped.");
       const revision = state.speechRevision;

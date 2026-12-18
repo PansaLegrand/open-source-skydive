@@ -122,21 +122,75 @@ pub(super) async fn execute(
     if !native::browser::search::NormalChrome::installed() {
         return Err(UNAVAILABLE);
     }
-    // There is no approval click to wait for. Monitor actual input from
-    // the start of the operation, including every wait for the planner.
-    let priority = native::focus::Gesture::capture().ok_or(interruption::ACCESS)?;
+    if !native::capabilities().global_stop || native::physical_input_age_ms().is_none() {
+        return Err(interruption::ACCESS);
+    }
+    // Keep Stop, double-Escape, access and timeout active across the entire
+    // search, while scoping physical pointer/key takeover to the short active
+    // input-dispatch steps (after letting trailing trackpad motion settle) so
+    // resting a hand on the trackpad during multi-second page loads never
+    // false-cancels navigation.
     let start = Instant::now();
     let stop = interruption::Watch::default();
     let guard = stop.clone();
+    let step_watch = stop.clone();
+    let active_gesture: Arc<Mutex<Option<native::focus::Gesture>>> = Arc::new(Mutex::new(None));
+    let step_guard = active_gesture.clone();
     let driver = Arc::new(Mutex::new(native::browser::search::NormalChrome::default()));
     let session = conversation::SessionRun {
         rt: rt.clone(),
         turn: id,
         goal,
         task,
-        uninterrupted: move || guard.clear(start.elapsed(), || priority.check_input()),
+        uninterrupted: move || {
+            guard.clear(start.elapsed(), || {
+                if !native::capabilities().global_stop {
+                    return None;
+                }
+                match step_guard.lock().ok().and_then(|g| g.clone()) {
+                    Some(gesture) => gesture.check_active_takeover(),
+                    None => Some(true),
+                }
+            })
+        },
     };
-    let mut result = session.run_direct(driver.clone(), worker, &*cfg).await;
+    let step_rt = rt.clone();
+    let mut result = session
+        .run_direct_scoped(driver.clone(), worker, &*cfg, move |arm| {
+            if !arm {
+                if let Ok(mut slot) = active_gesture.lock() {
+                    *slot = None;
+                }
+                return Ok(());
+            }
+            let settle_deadline = Instant::now() + Duration::from_millis(1500);
+            loop {
+                if !lock_session(&step_rt).current(id) {
+                    return Err(CHANGED);
+                }
+                let Some(age) = native::physical_input_age_ms() else {
+                    step_watch.clear(start.elapsed(), || None);
+                    return Err(CHANGED);
+                };
+                if age >= 250 {
+                    break;
+                }
+                if Instant::now() >= settle_deadline {
+                    step_watch.clear(start.elapsed(), || Some(false));
+                    return Err(CHANGED);
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            let Some(fresh) = native::focus::Gesture::capture() else {
+                step_watch.clear(start.elapsed(), || None);
+                return Err(CHANGED);
+            };
+            if let Ok(mut slot) = active_gesture.lock() {
+                *slot = Some(fresh);
+            }
+            Ok(())
+        })
+        .await;
     // Never sample input after an error and overwrite it with a later event.
     // An uncertain controller receipt always takes precedence.
     if result.is_err() && lock_session(rt).controller.state() == ControllerState::Idle {

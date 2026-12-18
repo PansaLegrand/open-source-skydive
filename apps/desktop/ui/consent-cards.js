@@ -127,6 +127,7 @@ export function bindConsentCards(
               ? "Opening " + appName + "…"
               : "Requesting the app launch…",
     );
+    let shouldSettle = false;
     try {
       const result = await invoke("apply_proposal", reviewedTask === null ? { id } : { id, reviewedTask });
       const next = await invoke("session_status");
@@ -155,12 +156,12 @@ export function bindConsentCards(
         $("body").textContent = result.text;
         if (!result.text) $("details").textContent = "Native result verified. Model reply unavailable.";
         status("");
-        if (result.verified) void onTurnSettled?.(id);
+        shouldSettle = true;
         return;
       }
       const settleLaunch = () => {
         if (spoken && (appName || search || blank)) state.yieldedByAssist = true;
-        void onTurnSettled?.(id);
+        shouldSettle = true;
       };
       if (launchOnly) {
         status(result);
@@ -170,6 +171,7 @@ export function bindConsentCards(
         settleLaunch();
       } else if (!showContinuation(id, draft, reviewedTask)) {
         status(result + " · No unique follow-up window. Choose one in More.");
+        if (spoken) shouldSettle = true;
       }
     } catch (e) {
       const next = await invoke("session_status").catch(() => null);
@@ -177,10 +179,12 @@ export function bindConsentCards(
       if (next) state.session = next;
       renderStatus();
       status(e, true);
+      if (spoken) shouldSettle = true;
     } finally {
       state.issuing = false;
       controls();
       resize();
+      if (shouldSettle && generation === state.epoch) void onTurnSettled?.(state.session.turn_id);
     }
   }
 

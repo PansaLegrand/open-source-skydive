@@ -48,7 +48,7 @@ impl Gesture {
         // SAFETY: the bridge reads only physical HID event counts and elapsed seconds.
         // Count catches movement away and back between two observations.
         let movements = unsafe { skydive_motion_count() }.wrapping_sub(self.moves);
-        let distance = if movements == 0 && crate::macos::matches_recent_agent_cursor(after) {
+        let distance = if crate::macos::matches_recent_agent_cursor(after) {
             0.0
         } else {
             raw_distance
@@ -77,11 +77,24 @@ impl Gesture {
         let input = self.change()?;
         Some(input.quiet())
     }
+
+    /// Active takeover check for bounded synthetic input windows: preempts on any
+    /// physical discrete event (key press, mouse click, scroll) or intentional
+    /// pointer travel (> 18pt away from baseline and not matching Skydive's own
+    /// synthetic click target), while tolerating resting-finger sensor jitter.
+    pub fn check_active_takeover(&self) -> Option<bool> {
+        let input = self.change()?;
+        Some(input.quiet_for_step())
+    }
 }
 
 impl InputChange {
     fn quiet(&self) -> bool {
         !self.discrete && self.movements == 0 && self.distance == 0. && self.last_move.is_none()
+    }
+
+    fn quiet_for_step(&self) -> bool {
+        !self.discrete && self.distance <= 18.0
     }
 }
 
@@ -106,5 +119,11 @@ mod tests {
         ] {
             assert!(!input.quiet());
         }
+        // Step-scoped active takeover tolerates sub-threshold micro-jitter while
+        // preempting immediately on discrete events or intentional cursor travel.
+        assert!(change(false, 2, 4.5).quiet_for_step());
+        assert!(!change(true, 0, 0.).quiet_for_step());
+        assert!(!change(false, 5, 24.0).quiet_for_step());
+        assert!(!change(false, 0, f64::NAN).quiet_for_step());
     }
 }

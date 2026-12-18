@@ -275,31 +275,49 @@ export async function micContinuous(t, fixture) {
   // Preference persists in localStorage.
   assert.equal(await page.evaluate(() => localStorage.getItem("skydive.continuous-voice.v1")), "1");
 
-  // Reopen the composer before testing explicit Mute, Stop and Typing controls.
+  // Reopen the composer before testing error recovery, Mute, Stop and Typing controls.
   await f.notify("symbol:open", "type");
+
+  // A failed spoken search/task keeps the error visible AND auto-rearms continuous voice.
+  state.applyError = "Search interrupted. Check the browser before retrying.";
+  await f.speak("Search sports on YouTube.", true);
+  await f.deliver(5, {
+    automatic: "search",
+    plan: {
+      kind: "window_action",
+      tool: { operation: "request_search_scope", host: "www.youtube.com", query: "sports" },
+    },
+  });
+  await f.eventually(() => state.listening && f.audio.starts.length === 7);
+  await f.notify("handsfree:update", {
+    phase: "listening",
+    turn: state.turn_id,
+    text: "Listening on this device · en",
+  });
+  assert.equal(await page.locator("#result").innerText(), "Search interrupted. Check the browser before retrying.");
 
   // Mute disarms continuous mode cleanly.
   await page.locator("#mic").click();
   await f.eventually(() => !state.listening);
-  assert.equal(f.audio.starts.length, 6);
+  assert.equal(f.audio.starts.length, 7);
 
   // Re-arming once resumes continuous mode, and Stop disarms it immediately.
   await page.locator("#mic").click();
-  await f.eventually(() => state.listening && f.audio.starts.length === 7);
+  await f.eventually(() => state.listening && f.audio.starts.length === 8);
   await page.locator("#stop").click();
   await f.stopped();
   await f.eventually(() => !state.listening);
-  assert.equal(f.audio.starts.length, 7);
+  assert.equal(f.audio.starts.length, 8);
 
   // Typing disarms continuous mode and never restarts the microphone after a typed reply.
   await page.locator("#mic").click();
-  await f.eventually(() => state.listening && f.audio.starts.length === 8);
+  await f.eventually(() => state.listening && f.audio.starts.length === 9);
   await page.locator("#request").fill("Check status.");
   await f.eventually(() => !state.listening);
   await page.locator("#request").press("Enter");
-  await f.eventually(() => f.plans.length === 6);
-  await f.deliver(5, { plan: { kind: "answer", text: "All clear." } });
+  await f.eventually(() => f.plans.length === 7);
+  await f.deliver(6, { plan: { kind: "answer", text: "All clear." } });
   assert.equal(await page.locator("#body").innerText(), "All clear.");
   assert.equal(state.listening, false);
-  assert.equal(f.audio.starts.length, 8);
+  assert.equal(f.audio.starts.length, 9);
 }

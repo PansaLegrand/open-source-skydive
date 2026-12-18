@@ -396,6 +396,7 @@ function renderStatus() {
         resize();
         if (origin === $("reconcile-confirm")) restoreDraftFocus(origin);
         status("Reconciliation recorded. Ready for the next instruction.");
+        void onTurnSettled(state.session.turn_id);
       } catch (e) {
         status(e, true);
       }
@@ -738,6 +739,7 @@ async function requestPlan(
             ? `Observing ${state.session.selected_window.app_name} and planning…`
             : "Planning…",
   );
+  let retryVoice = false;
   try {
     previewId = generation;
     const reply = await invoke("propose", {
@@ -771,12 +773,14 @@ async function requestPlan(
       state.session = next;
       renderStatus();
       status(e, true);
+      retryVoice = !!state.voiceDraft;
     }
   } finally {
     if (generation === state.epoch) {
       state.planning = false;
       controls();
       resize();
+      if (retryVoice) void onTurnSettled(state.session.turn_id);
     }
   }
 }
