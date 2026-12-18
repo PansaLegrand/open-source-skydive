@@ -44,13 +44,12 @@ pub(crate) fn review(
     }
     if !matches!(el.role.as_str(), "AXLink" | "Hyperlink") {
         let label = el.label.trim().to_lowercase();
-        if snapshot
+        let overlapping_same_label = snapshot
             .elements
             .iter()
-            .filter(|e| e.label.trim().to_lowercase() == label)
-            .count()
-            != 1
-        {
+            .filter(|e| e.label.trim().to_lowercase() == label && e.bounds.intersects(el.bounds))
+            .count();
+        if overlapping_same_label != 1 {
             return Err(CHANGED);
         }
     }
@@ -134,4 +133,58 @@ fn expansion_is_role_based_and_consequential_controls_are_vetoed() {
         };
         assert_eq!(action.risk_tier(), RiskTier::Consequential);
     }
+
+    // Distinct non-overlapping buttons with the same label (common on real web pages
+    // and lists) can be pressed by unique ID, while overlapping duplicates are refused.
+    let win = WindowInfo {
+        id: 1,
+        pid: 1,
+        title: "Playlist".into(),
+        app_name: "Browser".into(),
+        bounds: crate::Rect {
+            x: 0.,
+            y: 0.,
+            width: 800.,
+            height: 600.,
+        },
+        is_focused: true,
+    };
+    let play1 = UiElement {
+        id: "ax:play1".into(),
+        label: "Play".into(),
+        role: "AXButton".into(),
+        enabled: true,
+        bounds: crate::Rect {
+            x: 40.,
+            y: 100.,
+            width: 60.,
+            height: 28.,
+        },
+        value: None,
+    };
+    let play2 = UiElement {
+        id: "ax:play2".into(),
+        bounds: crate::Rect {
+            x: 40.,
+            y: 220.,
+            width: 60.,
+            height: 28.,
+        },
+        ..play1.clone()
+    };
+    let obs = crate::WindowObservation {
+        window: win.clone(),
+        revision: 1,
+        captured_at_ms: 1,
+        elements: vec![play1.clone(), play2.clone()],
+        cursor: None,
+        semantic_available: true,
+    };
+    assert_eq!(review(&obs, &win, "ax:play2").unwrap(), play2);
+    let mut overlapping = obs;
+    overlapping.elements.push(UiElement {
+        id: "ax:play2_dup".into(),
+        ..play2
+    });
+    assert!(review(&overlapping, &win, "ax:play2").is_err());
 }

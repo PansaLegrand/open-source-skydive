@@ -656,3 +656,175 @@ fn live_universal_primitives_type_click_and_switch_app() {
         "Expected OpenApp('Notes'), got: {switch_plan:?}"
     );
 }
+
+#[test]
+#[ignore = "Live paid Kie.ai API test for VisualTask ClickPoint and 2-step browser navigation"]
+fn live_visual_task_and_multi_step_browser_navigation() {
+    let cfg = Settings::from_env();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // 1. Live Vision-to-Action on export.jpg (Export button in top-right region ~[780..990, 80..188]).
+    let jpeg = include_bytes!("../../../../../../benchmarks/fixtures/export.jpg");
+    let data_url = native::encode_jpeg_data_url(jpeg);
+    let sparse_obs = WindowObservation {
+        window: WindowInfo {
+            id: 601,
+            pid: 9101,
+            app_name: "Preview".into(),
+            title: "Design Canvas".into(),
+            bounds: Rect {
+                x: 80.,
+                y: 60.,
+                width: 1000.,
+                height: 700.,
+            },
+            is_focused: true,
+        },
+        revision: 1,
+        captured_at_ms: 100,
+        elements: vec![],
+        cursor: None,
+        semantic_available: true,
+    };
+    let t0 = std::time::Instant::now();
+    let visual_plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "click the Export button",
+            &[],
+            &agent::DesktopContext::default(),
+            Some(&sparse_obs),
+            Some(agent::Image::Scoped(&data_url, &[])),
+            agent::Menu::reference(agent::Profile::VisualTask),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!(
+        "live VisualTask plan ({}ms): {visual_plan:?}",
+        t0.elapsed().as_millis()
+    );
+    assert!(
+        matches!(
+            visual_plan,
+            Plan::WindowAction {
+                tool: agent::WindowTool::ClickPoint { x, y, .. }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::ClickPoint { x, y, .. }
+            } if (720..=999).contains(&x) && (40..=260).contains(&y)
+        ),
+        "Expected ClickPoint on top-right Export button, got: {visual_plan:?}"
+    );
+
+    // 2. Multi-step browser navigation on attached Safari: focus address bar -> type github.com.
+    let ctx = agent::DesktopContext {
+        platform: "macos",
+        catalog: launcher::AppCatalog {
+            apps: vec!["Safari".into(), "Notes".into()],
+            default_browser: Some("Safari".into()),
+        },
+        ..Default::default()
+    };
+    let safari_obs = WindowObservation {
+        window: WindowInfo {
+            id: 602,
+            pid: 9102,
+            app_name: "Safari".into(),
+            title: "Start Page".into(),
+            bounds: Rect {
+                x: 100.,
+                y: 60.,
+                width: 1200.,
+                height: 800.,
+            },
+            is_focused: true,
+        },
+        revision: 1,
+        captured_at_ms: 100,
+        elements: vec![native::UiElement {
+            id: "ax:addr".into(),
+            role: "AXTextField".into(),
+            label: "Address and Search".into(),
+            value: None,
+            bounds: Rect {
+                x: 340.,
+                y: 72.,
+                width: 600.,
+                height: 30.,
+            },
+            enabled: true,
+        }],
+        cursor: None,
+        semantic_available: true,
+    };
+    let t1 = std::time::Instant::now();
+    let step1 = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "go to github.com",
+            &[],
+            &ctx,
+            Some(&safari_obs),
+            None,
+            agent::Menu::reference(agent::Profile::Task),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!(
+        "live browser nav step1 ({}ms): {step1:?}",
+        t1.elapsed().as_millis()
+    );
+    assert!(
+        matches!(
+            step1,
+            Plan::WindowStep {
+                tool: agent::WindowTool::PressKey { ref key, .. }
+            } | Plan::WindowAction {
+                tool: agent::WindowTool::PressKey { ref key, .. }
+            } if key == "l"
+        ) || matches!(
+            step1,
+            Plan::WindowStep {
+                tool: agent::WindowTool::ClickPoint { .. }
+            } | Plan::WindowAction {
+                tool: agent::WindowTool::ClickPoint { .. }
+            }
+        ),
+        "Expected PressKey cmd+l or ClickPoint on address bar for step 1, got: {step1:?}"
+    );
+
+    let step2_prompt = "VERIFIED_STEPS [{\"tool\":{\"operation\":\"press_key\",\"key\":\"l\",\"modifiers\":[\"cmd\"]},\"verified\":\"Verified Press cmd+l.\"}]\nOriginal request: go to github.com\nRemaining action budget: 9. Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.";
+    let t2 = std::time::Instant::now();
+    let step2 = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            step2_prompt,
+            &[],
+            &ctx,
+            Some(&safari_obs),
+            None,
+            agent::Menu::reference(agent::Profile::Progress),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!(
+        "live browser nav step2 ({}ms): {step2:?}",
+        t2.elapsed().as_millis()
+    );
+    assert!(
+        matches!(
+            step2,
+            Plan::WindowAction {
+                tool: agent::WindowTool::TypeText { ref text, submit: true }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::TypeText { ref text, submit: true }
+            } if text.to_ascii_lowercase().contains("github.com")
+        ),
+        "Expected TypeText('github.com', submit: true) for step 2, got: {step2:?}"
+    );
+}

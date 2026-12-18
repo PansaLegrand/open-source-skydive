@@ -246,16 +246,20 @@ fn press_node(
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
     let mut id_hits = 0usize;
-    let mut label_hits = 0usize;
+    let mut overlapping_label_hits = 0usize;
     let is_link = expected.role == "AXLink";
-    let is_web_clickable = matches!(expected.role.as_str(), "AXLink" | "AXButton");
+    let is_web_clickable = matches!(
+        expected.role.as_str(),
+        "AXLink" | "AXButton" | "AXToolbarButton" | "AXMenuItem"
+    );
     walk_rich_elements(w, start, |node, item| {
         if item
             .label
             .trim()
             .eq_ignore_ascii_case(expected.label.trim())
+            && item.bounds.intersects(expected.bounds)
         {
-            label_hits += 1;
+            overlapping_label_hits += 1;
         }
         if item.id == expected.id {
             id_hits += 1;
@@ -267,7 +271,7 @@ fn press_node(
     let node = found.ok_or(CHANGED)?;
     let has_ax_press = supports_action(&node, "AXPress");
     if id_hits != 1
-        || (!is_link && label_hits != 1)
+        || (!is_link && overlapping_label_hits != 1)
         || !identity(&node, w.pid)
         || !inside(w.bounds, expected.bounds)
         || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|p| same_node(&p, &root))

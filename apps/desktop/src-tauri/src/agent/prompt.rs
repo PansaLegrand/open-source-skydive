@@ -159,15 +159,42 @@ pub(super) fn format_observation(obs: &WindowObservation) -> String {
         let w = obs.window.bounds.width.max(1.0);
         let h = obs.window.bounds.height.max(1.0);
         for el in &obs.elements {
+            if el.role != "DraftBuffer"
+                && (!el.bounds.is_valid() || !el.bounds.intersects(obs.window.bounds))
+            {
+                continue;
+            }
             let l = (((el.bounds.x - obs.window.bounds.x) / w) * 1000.0).clamp(0.0, 1000.0) as u16;
             let t = (((el.bounds.y - obs.window.bounds.y) / h) * 1000.0).clamp(0.0, 1000.0) as u16;
             let r = (((el.bounds.x + el.bounds.width - obs.window.bounds.x) / w) * 1000.0)
                 .clamp(0.0, 1000.0) as u16;
             let b = (((el.bounds.y + el.bounds.height - obs.window.bounds.y) / h) * 1000.0)
                 .clamp(0.0, 1000.0) as u16;
-            // Editable values may be private even when an adapter can read them.
+            // Editable values remain hidden; only non-secret state on binary/select controls is included.
+            let state = el
+                .value
+                .as_deref()
+                .filter(|v| {
+                    !v.trim().is_empty()
+                        && v.len() <= 48
+                        && matches!(
+                            el.role.as_str(),
+                            "AXCheckBox"
+                                | "AXRadioButton"
+                                | "AXTab"
+                                | "AXTabButton"
+                                | "AXPopUpButton"
+                                | "AXSlider"
+                                | "CheckBox"
+                                | "RadioButton"
+                                | "TabItem"
+                        )
+                        && !crate::native::privacy::sensitive(v)
+                })
+                .map(|v| format!(" val={v:?}"))
+                .unwrap_or_default();
             lines.push(format!(
-                "- {} | {} | {:?} | [{},{},{},{}]{}",
+                "- {} | {} | {:?} | [{},{},{},{}]{}{}",
                 el.id,
                 el.role,
                 el.label,
@@ -175,6 +202,7 @@ pub(super) fn format_observation(obs: &WindowObservation) -> String {
                 t,
                 r,
                 b,
+                state,
                 if el.enabled { "" } else { " (disabled)" }
             ));
         }
