@@ -847,8 +847,12 @@ export function bindVoiceUI(
       controls();
       return voiceError(noVoice());
     }
+    if (!muting && !$("config").hidden && !$("base").value && !$("model").value && !$("key").value && !$("clear-key").checked) {
+      $("config").hidden = true;
+      $("credentials").reset();
+    }
     if (!muting && hasLocalDraft()) {
-      status("Send or clear your draft before starting voice.");
+      status(!$("config").hidden ? "Close Settings before starting voice." : "Send or clear your draft before starting voice.");
       return;
     }
     if (
@@ -934,7 +938,11 @@ export function bindVoiceUI(
 
   function requestVoice({ payload }) {
     if (payload !== state.session.turn_id || state.hiddenComposer || document.hidden || hasVoice()) return;
-    if (hasLocalDraft()) return status("Finish or clear your draft before starting voice.");
+    if (!$("config").hidden && !$("base").value && !$("model").value && !$("key").value && !$("clear-key").checked) {
+      $("config").hidden = true;
+      $("credentials").reset();
+    }
+    if (hasLocalDraft()) return status(!$("config").hidden ? "Close Settings before starting voice." : "Finish or clear your draft before starting voice.");
     if (!voiceEngine()) return voiceError(noVoice());
     $("mic").click();
   }

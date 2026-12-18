@@ -8,8 +8,12 @@ public typealias FrameSink = @convention(c) (UnsafeMutableRawPointer, UnsafePoin
 // The tap can retain the sink longer than the Rust handle. invalidate() excludes
 // concurrent callbacks and disables subsequent delivery before Rust frees it.
 final class VoiceFrames {
+  private let inputFormat: AVAudioFormat
+  private let monoFormat: AVAudioFormat
   private let converter: AVAudioConverter
+  private var monoScratch: AVAudioPCMBuffer
   private let output: AVAudioPCMBuffer
+  private let voiceProcessed: Bool
   private let context: UnsafeMutableRawPointer
   private let send: FrameSink
   private let gate = NSLock()
@@ -17,18 +21,28 @@ final class VoiceFrames {
   private var frame = [Int16](repeating: 0, count: 320)
   private var count = 0
 
-  init?(format: AVAudioFormat, context: UnsafeMutableRawPointer, send: @escaping FrameSink) {
+  init?(
+    format: AVAudioFormat, voiceProcessed: Bool,
+    context: UnsafeMutableRawPointer, send: @escaping FrameSink
+  ) {
     guard format.sampleRate > 0, format.channelCount > 0,
-      let mono = AVAudioFormat(
+      let monoFloat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate,
+        channels: 1, interleaved: false),
+      let pcm16k = AVAudioFormat(
         commonFormat: .pcmFormatInt16, sampleRate: 16000,
         channels: 1, interleaved: false),
-      let converter = AVAudioConverter(from: format, to: mono),
-      let output = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 4096)
+      let converter = AVAudioConverter(from: monoFloat, to: pcm16k),
+      let scratch = AVAudioPCMBuffer(pcmFormat: monoFloat, frameCapacity: 4096),
+      let output = AVAudioPCMBuffer(pcmFormat: pcm16k, frameCapacity: 4096)
     else { return nil }
     converter.primeMethod = .none
-    converter.downmix = true
+    self.inputFormat = format
+    self.monoFormat = monoFloat
     self.converter = converter
+    self.monoScratch = scratch
     self.output = output
+    self.voiceProcessed = voiceProcessed
     self.context = context
     self.send = send
   }
@@ -39,10 +53,97 @@ final class VoiceFrames {
     gate.unlock()
   }
 
+  // CoreAudio's AVAudioConverter.downmix outputs all zeros on DiscreteInOrder
+  // multi-channel Mac mic arrays (3 ch) and VoiceProcessingIO aggregates (9 ch).
+  // Downmix explicitly to 1-channel Float32 before 16 kHz resampling.
+  private func downmixToMono(_ buffer: AVAudioPCMBuffer) -> Bool {
+    let frames = Int(buffer.frameLength)
+    let channels = Int(buffer.format.channelCount)
+    guard frames > 0, channels > 0 else { return false }
+    if monoScratch.frameCapacity < buffer.frameLength {
+      guard let grown = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength)
+      else { return false }
+      monoScratch = grown
+    }
+    guard let dst = monoScratch.floatChannelData?[0] else { return false }
+    monoScratch.frameLength = buffer.frameLength
+
+    switch buffer.format.commonFormat {
+    case .pcmFormatFloat32:
+      if !buffer.format.isInterleaved, let data = buffer.floatChannelData {
+        if channels == 1 {
+          dst.update(from: data[0], count: frames)
+          return true
+        }
+        var peaks = [Float](repeating: 0, count: channels)
+        var maxPeak: Float = 0
+        var loudest = 0
+        for c in 0..<channels {
+          let src = data[c]
+          var p: Float = 0
+          for i in 0..<frames {
+            let v = abs(src[i])
+            if v > p { p = v }
+          }
+          peaks[c] = p
+          if p > maxPeak {
+            maxPeak = p
+            loudest = c
+          }
+        }
+        if maxPeak == 0 {
+          dst.initialize(repeating: 0, count: frames)
+          return true
+        }
+        let threshold = maxPeak * 0.25
+        if voiceProcessed {
+          let chosen = peaks[0] >= threshold ? 0 : loudest
+          dst.update(from: data[chosen], count: frames)
+          return true
+        }
+        var active = [Int]()
+        active.reserveCapacity(channels)
+        for c in 0..<channels where peaks[c] >= threshold { active.append(c) }
+        let inv = 1.0 / Float(max(1, active.count))
+        for i in 0..<frames {
+          var sum: Float = 0
+          for c in active { sum += data[c][i] }
+          dst[i] = max(-1.0, min(1.0, sum * inv))
+        }
+        return true
+      } else if buffer.format.isInterleaved, let data = buffer.floatChannelData?[0] {
+        let inv = 1.0 / Float(channels)
+        for i in 0..<frames {
+          var sum: Float = 0
+          let base = i * channels
+          for c in 0..<channels { sum += data[base + c] }
+          dst[i] = max(-1.0, min(1.0, sum * inv))
+        }
+        return true
+      }
+    case .pcmFormatInt16:
+      if !buffer.format.isInterleaved, let data = buffer.int16ChannelData {
+        let src = data[0]
+        for i in 0..<frames { dst[i] = Float(src[i]) / 32768.0 }
+        return true
+      } else if buffer.format.isInterleaved, let data = buffer.int16ChannelData?[0] {
+        for i in 0..<frames { dst[i] = Float(data[i * channels]) / 32768.0 }
+        return true
+      }
+    default:
+      break
+    }
+    return false
+  }
+
   func receive(_ buffer: AVAudioPCMBuffer) {
     gate.lock()
     defer { gate.unlock() }
-    guard enabled, buffer.frameLength > 0, buffer.format == converter.inputFormat else { return }
+    guard enabled, buffer.frameLength > 0,
+      buffer.format.sampleRate == inputFormat.sampleRate,
+      buffer.format.channelCount == inputFormat.channelCount,
+      downmixToMono(buffer)
+    else { return }
     var pending = true
     // One input buffer may produce multiple blocks. Never signal endOfStream
     // between calls, as the converter carries its resampling state across taps.
@@ -56,7 +157,7 @@ final class VoiceFrames {
         }
         status.pointee = .haveData
         pending = false
-        return buffer
+        return self.monoScratch
       }
       guard result != .error, error == nil, output.frameLength > 0,
         let audio = output.int16ChannelData?[0]
@@ -94,6 +195,59 @@ private final class MicrophoneSession {
   }
 }
 
+private func startMicrophoneEngine(
+  voiceProcessing: Bool,
+  context: UnsafeMutableRawPointer, send: @escaping FrameSink, active: CaptureActive
+) -> (Int32, MicrophoneSession?) {
+  guard active(context) else { return (7, nil) }
+  let engine = AVAudioEngine()
+  let input = engine.inputNode
+  var vpEnabled = false
+  if voiceProcessing, #available(macOS 10.15, *) {
+    // Enable Apple's hardware VoiceProcessingIO (AEC + AGC + noise suppression)
+    // and connect input -> muted mainMixerNode so the duplex VPIO clock pumps.
+    let outChannels = engine.outputNode.outputFormat(forBus: 0).channelCount
+    guard outChannels > 0 else { return (5, nil) }
+    do {
+      try input.setVoiceProcessingEnabled(true)
+      if input.isVoiceProcessingEnabled {
+        input.isVoiceProcessingBypassed = false
+        vpEnabled = true
+      }
+    } catch {
+      return (5, nil)
+    }
+    guard vpEnabled else { return (5, nil) }
+  }
+  let hardware = input.inputFormat(forBus: 0)
+  let format = input.outputFormat(forBus: 0)
+  guard hardware.channelCount > 0, hardware.sampleRate > 0,
+    format.channelCount > 0, format.sampleRate > 0
+  else { return (5, nil) }
+  if vpEnabled {
+    let mixer = engine.mainMixerNode
+    mixer.outputVolume = 0.0
+    engine.connect(input, to: mixer, format: format)
+  }
+  guard let sink = VoiceFrames(format: format, voiceProcessed: vpEnabled, context: context, send: send)
+  else { return (5, nil) }
+  let session = MicrophoneSession(engine, sink)
+  let requested = AVAudioFrameCount(max(1, format.sampleRate / 50))
+  input.installTap(onBus: 0, bufferSize: requested, format: format) { buffer, _ in
+    sink.receive(buffer)
+  }
+  do {
+    engine.prepare()
+    guard active(context) else { session.stop(); return (7, nil) }
+    try engine.start()
+    guard active(context) else { session.stop(); return (7, nil) }
+    return (0, session)
+  } catch {
+    session.stop()
+    return (6, nil)
+  }
+}
+
 // Whisper requires only microphone consent. This check never requests it.
 @_cdecl("skydive_mic_status")
 public func skydiveMicStatus() -> Int32 {
@@ -127,46 +281,22 @@ public func skydiveMicStart(
   }
   guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return 4 }
   guard active(context) else { return 7 }
-  let engine = AVAudioEngine()
-  let input = engine.inputNode
-  if #available(macOS 10.15, *) {
-    // Enable Apple's hardware VoiceProcessingIO (AEC + AGC + noise suppression)
-    // so speaker playback (e.g. YouTube audio or TTS) does not false-trigger VAD.
-    // Fall back gracefully if the active audio device declines voice processing.
-    try? input.setVoiceProcessingEnabled(true)
-    if input.isVoiceProcessingEnabled {
-      input.isVoiceProcessingBypassed = false
-    }
-  }
-  var hardware = input.inputFormat(forBus: 0)
-  var format = input.outputFormat(forBus: 0)
-  if #available(macOS 10.15, *),
-    input.isVoiceProcessingEnabled,
-    hardware.channelCount == 0 || hardware.sampleRate <= 0
-      || format.channelCount == 0 || format.sampleRate <= 0
-  {
-    try? input.setVoiceProcessingEnabled(false)
-    hardware = input.inputFormat(forBus: 0)
-    format = input.outputFormat(forBus: 0)
-  }
-  guard hardware.channelCount > 0, hardware.sampleRate > 0 else { return 5 }
-  guard let sink = VoiceFrames(format: format, context: context, send: send) else { return 5 }
-  let session = MicrophoneSession(engine, sink)
-  let requested = AVAudioFrameCount(max(1, format.sampleRate / 50))
-  input.installTap(onBus: 0, bufferSize: requested, format: nil) { buffer, _ in
-    sink.receive(buffer)
-  }
-  do {
-    engine.prepare()
-    guard active(context) else { session.stop(); return 7 }
-    try engine.start()
-    guard active(context) else { session.stop(); return 7 }
+
+  let (vpCode, vpSession) = startMicrophoneEngine(
+    voiceProcessing: true, context: context, send: send, active: active)
+  if vpCode == 0, let session = vpSession {
     handle.pointee = Unmanaged.passRetained(session).toOpaque()
     return 0
-  } catch {
-    session.stop()
-    return 6
   }
+  if vpCode == 7 { return 7 }
+
+  let (rawCode, rawSession) = startMicrophoneEngine(
+    voiceProcessing: false, context: context, send: send, active: active)
+  if rawCode == 0, let session = rawSession {
+    handle.pointee = Unmanaged.passRetained(session).toOpaque()
+    return 0
+  }
+  return rawCode
 }
 
 @_cdecl("skydive_mic_stop")
