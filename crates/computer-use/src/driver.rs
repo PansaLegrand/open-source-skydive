@@ -69,6 +69,19 @@ impl DisplaySurface for Desktop {
     fn windows(&self) -> Vec<WindowInfo> {
         super::list_windows()
     }
+    fn resolve_window(&self, scope: Scope) -> Result<WindowInfo, &'static str> {
+        let mut matches = self
+            .windows()
+            .into_iter()
+            .filter(|w| Scope::from(w) == scope);
+        let mut win = matches
+            .next()
+            .filter(|w| w.bounds.is_valid() && matches.next().is_none())
+            .ok_or("Window changed, ambiguous or no longer visible.")?;
+        #[cfg(target_os = "macos")]
+        crate::macos::fill_missing_title(&mut win);
+        Ok(win)
+    }
     fn capture(&self, scope: Scope) -> Result<String, &'static str> {
         self.capture_frame(scope)
             .map(|frame| super::encode_jpeg_data_url(&frame.jpeg))

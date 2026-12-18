@@ -151,27 +151,45 @@ pub(super) async fn execute(
             .hand_back();
     }
     // Keep the newly opened results window attached to the session so follow-up
-    // commands (e.g. "open the one of red bull") observe and act on this page.
+    // commands (e.g. "open the first video" or "open the one of red bull")
+    // observe and act directly on this page.
     let attached_obs = if result.as_ref().is_ok_and(|r| r.verified) {
         if let Some(pid) = chrome_pid {
             let rev = lock_session(rt).execution.revision + 1;
             tokio::task::spawn_blocking(move || {
-                let deadline = Instant::now() + Duration::from_millis(1200);
+                let deadline = Instant::now() + Duration::from_millis(2500);
+                let mut fallback: Option<WindowObservation> = None;
                 while Instant::now() < deadline {
                     if let Some(win) = native::list_windows()
                         .into_iter()
                         .find(|w| w.pid == pid && w.bounds.is_valid())
                     {
-                        if let Ok(obs) = Desktop.snapshot(Scope::from(&win), rev) {
-                            if obs.check_disclosure().is_ok() {
-                                return Some(obs);
+                        match Desktop.snapshot(Scope::from(&win), rev) {
+                            Ok(obs) => {
+                                if obs.check_disclosure().is_err() {
+                                    return None;
+                                }
+                                if obs.semantic_available && !obs.elements.is_empty() {
+                                    return Some(obs);
+                                }
+                                fallback = Some(obs);
+                            }
+                            Err(_) => {
+                                // Dynamic web pages often update their tab title while
+                                // AXEnhancedUserInterface warms up; retry cleanly and keep
+                                // a verified observation fallback if needed.
+                                if let Ok(obs) = native::observe_window(win.id, rev) {
+                                    if obs.check_disclosure().is_err() {
+                                        return None;
+                                    }
+                                    fallback = Some(obs);
+                                }
                             }
                         }
-                        break;
                     }
-                    std::thread::sleep(Duration::from_millis(80));
+                    std::thread::sleep(Duration::from_millis(120));
                 }
-                None
+                fallback
             })
             .await
             .ok()

@@ -161,6 +161,7 @@ pub(super) async fn run(
         None
     };
     if approved.is_none()
+        && resume_worker.is_none()
         && !smoke_requested()
         && !continuing
         && !advancing

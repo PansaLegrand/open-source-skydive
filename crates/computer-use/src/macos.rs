@@ -326,6 +326,9 @@ pub fn list_windows(self_pid: u32) -> Vec<WindowInfo> {
         if let Some(first) = hits.next() {
             if hits.next().is_none() {
                 first.is_focused = true;
+                if first.title.is_empty() && !title.is_empty() {
+                    first.title = title;
+                }
             }
         }
     }
@@ -481,9 +484,24 @@ fn matches_scope(window: &WindowInfo, other: Rect, title: &str) -> bool {
             || title.is_empty()
             || window.title == title
             || (window.app_name == "Google Chrome"
-                && [" - Google Chrome", " – Google Chrome"]
-                    .iter()
-                    .any(|suffix| title.strip_suffix(suffix) == Some(window.title.as_str()))))
+                && title
+                    .strip_prefix(window.title.as_str())
+                    .is_some_and(|rest| {
+                        rest.starts_with(" - Google Chrome") || rest.starts_with(" – Google Chrome")
+                    })))
+}
+
+/// Populate `window.title` from macOS Accessibility (`AXTitle`) when CoreGraphics
+/// withholds `kCGWindowName` (e.g. when Screen Recording is not granted).
+pub(crate) fn fill_missing_title(window: &mut WindowInfo) {
+    if !window.title.is_empty() {
+        return;
+    }
+    if let Some(root) = ax_root(window) {
+        if let Some(title) = unsafe { ax_string(root.as_ptr(), "AXTitle") } {
+            window.title = title;
+        }
+    }
 }
 
 fn ax_root_with_enhanced(window: &WindowInfo, enhance: bool) -> Option<(CfOwned, bool)> {
@@ -669,20 +687,18 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     };
     let mut elements = Vec::new();
     let report = walk_rich_elements(window, root, |_, el| elements.push(el));
-    if freshly_enhanced && report.saw_web_area && report.web_elements == 0 {
-        std::thread::sleep(std::time::Duration::from_millis(180));
+    if freshly_enhanced && report.web_elements < 5 {
+        std::thread::sleep(std::time::Duration::from_millis(300));
         if let Some((retry_root, _)) = ax_root_with_enhanced(window, false) {
             elements.clear();
             walk_rich_elements(window, retry_root, |_, el| elements.push(el));
         }
     }
 
-    if !list_windows(std::process::id()).iter().any(|w| {
-        w.id == window.id
-            && w.pid == window.pid
-            && w.title == window.title
-            && w.bounds == window.bounds
-    }) || unsafe { AXIsProcessTrusted() == 0 }
+    if !list_windows(std::process::id())
+        .iter()
+        .any(|w| w.id == window.id && w.pid == window.pid && w.bounds == window.bounds)
+        || unsafe { AXIsProcessTrusted() == 0 }
     {
         return (Vec::new(), false);
     }
@@ -768,6 +784,11 @@ mod tests {
             ..w.clone()
         };
         assert!(matches_scope(&chrome, w.bounds, "Report - Google Chrome"));
+        assert!(matches_scope(
+            &chrome,
+            w.bounds,
+            "Report - Google Chrome - Person 1"
+        ));
         assert!(!matches_scope(
             &chrome,
             w.bounds,

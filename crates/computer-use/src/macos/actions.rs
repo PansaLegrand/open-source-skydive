@@ -90,7 +90,12 @@ fn same_view(expected: &WindowInfo, observed: &WindowInfo) -> bool {
 fn check_scope(expected: &WindowInfo, focus: bool) -> Result<CfOwned> {
     let window = list_windows(std::process::id())
         .into_iter()
-        .find(|w| same_view(expected, w) && (!focus || w.is_focused))
+        .find_map(|mut w| {
+            if w.id == expected.id && w.pid == expected.pid {
+                fill_missing_title(&mut w);
+            }
+            (same_view(expected, &w) && (!focus || w.is_focused)).then_some(w)
+        })
         .ok_or(CHANGED)?;
     let root = ax_root(&window).ok_or(CHANGED)?;
     let standard = unsafe { ax_string(root.as_ptr(), "AXSubrole") };

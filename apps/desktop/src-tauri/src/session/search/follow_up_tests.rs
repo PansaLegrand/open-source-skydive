@@ -360,3 +360,146 @@ fn live_multi_turn_youtube_agentic_sequence() {
         "Expected PressKey 'f' for fullscreen, got: {turn3:?}"
     );
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "Paid synthetic follow-up test for 'open the first video' on attached Chrome YouTube results."]
+fn live_follow_up_open_first_video_clicks_top_result_link() {
+    let mut ctx = agent::DesktopContext {
+        platform: "macos",
+        ..Default::default()
+    };
+    ctx.catalog.apps = vec![
+        "Google Chrome".into(),
+        "QuickTime Player".into(),
+        "Pages".into(),
+    ];
+    ctx.catalog.default_browser = Some("Google Chrome".into());
+    let obs = WindowObservation {
+        window: WindowInfo {
+            id: 77,
+            pid: 999,
+            app_name: "Google Chrome".into(),
+            title: "sport - YouTube - Google Chrome".into(),
+            bounds: Rect {
+                x: 0.,
+                y: 0.,
+                width: 1280.,
+                height: 800.,
+            },
+            is_focused: false,
+        },
+        revision: 2,
+        captured_at_ms: 0,
+        elements: vec![
+            native::UiElement {
+                id: "ax:home00".into(),
+                role: "AXLink".into(),
+                label: "Home".into(),
+                value: None,
+                bounds: Rect {
+                    x: 16.,
+                    y: 120.,
+                    width: 80.,
+                    height: 36.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:vid01".into(),
+                role: "AXLink".into(),
+                label: "Top 10 Sports Highlights Today - 12:34 - ESPN".into(),
+                value: None,
+                bounds: Rect {
+                    x: 260.,
+                    y: 220.,
+                    width: 560.,
+                    height: 44.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:vid02".into(),
+                role: "AXLink".into(),
+                label: "Red Bull Cliff Diving World Series 2026 Highlights - 8:15".into(),
+                value: None,
+                bounds: Rect {
+                    x: 260.,
+                    y: 340.,
+                    width: 560.,
+                    height: 44.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:vid03".into(),
+                role: "AXLink".into(),
+                label: "NBA Best Plays of the Night - 10:02".into(),
+                value: None,
+                bounds: Rect {
+                    x: 260.,
+                    y: 460.,
+                    width: 560.,
+                    height: 44.,
+                },
+                enabled: true,
+            },
+            native::UiElement {
+                id: "ax:vid04".into(),
+                role: "AXLink".into(),
+                label: "Formula 1 Race Highlights - 9:40".into(),
+                value: None,
+                bounds: Rect {
+                    x: 260.,
+                    y: 580.,
+                    width: 560.,
+                    height: 44.,
+                },
+                enabled: true,
+            },
+        ],
+        cursor: None,
+        semantic_available: true,
+    };
+    let history = vec![
+        agent::Turn {
+            role: "user".into(),
+            content: "search sport in youtube".into(),
+        },
+        agent::Turn {
+            role: "assistant".into(),
+            content: "Searched YouTube for “sport”. The results page is open in Google Chrome."
+                .into(),
+        },
+    ];
+    let cfg = Settings::from_env();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "open the first video",
+            &history,
+            &ctx,
+            Some(&obs),
+            None,
+            agent::Menu::reference(agent::Profile::Task),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!("live open-first-video plan: {plan:?}");
+    assert!(
+        matches!(
+            plan,
+            Plan::WindowAction {
+                tool: agent::WindowTool::Press { ref element_id }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::Press { ref element_id }
+            } if element_id == "ax:vid01"
+        ),
+        "Expected Press on first video ax:vid01, got: {plan:?}"
+    );
+}

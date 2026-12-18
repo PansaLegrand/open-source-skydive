@@ -46,10 +46,10 @@ impl WalkBudget {
 
     pub const RICH: Self = Self {
         max_depth: 32,
-        max_nodes: 1200,
+        max_nodes: 2400,
         max_elements: 120,
         max_children: 128,
-        limit: Duration::from_millis(800),
+        limit: Duration::from_millis(1200),
         prioritize_web: true,
     };
 }
@@ -151,8 +151,14 @@ fn descendant_label(node: &CfOwned) -> Option<String> {
     None
 }
 
-fn should_prioritize(node: &CfOwned, role: &str) -> bool {
-    if matches!(role, "AXWebArea" | "AXDocument") {
+fn should_prioritize(node: &CfOwned, role: &str, inside_web: bool) -> bool {
+    if !inside_web {
+        return matches!(
+            role,
+            "AXWebArea" | "AXDocument" | "AXScrollArea" | "AXSplitGroup"
+        );
+    }
+    if matches!(role, "AXHeading" | "AXList") {
         return true;
     }
     if role == "AXGroup" {
@@ -164,9 +170,19 @@ fn should_prioritize(node: &CfOwned, role: &str) -> bool {
     false
 }
 
+fn should_skip_for_web(node: &CfOwned, role: &str, inside_web: bool) -> bool {
+    if !inside_web {
+        return role == "AXMenuBar";
+    }
+    role == "AXGroup"
+        && matches!(
+            unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref(),
+            Some("AXLandmarkContentInfo")
+        )
+}
+
 pub(super) struct WalkReport {
     pub complete: bool,
-    pub saw_web_area: bool,
     pub web_elements: usize,
 }
 
@@ -178,7 +194,6 @@ pub(super) fn walk_with_budget(
 ) -> WalkReport {
     let started = Instant::now();
     let mut complete = true;
-    let mut saw_web_area = false;
     let mut web_elements = 0usize;
     let mut emitted = 0usize;
     let mut visited = 0usize;
@@ -192,7 +207,6 @@ pub(super) fn walk_with_budget(
         {
             return WalkReport {
                 complete: false,
-                saw_web_area,
                 web_elements,
             };
         }
@@ -206,9 +220,6 @@ pub(super) fn walk_with_budget(
             complete = false;
         }
         let inside_web = in_web || role == "AXWebArea";
-        if role == "AXWebArea" {
-            saw_web_area = true;
-        }
         if role == "AXSecureTextField"
             || (role == "AXTextField"
                 && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
@@ -342,9 +353,12 @@ pub(super) fn walk_with_budget(
                 continue;
             };
             let next_path = format!("{path}.{c}");
-            if budget.prioritize_web && !inside_web {
+            if budget.prioritize_web {
                 let child_role = unsafe { ax_string(owned.as_ptr(), "AXRole") }.unwrap_or_default();
-                if should_prioritize(&owned, &child_role) {
+                if should_skip_for_web(&owned, &child_role, inside_web) {
+                    continue;
+                }
+                if should_prioritize(&owned, &child_role, inside_web) {
                     queue.push_front((owned, next_path, depth + 1, inside_web));
                     continue;
                 }
@@ -354,7 +368,6 @@ pub(super) fn walk_with_budget(
     }
     WalkReport {
         complete: complete && started.elapsed() < budget.limit,
-        saw_web_area,
         web_elements,
     }
 }
