@@ -110,6 +110,7 @@ export function bindConsentCards(
   async function applyLaunch(id, { appName = "", blank = false, reviewedTask = null, search = null, launchOnly = false, workspaceLabel = "" } = {}) {
     if (state.issuing || state.busy || id !== state.proposalId) return;
     const draft = $("request").value;
+    const spoken = !!state.voiceDraft;
     const generation = state.epoch;
     state.proposalId = null;
     state.issuing = true;
@@ -157,12 +158,16 @@ export function bindConsentCards(
         if (result.verified) void onTurnSettled?.(id);
         return;
       }
+      const settleLaunch = () => {
+        if (spoken && (appName || search || blank)) state.yieldedByAssist = true;
+        void onTurnSettled?.(id);
+      };
       if (launchOnly) {
         status(result);
-        void onTurnSettled?.(id);
+        settleLaunch();
       } else if (search || reviewedTask === null) {
         status(result);
-        void onTurnSettled?.(id);
+        settleLaunch();
       } else if (!showContinuation(id, draft, reviewedTask)) {
         status(result + " · No unique follow-up window. Choose one in More.");
       }
@@ -640,6 +645,13 @@ export function bindConsentCards(
         choice("Review in Assist", () => enterAssist({ turn: id, effect: assist_hint.effect }));
       }
       status("Guide only. You control the mouse and keyboard.");
+      if (state.voiceDraft && !$("review-speech").checked && !reply.can_follow && !assist_hint && !state.image) {
+        state.proposalId = null;
+        controls();
+        resize();
+        void onTurnSettled?.(id);
+        return;
+      }
     } else if (plan.kind === "guide_region") {
       heading.textContent = plan.label;
       body.textContent = plan.instruction;
@@ -822,7 +834,7 @@ export function bindConsentCards(
           return applyLaunch(id, { appName: plan.app });
         if (plan.kind === "open_for_task" && reply.automatic === "handoff" &&
             !reply.launch_review && originalTask && originalTask === (state.voiceDraft || $("request").value.trim()) &&
-            !state.hiddenComposer && !document.hidden && !state.session.private)
+            ((!state.hiddenComposer && !document.hidden) || state.yieldedByAssist) && !state.session.private)
           return applyLaunch(id, { appName: plan.app, reviewedTask: originalTask });
         if (
           plan.kind === "open_for_task" &&

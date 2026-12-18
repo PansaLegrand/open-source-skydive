@@ -4,7 +4,7 @@ export function windowTitle(win) {
 
 export function bindSourcesPanel(
   { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll },
-  { menu, idleMessage, openSettings, review, requestPlan },
+  { menu, idleMessage, openSettings, review, requestPlan, muteForSelect },
 ) {
   const { cleanReview, choice } = review;
   let windowsList = [];
@@ -39,10 +39,11 @@ export function bindSourcesPanel(
         state.issuing ||
         state.assisting ||
         state.busy ||
-        hasVoice() ||
+        (hasVoice() && !hint.created) ||
         state.image
       )
         return;
+      if (hasVoice() && !(await muteForSelect?.(turn))) return;
       const generation = ++state.epoch;
       state.busy = true;
       controls();

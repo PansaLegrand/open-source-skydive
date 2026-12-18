@@ -264,7 +264,7 @@ export function bindVoiceUI(
       state.busy ||
       state.assisting ||
       hasLocalDraft() ||
-      !$("review").hidden ||
+      (!$("review").hidden && state.proposalId != null) ||
       !$("interim").hidden ||
       currentSpeechCard(s)
     )
@@ -351,7 +351,7 @@ export function bindVoiceUI(
   const reviewFirst = () => $("review-speech").checked;
   const continuous = createContinuousVoice(
     { state, $, invoke, renderStatus, controls, resize, hasVoice },
-    { hasLocalDraft, voiceEngine, startMic },
+    { hasLocalDraft, voiceEngine, startMic, reviewFirst },
   );
 
   function searchDisclosure() {
@@ -647,7 +647,7 @@ export function bindVoiceUI(
       (incoming && !next.listening)
     )
       return;
-    if (phase === "error" || phase === "muted") {
+    if (phase === "error" || phase === "muted" || phase === "stopped") {
       spokenRequest = null;
       continuous.disarm();
     }

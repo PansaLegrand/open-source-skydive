@@ -1,24 +1,25 @@
-// Persistent opt-in continuous hands-free controller. Auto-rearms listening
-// after completed spoken turns, including when Assist yielded focus to the
+// Persistent continuous hands-free controller (enabled by default once the
+// user clicks the microphone; opt-out persisted in localStorage). Auto-rearms
+// listening after completed spoken turns, including when focus moved to the
 // target app, until explicit Stop, Mute, Escape, typing, private mode or error.
 const STORAGE_KEY = "skydive.continuous-voice.v1";
 
 export function createContinuousVoice(
   { state, $, invoke, renderStatus, controls, resize, hasVoice },
-  { hasLocalDraft, voiceEngine, startMic },
+  { hasLocalDraft, voiceEngine, startMic, reviewFirst },
 ) {
   let active = false;
   const box = $("continuous-voice");
   try {
-    if (box && localStorage.getItem(STORAGE_KEY) === "1") box.checked = true;
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (box) box.checked = saved !== "0";
   } catch {
     // Ignore restricted storage contexts.
   }
   const enabled = () => !!box?.checked;
   box?.addEventListener("change", () => {
     try {
-      if (enabled()) localStorage.setItem(STORAGE_KEY, "1");
-      else localStorage.removeItem(STORAGE_KEY);
+      localStorage.setItem(STORAGE_KEY, enabled() ? "1" : "0");
     } catch {
       // Ignore restricted storage contexts.
     }
@@ -30,13 +31,13 @@ export function createContinuousVoice(
   }
 
   function armFor(session) {
-    active = enabled() && !session.private;
+    active = enabled() && !session.private && !reviewFirst?.();
   }
 
-  // Allow hands-free to stay live when Assist yielded the composer to let
-  // the target app receive input (distinct from manual Collapse Skydive).
+  // Allow hands-free to stay live when Assist or an app handoff moved focus
+  // to the target app (distinct from manual Collapse Skydive).
   function allowsBackground() {
-    return active && enabled() && !!state.yieldedByAssist;
+    return active && enabled() && !reviewFirst?.() && (!state.hiddenComposer || !!state.yieldedByAssist);
   }
 
   async function maybeResume(expectedTurn) {

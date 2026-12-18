@@ -163,6 +163,12 @@ impl Session {
             || self.voice.live.is_some()
             || self.execution.assist.is_some()
             || (self.voice.handsfree.is_some()
+                && !(candidate.draft.is_some()
+                    && self
+                        .voice
+                        .handsfree
+                        .as_ref()
+                        .is_some_and(super::handsfree::Run::awaiting_speech))
                 && !self
                     .visible_voice()
                     .is_some_and(|card| card.route == super::goal::Route::Ask))

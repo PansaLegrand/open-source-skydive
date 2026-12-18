@@ -462,7 +462,7 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
     })?;
     // The engine starting does not prove we have received any audio.
     mic.wait_for_audio(signal.deadline)?;
-    let (turn, target) = {
+    let (turn, mut target) = {
         let s = lock_session(rt);
         if !owns(&s, signal) || !signal.active() {
             return mic.check_delivery();
@@ -492,9 +492,23 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
         if check.elapsed() >= Duration::from_millis(500) {
             mic.check()?;
             if let Some(original) = &target {
-                let fresh = Desktop.resolve_window(Scope::from(original))?;
-                if !window_safe_for_listening(original, &fresh) {
-                    return Err("The selected window changed. Listening ended.");
+                let ok = Desktop
+                    .resolve_window(Scope::from(original))
+                    .is_ok_and(|fresh| window_safe_for_listening(original, &fresh));
+                if !ok {
+                    let mut s = lock_session(rt);
+                    if s.voice.voice_scope.is_some() {
+                        return Err("The selected window changed. Listening ended.");
+                    }
+                    if s.target
+                        .last_observation
+                        .as_ref()
+                        .is_some_and(|obs| Scope::from(&obs.window) == Scope::from(original))
+                    {
+                        s.target.selected_window = None;
+                        s.target.last_observation = None;
+                    }
+                    target = None;
                 }
             }
             check = Instant::now();

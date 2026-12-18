@@ -119,11 +119,11 @@ export async function micDefault(t, fixture) {
       assert.equal(await page.locator("#body").innerText(), "Click Safari in the Dock.");
       assert.equal(await page.locator("#heading").innerText(), "Skydive");
       assert.equal(await page.locator("#actions button").count(), 0);
-      assert.equal(await page.locator("#stop").isVisible(), false);
       assert.equal(f.effects.length + f.starts.length, 0);
     }
     assert.equal(f.plans.length, 1);
-    assert.equal(f.audio.starts.length, 1);
+    await f.eventually(() => state.listening && f.audio.starts.length === 2);
+    assert.equal(await page.locator("#stop").isVisible(), true);
   }
 }
 
@@ -209,9 +209,16 @@ export async function micRestore(t, fixture) {
 export async function micContinuous(t, fixture) {
   const f = await fixture(t, true, null, true);
   const { page, state } = f;
+  // Continuous listening is enabled by default while keeping the mic off at startup.
+  assert.equal(state.listening, false);
+  assert.equal(f.audio.starts.length, 0);
   await page.locator("#more").click();
   await page.locator("#settings").click();
+  assert.equal(await page.locator("#continuous-voice").isChecked(), true);
+  await page.locator("#continuous-voice").uncheck();
+  assert.equal(await page.evaluate(() => localStorage.getItem("skydive.continuous-voice.v1")), "0");
   await page.locator("#continuous-voice").check();
+  assert.equal(await page.evaluate(() => localStorage.getItem("skydive.continuous-voice.v1")), "1");
   await page.locator("#close").click();
 
   // Start the microphone once; Turn 1 (launch) and Turn 2 (answer) auto-rearm.
@@ -250,6 +257,21 @@ export async function micContinuous(t, fixture) {
   await f.deliver(3, { plan: { kind: "answer", text: "Paused." } });
   await f.eventually(() => state.listening && f.audio.starts.length === 5);
 
+  // Spoken site-search follow-up while yielded to Chrome also runs and auto-rearms.
+  const searchTurn = ++state.turn_id;
+  await f.notify("handsfree:update", { phase: "onset", turn: searchTurn });
+  finalCard(state, "Search Red Bull on YouTube.");
+  await f.notify("handsfree:update", { phase: "resolved", turn: searchTurn });
+  await f.eventually(() => f.plans.length === 5);
+  await f.deliver(4, {
+    automatic: "search",
+    plan: {
+      kind: "window_action",
+      tool: { operation: "request_search_scope", host: "www.youtube.com", query: "Red Bull" },
+    },
+  });
+  await f.eventually(() => f.launches.length === 2 && state.listening && f.audio.starts.length === 6);
+
   // Preference persists in localStorage.
   assert.equal(await page.evaluate(() => localStorage.getItem("skydive.continuous-voice.v1")), "1");
 
@@ -259,25 +281,25 @@ export async function micContinuous(t, fixture) {
   // Mute disarms continuous mode cleanly.
   await page.locator("#mic").click();
   await f.eventually(() => !state.listening);
-  assert.equal(f.audio.starts.length, 5);
+  assert.equal(f.audio.starts.length, 6);
 
   // Re-arming once resumes continuous mode, and Stop disarms it immediately.
   await page.locator("#mic").click();
-  await f.eventually(() => state.listening && f.audio.starts.length === 6);
+  await f.eventually(() => state.listening && f.audio.starts.length === 7);
   await page.locator("#stop").click();
   await f.stopped();
   await f.eventually(() => !state.listening);
-  assert.equal(f.audio.starts.length, 6);
+  assert.equal(f.audio.starts.length, 7);
 
   // Typing disarms continuous mode and never restarts the microphone after a typed reply.
   await page.locator("#mic").click();
-  await f.eventually(() => state.listening && f.audio.starts.length === 7);
+  await f.eventually(() => state.listening && f.audio.starts.length === 8);
   await page.locator("#request").fill("Check status.");
   await f.eventually(() => !state.listening);
   await page.locator("#request").press("Enter");
-  await f.eventually(() => f.plans.length === 5);
-  await f.deliver(4, { plan: { kind: "answer", text: "All clear." } });
+  await f.eventually(() => f.plans.length === 6);
+  await f.deliver(5, { plan: { kind: "answer", text: "All clear." } });
   assert.equal(await page.locator("#body").innerText(), "All clear.");
   assert.equal(state.listening, false);
-  assert.equal(f.audio.starts.length, 7);
+  assert.equal(f.audio.starts.length, 8);
 }

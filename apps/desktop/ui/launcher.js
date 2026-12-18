@@ -98,6 +98,10 @@ const sources = bindSourcesPanel(ui, {
   openSettings: () => toggleSettings(true),
   review,
   requestPlan,
+  muteForSelect: (turn) => {
+    voice.revoke();
+    return shell("mute", turn);
+  },
 });
 const { clearImage, refreshWindows, changeScope, renderPrevious } = sources;
 const { toggleSettings } = bindSettingsPanel(ui, { idleMessage, menu, changeScope });
@@ -483,8 +487,22 @@ function controls() {
     $("review").hidden &&
     $("config").hidden &&
     $("options").hidden;
+  const createdWhileListening =
+    !!state.session.previous_window?.created &&
+    !!hasVoice() &&
+    !state.session.stopping_voice &&
+    !state.planning &&
+    !state.speechReview &&
+    !state.proposalId &&
+    $("interim").hidden &&
+    !locked &&
+    !state.image &&
+    !state.voiceDraft &&
+    $("review").hidden &&
+    $("config").hidden &&
+    $("options").hidden;
   $("previous-window").hidden =
-    !choosing ||
+    (!choosing && !createdWhileListening) ||
     !state.session.previous_window ||
     !!state.session.selected_window ||
     !$("previous-window").onclick;

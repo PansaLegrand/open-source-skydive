@@ -10,7 +10,7 @@ export function runSiteSearch(reply, task, ui) {
     epoch === state.epoch && id === state.proposalId && id === state.session.turn_id &&
     draft === $("request").value && task === (state.voiceDraft || draft.trim()) &&
     !state.issuing && !state.busy && !state.image && !hasVoice() && !state.assisting &&
-    !state.hiddenComposer && !document.hidden && !state.session.private &&
+    ((!state.hiddenComposer && !document.hidden) || state.yieldedByAssist) && !state.session.private &&
     state.livePhase === "idle" && state.session.controller_state === "idle" &&
     state.session.pending_reconciliation_id == null && state.session.planner_connected;
 
