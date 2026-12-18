@@ -508,6 +508,7 @@ pub async fn select_window(
         s.reviews.undo = None;
         s.target.attached_draft = None;
         s.target.selected_window = None;
+        s.target.session_owned_window = false;
         s.target.last_observation = None;
         s.target.last_window_bounds = None;
         s.history.clear();
@@ -529,6 +530,7 @@ pub async fn select_window(
         return Err("Window selection superseded.");
     }
     s.target.selected_window = Some(target);
+    s.target.session_owned_window = true;
     s.target.last_window_bounds = Some(obs.window.bounds);
     s.target.last_observation = Some(obs);
     Ok(s.status())

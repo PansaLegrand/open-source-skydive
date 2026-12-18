@@ -1,5 +1,6 @@
 import { localSpeaker } from "./speech-output.js";
 import { windowTitle } from "./sources-panel.js";
+import { createContinuousVoice } from "./voice-continuous.js";
 
 export function currentSpeechCard(snapshot) {
   const card = snapshot?.speech_card;
@@ -347,12 +348,11 @@ export function bindVoiceUI(
   // One explicit microphone start authorizes one fresh final for the
   // displayed planner. A restored snapshot, partial or error cannot arm it.
   let spokenRequest = null;
-  let continuousActive = false;
   const reviewFirst = () => $("review-speech").checked;
-  const continuousEnabled = () => !!$("continuous-voice")?.checked;
-  $("continuous-voice")?.addEventListener("change", () => {
-    if (!continuousEnabled()) continuousActive = false;
-  });
+  const continuous = createContinuousVoice(
+    { state, $, invoke, renderStatus, controls, resize, hasVoice },
+    { hasLocalDraft, voiceEngine, startMic },
+  );
 
   function searchDisclosure() {
     return state.session.capabilities.platform === "macos"
@@ -387,42 +387,8 @@ export function bindVoiceUI(
     spokenRequest = grant;
     const started = await shell("voice", session.turn_id);
     if (!started && spokenRequest === grant) spokenRequest = null;
-    if (started) continuousActive = continuousEnabled() && !session.private;
+    if (started) continuous.armFor(session);
     return started;
-  }
-
-  async function maybeResumeContinuous(expectedTurn) {
-    if (!continuousActive || !continuousEnabled()) return false;
-    const generation = state.epoch;
-    const revision = state.speechRevision;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    if (hasLocalDraft()) {
-      continuousActive = false;
-      return false;
-    }
-    if (
-      !continuousActive || !continuousEnabled() || generation !== state.epoch || revision !== state.speechRevision ||
-      state.hiddenComposer || document.hidden || state.planning || state.issuing || state.busy || state.assisting ||
-      state.proposalId != null || state.speechReview || state.scopeReview || state.documentReview || hasVoice() || !voiceEngine()
-    )
-      return false;
-    const fresh = await invoke("session_status").catch(() => null);
-    if (
-      !continuousActive || !continuousEnabled() || generation !== state.epoch || revision !== state.speechRevision ||
-      !fresh || fresh.turn_id < state.session.turn_id || (Number.isSafeInteger(expectedTurn) && fresh.turn_id < expectedTurn) ||
-      fresh.listening || fresh.starting_voice || fresh.stopping_voice || fresh.private || fresh.assisting ||
-      fresh.controller_state !== "idle" || fresh.pending_reconciliation_id != null || fresh.voice_error ||
-      !fresh.planner_connected || hasLocalDraft()
-    )
-      return false;
-    state.session = fresh;
-    if (!(await startMic(fresh))) return false;
-    const armed = await invoke("session_status").catch(() => null);
-    if (armed && armed.turn_id >= state.session.turn_id) state.session = armed;
-    renderStatus();
-    controls();
-    resize();
-    return !!state.session.listening || !!state.session.starting_voice;
   }
 
   function renderSpeechCard(newFinal = false) {
@@ -443,7 +409,8 @@ export function bindVoiceUI(
     )
       return false;
     const { turn, text, route } = card;
-    const liveFinal = newFinal && turn > lastPresented && !state.hiddenComposer && !document.hidden;
+    const backgroundOk = continuous.allowsBackground();
+    const liveFinal = newFinal && turn > lastPresented && ((!state.hiddenComposer && !document.hidden) || backgroundOk);
     lastPresented = Math.max(lastPresented, turn);
     lastVoiceOnset = lastVoiceFinal = turn;
     cleanReview();
@@ -548,7 +515,7 @@ export function bindVoiceUI(
       !state.session.planner_connected ||
       (withLabels &&
         (!target || !sameSpeechWindow(target, state.session) || (target.token && !planTask))) ||
-      state.hiddenComposer ||
+      (!continuous.allowsBackground() && state.hiddenComposer) ||
       !$("interim").hidden ||
       state.issuing ||
       state.busy ||
@@ -576,9 +543,9 @@ export function bindVoiceUI(
       const current = currentSpeechCard(fresh);
       if (
         revision !== state.speechRevision ||
-        state.hiddenComposer ||
+        (!continuous.allowsBackground() && state.hiddenComposer) ||
         hasLocalDraft() ||
-        ((sharing || automatic) && document.hidden) ||
+        ((sharing || automatic) && !continuous.allowsBackground() && document.hidden) ||
         (automatic && (reviewFirst() || !matchesPlanner(automatic, fresh))) ||
         (sharing?.kind === "continue" && !approvedVoiceWindow(fresh)) ||
         current?.turn !== turn ||
@@ -591,7 +558,7 @@ export function bindVoiceUI(
         $("request").value !== text
       ) {
         voiceScope = null;
-        continuousActive = false;
+        continuous.disarm();
         status(
           target
             ? "The window or request changed. Nothing was sent."
@@ -644,7 +611,7 @@ export function bindVoiceUI(
       if (generation !== state.epoch) return;
       if (next && next.turn_id >= state.session.turn_id) state.session = next;
       voiceScope = null;
-      continuousActive = false;
+      continuous.disarm();
       // Native errors are static diagnostics. Never stringify IPC exceptions.
       status(typeof error === "string" ? error : "Request interrupted. Transcript retained.", true);
     } finally {
@@ -662,7 +629,9 @@ export function bindVoiceUI(
     if (!payload || !acceptsSpeech(payload.phase, payload.turn)) return;
     const { phase, turn, text } = payload;
     if (phase === "resolved" && turn <= lastPresented) return;
-    const visible = !state.hiddenComposer && !state.openingComposer && !document.hidden;
+    const visible =
+      (!state.hiddenComposer && !state.openingComposer && !document.hidden) ||
+      continuous.allowsBackground();
     const incoming = ["onset", "partial", "transcribing", "final"].includes(phase);
     if (phase !== "partial" || turn !== state.session.turn_id) clearInterim();
     // Seal the transcript before awaiting a snapshot. Native Rust has already
@@ -680,7 +649,7 @@ export function bindVoiceUI(
       return;
     if (phase === "error" || phase === "muted") {
       spokenRequest = null;
-      continuousActive = false;
+      continuous.disarm();
     }
     if (phase === "partial" && (!text || next.speech_partial !== text || next.speech_card)) return;
     if (phase === "transcribing" && (hasLocalDraft() || state.planning || state.busy || state.issuing))
@@ -701,7 +670,7 @@ export function bindVoiceUI(
       next.stopping_voice ||
       (next.voice_error && !next.listening && !next.starting_voice)
     ) {
-      continuousActive = false;
+      continuous.disarm();
       restoreVoiceError(phase === "error" ? text : undefined);
       renderStatus();
       controls();
@@ -709,7 +678,7 @@ export function bindVoiceUI(
       return;
     }
     if (hasLocalDraft()) {
-      continuousActive = false;
+      continuous.disarm();
       controls();
       if (hasVoice() && (await shell("mute", turn)) && revision === state.speechRevision)
         status("Keep your draft. Clear it before starting voice.");
@@ -824,7 +793,7 @@ export function bindVoiceUI(
     const displayed = state.session;
     if (muting) {
       spokenRequest = null;
-      continuousActive = false;
+      continuous.disarm();
     }
     const revision = ++state.speechRevision;
     // Assist may already own a newer turn. Never toggle a stopped microphone
@@ -929,7 +898,7 @@ export function bindVoiceUI(
   function revoke() {
     spokenRequest = null;
     voiceScope = null;
-    continuousActive = false;
+    continuous.disarm();
     stoppedThrough = Math.max(stoppedThrough, state.session.turn_id);
     ++state.speechRevision;
     clearInterim();
@@ -966,7 +935,7 @@ export function bindVoiceUI(
     searchDisclosure,
     clearInterim,
     showInterim,
-    maybeResumeContinuous,
+    maybeResumeContinuous: continuous.maybeResume,
     revoke,
     get sharing() {
       return !!voiceScope;

@@ -524,7 +524,7 @@ pub(super) async fn run(
             .as_ref()
             .is_some_and(|p| p.local_scope != Some(agent::Profile::Guide))
             && contextual
-            && !voice_only;
+            && (!voice_only || voice_task);
         let (visual_plan, live_region, waiting) = vision::plan_with_frame(
             &result_rt,
             &event_app,

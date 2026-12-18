@@ -24,13 +24,29 @@ const TOKEN_LIMIT: i32 = 120;
 type Cache<T> = Mutex<Option<Arc<T>>>;
 static WEIGHTS: Cache<Mutex<WhisperContext>> = Mutex::new(None);
 
-// whisper-rs 0.16 stores the language as a raw C string. Pin it once and
-// clone only the immutable defaults, before attaching a per-call callback.
+// whisper-rs 0.16 stores the language as a raw C string. Pin defaults once and
+// clone only immutable parameters before attaching a per-call callback.
+// Focus on fast, accurate English recognition by default; keep multilingual
+// opt-in via SKY_ASR_MULTILINGUAL=1 so swapping engines/languages stays modular.
+static ENGLISH: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some("en"));
+    params
+});
+
 static MULTILINGUAL: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(None);
     params
 });
+
+fn default_params() -> FullParams<'static, 'static> {
+    if std::env::var_os("SKY_ASR_MULTILINGUAL").is_some_and(|v| !v.is_empty() && v != "0") {
+        MULTILINGUAL.clone()
+    } else {
+        ENGLISH.clone()
+    }
+}
 
 fn acquire<T>(
     lock: &Mutex<T>,
@@ -100,7 +116,7 @@ impl Decoder {
         pcm: &[i16],
         current: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Option<String>, &'static str> {
-        self.decode(pcm, current, MULTILINGUAL.clone())
+        self.decode(pcm, current, default_params())
     }
 
     fn decode(
@@ -146,11 +162,11 @@ impl Decoder {
         params.set_suppress_nst(true);
         params.set_max_tokens(TOKEN_LIMIT);
         params.set_n_threads(
-            std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) as i32,
+            std::thread::available_parallelism().map_or(1, |n| n.get().min(6)) as i32,
         );
-        // One encoder position per 20 ms, with a second of slack. Avoid the
-        // full 30-second encoder cost on brief commands without truncating audio.
-        params.set_audio_ctx((pcm.len().div_ceil(FRAME) + 50).max(640) as i32);
+        // One encoder position per 20 ms, with slack. Keep short commands fast
+        // without paying the 12s+ encoder window cost on 1–3 second utterances.
+        params.set_audio_ctx((pcm.len().div_ceil(FRAME) + 32).max(256) as i32);
         // SAFETY: whisper_full_with_state calls this synchronously during
         // encode/decode. The shared, Sync guard lives until after state drops.
         // No pointer is retained, and the callback cannot unwind into C++.
@@ -501,7 +517,7 @@ fn language_trial() {
             .map(i16::from_le_bytes)
             .collect();
         let text = decoder
-            .transcribe(&samples, || true)
+            .decode(&samples, || true, MULTILINGUAL.clone())
             .unwrap()
             .unwrap_or_default();
         let found = (text.to_lowercase().contains(expected)

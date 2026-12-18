@@ -228,28 +228,56 @@ export async function micContinuous(t, fixture) {
   assert.equal(await page.locator("#body").innerText(), "A web browser.");
   await f.eventually(() => state.listening && f.audio.starts.length === 3);
 
+  // In-window assist yielding the composer to Chrome still auto-rearms and accepts
+  // the next spoken turn without stealing focus or requiring another mic click.
+  await f.speak("Open the first video.", true);
+  await f.deliver(2, {
+    automatic: "window",
+    plan: { kind: "window_action", tool: { operation: "wider" } },
+    action_label: "Press video link",
+    more_steps: false,
+  });
+  await f.eventually(() => f.starts.length === 1);
+  const assistToken = f.starts[0].token;
+  await f.notify("symbol:yielded", assistToken);
+  await f.complete(f.starts[0]);
+  await f.eventually(() => state.listening && f.audio.starts.length === 4);
+  const bgTurn = ++state.turn_id;
+  await f.notify("handsfree:update", { phase: "onset", turn: bgTurn });
+  finalCard(state, "Pause it.");
+  await f.notify("handsfree:update", { phase: "resolved", turn: bgTurn });
+  await f.eventually(() => f.plans.length === 4);
+  await f.deliver(3, { plan: { kind: "answer", text: "Paused." } });
+  await f.eventually(() => state.listening && f.audio.starts.length === 5);
+
+  // Preference persists in localStorage.
+  assert.equal(await page.evaluate(() => localStorage.getItem("skydive.continuous-voice.v1")), "1");
+
+  // Reopen the composer before testing explicit Mute, Stop and Typing controls.
+  await f.notify("symbol:open", "type");
+
   // Mute disarms continuous mode cleanly.
   await page.locator("#mic").click();
   await f.eventually(() => !state.listening);
-  assert.equal(f.audio.starts.length, 3);
+  assert.equal(f.audio.starts.length, 5);
 
   // Re-arming once resumes continuous mode, and Stop disarms it immediately.
   await page.locator("#mic").click();
-  await f.eventually(() => state.listening && f.audio.starts.length === 4);
+  await f.eventually(() => state.listening && f.audio.starts.length === 6);
   await page.locator("#stop").click();
   await f.stopped();
   await f.eventually(() => !state.listening);
-  assert.equal(f.audio.starts.length, 4);
+  assert.equal(f.audio.starts.length, 6);
 
   // Typing disarms continuous mode and never restarts the microphone after a typed reply.
   await page.locator("#mic").click();
-  await f.eventually(() => state.listening && f.audio.starts.length === 5);
+  await f.eventually(() => state.listening && f.audio.starts.length === 7);
   await page.locator("#request").fill("Check status.");
   await f.eventually(() => !state.listening);
   await page.locator("#request").press("Enter");
-  await f.eventually(() => f.plans.length === 3);
-  await f.deliver(2, { plan: { kind: "answer", text: "All clear." } });
+  await f.eventually(() => f.plans.length === 5);
+  await f.deliver(4, { plan: { kind: "answer", text: "All clear." } });
   assert.equal(await page.locator("#body").innerText(), "All clear.");
   assert.equal(state.listening, false);
-  assert.equal(f.audio.starts.length, 5);
+  assert.equal(f.audio.starts.length, 7);
 }

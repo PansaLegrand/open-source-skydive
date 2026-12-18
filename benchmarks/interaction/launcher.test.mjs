@@ -19,7 +19,7 @@ import { setTimeout as wait } from "node:timers/promises";
 const assets = new Set([
   "/launcher.html", "/launcher.css", "/launcher.js", "/align.js", "/speech-output.js",
   "/pi-bridge.js", "/pi-worker.js", "/assist-panel.js", "/live-panel.js",
-  "/voice-ui.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
+  "/voice-ui.js", "/voice-continuous.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
   "/answer-review.js", "/editor-recovery.js", "/search-review.js", "/access-checks.js",
 ]);
 let browser;

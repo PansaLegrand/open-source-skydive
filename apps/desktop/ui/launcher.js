@@ -60,6 +60,7 @@ const state = {
   assisting: false,
   hasSymbol: false,
   hiddenComposer: true,
+  yieldedByAssist: false,
   openingComposer: false,
   speechRevision: 0,
   typedDraft: false,
@@ -141,6 +142,7 @@ async function shell(action, expectedTurn = state.session.turn_id) {
     await invoke("shell_action", { action: requested, expectedTurn });
     if (action === "collapse") {
       state.hiddenComposer = true;
+      state.yieldedByAssist = false;
       ++state.speechRevision;
       voice.hideActivity();
     }
@@ -155,6 +157,7 @@ async function shell(action, expectedTurn = state.session.turn_id) {
 
 async function showComposer(kind) {
   state.hiddenComposer = false;
+  state.yieldedByAssist = false;
   state.openingComposer = true;
   // A sleeping WebView may have missed every intermediate speech event.
   // Only a user opening the symbol may move focus to the composer.
@@ -588,6 +591,7 @@ async function stopAll(
   if (assist.cancelAssist()) message = "Stopped. Inspect the window for any change already issued.";
   const id = ++state.epoch;
   state.planning = false;
+  state.yieldedByAssist = false;
   activity.clear();
   cleanReview();
   clearImage();
@@ -874,6 +878,7 @@ async function init() {
       if (state.livePhase !== "idle") finishLive("Live sharing stopped.");
       const id = ++state.epoch;
       state.planning = false;
+      state.yieldedByAssist = false;
       cleanReview();
       clearImage();
       resize();
