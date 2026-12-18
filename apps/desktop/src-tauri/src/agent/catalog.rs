@@ -15,6 +15,7 @@ pub enum Profile {
     Source,
     Guide,
     Vision,
+    VisualTask,
     Launch,
     Progress,
     Checked,
@@ -87,7 +88,9 @@ impl Menu {
         } else {
             grant
         };
-        if self.profile != expected || (expected != grant && grant != Profile::Task) {
+        if self.profile != expected
+            || (expected != grant && !matches!(grant, Profile::Task | Profile::VisualTask))
+        {
             return Err(BAD);
         }
         let data = catalog();
@@ -133,7 +136,11 @@ impl Menu {
             }
     }
     pub(super) fn matches_data(&self, image: bool, links: bool) -> bool {
-        image == (self.profile == Profile::Vision) && links == (self.profile == Profile::Links)
+        image == matches!(self.profile, Profile::Vision | Profile::VisualTask)
+            && links == (self.profile == Profile::Links)
+    }
+    pub(super) fn allows_visual_actions(&self) -> bool {
+        self.profile == Profile::VisualTask
     }
     pub(super) fn tool_instructions(&self) -> String {
         let c = catalog();
@@ -281,11 +288,23 @@ mod tests {
                 Profile::Vision,
                 &["answer", "guide_element", "guide_region", "clarify"],
             ),
+            (
+                Profile::VisualTask,
+                &[
+                    "answer",
+                    "guide_element",
+                    "guide_region",
+                    "clarify",
+                    "window_action",
+                    "window_step",
+                ],
+            ),
             (Profile::Links, &["answer", "follow_link"]),
         ] {
             let mut menu = Menu::reference(profile);
             assert_eq!(menu.decisions, allowed);
-            menu.verify(profile, 0, false, false, false).unwrap();
+            let can_step = profile == Profile::VisualTask;
+            menu.verify(profile, 0, false, false, can_step).unwrap();
             assert!(!menu.contains(&Plan::OpenApp {
                 app: "Pages".into()
             }));
@@ -299,6 +318,9 @@ mod tests {
                 "send_mail",
                 "delete",
             ] {
+                if profile == Profile::VisualTask && injected == "window_action" {
+                    continue;
+                }
                 menu.decisions.push(injected.into());
                 assert!(menu.verify(profile, 0, false, true, true).is_err());
                 menu.decisions.pop();

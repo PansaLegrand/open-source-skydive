@@ -426,6 +426,7 @@ mod tests {
         for profile in [
             Profile::Task,
             Profile::Vision,
+            Profile::VisualTask,
             Profile::Guide,
             Profile::Text,
             Profile::Progress,
@@ -447,6 +448,15 @@ mod tests {
                 }
             }
         }
+        let visual_task_tools = Menu::reference(Profile::VisualTask)
+            .offered(Some(&crate::agent::tests::checkbox()))
+            .unwrap();
+        assert!(visual_task_tools
+            .iter()
+            .any(|t| t["name"] == "window_action"));
+        assert!(!visual_task_tools
+            .iter()
+            .any(|t| matches!(t["name"].as_str(), Some("open_app" | "move_files"))));
         assert!(bind("window_step", r#"{"tool":{"operation":"wider"}}"#).is_ok());
         for raw in [
             r#"{"kind":"open_app","app":"Other"}"#,

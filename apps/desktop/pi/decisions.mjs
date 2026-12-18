@@ -4,7 +4,7 @@ import catalog from "./catalog.json" with { type: "json" };
 // User language never selects a profile. It is interpreted by the model.
 export function decisionsFor({ scope, canInspect, canStep }, checks, receipt) {
   const profile = checks.length ? "checked" : receipt != null && scope !== "launch" ? "progress" : scope;
-  if ((profile !== scope && scope !== "task") || !Object.hasOwn(catalog.profiles, profile))
+  if ((profile !== scope && !["task", "visual_task"].includes(scope)) || !Object.hasOwn(catalog.profiles, profile))
     throw Error("Unexpected planning scope");
   const decisions = catalog.profiles[profile].decisions.filter((name) => {
     if (name === "inspect_control") return canInspect && checks.length < 3;

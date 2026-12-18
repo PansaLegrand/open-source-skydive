@@ -190,6 +190,16 @@ pub fn validate_with_context(
     context: Option<&DesktopContext>,
     has_image: bool,
 ) -> Answer<Plan> {
+    validate_scoped(plan, observation, context, has_image, false)
+}
+
+pub(super) fn validate_scoped(
+    plan: Plan,
+    observation: Option<&WindowObservation>,
+    context: Option<&DesktopContext>,
+    has_image: bool,
+    allow_visual_actions: bool,
+) -> Answer<Plan> {
     if let Some(page) = context.and_then(|c| c.browser.as_ref()) {
         if has_image || !matches!(plan, Plan::FollowLink { .. } | Plan::Answer { .. }) {
             return Err("This tab permits only a scoped link proposal or an answer.");
@@ -353,12 +363,15 @@ pub fn validate_with_context(
             Plan::InspectControl { element_id }
         }
         Plan::WindowStep { tool } => {
-            if has_image
+            if (has_image && !allow_visual_actions)
                 || tool.width_app().is_some()
                 || observation.is_none()
                 || matches!(
                     tool,
-                    WindowTool::Undo | WindowTool::UndoResize | WindowTool::EditText { .. }
+                    WindowTool::Undo
+                        | WindowTool::UndoResize
+                        | WindowTool::EditText { .. }
+                        | WindowTool::RequestSearchScope { .. }
                 )
             {
                 return Err("A sequence requires a selected window and distinct supported steps.");
@@ -384,7 +397,18 @@ pub fn validate_with_context(
             }
         }
         Plan::WindowAction { mut tool } => {
-            if has_image {
+            if has_image
+                && (!allow_visual_actions
+                    || tool.width_app().is_some()
+                    || observation.is_none()
+                    || matches!(
+                        tool,
+                        WindowTool::Undo
+                            | WindowTool::UndoResize
+                            | WindowTool::EditText { .. }
+                            | WindowTool::RequestSearchScope { .. }
+                    ))
+            {
                 return Err("Images cannot authorize window actions.");
             }
             if let WindowTool::Wider { app: Some(name) }
@@ -509,4 +533,58 @@ pub fn validate_with_context(
         }
     };
     Ok(validated)
+}
+
+#[cfg(test)]
+mod visual_task_tests {
+    use super::*;
+
+    #[test]
+    fn visual_task_allows_bounded_in_window_actions_while_uploaded_vision_stays_read_only() {
+        let obs = crate::agent::tests::checkbox();
+        let click = Plan::WindowAction {
+            tool: WindowTool::ClickPoint {
+                x: 420,
+                y: 310,
+                double_click: false,
+            },
+        };
+        let step = Plan::WindowStep {
+            tool: WindowTool::TypeText {
+                text: "hello".into(),
+                submit: true,
+            },
+        };
+        // Read-only vision (uploaded or unapproved) strictly rejects actions.
+        assert!(validate_scoped(click.clone(), Some(&obs), None, true, false).is_err());
+        assert!(validate_scoped(step.clone(), Some(&obs), None, true, false).is_err());
+
+        // Scoped live VisualTask permits bounded in-window actions/steps.
+        assert!(validate_scoped(click, Some(&obs), None, true, true).is_ok());
+        assert!(validate_scoped(step, Some(&obs), None, true, true).is_ok());
+
+        // Even VisualTask refuses scope expansion, app launches, undo, or file moves.
+        for blocked in [
+            Plan::OpenApp {
+                app: "Safari".into(),
+            },
+            Plan::MoveFiles {
+                folder: Some("Archive".into()),
+                count: Some(1),
+            },
+            Plan::WindowAction {
+                tool: WindowTool::Undo,
+            },
+            Plan::WindowAction {
+                tool: WindowTool::Wider {
+                    app: Some("Safari".into()),
+                },
+            },
+        ] {
+            assert!(
+                validate_scoped(blocked, Some(&obs), None, true, true).is_err(),
+                "VisualTask must block scope expansion"
+            );
+        }
+    }
 }

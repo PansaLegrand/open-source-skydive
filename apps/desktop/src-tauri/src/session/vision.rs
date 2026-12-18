@@ -168,19 +168,27 @@ pub(super) fn local_offer(obs: &WindowObservation, scope: agent::Profile) -> boo
     native::grounding::needed(obs)
 }
 
-pub(super) async fn guide(
+pub(super) async fn plan_with_frame(
     rt: &Runtime,
     app: &AppHandle,
     id: u64,
     cfg: &Settings,
     task: &str,
     obs: &WindowObservation,
-) -> Answer<(Plan, Option<Region>)> {
+    action_allowed: bool,
+) -> Answer<(Plan, Option<Region>, Option<pi::Paused>)> {
     let capture = Capture::take(rt, id, obs.clone()).await?;
     capture.checked(obs)?;
     let grant = &capture;
-    let (proposal, _, _) = pi::Bridge::new(rt, app, id)
-        .scoped(agent::Profile::Vision)
+    let use_visual_task = action_allowed && cfg!(target_os = "macos");
+    let profile = if use_visual_task {
+        agent::Profile::VisualTask
+    } else {
+        agent::Profile::Vision
+    };
+    let (proposal, _, waiting) = pi::Bridge::new(rt, app, id)
+        .scoped(profile)
+        .with_steps(use_visual_task)
         .run(
             task,
             false,
@@ -207,6 +215,28 @@ pub(super) async fn guide(
         .await?;
     if !lock_session(rt).current(id) {
         return Err(CHANGED);
+    }
+    if matches!(
+        &proposal,
+        Plan::WindowAction { .. } | Plan::WindowStep { .. }
+    ) {
+        if !use_visual_task {
+            return Err(CHANGED);
+        }
+        // Recheck that the live window has not moved, resized, or changed title
+        // since the frame was captured before arming any visual-grounded action.
+        tauri::async_runtime::spawn_blocking(move || {
+            let fresh = Desktop.snapshot(capture.scope, id)?;
+            fresh.check_disclosure()?;
+            focus::check_identity(&capture.observed.window, &fresh.window)?;
+            if fresh.window.bounds != capture.observed.window.bounds {
+                return Err(CHANGED);
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| CHANGED)??;
+        return Ok((proposal, None, waiting));
     }
     let crop = match &proposal {
         Plan::GuideRegion { rect, .. } => Some(*rect),
@@ -242,7 +272,7 @@ pub(super) async fn guide(
     })
     .await
     .map_err(|_| CHANGED)??;
-    Ok((proposal, live))
+    Ok((proposal, live, None))
 }
 
 #[cfg(test)]

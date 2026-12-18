@@ -44,6 +44,17 @@
         "clarify"
       ]
     },
+    "visual_task": {
+      "instruction": "Live scoped window observation with both pixels and Accessibility elements. Use visible evidence and the supplied 0..1000 window coordinate system. For questions or read-only guidance, return answer, guide_element, guide_region, or clarify. For explicitly requested actions on this window, prefer semantic IDs (`press`, `toggle`, `select_tab`, `scroll_down`/`scroll_up`) when available, or use `click_point` (x, y in 1..999), `type_text`, or `press_key` when a visible target has no semantic ID. Never claim an effect from a proposal; never act on credentials, payments, or consequential buttons.",
+      "decisions": [
+        "answer",
+        "guide_element",
+        "guide_region",
+        "clarify",
+        "window_action",
+        "window_step"
+      ]
+    },
     "launch": {
       "instruction": "A verified launch has occurred. Use current controls to guide the next step or explain a blocker. Only report what was observed.",
       "decisions": [

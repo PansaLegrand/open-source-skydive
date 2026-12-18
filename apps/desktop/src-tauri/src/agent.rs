@@ -587,15 +587,21 @@ pub async fn plan_with_menu(
     let body = request_body(s, history, &prompt_text, image, &system);
 
     if native_tools {
+        let allow_visual_actions =
+            matches!(visual, Some(Image::Scoped(..))) && menu.allows_visual_actions();
         let schemas = menu.offered(observation)?;
         let plan = functions::desktop(s, body, &schemas, desktop_tools::bind, |name, args| {
             if !schemas.iter().any(|s| s["name"] == name) {
                 return;
             }
             if let Ok((_, p)) = desktop_tools::bind(name, args) {
-                if let Ok(read) =
-                    validate_with_context(p, observation, Some(context), image.is_some())
-                {
+                if let Ok(read) = validate::validate_scoped(
+                    p,
+                    observation,
+                    Some(context),
+                    image.is_some(),
+                    allow_visual_actions,
+                ) {
                     if menu.contains(&read)
                         && matches!(
                             read,
@@ -614,7 +620,13 @@ pub async fn plan_with_menu(
         if !menu.contains(&plan) {
             return Err("Tool outside the current Pi menu.");
         }
-        return validate_with_context(plan, observation, Some(context), image.is_some());
+        return validate::validate_scoped(
+            plan,
+            observation,
+            Some(context),
+            image.is_some(),
+            allow_visual_actions,
+        );
     }
     let mut req = transport(s)?
         .post(url)

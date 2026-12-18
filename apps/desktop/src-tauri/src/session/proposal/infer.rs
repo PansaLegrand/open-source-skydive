@@ -520,8 +520,29 @@ pub(super) async fn run(
     let mut grounded = false;
     if kind == Some(Kind::Frame) {
         let current = obs.as_ref().ok_or("No reviewed window.")?;
-        (plan, region) = vision::guide(&result_rt, &event_app, id, &cfg, &input, current).await?;
-        grounded = true;
+        let action_allowed = approved
+            .as_ref()
+            .is_some_and(|p| p.local_scope != Some(agent::Profile::Guide))
+            && contextual
+            && !voice_only;
+        let (visual_plan, live_region, waiting) = vision::plan_with_frame(
+            &result_rt,
+            &event_app,
+            id,
+            &cfg,
+            &input,
+            current,
+            action_allowed,
+        )
+        .await?;
+        plan = visual_plan;
+        region = live_region;
+        if matches!(plan, Plan::WindowAction { .. } | Plan::WindowStep { .. }) {
+            paused = waiting;
+            grounded = false;
+        } else {
+            grounded = true;
+        }
     }
     if matches!(
         &plan,
