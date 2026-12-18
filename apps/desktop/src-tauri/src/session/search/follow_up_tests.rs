@@ -503,3 +503,156 @@ fn live_follow_up_open_first_video_clicks_top_result_link() {
         "Expected Press on first video ax:vid01, got: {plan:?}"
     );
 }
+
+#[test]
+#[ignore = "Live paid Kie.ai API test for universal TypeText, ClickPoint, and app switching"]
+fn live_universal_primitives_type_click_and_switch_app() {
+    let ctx = agent::DesktopContext {
+        platform: "macos",
+        catalog: launcher::AppCatalog {
+            apps: vec!["Safari".into(), "Notes".into(), "Google Chrome".into()],
+            default_browser: Some("Safari".into()),
+        },
+        ..Default::default()
+    };
+    let notes_obs = WindowObservation {
+        window: WindowInfo {
+            id: 501,
+            pid: 9001,
+            app_name: "Notes".into(),
+            title: "Quick Note".into(),
+            bounds: Rect {
+                x: 100.,
+                y: 80.,
+                width: 900.,
+                height: 600.,
+            },
+            is_focused: true,
+        },
+        revision: 1,
+        captured_at_ms: 100,
+        elements: vec![native::UiElement {
+            id: "ax:body".into(),
+            role: "AXTextArea".into(),
+            label: "Note Body".into(),
+            value: None,
+            bounds: Rect {
+                x: 120.,
+                y: 140.,
+                width: 860.,
+                height: 500.,
+            },
+            enabled: true,
+        }],
+        cursor: None,
+        semantic_available: true,
+    };
+    let canvas_obs = WindowObservation {
+        window: WindowInfo {
+            id: 502,
+            pid: 9002,
+            app_name: "Safari".into(),
+            title: "Interactive Canvas".into(),
+            bounds: Rect {
+                x: 100.,
+                y: 80.,
+                width: 1000.,
+                height: 700.,
+            },
+            is_focused: true,
+        },
+        revision: 1,
+        captured_at_ms: 100,
+        elements: vec![],
+        cursor: None,
+        semantic_available: true,
+    };
+
+    let cfg = Settings::from_env();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // 1. Typing text into a focused control via TypeText (or EditDraft).
+    let type_plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "type meeting agenda and press enter",
+            &[],
+            &ctx,
+            Some(&notes_obs),
+            None,
+            agent::Menu::reference(agent::Profile::Task),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!("live type_text plan: {type_plan:?}");
+    assert!(
+        matches!(
+            type_plan,
+            Plan::WindowAction {
+                tool: agent::WindowTool::TypeText { ref text, submit: true }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::TypeText { ref text, submit: true }
+            } if text.to_ascii_lowercase().contains("meeting agenda")
+        ),
+        "Expected TypeText('meeting agenda', submit: true), got: {type_plan:?}"
+    );
+
+    // 2. Clicking a coordinate on a sparse canvas without semantic IDs.
+    let click_plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "click right in the center of the window",
+            &[],
+            &ctx,
+            Some(&canvas_obs),
+            None,
+            agent::Menu::reference(agent::Profile::Task),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!("live click_point plan: {click_plan:?}");
+    assert!(
+        matches!(
+            click_plan,
+            Plan::WindowAction {
+                tool: agent::WindowTool::ClickPoint {
+                    x,
+                    y,
+                    double_click: false
+                }
+            } | Plan::WindowStep {
+                tool: agent::WindowTool::ClickPoint {
+                    x,
+                    y,
+                    double_click: false
+                }
+            } if (400..=600).contains(&x) && (400..=600).contains(&y)
+        ),
+        "Expected ClickPoint near center (400..=600), got: {click_plan:?}"
+    );
+
+    // 3. Switching from an attached browser window to another installed app.
+    let switch_plan = rt
+        .block_on(agent::plan_with_menu(
+            &cfg,
+            "switch to Notes",
+            &[],
+            &ctx,
+            Some(&canvas_obs),
+            None,
+            agent::Menu::reference(agent::Profile::Task),
+            true,
+            |_| {},
+        ))
+        .unwrap();
+    eprintln!("live switch_app plan: {switch_plan:?}");
+    assert!(
+        matches!(switch_plan, Plan::OpenApp { ref app } if app == "Notes"),
+        "Expected OpenApp('Notes'), got: {switch_plan:?}"
+    );
+}
