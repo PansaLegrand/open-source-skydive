@@ -5,21 +5,21 @@ fn bar(window: &WindowInfo, id: &str, down: bool) -> Result<(crate::Scroll, CfOw
     let root = check_scope(window, true)?;
     let mut hits = Vec::new();
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
-    let complete = walk_elements(window, start, |node, el| {
+    walk_rich_elements(window, start, |node, el| {
         if el.id == id && el.role == "AXScrollBar" {
             if let Some(node) = unsafe { CfOwned::from_retain(node.as_ptr()) } {
                 hits.push((el, node));
             }
         }
     });
-    if !complete || hits.len() != 1 {
+    if hits.len() != 1 {
         return Err(CHANGED);
     }
     let (element, node) = hits.pop().ok_or(CHANGED)?;
     if !inside(window.bounds, element.bounds)
         || !identity(&node, window.pid)
         || text(&node, "AXOrientation").as_deref() != Some("AXVerticalOrientation")
-        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|w| same_node(&root, &w))
+        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_none_or(|w| same_node(&root, &w))
         || !same_node(&root, &check_scope(window, true)?)
     {
         return Err(CHANGED);
@@ -84,14 +84,11 @@ pub(super) fn step(
         ))
     }
     .ok_or(BLOCKED)?;
-    if bar_value(&node) != Some(op.before)
-        || !same_view(
-            window,
-            &crate::find_window(window.id)
-                .filter(|w| w.is_focused)
-                .ok_or(CHANGED)?,
-        )
-    {
+    let mut after_win = crate::find_window(window.id)
+        .filter(|w| w.is_focused)
+        .ok_or(CHANGED)?;
+    fill_missing_title(&mut after_win);
+    if bar_value(&node) != Some(op.before) || !same_view(window, &after_win) {
         return Err(CHANGED);
     }
     guard(current)?;

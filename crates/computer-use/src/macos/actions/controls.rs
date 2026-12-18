@@ -238,6 +238,13 @@ pub(super) fn invoke_element(
     }))
 }
 
+fn near_bounds(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() <= 6.0
+        && (a.y - b.y).abs() <= 6.0
+        && (a.width - b.width).abs() <= 6.0
+        && (a.height - b.height).abs() <= 6.0
+}
+
 fn press_node(
     w: &WindowInfo,
     expected: &UiElement,
@@ -263,18 +270,24 @@ fn press_node(
         }
         if item.id == expected.id {
             id_hits += 1;
-            if item == *expected {
+            if item.role == expected.role
+                && item.label == expected.label
+                && item.enabled == expected.enabled
+                && near_bounds(item.bounds, expected.bounds)
+            {
                 found = unsafe { CfOwned::from_retain(node.as_ptr()) };
             }
         }
     });
     let node = found.ok_or(CHANGED)?;
+    let live_bounds = unsafe { ax_bounds(node.as_ptr()) }.ok_or(CHANGED)?;
     let has_ax_press = supports_action(&node, "AXPress");
     if id_hits != 1
         || (!is_link && overlapping_label_hits != 1)
         || !identity(&node, w.pid)
-        || !inside(w.bounds, expected.bounds)
-        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_some_and(|p| same_node(&p, &root))
+        || !inside(w.bounds, live_bounds)
+        || !near_bounds(live_bounds, expected.bounds)
+        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_none_or(|p| same_node(&p, &root))
         || (!has_ax_press && !is_web_clickable)
         || !same_node(&root, &check_scope(w, true)?)
     {
@@ -300,12 +313,6 @@ pub(crate) fn focus_field(
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
     let mut id_hits = 0usize;
-    let near_bounds = |a: Rect, b: Rect| {
-        (a.x - b.x).abs() <= 6.0
-            && (a.y - b.y).abs() <= 6.0
-            && (a.width - b.width).abs() <= 6.0
-            && (a.height - b.height).abs() <= 6.0
-    };
     walk_rich_elements(w, start, |node, item| {
         if item.id == el.id {
             id_hits += 1;
@@ -370,14 +377,18 @@ pub(crate) fn press_element(
         return Err(BLOCKED);
     }
     let (root, node, expanded, has_ax_press) = press_node(w, el)?;
+    let live_bounds = unsafe { ax_bounds(node.as_ptr()) }.ok_or(CHANGED)?;
     if unsafe { ax_attr(node.as_ptr(), "AXEnabled").and_then(|v| cf_to_bool(v.as_ptr())) }
         != Some(true)
-        || unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds)
+        || !near_bounds(live_bounds, el.bounds)
     {
         return Err(CHANGED);
     }
     let press = cf_str("AXPress").ok_or(BLOCKED)?;
-    if let Some(was_expanded) = expanded {
+    if el.role == "AXDisclosureTriangle" {
+        let Some(was_expanded) = expanded else {
+            return Err(CHANGED);
+        };
         if !has_ax_press {
             return Err(BLOCKED);
         }
@@ -397,10 +408,10 @@ pub(crate) fn press_element(
         ));
     }
 
-    // General AXButton / AXLink / AXMenuItem / AXToolbarButton activation:
-    // prefer semantic AXPress, falling back to a single permit-checked center
-    // click only when AXPress is unsupported on an on-screen web/Electron link
-    // or button, then verify an independent OS state transition.
+    // General AXButton / AXLink / AXMenuButton / AXPopUpButton / AXMenuItem /
+    // AXToolbarButton activation: Chromium exposes `AXExpanded = false` on ordinary
+    // hyperlinks and buttons, so verify any genuine post-press OS transition
+    // (AXExpanded flip, window title, AXWebArea URL, focus, child window, or unmount).
     let before_title = text(&root, "AXTitle");
     let before_url = traverse::active_web_url(&root);
     let before_focus = traverse::focused_element_hash(w.pid);
@@ -420,18 +431,26 @@ pub(crate) fn press_element(
                 "AXLink" | "AXButton" | "AXMenuItem" | "AXMenuBarItem" | "AXToolbarButton"
             )
         {
-            keyboard::click_center(w, el.bounds, active)?;
+            keyboard::click_center(w, live_bounds, active)?;
         } else if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {
             return Ok(None);
         }
     } else {
-        keyboard::click_center(w, el.bounds, active)?;
+        keyboard::click_center(w, live_bounds, active)?;
     }
 
-    let deadline = Instant::now() + Duration::from_millis(2500);
+    let deadline = Instant::now() + Duration::from_millis(5000);
     while Instant::now() < deadline {
         if !active() {
             return Ok(None);
+        }
+        if let Some(was_expanded) = expanded {
+            let now_expanded = unsafe {
+                ax_attr(node.as_ptr(), "AXExpanded").and_then(|v| cf_to_bool(v.as_ptr()))
+            };
+            if now_expanded == Some(!was_expanded) {
+                return Ok(Some(1));
+            }
         }
         // Check directly on our retained live AXWindow and pressed AXUIElement
         // first—do not gate readback on re-matching CGWindowList title, which
@@ -445,7 +464,7 @@ pub(crate) fn press_element(
         if before_focus.is_some() && traverse::focused_element_hash(w.pid) != before_focus {
             return Ok(Some(1));
         }
-        if unsafe { ax_bounds(node.as_ptr()) } != Some(el.bounds) {
+        if !unsafe { ax_bounds(node.as_ptr()) }.is_some_and(|b| near_bounds(b, live_bounds)) {
             return Ok(Some(1));
         }
         let now_windows = list_windows(std::process::id());

@@ -71,6 +71,7 @@ async fn live_adaptive_decisions() {
             snapshot: snap,
             receipts: &[],
             prior: &[],
+            earlier_summary: None,
         };
         let start = Instant::now();
         let result = if snap.state == Status::Verified {
@@ -148,6 +149,7 @@ fn a_model_cannot_mark_work_complete_or_continue_with_missing_evidence() {
             snapshot: &snap,
             receipts: &[],
             prior: &[],
+            earlier_summary: None,
         };
         assert!(view.synthetic("continue_task", 1).is_err());
         assert_eq!(

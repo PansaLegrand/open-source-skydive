@@ -108,6 +108,30 @@ pub struct WindowInfo {
     pub is_focused: bool,
 }
 
+pub fn chrome_base_title(s: &str) -> &str {
+    s.find(" - Google Chrome")
+        .or_else(|| s.find(" – Google Chrome"))
+        .map_or(s, |idx| &s[..idx])
+}
+
+impl WindowInfo {
+    /// Compare two observations of the same window, normalizing Google Chrome's
+    /// `AXTitle` profile suffix (`" - Google Chrome - <Profile>"`) against
+    /// CoreGraphics' `kCGWindowName` when Screen Recording is active.
+    pub fn same_surface(&self, other: &Self) -> bool {
+        let title_ok = self.title == other.title
+            || (self.app_name == "Google Chrome"
+                && other.app_name == "Google Chrome"
+                && chrome_base_title(&self.title) == chrome_base_title(&other.title));
+        self.id == other.id
+            && self.pid == other.pid
+            && self.app_name == other.app_name
+            && self.is_focused == other.is_focused
+            && self.bounds == other.bounds
+            && title_ok
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct UiElement {
     pub id: String,

@@ -49,7 +49,10 @@ pub(crate) fn focus_review(
     id: &str,
 ) -> Result<UiElement, &'static str> {
     snapshot.check_disclosure()?;
-    if !snapshot.window.is_focused || &snapshot.window != w || !snapshot.semantic_available {
+    if !snapshot.window.is_focused
+        || !snapshot.window.same_surface(w)
+        || !snapshot.semantic_available
+    {
         return Err(FIELD_CHANGED);
     }
     let mut candidates = snapshot.elements.iter().filter(|e| e.id == id);

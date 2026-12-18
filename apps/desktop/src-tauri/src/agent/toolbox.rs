@@ -117,6 +117,7 @@ pub struct View<'a> {
     pub snapshot: &'a Snapshot,
     pub receipts: &'a [Value],
     pub prior: &'a [Value],
+    pub earlier_summary: Option<&'a Value>,
 }
 impl View<'_> {
     fn target(&self) -> String {
@@ -130,8 +131,19 @@ impl View<'_> {
         }
     }
     fn prompt(&self) -> String {
-        json!({"user_request":self.task,"authorized_scope":self.scope,"tool_results":self.receipts,"completed_scopes":self.prior,
-            "observed":self.snapshot.facts,"state":self.snapshot.state,"current_target":self.target()}).to_string()
+        let mut payload = json!({
+            "user_request": self.task,
+            "authorized_scope": self.scope,
+            "tool_results": self.receipts,
+            "completed_scopes": self.prior,
+            "observed": self.snapshot.facts,
+            "state": self.snapshot.state,
+            "current_target": self.target(),
+        });
+        if let Some(summary) = self.earlier_summary {
+            payload["earlier_tool_results_summary"] = summary.clone();
+        }
+        payload.to_string()
     }
     fn bind(&self, name: &str, raw: &str) -> Answer<(Value, Choice)> {
         if name == "answer" {
@@ -233,6 +245,7 @@ mod tests {
             snapshot: &snap,
             receipts: &[],
             prior: &[],
+            earlier_summary: None,
         };
         let tools = view.offer().unwrap();
         assert_eq!(tools.len(), 4);

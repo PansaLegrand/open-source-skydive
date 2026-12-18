@@ -422,7 +422,7 @@ pub(super) fn active_web_url(root: &CfOwned) -> Option<String> {
     queue.push_back((unsafe { CfOwned::from_retain(root.as_ptr()) }?, 0usize));
     let mut nodes = 0usize;
     while let Some((node, depth)) = queue.pop_front() {
-        if nodes >= 256 || depth > 24 || started.elapsed() > Duration::from_millis(120) {
+        if nodes >= 1200 || depth > 28 || started.elapsed() > Duration::from_millis(220) {
             break;
         }
         nodes += 1;
@@ -441,7 +441,13 @@ pub(super) fn active_web_url(root: &CfOwned) -> Option<String> {
         }
         if matches!(
             role.as_str(),
-            "AXToolbar" | "AXTabGroup" | "AXTextField" | "AXButton" | "AXStaticText" | "AXLink"
+            "AXToolbar"
+                | "AXTabGroup"
+                | "AXMenuBar"
+                | "AXTextField"
+                | "AXButton"
+                | "AXStaticText"
+                | "AXLink"
         ) {
             continue;
         }
@@ -451,11 +457,19 @@ pub(super) fn active_web_url(root: &CfOwned) -> Option<String> {
         if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
             continue;
         }
-        let count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(32);
+        let count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(64);
         for i in 0..count {
             let ptr = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), i) };
             if let Some(child) = unsafe { CfOwned::from_retain(ptr) } {
-                queue.push_back((child, depth + 1));
+                let child_role = unsafe { ax_string(child.as_ptr(), "AXRole") }.unwrap_or_default();
+                if matches!(
+                    child_role.as_str(),
+                    "AXWebArea" | "AXScrollArea" | "AXSplitGroup"
+                ) {
+                    queue.push_front((child, depth + 1));
+                } else {
+                    queue.push_back((child, depth + 1));
+                }
             }
         }
     }

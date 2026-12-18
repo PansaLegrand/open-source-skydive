@@ -194,12 +194,17 @@ fn deterministic_25_step_stateful_loop_and_safety_controls() {
         let p = task.prompt();
         if i + 1 == 20 {
             prompt_len_at_20 = p.len();
-            assert!(!p.contains("earlier steps omitted"));
+            assert!(!p.contains("EARLIER_VERIFIED_STEPS_SUMMARY:"));
         } else if i + 1 == 25 {
             prompt_len_at_25 = p.len();
             assert!(p.contains("showing latest 20 of 25 completed steps"));
-            assert!(!p.contains("Verified Click Checklist."));
-            assert!(p.contains("Verified Click Mark Ready for Review."));
+            let (recent, rest) = p
+                .split_once("\nEARLIER_VERIFIED_STEPS_SUMMARY: ")
+                .expect("compressed summary must appear past step 20");
+            assert!(!recent.contains("Verified Click Checklist."));
+            assert!(rest.contains("5 earlier verified steps"));
+            assert!(rest.contains("Verified Click Checklist."));
+            assert!(recent.contains("Verified Click Mark Ready for Review."));
         }
     }
     // Rolling 20-entry window keeps prompt size bounded past step 20.

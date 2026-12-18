@@ -15,9 +15,8 @@ impl skydive_controller::ActionPolicy for SimulatedResize {
     }
 }
 
-// Rolling history window sent to the planner so long tasks stay within LLM
-// context limits without capping the total number of verified steps.
-// TODO: Replace rolling window with structured LLM history compression.
+// Structured history window sent to the planner so long tasks stay within LLM
+// context limits without capping verified steps or losing earlier step receipts.
 pub(crate) const ROLLING_WINDOW: usize = 20;
 const STALE: &str = "The task changed or expired. Review the current window and ask again.";
 const BLOCKED: &str = "This step exceeds the approved window task. No further action ran.";
@@ -29,6 +28,7 @@ pub(crate) struct Task {
     prior_results: Vec<serde_json::Value>,
     last_effect: Option<Instant>,
     total_verified: usize,
+    compressed_steps: compression::CompressedSteps,
     verified: Vec<(WindowTool, String)>,
     // Native evidence only. A model never supplies a scroll position.
     scroll: Option<Box<(WindowInfo, native::Scroll)>>,
@@ -67,6 +67,7 @@ impl Task {
             prior_results: vec![],
             last_effect: None,
             total_verified: 0,
+            compressed_steps: Default::default(),
             verified: vec![],
             scroll: None,
             missed: 0,
@@ -177,7 +178,7 @@ impl Task {
         .await
         .map_err(|_| STALE)??;
         let s = lock_session(rt);
-        if !s.current(id) || s.scope() != Some(scope) || expected != &fresh {
+        if !s.current(id) || s.scope() != Some(scope) || !expected.same_surface(&fresh) {
             return Err(STALE);
         }
         self.check_window(&fresh, &caps)?;
@@ -196,13 +197,18 @@ impl Task {
         };
         let window_note = if self.total_verified > self.verified.len() {
             format!(
-                " (showing latest {} of {} completed steps; earlier steps omitted)",
+                " (showing latest {} of {} completed steps; earlier steps compressed below)",
                 self.verified.len(),
                 self.total_verified
             )
         } else {
             String::new()
         };
+        let earlier = self
+            .compressed_steps
+            .summary()
+            .map(|s| format!("\nEARLIER_VERIFIED_STEPS_SUMMARY: {s}"))
+            .unwrap_or_default();
         let prior = if self.prior_results.is_empty() {
             String::new()
         } else {
@@ -213,14 +219,14 @@ impl Task {
             .as_deref()
             .map(|m| format!("\nPrior attempt notice: {m}"))
             .unwrap_or_default();
-        format!("VERIFIED_STEPS{window_note} {}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
+        format!("VERIFIED_STEPS{window_note} {}{earlier}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
     }
     pub(super) fn push_verified(&mut self, tool: WindowTool, message: String) {
         self.total_verified += 1;
         self.verified.push((tool, message));
-        if self.verified.len() > ROLLING_WINDOW {
-            let excess = self.verified.len() - ROLLING_WINDOW;
-            self.verified.drain(0..excess);
+        while self.verified.len() > ROLLING_WINDOW {
+            let (old_tool, old_msg) = self.verified.remove(0);
+            self.compressed_steps.record(&old_tool, &old_msg);
         }
     }
     /// Update the tracked window metadata after a verified in-window navigation
@@ -685,8 +691,13 @@ mod tests {
         assert_eq!(next.verified.len(), ROLLING_WINDOW);
         let prompt = next.prompt();
         assert!(prompt.contains("latest 20 of 27 completed steps"));
-        assert!(!prompt.contains("Details verified"));
-        assert!(prompt.contains("Tab 26 selected"));
+        let (recent, earlier) = prompt
+            .split_once("\nEARLIER_VERIFIED_STEPS_SUMMARY: ")
+            .expect("compressed summary must appear past step 20");
+        assert!(!recent.contains("Details verified"));
+        assert!(earlier.contains("7 earlier verified steps"));
+        assert!(earlier.contains("Details verified"));
+        assert!(recent.contains("Tab 26 selected"));
         let last = WindowTool::SelectTab {
             element_id: "tab-27".into(),
         };

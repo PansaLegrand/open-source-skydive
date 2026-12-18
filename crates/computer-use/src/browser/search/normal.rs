@@ -510,6 +510,8 @@ pub fn verify_ax_search_for_pid(target_pid: u32, query: &str) -> Result<usize> {
     }
     let query_lower = query.to_ascii_lowercase();
     let submit_start = Instant::now();
+    let mut results_win = None;
+    let mut initial_links = 0usize;
     while submit_start.elapsed() < Duration::from_secs(8) {
         if let Some(w) = find_pid_win() {
             if let Ok(snap) = observe_window(w.id, 1) {
@@ -526,11 +528,53 @@ pub fn verify_ax_search_for_pid(target_pid: u32, query: &str) -> Result<usize> {
                     .filter(|e| e.enabled && e.role == "AXLink" && !e.label.trim().is_empty())
                     .count();
                 if (title_has_query || title_changed) && links >= 2 {
-                    return Ok(links);
+                    results_win = Some(snap.window);
+                    initial_links = links;
+                    break;
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    Err(UNKNOWN)
+    let res_win = results_win.ok_or("stage1_results_unverified")?;
+
+    // Stage 2: Scroll down via session-tap `page_down` so off-fold results enter view.
+    let pgdn = KeyPress {
+        key: "page_down".into(),
+        modifiers: vec![],
+    };
+    let scroll_target = find_pid_win()
+        .filter(|f| f.id == res_win.id && f.pid == res_win.pid)
+        .ok_or(UNFOCUSED)?;
+    if press_key(&scroll_target, &pgdn, &active)? != Some(1) {
+        return Err("stage2_press_key_failed");
+    }
+
+    // Stage 3: Locate the newly revealed off-fold Red Bull result link, validate it
+    // through `press::read` (`Desktop.snapshot` + `WindowInfo::same_surface`), and
+    // activate it via `press_element` against SPA `pushState` + delayed title update.
+    let scroll_start = Instant::now();
+    let mut target_link = None;
+    while scroll_start.elapsed() < Duration::from_secs(5) {
+        if let Some(w) = find_pid_win().filter(|f| f.id == res_win.id && f.pid == res_win.pid) {
+            if let Ok(snap) = observe_window(w.id, 2) {
+                if let Some(el) = snap.elements.iter().find(|e| {
+                    e.enabled
+                        && e.role == "AXLink"
+                        && e.label.to_ascii_lowercase().contains("red bull")
+                }) {
+                    target_link = Some((snap.window, el.clone()));
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    let (mut link_win, raw_link) = target_link.ok_or("stage2_scroll_did_not_reveal_link")?;
+    crate::macos::fill_missing_title(&mut link_win);
+    let checked_link = crate::press::read(&link_win, &raw_link.id)?;
+    if press_element(&link_win, &checked_link, &active)? != Some(1) {
+        return Err("stage3_press_element_unverified");
+    }
+    Ok(initial_links + 1)
 }

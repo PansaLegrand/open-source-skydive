@@ -141,6 +141,7 @@ struct StoppedEvent {
     reason: StopReason,
 }
 
+mod compression;
 mod guide;
 mod monitor;
 mod panel;
@@ -337,10 +338,7 @@ impl Session {
             role: "assistant".into(),
             content: assistant_summary.chars().take(500).collect(),
         });
-        if self.history.len() > MAX_HISTORY_MESSAGES {
-            let excess = self.history.len() - MAX_HISTORY_MESSAGES;
-            self.history.drain(0..excess);
-        }
+        compression::compact_turns(&mut self.history, MAX_HISTORY_MESSAGES);
     }
 
     fn record_tool_result(&mut self, turn: u64, result: &Answer<String>) {

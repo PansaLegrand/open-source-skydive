@@ -7,8 +7,7 @@ use agent::{
 };
 use serde_json::{json, Value};
 
-// Rolling window of recent tool receipts sent to the planner (no hard step cap).
-// TODO: Replace rolling window with structured LLM conversation compression.
+// Verbatim tail of recent tool receipts sent alongside compressed earlier receipts.
 const ROLLING_WINDOW: usize = 20;
 const MAX_RECOVERABLE_ERRORS: u8 = 2;
 const INVALID: &str = "Invalid or expired tool receipt. Execution stopped.";
@@ -104,12 +103,15 @@ pub(in crate::session) async fn drive(
             });
         }
         let recent_start = receipts.len().saturating_sub(ROLLING_WINDOW);
+        let earlier_digest =
+            crate::session::compression::summarize_json_receipts(&receipts[..recent_start]);
         let view = ModelView {
             task,
             scope: &scope,
             snapshot: &snapshot,
             receipts: &receipts[recent_start..],
             prior: &prior,
+            earlier_summary: earlier_digest.as_ref(),
         };
         let f = match decide(device, planner, view).await {
             Ok(chosen) => chosen,
@@ -334,6 +336,7 @@ pub(in crate::session) async fn explain(
         snapshot: &observation,
         receipts: &[],
         prior: &[],
+        earlier_summary: None,
     };
     match view.decide(cfg).await?.operation {
         Choice::Answer(text) => Ok(text),

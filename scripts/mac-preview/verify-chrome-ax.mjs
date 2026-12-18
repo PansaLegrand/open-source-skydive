@@ -63,12 +63,23 @@ function buildYoutubeScaleSpaHtml() {
         e.preventDefault();
         const q = fresh.value.trim();
         if (!q) return;
+        fresh.blur();
+        history.pushState({}, "", "/results?search_query=" + encodeURIComponent(q));
         document.title = "(5) " + q + " - YouTube";
+        document.getElementById("feed").style.display = "block";
         document.getElementById("feed").innerHTML = [
-          '<h2><a href="#res-1">' + q + ' Boxing Championship Highlights</a></h2>',
-          '<h2><a href="#res-2">Red Bull Extreme ' + q + ' Compilation</a></h2>',
-          '<h2><a href="#res-3">Live ' + q + ' Daily Recap</a></h2>'
+          '<h2 style="margin:24px 0"><a href="#res-1">' + q + ' Boxing Championship Highlights</a></h2>',
+          '<h2 style="margin:24px 0"><a href="#res-2">Live ' + q + ' Daily Recap</a></h2>',
+          '<div style="height:820px;background:#fafafa;padding:16px">Featured shelf (scroll down for more results)</div>',
+          '<h2 style="margin:24px 0"><a id="redbull-link" href="/watch?v=redbull123">Red Bull Extreme ' + q + ' Compilation</a></h2>'
         ].join("");
+        document.getElementById("redbull-link").addEventListener("click", (ce) => {
+          ce.preventDefault();
+          history.pushState({}, "", "/watch?v=redbull123");
+          setTimeout(() => {
+            document.title = "Red Bull Extreme " + q + " Compilation - YouTube";
+          }, 1100);
+        });
       });
     }, 120);
   </script>
