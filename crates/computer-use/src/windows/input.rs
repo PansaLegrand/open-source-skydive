@@ -240,9 +240,7 @@ pub(crate) fn press_key(
         return Err(STOPPED);
     }
     std::thread::sleep(Duration::from_millis(24));
-    if active() {
-        let _ = send_batch(&up);
-    } else {
+    if !active() || !send_batch(&up) {
         send_release_unconditional(&up);
         return Ok(None);
     }
@@ -277,9 +275,7 @@ pub(crate) fn type_text(
                 return Ok(None);
             }
             std::thread::sleep(Duration::from_millis(16));
-            if active() {
-                let _ = send_batch(&up);
-            } else {
+            if !active() || !send_batch(&up) {
                 send_release_unconditional(&up);
                 return Ok(None);
             }
@@ -307,9 +303,7 @@ pub(crate) fn type_text(
             return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(24));
-        if active() {
-            let _ = send_batch(&up);
-        } else {
+        if !active() || !send_batch(&up) {
             send_release_unconditional(&up);
             return Ok(None);
         }
@@ -358,13 +352,11 @@ fn post_mouse_button(dx: i32, dy: i32, right: bool, active: &impl Fn() -> bool) 
         return Err(STOPPED);
     }
     std::thread::sleep(Duration::from_millis(24));
-    if active() {
-        let _ = send_batch(&up);
-        Ok(true)
-    } else {
+    if !active() || !send_batch(&up) {
         send_release_unconditional(&up);
-        Ok(false)
+        return Ok(false);
     }
+    Ok(true)
 }
 
 pub(crate) fn click_point(
@@ -474,6 +466,9 @@ pub(crate) fn drag_point(
             completed = false;
             break;
         }
+        if dx == last_dx && dy == last_dy {
+            continue;
+        }
         let move_ev = [INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
@@ -508,9 +503,7 @@ pub(crate) fn drag_point(
             },
         },
     }];
-    if completed && active() {
-        let _ = send_batch(&up);
-    } else {
+    if !completed || !active() || !send_batch(&up) {
         send_release_unconditional(&up);
         return Ok(None);
     }

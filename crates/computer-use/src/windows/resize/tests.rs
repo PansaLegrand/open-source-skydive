@@ -109,6 +109,57 @@ fn wrapping_tick_is_safe_and_future_ticks_fail_closed() {
     assert_eq!(tick_age(1, 2), None);
 }
 
+#[test]
+fn settle_synthetic_stamp_absorbs_delayed_csrss_tick_and_bounds_stalls() {
+    // Immediate synchronous kernel update: 0 waits.
+    let mut waits = 0;
+    assert_eq!(
+        settle_synthetic_stamp(1000, 1500, true, || Some(1500), || waits += 1),
+        1500
+    );
+    assert_eq!(waits, 0);
+
+    // Delayed CSRSS update (3 polls still return pre, 4th returns synthetic tick).
+    let mut polls = 0;
+    let mut waits = 0;
+    let post = settle_synthetic_stamp(
+        1000,
+        1500,
+        true,
+        || {
+            polls += 1;
+            if polls < 4 {
+                Some(1000)
+            } else {
+                Some(1516)
+            }
+        },
+        || waits += 1,
+    );
+    assert_eq!(post, 1516);
+    assert_eq!(waits, 3);
+
+    // Same-tick dispatch or failed SendInput never sleeps.
+    let mut waits = 0;
+    assert_eq!(
+        settle_synthetic_stamp(1500, 1500, true, || Some(1500), || waits += 1),
+        1500
+    );
+    assert_eq!(
+        settle_synthetic_stamp(1000, 1500, false, || Some(1000), || waits += 1),
+        1000
+    );
+    assert_eq!(waits, 0);
+
+    // UIPI-blocked / stalled SendInput terminates in at most 12 polls.
+    let mut waits = 0;
+    assert_eq!(
+        settle_synthetic_stamp(1000, 1500, true, || Some(1000), || waits += 1),
+        1000
+    );
+    assert_eq!(waits, 12);
+}
+
 const FIXTURE: &str = "SKYDIVE_TEST_RESIZE_CHILD";
 
 fn fixture() {

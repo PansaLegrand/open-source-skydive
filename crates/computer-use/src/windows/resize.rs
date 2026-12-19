@@ -76,6 +76,32 @@ fn monitored_input() -> Option<(u32, Instant)> {
     Some((stamp, since))
 }
 
+fn settle_synthetic_stamp(
+    pre: u32,
+    tick_before: u32,
+    ok: bool,
+    mut read_stamp: impl FnMut() -> Option<u32>,
+    mut wait: impl FnMut(),
+) -> u32 {
+    let mut post = read_stamp().unwrap_or(pre);
+    // `SendInput` injects into the Windows raw-input queue; CSRSS may update
+    // `LASTINPUTINFO.dwTime` a few milliseconds after `SendInput` returns.
+    // When the human was idle from an earlier tick (`tick_before != pre`), poll
+    // briefly under `LAST` so the synthetic tick is absorbed instead of falsely
+    // tripping physical takeover on the next `active()` check.
+    if ok && post == pre && tick_before != pre {
+        for _ in 0..12 {
+            wait();
+            let current = read_stamp().unwrap_or(pre);
+            if current != pre {
+                post = current;
+                break;
+            }
+        }
+    }
+    post
+}
+
 /// Run one synchronous permit-authorized `SendInput` batch while preserving
 /// the existing human-input quiet interval. If any physical input arrived
 /// before `f()` runs, resets the quiet interval and refuses to dispatch.
@@ -103,8 +129,11 @@ pub(super) fn with_synthetic_input(f: impl FnOnce() -> bool) -> bool {
             quiet_since
         }
     };
+    let tick_before = unsafe { GetTickCount64() } as u32;
     let ok = f();
-    let post = input_stamp().unwrap_or(pre);
+    let post = settle_synthetic_stamp(pre, tick_before, ok, input_stamp, || {
+        std::thread::sleep(Duration::from_millis(1));
+    });
     *last = Some((post, when));
     ok
 }

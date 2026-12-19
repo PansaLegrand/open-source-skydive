@@ -66,29 +66,30 @@ pub fn sensitive(name: &str) -> bool {
     .iter()
     .any(|term| key.contains(term))
 }
+pub(crate) fn sensitive_field(label: &str) -> bool {
+    sensitive(label)
+        || label.split(|c: char| !c.is_alphanumeric()).any(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "pin"
+                    | "cvv"
+                    | "cvc"
+                    | "otp"
+                    | "totp"
+                    | "passkey"
+                    | "password"
+                    | "pwd"
+                    | "ccnumber"
+                    | "iban"
+                    | "2fa"
+            )
+        })
+}
+
 /// Inspect field metadata before retrieving a value, even if an application
 /// advertises a custom credential widget as an ordinary editable text box.
 pub(crate) fn editable_context(window: &WindowInfo, labels: &[&str]) -> bool {
-    !sensitive(&window.title)
-        && !labels.iter().any(|label| {
-            sensitive(label)
-                || label.split(|c: char| !c.is_alphanumeric()).any(|word| {
-                    matches!(
-                        word.to_ascii_lowercase().as_str(),
-                        "pin"
-                            | "cvv"
-                            | "cvc"
-                            | "otp"
-                            | "totp"
-                            | "passkey"
-                            | "password"
-                            | "pwd"
-                            | "ccnumber"
-                            | "iban"
-                            | "2fa"
-                    )
-                })
-        })
+    !sensitive(&window.title) && !labels.iter().any(|label| sensitive_field(label))
 }
 impl WindowObservation {
     pub fn check_disclosure(&self) -> Result<(), &'static str> {

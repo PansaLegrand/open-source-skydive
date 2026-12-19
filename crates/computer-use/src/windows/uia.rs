@@ -896,10 +896,41 @@ pub(super) fn is_password_focused() -> bool {
             .CurrentName()
             .ok()
             .and_then(|name| String::from_utf16(&name).ok())
-            .is_some_and(|label| !label.trim().is_empty() && crate::privacy::sensitive(&label));
+            .is_some_and(|label| {
+                !label.trim().is_empty() && crate::privacy::sensitive_field(&label)
+            });
         Ok(sensitive)
     })
     .unwrap_or(true)
+}
+
+#[allow(non_upper_case_globals)]
+fn should_veto_hit(ty: Option<UIA_CONTROLTYPE_ID>, password: bool, label: Option<&str>) -> bool {
+    use ::windows::Win32::UI::Accessibility::{
+        UIA_EditControlTypeId, UIA_ImageControlTypeId, UIA_TextControlTypeId,
+        UIA_WindowControlTypeId,
+    };
+    if password {
+        return true;
+    }
+    let Some(trimmed) = label.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if crate::privacy::sensitive(trimmed) {
+        return true;
+    }
+    match ty {
+        Some(UIA_EditControlTypeId) => crate::privacy::sensitive_field(trimmed),
+        Some(
+            UIA_WindowControlTypeId
+            | UIA_PaneControlTypeId
+            | UIA_DocumentControlTypeId
+            | UIA_GroupControlTypeId
+            | UIA_TextControlTypeId
+            | UIA_ImageControlTypeId,
+        ) => false,
+        _ => !crate::semantic::safe_control_label(trimmed),
+    }
 }
 
 /// Fail-closed UIA hit-test veto at physical virtual-screen pixel `(x, y)`
@@ -909,20 +940,13 @@ pub(super) fn hit_test_veto(x: i32, y: i32) -> bool {
         let Ok(hit) = client.ElementFromPoint(POINT { x, y }) else {
             return Ok(false);
         };
-        if !hit.CurrentIsPassword().is_ok_and(|b| !b.as_bool()) {
-            return Ok(true);
-        }
-        let blocked = hit
+        let password = !hit.CurrentIsPassword().is_ok_and(|b| !b.as_bool());
+        let ty = hit.CurrentControlType().ok();
+        let label = hit
             .CurrentName()
             .ok()
-            .and_then(|name| String::from_utf16(&name).ok())
-            .is_some_and(|label| {
-                let trimmed = label.trim();
-                !trimmed.is_empty()
-                    && (crate::privacy::sensitive(trimmed)
-                        || !crate::semantic::safe_control_label(trimmed))
-            });
-        Ok(blocked)
+            .and_then(|name| String::from_utf16(&name).ok());
+        Ok(should_veto_hit(ty, password, label.as_deref()))
     })
     .unwrap_or(true)
 }

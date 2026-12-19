@@ -4,12 +4,13 @@ use ::windows::{
     Win32::UI::{
         Accessibility::{
             UIA_ComboBoxControlTypeId, UIA_CustomControlTypeId, UIA_DataItemControlTypeId,
-            UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_TextControlTypeId,
+            UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_ImageControlTypeId,
+            UIA_TextControlTypeId, UIA_WindowControlTypeId,
         },
         WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, TranslateMessage,
             ES_PASSWORD, HMENU, MSG, PM_REMOVE, WINDOW_STYLE, WS_CHILD, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         },
     },
 };
@@ -269,4 +270,217 @@ fn native_selected_window() {
         (Vec::new(), false),
         "stale UIA snapshot"
     );
+}
+
+#[test]
+fn hit_test_veto_protects_passwords_and_consequential_controls_without_blocking_passive_surfaces() {
+    // Password flag always vetoes regardless of control type or benign label.
+    for ty in [
+        Some(UIA_EditControlTypeId),
+        Some(UIA_DocumentControlTypeId),
+        Some(UIA_PaneControlTypeId),
+        Some(UIA_ButtonControlTypeId),
+        None,
+    ] {
+        assert!(should_veto_hit(ty, true, Some("Notes")));
+        assert!(should_veto_hit(ty, true, None));
+    }
+
+    // Privacy-sensitive labels veto on every control type, including passive surfaces.
+    for label in ["Password", "Banking", "Credit card", "验证码", "API Key"] {
+        for ty in [
+            Some(UIA_WindowControlTypeId),
+            Some(UIA_PaneControlTypeId),
+            Some(UIA_DocumentControlTypeId),
+            Some(UIA_EditControlTypeId),
+            Some(UIA_ButtonControlTypeId),
+            Some(UIA_CustomControlTypeId),
+            None,
+        ] {
+            assert!(should_veto_hit(ty, false, Some(label)), "{ty:?} {label}");
+        }
+    }
+
+    // Edit fields additionally veto credential-adjacent labels (PIN/CVV/OTP/2FA).
+    for label in ["Account PIN", "Card CVV", "OTP code", "2FA"] {
+        assert!(should_veto_hit(
+            Some(UIA_EditControlTypeId),
+            false,
+            Some(label)
+        ));
+    }
+
+    // Consequential labels remain vetoed on actionable, custom, and unknown controls.
+    for label in ["Send", "Delete", "Save", "Share", "Submit", "Pay Now"] {
+        for ty in [
+            Some(UIA_ButtonControlTypeId),
+            Some(UIA_HyperlinkControlTypeId),
+            Some(UIA_MenuItemControlTypeId),
+            Some(UIA_SplitButtonControlTypeId),
+            Some(UIA_CheckBoxControlTypeId),
+            Some(UIA_RadioButtonControlTypeId),
+            Some(UIA_CustomControlTypeId),
+            None,
+        ] {
+            assert!(should_veto_hit(ty, false, Some(label)), "{ty:?} {label}");
+        }
+    }
+
+    // Passive surfaces/text containers are not falsely vetoed by long text,
+    // newlines, or non-sensitive words like "Save"/"Share"/"Grant" in titles.
+    let long_doc = format!(
+        "Shareholder Report — Q4 Save & Grant Plan\n{}",
+        "Quarterly notes. ".repeat(20)
+    );
+    for ty in [
+        Some(UIA_WindowControlTypeId),
+        Some(UIA_PaneControlTypeId),
+        Some(UIA_DocumentControlTypeId),
+        Some(UIA_GroupControlTypeId),
+        Some(UIA_EditControlTypeId),
+        Some(UIA_TextControlTypeId),
+        Some(UIA_ImageControlTypeId),
+    ] {
+        assert!(!should_veto_hit(ty, false, Some(&long_doc)), "{ty:?}");
+    }
+
+    // Benign actionable controls pass.
+    for label in ["Continue", "View", "Next", "Export"] {
+        assert!(!should_veto_hit(
+            Some(UIA_ButtonControlTypeId),
+            false,
+            Some(label)
+        ));
+    }
+}
+
+const HIT_FIXTURE: &str = "SKYDIVE_TEST_HIT_CHILD";
+
+fn hit_fixture() {
+    let _dpi = super::super::resize::PhysicalPixels::enter().expect("per-monitor DPI");
+    unsafe {
+        let target = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            w!("STATIC"),
+            w!("Skydive Hit Test — Save Plan"),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            40,
+            40,
+            340,
+            260,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let add = |class, title, style, y| {
+            CreateWindowExW(
+                Default::default(),
+                class,
+                title,
+                WS_CHILD | WS_VISIBLE | style,
+                16,
+                y,
+                220,
+                28,
+                Some(target),
+                Some(HMENU(y as usize as *mut _)),
+                None,
+                None,
+            )
+            .unwrap();
+        };
+        add(w!("BUTTON"), w!("Continue"), WINDOW_STYLE(0), 12);
+        add(w!("BUTTON"), w!("Send"), WINDOW_STYLE(0), 48);
+        add(
+            w!("EDIT"),
+            w!("Shareholder Save Plan notes"),
+            WINDOW_STYLE(0),
+            84,
+        );
+        add(
+            w!("EDIT"),
+            w!("Secret"),
+            WINDOW_STYLE(ES_PASSWORD as u32),
+            120,
+        );
+        let (stop, done) = sync_channel(1);
+        thread::spawn(move || {
+            let _ = std::io::stdin().read_exact(&mut [0]);
+            let _ = stop.send(());
+        });
+        let expires = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < expires && done.try_recv().is_err() {
+            let mut msg = MSG::default();
+            while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&raw const msg);
+                let _ = DispatchMessageW(&raw const msg);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        DestroyWindow(target).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires a Windows desktop, no user interaction or accounts"]
+fn native_hit_test_veto_on_disposable_window() {
+    if std::env::var_os(HIT_FIXTURE).is_some() {
+        hit_fixture();
+        return;
+    }
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "windows::uia::tests::native_hit_test_veto_on_disposable_window",
+        ])
+        .env_clear()
+        .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+        .env(HIT_FIXTURE, "1")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let expires = Instant::now() + Duration::from_secs(10);
+    let mut checked = false;
+    while Instant::now() < expires && child.try_wait().unwrap().is_none() {
+        let win = crate::list_windows()
+            .into_iter()
+            .find(|w| w.pid == child.id() && w.title == "Skydive Hit Test — Save Plan");
+        if let Some(w) = win {
+            let (items, avail) = query_elements(&w);
+            let cont = items.iter().find(|i| i.label == "Continue");
+            let send = items.iter().find(|i| i.label == "Send");
+            if let (true, Some(cont), Some(send)) = (avail, cont, send) {
+                let cx = |r: Rect| (r.x + r.width / 2.0).round() as i32;
+                let cy = |r: Rect| (r.y + r.height / 2.0).round() as i32;
+                assert!(
+                    !hit_test_veto(cx(cont.bounds), cy(cont.bounds)),
+                    "benign Continue button should not be vetoed"
+                );
+                assert!(
+                    hit_test_veto(cx(send.bounds), cy(send.bounds)),
+                    "consequential Send button must be vetoed"
+                );
+                // The non-password Edit ("Shareholder Save Plan notes") sits 36px below Send;
+                // the ES_PASSWORD Edit sits 72px below Send.
+                let dy = (send.bounds.y - cont.bounds.y).round() as i32;
+                assert!(
+                    !hit_test_veto(cx(send.bounds), cy(send.bounds) + dy),
+                    "benign Edit with 'Save' in text should not be vetoed"
+                );
+                assert!(
+                    hit_test_veto(cx(send.bounds), cy(send.bounds) + 2 * dy),
+                    "ES_PASSWORD Edit must be vetoed"
+                );
+                checked = true;
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert!(checked, "did not observe disposable hit-test window");
 }
