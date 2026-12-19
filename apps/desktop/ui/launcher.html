@@ -27,7 +27,6 @@
             class="icon"
             title="Start listening"
             aria-label="Start listening"
-            aria-describedby="sharing"
             aria-pressed="false"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -83,90 +82,7 @@
       </details>
 
       <section id="options" hidden aria-label="More options">
-        <label for="window-select" class="caption">Change target</label>
-        <div class="scope-bar" id="scope-bar">
-          <select id="window-select" aria-label="Target window">
-            <option value="">Choose a window</option>
-          </select>
-          <button id="refresh-windows" class="icon" aria-label="Refresh windows" title="Refresh windows">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M20 11a8 8 0 1 0-1.6 6M20 5v6h-6" />
-            </svg>
-          </button>
-        </div>
-        <div id="tools">
-          <button id="assist" disabled aria-controls="assist-panel">Window actions</button>
-          <button id="preview-text" disabled>Preview page text</button>
-          <button id="capture-window" disabled>Preview window</button>
-          <button id="attach" title="Preview an image instead of the selected window">Attach image…</button>
-          <button id="live" disabled aria-controls="live-panel" title="Review shared audio and video first">Voice &amp; screen sharing…</button>
-        </div>
-        <details id="extensions"><summary>Tab, MCP and Skills</summary>
-          <p>Type a question first and clear any selected window. Review the local excerpt before sharing.</p>
-          <button id="tab-preview">Pair one browser tab</button>
-          <label>Local MCP port<input type="number" min="1024" max="65535" id="mcp-port" /></label>
-          <label>Resource URI<input id="mcp-uri" autocomplete="off" placeholder="notes://project/summary" /></label>
-          <button id="mcp-preview">Read local resource</button>
-          <p>Skills save the request text only in this app on this device. Leave out private information. Loading a Skill never submits it.</p>
-          <select id="skill-list" aria-label="Saved Skills"></select>
-          <div class="row"><button id="skill-save">Save request</button><button id="skill-use">Load</button><button id="skill-remove">Remove</button></div>
-        </details>
-        <details id="organizer"><summary>Organize local files</summary>
-          <p>Choose 1–32 files and a folder on the same disk. Review all paths before moving. The OS credential store holds the last move for recovery.</p>
-          <div class="row"><button id="move-local">Move files…</button><button id="undo-local">Undo move…</button><button id="check-local">Check last move</button></div>
-        </details>
-        <details id="help">
-          <summary>Help &amp; examples</summary>
-          <p id="voice-help"></p>
-          <p id="guide-help"></p>
-          <p>Stop ends the task. Collapse hides this field and keeps the task running.</p>
-          <div class="row">
-            <button id="sample" title="Open a separate window with invented reports" hidden>Try a task</button>
-            <button id="practice" title="Use the built-in sample editor">Practice ↗</button>
-          </div>
-          <details id="file-help">
-            <summary>New Word files and saved copies</summary>
-            <p>Describe the document and choose where to save a new file.</p>
-            <p>For a saved copy, describe the change and select the source file. Unsaved changes in an open window stay out of the copy.</p>
-          </details>
-        </details>
-        <details id="diagnostics">
-          <summary>Ink &amp; diagnostics</summary>
-          <div class="row">
-            <span class="caption">Guide color</span>
-            <span class="ink-dots" role="group" aria-label="Guide ink color">
-              <button
-                type="button"
-                class="swatch active"
-                data-color="#ffe05c"
-                aria-label="Yellow ink"
-                aria-pressed="true"
-              ></button
-              ><button
-                type="button"
-                class="swatch"
-                data-color="#80edc9"
-                aria-label="Mint ink"
-                aria-pressed="false"
-              ></button
-              ><button
-                type="button"
-                class="swatch"
-                data-color="#ffaccc"
-                aria-label="Pink ink"
-                aria-pressed="false"
-              ></button>
-            </span>
-          </div>
-          <div id="caps" class="caps" aria-live="polite"></div>
-          <div id="mac-access" hidden>
-            <p id="access-info" role="status"></p>
-            <div class="row">
-              <button id="access-request" type="button" hidden></button>
-              <button id="access-refresh" type="button">Recheck access</button>
-            </div>
-          </div>
-        </details>
+        <button id="attach" title="Attach an image for visual guidance">Attach image…</button>
         <button id="privacy">Pause for private work</button>
         <div class="bottom">
           <button id="settings" aria-controls="config">Settings…</button>
@@ -273,7 +189,7 @@
       </section>
 
       <section id="config" hidden>
-        <h2>Advanced settings</h2>
+        <h2>Settings</h2>
         <p id="connected"></p>
         <label><input type="checkbox" id="review-speech" />
           Review speech before sending. Use this for text-only answers or to share a specific window.
@@ -328,10 +244,7 @@
             ><input type="checkbox" id="clear-key" /> Clear session key</label
           >
           <p>
-            Connect keeps this profile in memory. Test &amp; Save sends a fixed test prompt to Kie.ai and stores the connection in your OS credential store. Changing
-            the API origin drops the previous key. Sending a request includes
-            local date, installed app names, default browser, recent turns and any selected window’s control text and visible row names. The planner can check up to three supported controls, with one extra model request per check. Connecting
-            clears the selected window.
+            Connect keeps this key in memory; Test &amp; Save stores it in your OS credential store.
           </p>
           <div class="row">
             <button type="submit" id="connect" class="primary">Connect</button
@@ -348,6 +261,14 @@
         <button type="button" id="start-local">Use installed offline planner</button>
         <button type="button" id="install-voice">Download and verify Whisper Base (141 MiB)</button>
         <p>Downloads the pinned voice model from Hugging Face. Audio stays on your device.</p>
+        <div id="caps" class="caps" aria-live="polite" hidden></div>
+        <div id="mac-access" hidden>
+          <p id="access-info" role="status"></p>
+          <div class="row">
+            <button id="access-request" type="button" hidden></button>
+            <button id="access-refresh" type="button">Recheck access</button>
+          </div>
+        </div>
       </section>
 
       <section id="picture" hidden>

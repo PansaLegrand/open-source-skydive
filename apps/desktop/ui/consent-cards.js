@@ -906,9 +906,9 @@ export function bindConsentCards(
       resize();
     }
   }
-  $("move-local").onclick = () => organize("move");
-  $("undo-local").onclick = () => organize("undo");
-  $("check-local").onclick = () => organize("check");
+  if ($("move-local")) $("move-local").onclick = () => organize("move");
+  if ($("undo-local")) $("undo-local").onclick = () => organize("undo");
+  if ($("check-local")) $("check-local").onclick = () => organize("check");
 
   return { showProposal, showPermission, applyLaunch, showContinuation };
 }

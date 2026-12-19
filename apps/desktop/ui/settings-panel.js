@@ -1,6 +1,6 @@
 export function bindSettingsPanel(
   { state, $, invoke, status, renderStatus, controls, resize, hasVoice, stopAll },
-  { idleMessage, menu, changeScope },
+  { idleMessage, changeScope },
 ) {
   function toggleSettings(show) {
     if (state.issuing) return;
@@ -21,13 +21,6 @@ export function bindSettingsPanel(
   $("settings").onclick = () => toggleSettings($("config").hidden);
   $("close").onclick = () => toggleSettings(false);
   if ($("quick-connect")) $("quick-connect").onclick = () => toggleSettings(true);
-  if ($("sharing")) {
-    $("sharing").title = "Click to expand or collapse details";
-    $("sharing").onclick = () => {
-      $("sharing").dataset.open = $("sharing").dataset.open === "true" ? "false" : "true";
-      resize();
-    };
-  }
   if ($("provider-preset")) {
     const presets = {
       kie: { protocol: "responses", base: "https://api.kie.ai/v1", model: "gpt-6-sol" },
@@ -71,63 +64,6 @@ export function bindSettingsPanel(
     toggleSettings(false);
     idleMessage();
   }
-
-  const skillsKey = "skydive.reviewed-skills.v1";
-  function loadSkills() {
-    try {
-      const list = JSON.parse(localStorage.getItem(skillsKey) ?? "[]");
-      return Array.isArray(list)
-        ? list.filter((v) => typeof v === "string" && v.trim() && v.length <= 900).slice(0, 24)
-        : [];
-    } catch {
-      return [];
-    }
-  }
-  function presentSkills(list) {
-    $("skill-list").replaceChildren(...list.map((s, i) => new Option(s.slice(0, 60), String(i))));
-    $("skill-use").disabled = $("skill-remove").disabled = !list.length;
-  }
-  function saveSkills(list) {
-    try {
-      localStorage.setItem(skillsKey, JSON.stringify(list));
-      presentSkills(list);
-    } catch {
-      status("Local storage unavailable.", true);
-    }
-  }
-  $("skill-save").onclick = () => {
-    const value = $("request").value.trim();
-    if (
-      !value ||
-      value.length > 900 ||
-      state.voiceDraft ||
-      state.session.private ||
-      hasVoice() ||
-      state.busy ||
-      state.planning ||
-      state.issuing
-    )
-      return status("Type a short reusable request first.");
-    const list = loadSkills();
-    if (list.length >= 24) return status("Remove a saved request first.");
-    saveSkills([value, ...list.filter((v) => v !== value)]);
-  };
-  $("skill-remove").onclick = () =>
-    saveSkills(loadSkills().filter((_, i) => i !== $("skill-list").selectedIndex));
-  $("skill-use").onclick = async () => {
-    const value = loadSkills()[$("skill-list").selectedIndex];
-    if (!value || state.session.private || state.busy || state.planning || state.issuing || hasVoice())
-      return;
-    if ($("request").value.trim()) return status("Clear your draft before loading a Skill.");
-    if (!(await stopAll(""))) return;
-    if (state.session.selected_window && !(await changeScope(null))) return;
-    $("request").value = value;
-    state.typedDraft = true;
-    menu(false);
-    $("request").focus();
-    status("Review this request and choose the window before submitting.");
-  };
-  presentSkills(loadSkills());
 
   async function setup(action) {
     if (state.busy || state.planning || state.issuing || hasVoice() || state.smokeMode) return;
@@ -207,19 +143,6 @@ export function bindSettingsPanel(
     connect(false);
   };
   $("disconnect").onclick = () => connect(true);
-
-  document.querySelectorAll(".swatch").forEach((btn) => {
-    btn.style.background = btn.dataset.color;
-    btn.onclick = async () => {
-      document.querySelectorAll(".swatch").forEach((b) => {
-        b.classList.toggle("active", b === btn);
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
-      if (invoke) {
-        await invoke("set_ink_color", { color: btn.dataset.color }).catch(() => {});
-      }
-    };
-  });
 
   return { toggleSettings };
 }

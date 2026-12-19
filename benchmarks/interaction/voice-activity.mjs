@@ -90,9 +90,7 @@ export async function micDefault(t, fixture) {
     const f = await fixture(t, true, { app_name: "Private", title: "Secret", token: 7, remaining_ms: 1200 }, true);
     const { page, state, notify } = f;
     const mic = page.locator("#mic");
-    const disclosure = await page.locator("#sharing").innerText();
-    assert.match(disclosure, /Offline test planner/);
-    assert.match(disclosure, /installed app names/);
+    assert.equal(await page.locator("#sharing").isVisible(), false);
     if (compact) {
       await f.button("Collapse Skydive").click();
       await f.eventually(() => f.audio.collapsed);

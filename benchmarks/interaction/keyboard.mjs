@@ -137,7 +137,7 @@ export async function keyboardSetup(t, fixture) {
   await page.locator("#result").filter({ hasText: "Settings" }).waitFor();
   await tabTo(page, "#more");
   await page.keyboard.press("Enter");
-  await tabTo(page, "#window-select");
+  await tabTo(page, "#attach");
   await page.keyboard.press("Escape");
   assert.equal(await focus(page), "more");
   await page.keyboard.press("Enter");

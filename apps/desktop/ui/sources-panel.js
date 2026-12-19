@@ -76,7 +76,7 @@ export function bindSourcesPanel(
   $("detach-window").onclick = async () => {
     if (await changeScope(null)) $("request").focus();
   };
-  $("refresh-windows").onclick = () => refreshWindows();
+  if ($("refresh-windows")) $("refresh-windows").onclick = () => refreshWindows();
 
   function clearImage() {
     state.pixels = null;
@@ -95,6 +95,14 @@ export function bindSourcesPanel(
       if (state.busy || state.issuing) return;
       const select = $("window-select");
       const currentId = state.session.selected_window?.id ? String(state.session.selected_window.id) : "";
+      if (
+        currentId &&
+        !windowsList.some((w) => String(w.id) === currentId && w.pid === state.session.selected_window.pid)
+      ) {
+        await changeScope(null);
+        return;
+      }
+      if (!select) return;
       select.replaceChildren();
       const none = document.createElement("option");
       none.value = "";
@@ -165,16 +173,19 @@ export function bindSourcesPanel(
       resize();
     }
   }
-  $("window-select").onchange = () => {
-    const val = $("window-select").value;
-    changeScope(val ? Number(val) : null);
-  };
+  if ($("window-select")) {
+    $("window-select").onchange = () => {
+      const val = $("window-select").value;
+      changeScope(val ? Number(val) : null);
+    };
+  }
 
   let pairing = null;
-  $("preview-text").onclick = () => previewSource(null);
-  $("tab-preview").onclick = () => previewSource({ source: "tab" });
-  $("mcp-preview").onclick = () =>
-    previewSource({ source: "mcp", port: Number($("mcp-port").value), uri: $("mcp-uri").value.trim() });
+  if ($("preview-text")) $("preview-text").onclick = () => previewSource(null);
+  if ($("tab-preview")) $("tab-preview").onclick = () => previewSource({ source: "tab" });
+  if ($("mcp-preview"))
+    $("mcp-preview").onclick = () =>
+      previewSource({ source: "mcp", port: Number($("mcp-port").value), uri: $("mcp-uri").value.trim() });
   async function previewSource(request) {
     if (
       state.busy ||
@@ -330,7 +341,8 @@ export function bindSourcesPanel(
     }
   }
 
-  $("capture-window").onclick = async () => {
+  if ($("capture-window"))
+    $("capture-window").onclick = async () => {
     if (
       !invoke ||
       state.issuing ||

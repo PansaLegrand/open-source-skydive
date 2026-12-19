@@ -277,16 +277,17 @@ export function bindAssistPanel(
     renderStatus();
     idleMessage();
   };
-  $("sample-practice").onclick = () => {
+  $("sample-practice").onclick = async () => {
     $("sample-back").click();
-    $("practice").click();
+    if (invoke) await invoke("show_practice").catch(() => {});
   };
   $("sample-recheck").onclick = () => {
     $("sample-back").click();
-    $("sample").click();
+    $("sample")?.click();
   };
 
-  $("sample").onclick = async () => {
+  if ($("sample"))
+    $("sample").onclick = async () => {
     if (
       state.busy ||
       state.issuing ||
@@ -327,7 +328,7 @@ export function bindAssistPanel(
     if (opened && ticket === state.epoch) await enterAssist(null, true);
   };
 
-  $("assist").onclick = () => enterAssist();
+  if ($("assist")) $("assist").onclick = () => enterAssist();
   $("assist-back").onclick = () => stopAll("Local Assist ended.");
   $("assist-form").onsubmit = (e) => {
     e.preventDefault();

@@ -21,6 +21,7 @@ export function bindAccessChecks({ state, $, invoke, resize, hasVoice }) {
       span.title = ok ? label + " available" : label + " unavailable or not granted";
       $("caps").append(span);
     }
+    $("caps").hidden = c.platform !== "macos" || state.session.private;
     $("mac-access").hidden = c.platform !== "macos" || state.session.private;
     const permission = !c.accessibility ? "Accessibility" : !c.global_stop ? "Input Monitoring" : null;
     const button = $("access-request");
@@ -65,9 +66,6 @@ export function bindAccessChecks({ state, $, invoke, resize, hasVoice }) {
   }
 
   $("access-refresh").onclick = refresh;
-  $("diagnostics").addEventListener("toggle", () => {
-    if ($("diagnostics").open) void refresh();
-  });
   window.addEventListener("focus", refresh);
   return render;
 }

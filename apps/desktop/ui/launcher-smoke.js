@@ -116,8 +116,7 @@ export async function runLauncherSmoke(
       !$("context").hidden ||
       !$("heading").textContent.includes("saved file") ||
       !$("details").textContent.includes("Unsaved edits") ||
-      !$("details").textContent.includes("open document") ||
-      $("file-help").open
+      !$("details").textContent.includes("open document")
     )
       throw Error("The saved-copy review skipped consent or implied it edits an open window.");
     await Promise.all([choose.onclick(), choose.onclick()]);
@@ -273,8 +272,7 @@ export async function runLauncherSmoke(
   if (
     $("sample-setup").hidden ||
     !$("grant-accessibility").disabled ||
-    $("grant-input").disabled ||
-    !$("sample").hidden
+    $("grant-input").disabled
   )
     throw Error("Sample access setup did not isolate the missing permission.");
   sampleSetup(null);
@@ -319,10 +317,8 @@ export async function runLauncherSmoke(
     if (
       $("mic").hidden !== !engine ||
       $("mic").disabled !== !engine ||
-      $("live").hidden !== (platform !== "macos") ||
       (engine &&
-        (!$("mic").title.includes(engine) || !$("mic").getAttribute("aria-label").includes(engine))) ||
-      (!engine && !$("voice-help").textContent.includes("ggml-base.bin"))
+        (!$("mic").title.includes(engine) || !$("mic").getAttribute("aria-label").includes(engine)))
     )
       throw Error("Local speech engines and hosted voice must have separate availability.");
   }

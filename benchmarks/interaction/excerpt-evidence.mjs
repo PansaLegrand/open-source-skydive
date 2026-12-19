@@ -37,10 +37,7 @@ async function readPage(f, task = question) {
   assert.equal(read.args.reviewTurn, turn);
   assert.equal(read.args.task, task);
   assert.equal(read.args.image, null);
-  assert.match(
-    await f.page.locator("#sharing").innerText(),
-    /excerpt, reviewed request and local task date only/,
-  );
+  assert.equal(await f.page.locator("#sharing").isVisible(), false);
   assert.equal(f.effects.length + f.starts.length + f.launches.length, 0);
   return index + 1;
 }
@@ -162,96 +159,4 @@ export async function excerptRetired(t, fixture) {
   assert.equal(await disclosure.locator("li").count(), 0);
   assert.equal(f.plans.length, 4);
   assert.equal(f.effects.length + f.starts.length, 0);
-}
-
-export async function sourceDisclosure(t, fixture) {
-  for (const source of ["tab", "mcp"]) {
-    const calls = [];
-    const gate = Promise.withResolvers();
-    const f = await fixture(t, true, null, false, {
-      windows: [],
-      preview(request) {
-        calls.push(request);
-        return gate.promise;
-      },
-      apply() {
-        assert.fail("Reading cannot act on the desktop");
-      },
-    });
-    const { page } = f;
-    const task = "How many seats are booked for tomorrow across both workshops?";
-    const passages = ["Tomorrow morning: 14 seats.", "Tomorrow afternoon: 12 seats."];
-    await page.keyboard.type(task);
-    await f.button("More options").click();
-    await page.locator("#extensions summary").click();
-    if (source === "mcp") {
-      await page.locator("#mcp-port").fill("8134");
-      await page.locator("#mcp-uri").fill("notes://team/agenda");
-    }
-    await page.locator("#" + source + "-preview").click();
-    await f.eventually(() => calls.length === 1);
-    if (source === "tab") {
-      await f.notify("tab:pair", { code: "12345-synthetic" });
-      await page.getByText("12345-synthetic", { exact: true }).waitFor();
-    }
-    assert.deepEqual(calls, [
-      source === "tab" ? { source } : { source, port: 8134, uri: "notes://team/agenda" },
-    ]);
-    assert.equal(f.plans.length, 0);
-    gate.resolve(passages.join("\n"));
-    const share = f.button("Share excerpt once");
-    await share.waitFor();
-    assert.match(
-      await page.locator("#details").innerText(),
-      /excerpt, your request and the local task date/,
-    );
-    assert.equal(await page.locator("#sharing").isVisible(), false);
-    assert.equal(f.plans.length, 0);
-    const turn = f.state.turn_id;
-    await f.input.press("Enter");
-    assert.equal(f.plans.length, 0);
-    await share.click();
-    await f.eventually(() => f.plans.length === 1);
-    const { previewId, ...args } = f.plans[0].args;
-    assert.ok(Number.isSafeInteger(previewId));
-    assert.deepEqual(args, {
-      task,
-      expectedTurn: turn,
-      excerptTurn: turn,
-      image: null,
-      continueTurn: null,
-      taskTurn: null,
-    });
-    assert.match(
-      await page.locator("#sharing").innerText(),
-      /excerpt, reviewed request and local task date only/,
-    );
-    const workings =
-      source === "tab"
-        ? ["14 + 12 = 26"]
-        : ['14 + 12 = 26 <img src=x onerror="alert(1)"> <button>Save</button>'];
-    await f.deliver(
-      0,
-      result({ quotes: passages, partial: true, calculated: 1, workings }, "26 seats tomorrow."),
-    );
-    await f.button("Review as Word draft").waitFor();
-    assert.match(await page.locator("#source-summary").innerText(), /2 quotes.*1 local calculation/);
-    const evidence = page.locator("#source-evidence");
-    await evidence.locator("summary").click();
-    const cited = evidence.getByRole("list", { name: "Quoted source text" });
-    const math = evidence.getByRole("list", { name: "Local calculations" });
-    await math.waitFor();
-    assert.deepEqual(await cited.getByRole("listitem").allTextContents(), passages);
-    assert.deepEqual(await math.getByRole("listitem").allTextContents(), workings);
-    assert.equal(await math.locator("li *").count(), 0);
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    assert.equal(await math.evaluate((el) => el === document.activeElement), true);
-    await page.keyboard.press("Escape");
-    await f.stopped();
-    assert.equal(await evidence.locator("li").count(), 0);
-    assert.equal(await page.locator("#source-calculations").isVisible(), false);
-    assert.equal(f.plans.length, 1);
-    assert.equal(f.starts.length + f.effects.length, 0);
-  }
 }

@@ -137,7 +137,6 @@ const {
 function menu(open) {
   $("options").hidden = !open;
   $("more").setAttribute("aria-expanded", String(open));
-  if (open) refreshWindows();
   controls();
   resize();
 }
@@ -232,8 +231,7 @@ $("options").addEventListener(
   "click",
   (e) => {
     const id = e.target.closest("button")?.id;
-    if (id && !["access-request", "access-refresh", "refresh-windows", "quit", "privacy", "skill-save", "skill-remove"].includes(id))
-      menu(false);
+    if (id && !["quit", "privacy"].includes(id)) menu(false);
   },
   true,
 );
@@ -354,14 +352,6 @@ function renderStatus() {
     : "Connect a model for natural requests. Practice works offline.";
 
   renderCapabilities();
-  const selected = $("window-select");
-  if (win && !Array.from(selected.options).some((option) => option.value === String(win.id))) {
-    selected.add(new Option(windowTitle(win), String(win.id)));
-  }
-  selected.value = win ? String(win.id) : "";
-  $("capture-window").title = !state.session.capabilities.screen_capture
-    ? "Window capture unavailable. Check OS permissions or attach a static image."
-    : "Preview the selected window before sending";
   $("context").textContent = win ? "Using " + windowTitle(win) : "";
   const speechPlan = state.planning && !!state.voiceDraft;
   $("context").hidden =
@@ -371,26 +361,8 @@ function renderStatus() {
     !win ||
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
-  $("sharing").hidden =
-    ["window", "launch", "continuation", "excerpt", "editor_access", "search"].includes(state.scopeReview) ||
-    state.session.private ||
-    !state.session.planner_connected ||
-    (hasVoice() && !state.planning && !!state.speechReview);
-  const included = win
-    ? "window title, control text, up to 3 state checks, visible row names, cursor and up to 10 verified steps"
-    : "";
-  const typed = [included, state.image ? "image" : ""].filter(Boolean);
-  const model = state.session.model;
-  if (speechPlan) $("sharing").textContent = voice.speechDisclosure(win);
-  else if (
-    hasVoice() ||
-    (voiceEngine() && !state.image && !win && (!$("request").value || state.voiceDraft))
-  )
-    $("sharing").textContent = voice.micDisclosure();
-  else
-    $("sharing").textContent =
-      model + " receives your request, local date, platform, installed app names and default browser. " +
-      "Typing also shares " + ["recent turns", ...typed].join(", ") + ". The model receives action results, capability and control states. Routine actions run automatically." + voice.searchDisclosure();
+  $("sharing").hidden = true;
+  $("sharing").textContent = "";
 
   const reconId = state.session.pending_reconciliation_id;
   $("reconcile").hidden = reconId == null;
@@ -466,11 +438,6 @@ function controls() {
     " on this device" + (hasVoice() ? "" : ". " + voice.micDisclosure());
   $("mic").title = micLabel;
   $("mic").setAttribute("aria-label", micLabel);
-  $("voice-help").textContent = engine
-    ? "Click the microphone, describe your goal and pause when you finish."
-    : noVoice();
-  $("guide-help").textContent =
-    "Ask for guidance to keep the window unchanged. To make a change, describe the outcome you want.";
   if (stopping) $("mode").textContent = "Stopping microphone…";
   else if (state.session.listening && state.speechReview && !state.planning)
     $("mode").textContent = "Mic on · Review your request";
@@ -523,20 +490,6 @@ function controls() {
       !choosing;
   }
   $("detach-window").hidden = !choosing || !state.session.selected_window;
-  $("sample").hidden =
-    state.session.capabilities.platform !== "macos" ||
-    !!state.session.selected_window ||
-    !!state.image ||
-    activeWork ||
-    locked;
-  $("sample").disabled = locked || state.planning || !state.subscribed;
-  $("assist").disabled = locked || state.planning || !state.subscribed;
-  $("live").hidden = state.session.capabilities.platform !== "macos";
-  $("live").disabled = $("live").hidden || locked || !state.subscribed;
-  $("live").title = !state.live.supported
-    ? "Live microphone guidance requires macOS."
-    : "Review what is shared before starting.";
-  for (const btn of document.querySelectorAll(".swatch")) btn.disabled = locked;
   const listening = !!hasVoice() && !state.typedDraft && !state.planning;
   const uneditedSpeech = listening || (!!state.voiceDraft && !state.planning);
   const deciding = !!state.documentReview || !!state.scopeReview;
@@ -567,45 +520,12 @@ function controls() {
   $("collapse").disabled = state.planning || state.issuing || state.session.controller_state === "issuing";
   $("collapse").hidden = !state.hasSymbol;
   $("more").disabled = hasVoice() || state.planning || locked || state.assisting || !!state.documentReview;
-  for (const id of [
-    "request",
-    "settings",
-    "practice",
-    "window-select",
-    "refresh-windows",
-    "attach",
-    "remove",
-  ]) {
+  for (const id of ["request", "settings", "attach", "remove"]) {
     $(id).disabled = locked;
   }
   $("draft-title").disabled = locked || state.planning;
-  $("preview-text").disabled =
-    locked ||
-    state.planning ||
-    !state.session.selected_window ||
-    !state.session.planner_connected ||
-    !!state.image ||
-    hasVoice() ||
-    !!state.voiceDraft;
-  $("capture-window").disabled =
-    locked ||
-    !state.session.selected_window ||
-    !state.session.planner_connected ||
-    !state.session.capabilities.screen_capture;
   if (state.session.private) {
-    for (const id of [
-      "mic",
-      "submit",
-      "attach",
-      "live",
-      "capture-window",
-      "assist",
-      "window-select",
-      "previous-window",
-      "preview-text",
-      "sample",
-      "settings",
-    ])
+    for (const id of ["mic", "submit", "attach", "previous-window", "settings"])
       $(id).disabled = true;
     $("mode").textContent = "Private";
     $("sharing").hidden = true;
@@ -716,33 +636,8 @@ async function requestPlan(
   if (resumeGoal === null && !review && continueTurn === null && taskTurn === null) activity.clear();
   state.planning = true;
   controls();
-  if (resumeGoal !== null) {
-    $("sharing").hidden = false;
-    $("sharing").textContent = "Original request · verified steps · app inventory";
-  } else if (excerptTurn !== null || review?.kind === "excerpt") {
-    $("sharing").hidden = false;
-    $("sharing").textContent = "Planner input · excerpt, reviewed request and local task date only";
-  } else if (review) {
-    $("sharing").hidden = false;
-    $("sharing").textContent = review.labelsOnly
-      ? review.scope === "guide"
-        ? "Planner input · request and window labels"
-        : "Planner input · request, window labels, date and apps"
-      : {
-          create: "Checking the reviewed editor locally",
-          edit: "Checking the reviewed selection locally",
-          window: "Checking the reviewed window locally",
-          frame: "Planner input · request, labels and one marked window image",
-        }[review.kind];
-  } else if (taskTurn !== null) {
-    $("sharing").hidden = false;
-    $("sharing").textContent =
-      "Planner input · original task and date, verified steps and current window context";
-  } else if (continueTurn !== null) {
-    $("sharing").hidden = false;
-    $("sharing").textContent =
-      "Planner input · original request, task date and approved window labels, title, layout and cursor";
-  }
+  $("sharing").hidden = true;
+  $("sharing").textContent = "";
   status(
     resumeGoal !== null ? "Step verified. Working on the remaining request…" : review
       ? "Checking your approved step…"
@@ -776,8 +671,6 @@ async function requestPlan(
       state.session = next;
       renderStatus();
       if (next.turn_id === reply.id) {
-        if (review?.kind === "window" && reply.automatic === "window")
-          $("sharing").textContent = "Local window change · no image or control labels sent";
         await showProposal(reply, task);
       }
     }
@@ -837,19 +730,6 @@ $("request").oninput = () => {
   }
 };
 $("stop").onclick = () => (state.livePhase === "idle" ? stopAll() : endLive());
-
-$("practice").onclick = async () => {
-  if (!invoke) return location.assign("index.html");
-  await stopAll("");
-  clearImage();
-  toggleSettings(false);
-  idleMessage();
-  try {
-    await invoke("show_practice");
-  } catch {
-    status("Could not open the practice editor.", true);
-  }
-};
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;

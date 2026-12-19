@@ -52,7 +52,7 @@ async function checkAccess() {
     if (!fields.every(k => typeof flags[k] === "boolean")) throw Error("Missing access report.");
     console.log(fields.map(k => k + "=" + (flags[k] ? "on" : "off")).join(" "));
     if (!fields.every(k => flags[k])) {
-      console.error("Open Skydive Preview → … → Ink & diagnostics and recheck access.");
+      console.error("Open Skydive Preview → … → Settings… and recheck access.");
       process.exitCode = 1;
     }
   } finally {

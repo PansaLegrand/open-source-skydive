@@ -186,7 +186,7 @@ export function bindLivePanel(
         break;
     }
   }
-  $("live").onclick = prepareLive;
+  if ($("live")) $("live").onclick = prepareLive;
   $("live-confirm").onclick = beginLive;
   $("live-dismiss").onclick = endLive;
   window.addEventListener("pagehide", () => {

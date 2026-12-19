@@ -9,7 +9,7 @@ import { keyboardReview, keyboardStop, keyboardSetup, keyboardPayload } from "./
 import { searchForm } from "./search-form.mjs";
 import { launchReview, searchReview, launchActions } from "./launch-review.mjs";
 import { micActivity, micRestore, micDefault, micRetire, micContinuous } from "./voice-activity.mjs";
-import { excerptEvidence, excerptMissing, excerptRetired, sourceDisclosure } from "./excerpt-evidence.mjs";
+import { excerptEvidence, excerptMissing, excerptRetired } from "./excerpt-evidence.mjs";
 import { chromium } from "playwright-core";
 import { readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
@@ -101,7 +101,13 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
         if (args.previousToken != null) {
           if (args.windowId || args.windowPid || args.expectedTurn!==state.turn_id) errors.push("Unbound scope request");
           if (state.previous_window?.token!==args.previousToken) throw Error("Window changed. Choose again.");
-          state.selected_window={...win,app_name:state.previous_window.app_name,title:state.previous_window.title};
+          if (state.previous_window.id != null) {
+            const match=desktop?.windows?.find(w=>w.id===state.previous_window.id && w.pid===state.previous_window.pid);
+            if (!match) throw "The window changed. Select it again.";
+            state.selected_window={...match};
+          } else {
+            state.selected_window={...win,app_name:state.previous_window.app_name,title:state.previous_window.title};
+          }
         } else if (args.windowId != null) {
           const match=desktop?.windows.find(w=>w.id===args.windowId && w.pid===args.windowPid);
           if (!match) throw "The window changed. Select it again.";
@@ -366,12 +372,11 @@ test(journeys.denied,async t=>{
   const f=await fixture(t,false);
   await f.input.fill(goal);
   await f.button("More options").click();
-  await f.page.locator("#help summary").first().click();
-  await f.button("Try a task").click();
+  await f.button("Settings…").click();
   assert.deepEqual(f.permissions,[]);
-  await f.button("Request Accessibility").click();
-  await f.page.getByText("Use System Settings",{exact:false}).waitFor();
-  await f.page.locator("#sample-back").click();
+  await f.button("Review Accessibility").click();
+  await f.page.locator("#access-info").filter({hasText:"System Settings"}).waitFor();
+  await f.button("Close").click();
   assert.deepEqual(f.permissions,["accessibility"]);
   assert.equal(await f.input.inputValue(),goal);
   assert.equal(f.plans.length+f.starts.length,0);
@@ -380,7 +385,7 @@ test(journeys.denied,async t=>{
 test(journeys.accessRefresh,async t=>{
   const f = await fixture(t, false);
   await f.button("More options").click();
-  await f.page.locator("#diagnostics summary").click();
+  await f.button("Settings…").click();
   const access = f.page.locator("#access-request");
   assert.equal(await access.innerText(), "Review Accessibility");
   Object.assign(f.state.capabilities, {accessibility:true,global_stop:true});
@@ -640,7 +645,8 @@ test(journeys.previous,async t=>{
   await f.button("Remove window").waitFor();
   assert.equal(await f.input.inputValue(),goal);
   assert.equal(f.plans.length+f.starts.length,0);
-  assert.match(await f.page.locator("#sharing").innerText(),/window title/);
+  assert.equal(await f.page.locator("#context").innerText(),"Using Reports — Daily <sample>");
+  assert.equal(await f.page.locator("#sharing").isVisible(),false);
   await f.button("Remove window").click();
   await f.page.locator("#context").waitFor({state:"hidden"});
   assert.equal(f.state.selected_window,null);
@@ -1120,26 +1126,30 @@ test(journeys.voiceChange,async t=>{
 test(journeys.excerptEvidence,t=>excerptEvidence(t,fixture));
 test(journeys.excerptMissing,t=>excerptMissing(t,fixture));
 test(journeys.excerptRetired,t=>excerptRetired(t,fixture));
-test(journeys.sourceDisclosure,t=>sourceDisclosure(t,fixture));
 test(journeys.excerpt, async t=>{
   const f=await fixture(t);
   const task="Draft a short summary.";
-  await f.input.fill(task);
-  await f.button("More options").click();
-  await f.button("Preview page text").click();
-  await f.button("Share excerpt once").waitFor();
-  const id=f.state.turn_id;
-  assert.equal(f.plans.length,0);
-  assert.equal(await f.page.locator("#body").textContent(),"Public units 314");
-  assert.match(await f.page.locator("#details").innerText(), /excerpt, your request and the local task date/);
+  await f.submit(task);
+  const id=f.plans[0].id;
+  await f.deliver(0,{
+    plan:{kind:"read_window",source:"excerpt"},
+    review:{
+      kind:"excerpt",
+      target:"Reports · Public units 314",
+      detail:"Share the visible excerpt, your request and the local task date with the planner.",
+    },
+  });
+  await f.button("Share page text once").waitFor();
+  assert.equal(f.plans.length,1);
+  assert.match(await f.page.locator("#details").innerText(), /local task date.*tomorrow/);
   assert.equal(await f.page.locator("#sharing").isVisible(),false);
-  await f.button("Share excerpt once").click();
-  await eventually(()=>f.plans.length===1);
-  assert.equal(f.plans[0].args.excerptTurn,id);
-  assert.match(await f.page.locator("#sharing").innerText(), /excerpt, reviewed request and local task date only/);
-  assert.equal(f.plans[0].args.task,task);
-  assert.equal(f.plans[0].args.image,null);
-  await f.deliver(0,{plan:{kind:"answer",text:"314 units."},excerpt_answer:true});
+  await f.button("Share page text once").click();
+  await eventually(()=>f.plans.length===2);
+  assert.equal(f.plans[1].args.reviewTurn,id);
+  assert.equal(await f.page.locator("#sharing").isVisible(),false);
+  assert.equal(f.plans[1].args.task,task);
+  assert.equal(f.plans[1].args.image,null);
+  await f.deliver(1,{plan:{kind:"answer",text:"314 units."},excerpt_answer:true});
   await f.button("Review as Word draft").waitFor();
   assert.equal(f.starts.length,0);
 });
@@ -1158,20 +1168,6 @@ test(journeys.follow, async t=>{
   f.pi.finishWalk("late");
   await f.notify("session:guide",{id,label:"Late",instruction:"Ignore"});
   assert.equal(await f.page.locator("#review").isVisible(),false);
-  assert.equal(f.starts.length,0);
-});
-
-test(journeys.skill,async t=>{
-  const f=await fixture(t);
-  await f.input.fill("Summarize monthly balances in a draft.");
-  await f.button("More options").click();
-  await f.page.locator("#extensions summary").click();
-  await f.button("Save request").click();
-  await f.input.fill("");
-  await f.button("Load").click();
-  await f.page.waitForFunction(()=>document.getElementById("request").value.startsWith("Summarize"));
-  assert.equal(f.state.selected_window,null);
-  assert.equal(f.plans.length,0);
   assert.equal(f.starts.length,0);
 });
 test(journeys.privacy,async t=>{

@@ -8,12 +8,14 @@ const bystander = { ...editor, id: 74, title: "Agenda copy" };
 const unrelated = { ...bystander, pid: 24, app_name: "Preview", title: "Agenda" };
 const title = (w) => w.app_name + " — " + w.title;
 
+let hintToken = 500;
 async function choose(f, window) {
   const count = f.plans.length;
-  await f.button("More options").click();
-  await f.page.getByRole("combobox", { name: "Target window" }).selectOption({ label: title(window) });
+  f.state.selected_window = null;
+  f.state.previous_window = { ...window, token: ++hintToken, remaining_ms: 30000 };
+  await f.notify("symbol:open", "type");
+  await f.button("Use labels from " + title(window)).click();
   await f.page.getByText("Using " + title(window), { exact: true }).waitFor();
-  await f.button("More options").click();
   assert.deepEqual(f.state.selected_window, window);
   assert.equal(f.plans.length, count);
 }
@@ -177,7 +179,7 @@ async function approveWindow(f, { approve, pending }) {
     taskTurn: null,
   });
   assert.deepEqual(step.scope, editor);
-  assert.match(await f.page.locator("#sharing").innerText(), /window locally/);
+  assert.equal(await f.page.locator("#sharing").isVisible(), false);
   return step;
 }
 
@@ -264,13 +266,10 @@ export async function typedCorrection(t, fixture) {
   assert.equal(f.starts.length, 2);
   const wider = await deliverPreview(f, approved, resizeAnswer);
   assert.equal(await f.page.locator("#context").innerText(), "Using " + title(editor));
-  assert.match(
-    await f.page.locator("#sharing").innerText(),
-    /Local window change.*no image or control labels/,
-  );
+  assert.equal(await f.page.locator("#sharing").isVisible(), false);
   assert.deepEqual(frame, before);
   await f.complete(wider);
-  assert.match(await f.page.locator("#sharing").innerText(), /window title, control text/);
+  assert.equal(await f.page.locator("#sharing").isVisible(), false);
   assert.deepEqual(frame, { ...before, width: before.width + 80 });
   const undo = await preview(f, "Undo", editor, action({ operation: "undo" }, "Undo resize"));
   assert.equal(frame.width, before.width + 80);
@@ -343,19 +342,20 @@ export async function typedScopeLoss(t, fixture) {
     },
   });
   await choose(f, finder);
+  await f.button("Remove window").click();
+  await f.page.locator("#context").waitFor({ state: "hidden" });
   windows.push(editor);
-  await f.button("More options").click();
-  const picker = f.page.getByRole("combobox", { name: "Target window" });
-  await picker.getByRole("option", { name: title(editor), exact: true }).waitFor({ state: "attached" });
+  f.state.previous_window = { ...editor, token: ++hintToken, remaining_ms: 30000 };
+  await f.notify("symbol:open", "type");
+  const useEditor = f.button("Use labels from " + title(editor));
+  await useEditor.waitFor();
   // Same ID and title, different process since enumeration. The host must
-  // receive the old PID and clear the old scope before checking the new one.
+  // reject the replaced process and leave selected_window cleared.
   windows[2] = { ...editor, pid: editor.pid + 1 };
-  await picker.selectOption({ label: title(editor) });
+  await useEditor.click();
   await f.page.getByText("The window changed. Select it again.", { exact: true }).waitFor();
   assert.equal(f.state.selected_window, null);
-  assert.equal(await picker.inputValue(), "");
   assert.equal(f.plans.length, 0);
-  await f.button("More options").click();
 
   windows[2] = { ...windows[2], title: "Reopened agenda" };
   await choose(f, windows[2]);
