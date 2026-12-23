@@ -51,7 +51,12 @@ impl LocalSpeech {
     }
     pub fn engine() -> Option<&'static str> {
         if cfg!(any(target_os = "macos", windows)) && skydive_local_asr::available() {
-            Some("Whisper Base")
+            let tier = skydive_local_asr::active_tier();
+            if skydive_local_asr::available_for(tier) {
+                Some(tier.engine_label())
+            } else {
+                Some(skydive_local_asr::ModelTier::Base.engine_label())
+            }
         } else if cfg!(target_os = "macos") {
             Some("Apple Speech")
         } else {
@@ -59,7 +64,7 @@ impl LocalSpeech {
         }
     }
     pub fn unavailable() -> Option<&'static str> {
-        if Self::engine() == Some("Whisper Base") {
+        if cfg!(any(target_os = "macos", windows)) && skydive_local_asr::available() {
             return super::offline::unavailable();
         }
         Self::check_locale(None)
@@ -137,9 +142,10 @@ impl LocalSpeech {
             return Err("Stopped.");
         }
         #[cfg(any(target_os = "macos", windows))]
-        if Self::engine() == Some("Whisper Base") {
+        if skydive_local_asr::available() {
             let stream =
                 super::offline::Pipeline::start(accepting.clone(), deadline, Arc::new(send))?;
+            let locale = stream.locale_label().to_owned();
             let input = stream.input();
             let meter = Arc::new(super::level::Meter::default());
             let peak = meter.clone();
@@ -159,7 +165,7 @@ impl LocalSpeech {
             return Ok(Self {
                 meter,
                 accepting,
-                locale: "Whisper Base · Auto language".into(),
+                locale,
                 _microphone: mic,
                 _offline: Some(stream),
             });

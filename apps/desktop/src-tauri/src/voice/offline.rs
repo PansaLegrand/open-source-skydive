@@ -129,6 +129,7 @@ impl Input {
 pub(crate) struct Pipeline {
     input: Arc<Input>,
     worker: std::thread::JoinHandle<()>,
+    locale_label: String,
 }
 
 type Current = Box<dyn Fn() -> bool + Send + Sync>;
@@ -139,12 +140,32 @@ impl Pipeline {
         deadline: Instant,
         send: Output,
     ) -> Answer<Self> {
-        let mut decoder = skydive_local_asr::Decoder::open(|| {
+        let decoder = skydive_local_asr::Decoder::open(|| {
             accepting.load(Ordering::Acquire) && Instant::now() < deadline
         })?;
-        Self::spawn(accepting, deadline, send, move |pcm, current| {
-            decoder.transcribe(pcm, current)
-        })
+        Self::start_with_backend(accepting, deadline, send, Box::new(decoder))
+    }
+
+    pub(crate) fn start_with_backend(
+        accepting: Arc<AtomicBool>,
+        deadline: Instant,
+        send: Output,
+        mut backend: Box<dyn skydive_local_asr::AsrBackend>,
+    ) -> Answer<Self> {
+        let locale_label = format!(
+            "{} · {}",
+            backend.engine_label(),
+            backend.language_policy().display_label()
+        );
+        let mut pipe = Self::spawn(accepting, deadline, send, move |pcm, current| {
+            backend.transcribe(pcm, current)
+        })?;
+        pipe.locale_label = locale_label;
+        Ok(pipe)
+    }
+
+    pub(crate) fn locale_label(&self) -> &str {
+        &self.locale_label
     }
 
     fn spawn(
@@ -238,7 +259,11 @@ impl Pipeline {
                 }
             })
             .map_err(|_| "Unable to start local recognition.")?;
-        Ok(Self { input, worker })
+        Ok(Self {
+            input,
+            worker,
+            locale_label: "Custom ASR".into(),
+        })
     }
 
     pub(crate) fn input(&self) -> Arc<Input> {
@@ -512,5 +537,52 @@ mod tests {
         say(&input);
         assert!(!accepting.load(Ordering::Acquire));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn custom_asr_backend_swaps_in_without_changing_pipeline_or_gate_contract() {
+        struct FakeMultilingualBackend;
+        impl skydive_local_asr::AsrBackend for FakeMultilingualBackend {
+            fn engine_label(&self) -> &'static str {
+                "Whisper Large v3 Turbo (Q5)"
+            }
+            fn language_policy(&self) -> skydive_local_asr::LanguagePolicy {
+                skydive_local_asr::LanguagePolicy::Auto
+            }
+            fn transcribe(
+                &mut self,
+                _pcm: &[i16],
+                current: skydive_local_asr::CancelCheck,
+            ) -> Result<Option<String>, &'static str> {
+                Ok(current().then(|| "打开新的文档".into()))
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let run = Pipeline::start_with_backend(
+            Arc::new(AtomicBool::new(true)),
+            Instant::now() + Duration::from_secs(10),
+            Arc::new(move |e| tx.send(e).unwrap()),
+            Box::new(FakeMultilingualBackend),
+        )
+        .unwrap();
+        assert_eq!(
+            run.locale_label(),
+            "Whisper Large v3 Turbo (Q5) · Auto language"
+        );
+        let input = run.input();
+        say(&input);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            CommandEvent::Onset
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            CommandEvent::Transcribing
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            CommandEvent::Final("打开新的文档".into())
+        );
     }
 }

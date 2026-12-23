@@ -1,12 +1,15 @@
 //! Offline multilingual recognition. The model loader authenticates the exact
 //! byte slice. Only the weights persist between utterances, never prompt history.
-use super::model::STOPPED;
+use super::{
+    model::{active_tier, read_tier, resolved_tier, set_model_tier, ModelTier, STOPPED},
+    AsrBackend, CancelCheck,
+};
 use std::{
     ffi::c_void,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, LazyLock, Mutex, MutexGuard, TryLockError,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+        Arc, Mutex, MutexGuard, TryLockError,
     },
     time::Duration,
 };
@@ -19,33 +22,166 @@ const RATE: usize = 16_000;
 const FRAME: usize = RATE / 50;
 const TOKEN_LIMIT: i32 = 120;
 
+/// Modular language recognition policy for local ASR backends.
+/// All language tags map to `'static` string literals so `whisper.cpp` raw
+/// C-string parameters never depend on dynamic allocations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LanguagePolicy {
+    #[default]
+    English,
+    Auto,
+    Pinned(&'static str),
+}
+
+const PINNED_LANGUAGES: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("fr", "Français"),
+    ("zh", "中文"),
+    ("es", "Español"),
+    ("de", "Deutsch"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("pt", "Português"),
+    ("it", "Italiano"),
+    ("ru", "Русский"),
+    ("ar", "العربية"),
+    ("hi", "हिन्दी"),
+];
+
+impl LanguagePolicy {
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        let primary = trimmed.split(['-', '_']).next().unwrap_or("");
+        match primary {
+            "" | "en" | "eng" | "english" => Ok(Self::English),
+            "auto" | "multilingual" | "detect" | "any" => Ok(Self::Auto),
+            code => PINNED_LANGUAGES
+                .iter()
+                .find(|&&(tag, _)| tag == code)
+                .map(|&(tag, _)| Self::Pinned(tag))
+                .ok_or("Unsupported ASR language tag. Use 'auto' or a supported ISO-639-1 language code."),
+        }
+    }
+
+    pub const fn whisper_tag(self) -> Option<&'static str> {
+        match self {
+            Self::English => Some("en"),
+            Self::Auto => None,
+            Self::Pinned(tag) => Some(tag),
+        }
+    }
+
+    pub fn display_label(self) -> &'static str {
+        match self {
+            Self::English | Self::Pinned("en") => "English",
+            Self::Auto => "Auto language",
+            Self::Pinned(code) => PINNED_LANGUAGES
+                .iter()
+                .find(|&&(tag, _)| tag == code)
+                .map_or("Pinned language", |&(_, label)| label),
+        }
+    }
+
+    fn to_slot(self) -> u8 {
+        match self {
+            Self::English => 0,
+            Self::Auto => 1,
+            Self::Pinned(code) => PINNED_LANGUAGES
+                .iter()
+                .position(|&(tag, _)| tag == code)
+                .map_or(0, |idx| (idx as u8) + 2),
+        }
+    }
+
+    fn from_slot(slot: u8) -> Self {
+        match slot {
+            0 => Self::English,
+            1 => Self::Auto,
+            n => PINNED_LANGUAGES
+                .get(usize::from(n - 2))
+                .map_or(Self::English, |&(tag, _)| {
+                    if tag == "en" {
+                        Self::English
+                    } else {
+                        Self::Pinned(tag)
+                    }
+                }),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AsrConfig {
+    pub tier: ModelTier,
+    pub language: LanguagePolicy,
+}
+
+impl AsrConfig {
+    pub fn from_env() -> Self {
+        let tier = std::env::var("SKY_ASR_MODEL")
+            .ok()
+            .and_then(|v| ModelTier::parse(&v).ok())
+            .unwrap_or(ModelTier::Base);
+        let language = if let Ok(lang) = std::env::var("SKY_ASR_LANGUAGE") {
+            LanguagePolicy::parse(&lang).unwrap_or(LanguagePolicy::English)
+        } else if std::env::var_os("SKY_ASR_MULTILINGUAL")
+            .is_some_and(|v| !v.is_empty() && v != "0")
+        {
+            LanguagePolicy::Auto
+        } else {
+            LanguagePolicy::English
+        };
+        Self { tier, language }
+    }
+}
+
+static LANGUAGE_SLOT: AtomicU8 = AtomicU8::new(0);
+static ENV_INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+pub fn init_from_env() {
+    let cfg = AsrConfig::from_env();
+    set_model_tier(cfg.tier);
+    set_language_policy(cfg.language);
+    ENV_INITIALIZED.store(true, Ordering::Release);
+}
+
+pub fn set_language_policy(policy: LanguagePolicy) {
+    LANGUAGE_SLOT.store(policy.to_slot(), Ordering::Release);
+    ENV_INITIALIZED.store(true, Ordering::Release);
+}
+
+pub fn active_language_policy() -> LanguagePolicy {
+    if ENV_INITIALIZED.load(Ordering::Acquire) {
+        LanguagePolicy::from_slot(LANGUAGE_SLOT.load(Ordering::Acquire))
+    } else {
+        AsrConfig::from_env().language
+    }
+}
+
 // The cache lock serializes initialization only. A new microphone session can
 // open while a cancelled utterance is still unwinding under the native lock.
+#[cfg(test)]
 type Cache<T> = Mutex<Option<Arc<T>>>;
-static WEIGHTS: Cache<Mutex<WhisperContext>> = Mutex::new(None);
+static WEIGHTS: Mutex<Option<(ModelTier, Arc<Mutex<WhisperContext>>)>> = Mutex::new(None);
 
-// whisper-rs 0.16 stores the language as a raw C string. Pin defaults once and
-// clone only immutable parameters before attaching a per-call callback.
-// Focus on fast, accurate English recognition by default; keep multilingual
-// opt-in via SKY_ASR_MULTILINGUAL=1 so swapping engines/languages stays modular.
-static ENGLISH: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some("en"));
-    params
-});
+// whisper-rs 0.16 stores the language as a raw C string. Build params using
+// `'static` language tags only before attaching a per-call callback.
+#[cfg(test)]
+static MULTILINGUAL: std::sync::LazyLock<FullParams<'static, 'static>> =
+    std::sync::LazyLock::new(|| {
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        params.set_language(None);
+        params
+    });
 
-static MULTILINGUAL: LazyLock<FullParams<'static, 'static>> = LazyLock::new(|| {
+fn params_for(policy: LanguagePolicy) -> FullParams<'static, 'static> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(None);
+    params.set_language(policy.whisper_tag());
     params
-});
+}
 
 fn default_params() -> FullParams<'static, 'static> {
-    if std::env::var_os("SKY_ASR_MULTILINGUAL").is_some_and(|v| !v.is_empty() && v != "0") {
-        MULTILINGUAL.clone()
-    } else {
-        ENGLISH.clone()
-    }
+    params_for(active_language_policy())
 }
 
 fn acquire<T>(
@@ -62,6 +198,7 @@ fn acquire<T>(
     Ok(None)
 }
 
+#[cfg(test)]
 fn cached<T>(
     cache: &Cache<T>,
     current: &impl Fn() -> bool,
@@ -79,24 +216,68 @@ fn cached<T>(
     Ok(value)
 }
 
-pub struct Decoder(Arc<Mutex<WhisperContext>>);
+pub struct Decoder {
+    context: Arc<Mutex<WhisperContext>>,
+    tier: ModelTier,
+    language_override: Option<LanguagePolicy>,
+}
 
 impl Decoder {
     /// Check cancellation before reading, after integrity verification and
     /// again before giving the caller an initialized model.
     pub fn open(current: impl Fn() -> bool) -> Result<Self, &'static str> {
-        cached(&WEIGHTS, &current, || {
-            let bytes = super::model::read(&current)?;
-            if !current() {
-                return Err(STOPPED);
-            }
-            Self::load(&bytes).map(Mutex::new)
-        })
-        .map(Self)
+        Self::open_tier(active_tier(), None, current)
     }
 
-    fn load(bytes: &[u8]) -> Result<WhisperContext, &'static str> {
-        if bytes.len() != super::model::SIZE || !bytes.starts_with(b"lmgg") {
+    pub fn open_with_config(
+        cfg: AsrConfig,
+        current: impl Fn() -> bool,
+    ) -> Result<Self, &'static str> {
+        Self::open_tier(cfg.tier, Some(cfg.language), current)
+    }
+
+    fn open_tier(
+        requested: ModelTier,
+        language_override: Option<LanguagePolicy>,
+        current: impl Fn() -> bool,
+    ) -> Result<Self, &'static str> {
+        let target = resolved_tier(requested);
+        let mut slot = acquire(&WEIGHTS, &current)?.ok_or(STOPPED)?;
+        if let Some((loaded_tier, value)) = slot.as_ref() {
+            if *loaded_tier == target {
+                return Ok(Self {
+                    context: Arc::clone(value),
+                    tier: *loaded_tier,
+                    language_override,
+                });
+            }
+        }
+        let (actual_tier, bytes) = read_tier(target, &current)?;
+        if !current() {
+            return Err(STOPPED);
+        }
+        let value = Arc::new(Mutex::new(Self::load(actual_tier, &bytes)?));
+        if !current() {
+            return Err(STOPPED);
+        }
+        *slot = Some((actual_tier, Arc::clone(&value)));
+        Ok(Self {
+            context: value,
+            tier: actual_tier,
+            language_override,
+        })
+    }
+
+    pub fn tier(&self) -> ModelTier {
+        self.tier
+    }
+
+    pub fn effective_language(&self) -> LanguagePolicy {
+        self.language_override.unwrap_or_else(active_language_policy)
+    }
+
+    fn load(tier: ModelTier, bytes: &[u8]) -> Result<WhisperContext, &'static str> {
+        if bytes.len() != tier.size_bytes() || !bytes.starts_with(b"lmgg") {
             return Err(LOAD);
         }
         // With both optional log backends disabled this silences whisper.cpp and ggml.
@@ -116,7 +297,19 @@ impl Decoder {
         pcm: &[i16],
         current: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Option<String>, &'static str> {
-        self.decode(pcm, current, default_params())
+        let params = self
+            .language_override
+            .map_or_else(default_params, params_for);
+        self.decode(pcm, current, params)
+    }
+
+    pub fn transcribe_with_language(
+        &mut self,
+        pcm: &[i16],
+        language: LanguagePolicy,
+        current: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<Option<String>, &'static str> {
+        self.decode(pcm, current, params_for(language))
     }
 
     fn decode(
@@ -138,7 +331,7 @@ impl Decoder {
         if !varied_signal(pcm) {
             return Ok(None);
         }
-        let Some(context) = acquire(&self.0, || !guard.cancelled())? else {
+        let Some(context) = acquire(&self.context, || !guard.cancelled())? else {
             return Ok(None);
         };
         // Keep the exclusive guard until the new utterance state, token views
@@ -205,6 +398,27 @@ impl Decoder {
     }
 }
 
+impl AsrBackend for Decoder {
+    fn engine_label(&self) -> &'static str {
+        self.tier.engine_label()
+    }
+
+    fn language_policy(&self) -> LanguagePolicy {
+        self.effective_language()
+    }
+
+    fn transcribe(
+        &mut self,
+        pcm: &[i16],
+        current: CancelCheck,
+    ) -> Result<Option<String>, &'static str> {
+        let params = self
+            .language_override
+            .map_or_else(default_params, params_for);
+        self.decode(pcm, current, params)
+    }
+}
+
 struct Guard<'a> {
     current: &'a (dyn Fn() -> bool + Sync),
     stopped: AtomicBool,
@@ -260,13 +474,20 @@ fn plausible(text: &str, silence: f32, mean_log_p: f32) -> bool {
     {
         return false;
     }
-    // Common captions on background noise. Reject the whole utterance, never
-    // edit words or turn approximate sound-alikes into executable commands.
+    // Common captions on background noise across English, Chinese and French.
+    // Reject the whole utterance, never edit words or turn approximate
+    // sound-alikes into executable commands.
+    let trimmed = text.trim_end_matches(['.', '!', '?', '。', '！', '？']);
     !matches!(
-        text.trim_end_matches(['.', '!', '?'])
-            .to_ascii_lowercase()
-            .as_str(),
-        "thank you" | "thanks for watching" | "thank you for watching" | "you"
+        trimmed.to_ascii_lowercase().as_str(),
+        "thank you"
+            | "thanks for watching"
+            | "thank you for watching"
+            | "you"
+            | "谢谢观看"
+            | "感谢观看"
+            | "字幕"
+            | "sous-titres réalisés par la communauté d'amara.org"
     )
 }
 
@@ -322,8 +543,43 @@ mod tests {
     #[test]
     fn bad_model_never_reaches_native_loader() {
         for bytes in [b"".as_slice(), b"lmgg", b"unsupported"] {
-            assert!(Decoder::load(bytes).is_err());
+            assert!(Decoder::load(ModelTier::Base, bytes).is_err());
+            assert!(Decoder::load(ModelTier::LargeV3TurboQ5, bytes).is_err());
         }
+    }
+
+    #[test]
+    fn modular_language_policies_and_model_tiers_roundtrip_without_dynamic_allocation() {
+        assert_eq!(LanguagePolicy::parse("en").unwrap(), LanguagePolicy::English);
+        assert_eq!(LanguagePolicy::parse("en-US").unwrap(), LanguagePolicy::English);
+        assert_eq!(LanguagePolicy::parse("auto").unwrap(), LanguagePolicy::Auto);
+        assert_eq!(LanguagePolicy::parse("multilingual").unwrap(), LanguagePolicy::Auto);
+        assert_eq!(LanguagePolicy::parse("fr-FR").unwrap(), LanguagePolicy::Pinned("fr"));
+        assert_eq!(LanguagePolicy::parse("zh-CN").unwrap(), LanguagePolicy::Pinned("zh"));
+        assert_eq!(LanguagePolicy::parse("ja").unwrap(), LanguagePolicy::Pinned("ja"));
+        assert!(LanguagePolicy::parse("xx-invalid").is_err());
+
+        for policy in [
+            LanguagePolicy::English,
+            LanguagePolicy::Auto,
+            LanguagePolicy::Pinned("fr"),
+            LanguagePolicy::Pinned("zh"),
+            LanguagePolicy::Pinned("ja"),
+        ] {
+            set_language_policy(policy);
+            assert_eq!(active_language_policy(), policy);
+        }
+        set_language_policy(LanguagePolicy::English);
+
+        assert_eq!(ModelTier::parse("base").unwrap(), ModelTier::Base);
+        assert_eq!(ModelTier::parse("small").unwrap(), ModelTier::Small);
+        assert_eq!(ModelTier::parse("medium").unwrap(), ModelTier::Medium);
+        assert_eq!(
+            ModelTier::parse("turbo-q5").unwrap(),
+            ModelTier::LargeV3TurboQ5
+        );
+        assert_eq!(ModelTier::parse("turbo").unwrap(), ModelTier::LargeV3Turbo);
+        assert!(ModelTier::parse("unverified-custom").is_err());
     }
 
     #[test]
@@ -446,7 +702,7 @@ mod tests {
         let start = Instant::now();
         let mut b = Decoder::open(|| true).unwrap();
         println!("cold {cold:?}, cached {:?}", start.elapsed());
-        assert!(Arc::ptr_eq(&a.0, &b.0));
+        assert!(Arc::ptr_eq(&a.context, &b.context));
         let first = a.transcribe(&inputs[0].0, || true).unwrap();
         assert!(first.is_some());
         // Cancel during native work and then exercise the second handle.

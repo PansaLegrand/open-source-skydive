@@ -250,6 +250,7 @@ fn main() {
             std::process::exit(1);
         }
     }
+    skydive_local_asr::init_from_env();
     let runtime = session::build_runtime();
     for name in [
         "SKY_TEST_JPEG",

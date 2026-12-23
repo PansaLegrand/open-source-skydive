@@ -34,7 +34,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 | Benchmark infrastructure | 80% | 🟢 Strong | Versioned reports, regression checks and opt-in model tests |
 | Document processing | 70% | 🟢 Functional | Create Word files and edit saved Word and PowerPoint copies |
 | Desktop interface | 65% | 🟡 Functional | Compact request field, review and Stop. First-use testing remains open |
-| Speech recognition | 65% | 🟡 Functional | Multilingual Whisper auto-detection. Real speakers and noisy rooms need testing |
+| Speech recognition | 70% | 🟢 Functional | Modular `AsrBackend` with SHA-256-pinned Whisper tiers (`Base`–`Large v3 Turbo`) and `English`/`Auto`/pinned locales; real room acoustics open |
 | Desktop observation | 60% | 🟡 Partial | Selected windows, verified child sheets/menus/panels and local excerpts |
 | Visual understanding | 60% | 🟡 Partial | Bounded 1280 px marked frames and 16×16 target-crop luma checks |
 | Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
