@@ -301,10 +301,15 @@ fn hit_test_veto_protects_passwords_and_consequential_controls_without_blocking_
         }
     }
 
-    // Edit fields additionally veto credential-adjacent labels (PIN/CVV/OTP/2FA).
+    // Edit and ComboBox fields additionally veto credential-adjacent labels (PIN/CVV/OTP/2FA).
     for label in ["Account PIN", "Card CVV", "OTP code", "2FA"] {
         assert!(should_veto_hit(
             Some(UIA_EditControlTypeId),
+            false,
+            Some(label)
+        ));
+        assert!(should_veto_hit(
+            Some(UIA_ComboBoxControlTypeId),
             false,
             Some(label)
         ));

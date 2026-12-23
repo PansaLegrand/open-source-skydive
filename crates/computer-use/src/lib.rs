@@ -21,6 +21,8 @@ pub mod input;
 pub mod keys;
 pub mod press;
 pub mod privacy;
+#[cfg(any(windows, test))]
+mod uia_web;
 pub use fake::{FakeDesktop, FakeWindow};
 pub mod grounding;
 pub mod group;
