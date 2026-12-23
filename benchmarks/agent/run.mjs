@@ -7,7 +7,7 @@
 //   npm run bench:agent:live     # live paid Kie.ai 6-task benchmark (incl. 23-step workflow)
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { delimiter, dirname, resolve } from "node:path";
 
 const live = process.argv.includes("--live");
 const root = process.cwd();
@@ -31,6 +31,9 @@ function loadEnvFile(path) {
 }
 
 const env = live ? loadEnvFile(resolve(root, ".env.local")) : { ...process.env };
+const nodeDir = dirname(process.execPath);
+env.SKY_NODE_BIN = env.SKY_NODE_BIN || process.execPath;
+env.PATH = env.PATH ? `${nodeDir}${delimiter}${env.PATH}` : nodeDir;
 
 const offlineTasks = [
   {
@@ -137,6 +140,18 @@ const offlineTasks = [
       "--manifest-path",
       "apps/desktop/src-tauri/Cargo.toml",
       "arbitrary_app_document_workflows_and_spawned_window_continuity",
+    ],
+  },
+  {
+    id: "O11",
+    name: "Unified Pi worker 5-stage qualification (real first effect, 2nd objective, modal recovery, cross-resource correction, late Stop)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "unified_worker_five_stage_qualification_and_late_interruption",
     ],
   },
 ];
@@ -302,6 +317,21 @@ const liveTasks = [
       "--manifest-path",
       "apps/desktop/src-tauri/Cargo.toml",
       "session::search::doc_bench::live_arbitrary_app_document_workflow_beyond_four_editors",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L12",
+    name: "Unified Pi worker 5-stage live qualification (first effect, 2nd objective, modal recovery, correction, late Stop + token count)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::unified_worker_bench::live_unified_worker_multi_objective_dialog_correction_and_interruption",
       "--",
       "--ignored",
       "--nocapture",

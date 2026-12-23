@@ -38,8 +38,8 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 | Desktop observation | 60% | 🟡 Partial | Selected windows, verified child sheets/menus/panels and local excerpts |
 | Visual understanding | 60% | 🟡 Partial | Bounded 1280 px marked frames and 16×16 target-crop luma checks |
 | Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
-| Agent planning | 55% | 🟡 Partial | Shared typed function registry and streamed tool calls via Pi Agent Core |
-| Recovery and replanning | 45% | 🟠 Early | Bounded guide refresh, 4-step walkthroughs and write-ahead file receipts |
+| Agent planning | 65% | 🟡 Functional | Unified `runDesktopTurn` Pi ReAct loop across workspace tools, attached-window primitives, cross-resource corrections and late `Stop` |
+| Recovery and replanning | 55% | 🟡 Partial | Pre-dispatch modal/missing-control recovery (`advance_recoverable`), recoverable tool diagnostics, 4-step walkthroughs and write-ahead file receipts |
 | Browser navigation | 40% | 🟠 Early | Normal-profile Mac Chrome search and cold-launch navigation (`open_app` → attached-window steps); physical qualification open |
 | Cross-platform parity | 60% | 🟡 Partial | Shared core + Windows UIA (`Hyperlink`/`InvokePattern` + windowless web/omnibox `Edit`/`ComboBox` discovery without Win32 `EDIT` buffer exposure), `SendInput` (`PressKey`/`TypeText`/`Click`/`RightClick`/`Drag`), Explorer, PrintWindow, Word & Notepad drivers built; Windows device testing open |
 | Desktop manipulation | 60% | 🟡 Partial | Resize, tabs, scroll, buttons/links/menus, focused field edits, shortcuts, Unicode typing, click/right-click/drag, 1–32-file moves, arbitrary-app document/note workflows (including same-PID spawned windows) and Mac Pages/TextEdit dev checks; physical qualification open |

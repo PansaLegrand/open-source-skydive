@@ -124,7 +124,7 @@ pub(super) struct Waiting {
 }
 
 impl Session {
-    fn receive_pi(
+    pub(in crate::session) fn receive_pi(
         &mut self,
         turn: u64,
         ticket: u64,
@@ -204,10 +204,41 @@ pub(super) fn test_pause() -> (Paused, oneshot::Receiver<Reply>) {
     )
 }
 
+#[cfg(test)]
+type TestEmit = dyn Fn(&'static str, serde_json::Value) -> Answer<()> + Send + Sync;
+
+enum Transport<'a> {
+    App(&'a AppHandle),
+    #[cfg(test)]
+    Test(&'a TestEmit),
+}
+
+impl Transport<'_> {
+    fn start(&self, payload: serde_json::Value) -> Answer<()> {
+        match self {
+            Self::App(app) => app.emit_to("main", "pi:start", payload).map_err(|_| LOST),
+            #[cfg(test)]
+            Self::Test(cb) => cb("pi:start", payload),
+        }
+    }
+
+    fn retire(&self, ticket: u64) {
+        match self {
+            Self::App(app) => {
+                let _ = app.emit_to("main", "pi:retire", ticket);
+            }
+            #[cfg(test)]
+            Self::Test(cb) => {
+                let _ = cb("pi:retire", serde_json::json!(ticket));
+            }
+        }
+    }
+}
+
 // A fresh ticket also distinguishes a fresh observation in the same turn.
-pub(super) struct Bridge<'a> {
+pub(in crate::session) struct Bridge<'a> {
     rt: &'a Runtime,
-    app: &'a AppHandle,
+    transport: Transport<'a>,
     turn: u64,
     ticket: u64,
     seq: u32,
@@ -224,12 +255,12 @@ pub(super) struct Bridge<'a> {
     room: bool,
 }
 impl<'a> Bridge<'a> {
-    pub(super) fn new(rt: &'a Runtime, app: &'a AppHandle, turn: u64) -> Self {
+    fn with_transport(rt: &'a Runtime, transport: Transport<'a>, turn: u64) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             rt,
-            app,
+            transport,
             turn,
             ticket: NEXT.fetch_add(1, Ordering::Relaxed),
             seq: 0,
@@ -247,12 +278,38 @@ impl<'a> Bridge<'a> {
         }
     }
 
+    pub(super) fn new(rt: &'a Runtime, app: &'a AppHandle, turn: u64) -> Self {
+        Self::with_transport(rt, Transport::App(app), turn)
+    }
+
+    #[cfg(test)]
+    pub(in crate::session) fn with_test_transport(
+        rt: &'a Runtime,
+        emit: &'a TestEmit,
+        turn: u64,
+    ) -> Self {
+        Self::with_transport(rt, Transport::Test(emit), turn)
+    }
+
     pub(in crate::session) fn for_task(
         rt: &'a Runtime,
         app: &'a AppHandle,
         turn: u64,
     ) -> Answer<Self> {
-        let mut bridge = Self::new(rt, app, turn);
+        Self::for_task_transport(rt, Transport::App(app), turn)
+    }
+
+    #[cfg(test)]
+    pub(in crate::session) fn for_task_with_test_transport(
+        rt: &'a Runtime,
+        emit: &'a TestEmit,
+        turn: u64,
+    ) -> Answer<Self> {
+        Self::for_task_transport(rt, Transport::Test(emit), turn)
+    }
+
+    fn for_task_transport(rt: &'a Runtime, transport: Transport<'a>, turn: u64) -> Answer<Self> {
+        let mut bridge = Self::with_transport(rt, transport, turn);
         let mut s = lock_session(rt);
         if !s.current(turn) {
             return Err(STALE);
@@ -266,20 +323,20 @@ impl<'a> Bridge<'a> {
         Ok(bridge)
     }
 
-    pub(super) fn restart(mut self, paused: Paused) -> Self {
+    pub(in crate::session) fn restart(mut self, paused: Paused) -> Self {
         self.ticket = paused.ticket;
         self.seq = paused.seq;
         self.reply = Some(paused.reply);
         self
     }
-    pub(super) fn desktop_feedback(mut self, labels_only: bool, room: bool) -> Self {
+    pub(in crate::session) fn desktop_feedback(mut self, labels_only: bool, room: bool) -> Self {
         self.desktop = !smoke_requested();
         self.labels_only = labels_only;
         self.room = room;
         self
     }
 
-    pub(super) fn scoped(mut self, profile: agent::Profile) -> Self {
+    pub(in crate::session) fn scoped(mut self, profile: agent::Profile) -> Self {
         self.profile = profile;
         self
     }
@@ -290,12 +347,12 @@ impl<'a> Bridge<'a> {
         self
     }
 
-    pub(super) fn with_steps(mut self, allowed: bool) -> Self {
+    pub(in crate::session) fn with_steps(mut self, allowed: bool) -> Self {
         self.can_step = allowed;
         self
     }
 
-    pub(super) fn resume(mut self, paused: Paused, receipt: u64) -> Self {
+    pub(in crate::session) fn resume(mut self, paused: Paused, receipt: u64) -> Self {
         self.seq = paused.seq;
         self.ticket = paused.ticket;
         self.reply = Some(paused.reply);
@@ -324,9 +381,7 @@ impl<'a> Bridge<'a> {
         self.seq += 1;
         if let Some((task, can_inspect)) = start {
             let message = serde_json::json!({"turn":self.turn,"ticket":self.ticket,"task":task,"canInspect":can_inspect,"canStep":self.can_step,"scope":self.profile,"functions":self.functions});
-            self.app
-                .emit_to("main", "pi:start", message)
-                .map_err(|_| LOST)?;
+            self.transport.start(message)?;
         } else {
             self.reply
                 .take()
@@ -393,19 +448,19 @@ impl Drop for Bridge<'_> {
     fn drop(&mut self) {
         // No session lock on cancellation. The turn owner retires Waiting.
         if !self.parked {
-            let _ = self.app.emit_to("main", "pi:retire", self.ticket);
+            self.transport.retire(self.ticket);
         }
     }
 }
 
-pub(super) async fn no_read(_: String) -> Answer<agent::Inspection> {
+pub(in crate::session) async fn no_read(_: String) -> Answer<agent::Inspection> {
     Err("No approval to inspect this control.")
 }
 
 // This is an RPC handler. Inference and observation are never started
 // speculatively. Each needs a separate call from Pi in the correct phase.
 impl Bridge<'_> {
-    pub(super) async fn run<P, R>(
+    pub(in crate::session) async fn run<P, R>(
         mut self,
         task: &str,
         can_inspect: bool,

@@ -70,6 +70,24 @@ pub(crate) fn typed_receipt() -> serde_json::Value {
         "tokens":(measured==1).then_some(tokens), "heartbeats":take(&HEARTBEATS)})
 }
 
+#[cfg(test)]
+pub(crate) fn reset_meter() {
+    let _ = TRIAL.set(Mutex::new(None));
+    STATUS.store(0, Ordering::Relaxed);
+    METERED.store(0, Ordering::Relaxed);
+    TOKENS.store(0, Ordering::Relaxed);
+    HEARTBEATS.store(0, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn drain_meter() -> (usize, usize, usize) {
+    (
+        METERED.swap(0, Ordering::Relaxed),
+        TOKENS.swap(0, Ordering::Relaxed),
+        HEARTBEATS.swap(0, Ordering::Relaxed),
+    )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Suite {
     Full,

@@ -261,4 +261,6 @@ mod long_horizon_tests;
 #[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]
+mod unified_worker_bench;
+#[cfg(test)]
 mod workspace_bench;
