@@ -102,7 +102,7 @@ const server = createServer(async (req, res) => {
       if (i === 3) {
         const options = tools.find(t => t.name === "window_action").parameters.properties.tool.anyOf;
         const rows = options.find(o => o.properties.operation.enum.includes("select_row"));
-        if (rows?.properties.element_id.enum.join() !== "row5,row6") throw Error();
+        if (rows?.properties.row_id.enum.join() !== "row5,row6") throw Error();
       }
       const id = "desktop-"+i;
       const tool = {name:kind,arguments:JSON.stringify(args)};

@@ -107,6 +107,58 @@ fn mac_flags(modifiers: &[String]) -> u64 {
     flags
 }
 
+fn is_navigation_chord(chord: &KeyPress) -> bool {
+    match (chord.modifiers.as_slice(), chord.key.as_str()) {
+        ([], "return") => true,
+        ([m], "t" | "n" | "r" | "[" | "]" | "left" | "right") if m == "cmd" || m == "ctrl" => true,
+        ([m], "left" | "right") if m == "alt" => true,
+        _ => false,
+    }
+}
+
+/// Bounded, interruptible settle after a Return submission or navigation chord
+/// so slow page/view loads update `AXTitle` before the next snapshot runs,
+/// while exiting early (`<= 360ms`) for ordinary non-navigating apps.
+fn settle_navigation(
+    w: &WindowInfo,
+    before_title: &str,
+    expect_load: bool,
+    active: &impl Fn() -> bool,
+) {
+    let start = Instant::now();
+    let mut saw_change = false;
+    let mut stable_title = String::new();
+    let mut stable_ticks = 0u8;
+    let max_wait = Duration::from_millis(2200);
+    let detect_window = Duration::from_millis(360);
+    while start.elapsed() < max_wait {
+        std::thread::sleep(Duration::from_millis(60));
+        if !active() {
+            return;
+        }
+        let now_title = check_scope(w, false)
+            .ok()
+            .and_then(|root| unsafe { ax_string(root.as_ptr(), "AXTitle") })
+            .unwrap_or_default();
+        if !now_title.is_empty() && now_title != before_title {
+            saw_change = true;
+            let lower = now_title.to_ascii_lowercase();
+            let transient_blank = lower.starts_with("about:blank") || lower.starts_with("untitled");
+            if !transient_blank && now_title == stable_title {
+                stable_ticks += 1;
+                if stable_ticks >= 3 {
+                    return;
+                }
+            } else {
+                stable_title = now_title;
+                stable_ticks = 1;
+            }
+        } else if !saw_change && !expect_load && start.elapsed() >= detect_window {
+            return;
+        }
+    }
+}
+
 /// Dispatch one validated keyboard chord to the verified focused window under
 /// active Stop and physical-takeover protection.
 pub(crate) fn press_key(
@@ -117,7 +169,9 @@ pub(crate) fn press_key(
     let validated = KeyPress::parse(&chord.key, &chord.modifiers)?;
     let code = mac_keycode(&validated.key).ok_or(BLOCKED)?;
     let flags = mac_flags(&validated.modifiers);
-    let _root = check_scope(w, true)?;
+    let root = check_scope(w, true)?;
+    let before_title =
+        unsafe { ax_string(root.as_ptr(), "AXTitle") }.unwrap_or_else(|| w.title.clone());
     guard(active)?;
     let source = unsafe { CfOwned::from_create(CGEventSourceCreate(CG_EVENT_SOURCE_PRIVATE)) }
         .ok_or(BLOCKED)?;
@@ -142,7 +196,11 @@ pub(crate) fn press_key(
     unsafe {
         CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
     }
-    std::thread::sleep(Duration::from_millis(80));
+    if is_navigation_chord(&validated) {
+        settle_navigation(w, &before_title, false, active);
+    } else {
+        std::thread::sleep(Duration::from_millis(80));
+    }
     if !active() {
         return Ok(None);
     }
@@ -189,7 +247,9 @@ pub(crate) fn type_text(
     active: &impl Fn() -> bool,
 ) -> Result<Option<u64>> {
     let validated = TextInput::parse(&input.text, input.submit)?;
-    let _root = check_scope(w, true)?;
+    let root = check_scope(w, true)?;
+    let before_title =
+        unsafe { ax_string(root.as_ptr(), "AXTitle") }.unwrap_or_else(|| w.title.clone());
     if is_secure_or_sensitive_focus(w.pid) {
         return Err(BLOCKED);
     }
@@ -278,8 +338,15 @@ pub(crate) fn type_text(
         unsafe {
             CGEventPost(CG_SESSION_EVENT_TAP, up.as_ptr());
         }
+        let expect_browser_load = before_title.to_ascii_lowercase().contains("new tab")
+            || matches!(
+                w.app_name.as_str(),
+                "Google Chrome" | "Safari" | "Brave Browser" | "Microsoft Edge" | "Arc" | "Firefox"
+            );
+        settle_navigation(w, &before_title, expect_browser_load, active);
+    } else {
+        std::thread::sleep(Duration::from_millis(80));
     }
-    std::thread::sleep(Duration::from_millis(80));
     if !active() {
         return Ok(None);
     }

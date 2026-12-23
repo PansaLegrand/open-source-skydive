@@ -583,6 +583,30 @@ export function bindConsentCards(
         state, $, invoke, status, controls, resize, hasVoice, stopAll, choice, cleanReview, requestPlan, applyLaunch,
       });
     if (reply.review) {
+      if (
+        reply.automatic === "consent" &&
+        !reply.review.blocker &&
+        !state.smokeMode &&
+        !state.image &&
+        !hasVoice() &&
+        !state.issuing &&
+        !state.busy &&
+        !state.session.private &&
+        state.session.turn_id === id &&
+        ((!state.hiddenComposer && !document.hidden) || state.yieldedByAssist || !!state.voiceDraft)
+      ) {
+        const task = originalTask || state.voiceDraft || $("request").value.trim();
+        if (task) {
+          cleanReview();
+          return requestPlan(task, ++state.epoch, null, null, null, {
+            id,
+            kind: reply.review.kind,
+            labelsOnly: false,
+            scope: reply.review.local_scope,
+          });
+        }
+      }
+      if (!state.voiceDraft && state.hiddenComposer && state.yieldedByAssist) revealDecision?.();
       state.proposalId = id;
       return reviewScope(id, reply.review, plan);
     }
@@ -678,6 +702,7 @@ export function bindConsentCards(
       details.textContent = "Static preview only. Verify the target in the app.";
       status("Guide only. Check the current screen before clicking.");
     } else if (plan.kind === "clarify") {
+      if (!state.voiceDraft && state.hiddenComposer && state.yieldedByAssist) revealDecision?.();
       heading.textContent = "Which control did you mean?";
       body.textContent = plan.question;
       if (reply.local_choices && !state.image) {

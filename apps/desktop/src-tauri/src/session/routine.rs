@@ -14,6 +14,7 @@ pub enum Automatic {
     Workspace,
     Handoff,
     Window,
+    Consent,
 }
 
 impl Session {

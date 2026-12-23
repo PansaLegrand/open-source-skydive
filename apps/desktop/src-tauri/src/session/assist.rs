@@ -103,7 +103,7 @@ impl Session {
 }
 
 fn same_target(a: &WindowInfo, b: &WindowInfo) -> bool {
-    Scope::from(a) == Scope::from(b) && a.title == b.title && a.app_name == b.app_name
+    Scope::from(a) == Scope::from(b) && a.same_title(b) && a.app_name == b.app_name
 }
 fn resolve_control(
     expected_kind: ControlKind,
@@ -298,6 +298,7 @@ struct Host {
     proposal_turn: u64,
     follow_up: Option<window_task::Task>,
     target: dispatch::Target,
+    session_owned: bool,
     handoff: Option<(focus::Candidate, WebviewWindow)>,
     composer: Option<WebviewWindow>,
     activation: Option<(native::focus::Focus, Priority)>,
@@ -348,9 +349,18 @@ impl Host {
                         yielded = true;
                         let _ = crate::symbol::yield_composer(composer);
                         let _ = self.app.emit_to("main", "symbol:yielded", self.token);
+                        if self.session_owned {
+                            native::focus_pid(w.pid);
+                        }
                         std::thread::sleep(Duration::from_millis(80));
                         continue;
                     }
+                }
+                if self.session_owned {
+                    yielded = true;
+                    native::focus_pid(w.pid);
+                    std::thread::sleep(Duration::from_millis(80));
+                    continue;
                 }
             }
             let age = native::physical_input_age_ms().ok_or("Input monitoring unavailable.")?;
@@ -919,6 +929,7 @@ pub async fn start_assist(
     } else {
         None
     };
+    let session_owned = s.target.session_owned_window && handoff.is_none();
     let target =
         dispatch::Target::bind(&s, target, handoff.as_ref().map(|(candidate, _)| candidate))?;
     let token = s.begin_assist_turn(expected_turn)?;
@@ -929,6 +940,7 @@ pub async fn start_assist(
         proposal_turn: expected_turn,
         follow_up,
         target,
+        session_owned,
         activation,
         handoff,
         composer,

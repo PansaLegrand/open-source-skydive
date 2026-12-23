@@ -43,6 +43,13 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    pub(super) fn matches(&self, session: &Session, id: u64, plan: &Plan) -> bool {
+        self.turn == id
+            && self.until > Instant::now()
+            && &self.plan == plan
+            && self.planner.ptr_eq(&Arc::downgrade(&session.settings))
+    }
+
     pub fn check(&self, window: Option<&WindowInfo>) -> Answer<()> {
         if self.until <= Instant::now() {
             return Err(STALE);

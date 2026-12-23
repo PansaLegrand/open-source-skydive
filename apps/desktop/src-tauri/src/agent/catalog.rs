@@ -61,6 +61,17 @@ pub(super) fn registration(name: &str) -> Answer<&'static desktop_tools::Tool> {
         .map_err(|e| *e)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum ScrollScope {
+    #[default]
+    Any,
+    Continue {
+        bar: String,
+        down: bool,
+    },
+    BlockedUntilAction,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Menu {
@@ -70,6 +81,8 @@ pub struct Menu {
     checked_ids: Vec<String>,
     #[serde(skip)]
     revise: bool,
+    #[serde(skip)]
+    scroll_scope: ScrollScope,
 }
 const BAD: &str = "The agent requested an unavailable decision. Nothing ran.";
 impl Menu {
@@ -159,6 +172,10 @@ impl Menu {
         self.checked_ids = checks.iter().map(|f| f.element_id.clone()).collect();
         self
     }
+    pub(crate) fn with_scroll_scope(mut self, scope: ScrollScope) -> Self {
+        self.scroll_scope = scope;
+        self
+    }
     pub(crate) fn offered(
         &self,
         obs: Option<&crate::native::WindowObservation>,
@@ -191,6 +208,7 @@ impl Menu {
             &self.checked_ids,
             self.revise,
             self.profile == Profile::Task,
+            &self.scroll_scope,
         );
         tools
     }
@@ -224,6 +242,7 @@ impl Menu {
             decisions: catalog().profiles[&profile].decisions.clone(),
             checked_ids: vec![],
             revise: false,
+            scroll_scope: ScrollScope::Any,
         }
     }
 }

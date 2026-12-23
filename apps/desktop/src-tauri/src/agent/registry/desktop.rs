@@ -216,64 +216,126 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
 
 // Use the same exact, role-compatible ID sets for terminal and
 // intermediate actions. No subsequent step inherits this inventory.
-fn element_actions(available: &[&crate::native::UiElement]) -> Vec<Value> {
+fn element_actions(
+    available: &[&crate::native::UiElement],
+    scroll_scope: &crate::agent::ScrollScope,
+) -> Vec<Value> {
+    use crate::agent::ScrollScope;
     use crate::native::{control_kind, has_binary_control_shape, ControlKind};
     let mut out = Vec::new();
-    let mut add = |ops: &[&str], ids: Vec<&String>| {
+    // Give every semantic action a single-element `"operation"` enum and its
+    // own distinct ID key alphabetically after `"operation"` (`> "o"`), so
+    // strict JSON-schema `anyOf` CFG compilers never merge branches or emit an
+    // ID token before the `"operation"` discriminator.
+    let mut add = |op: &str, key: &str, ids: Vec<&String>, desc: &str| {
         if !ids.is_empty() {
-            out.push(object(json!({
-                "operation":{"type":"string","enum":ops},
-                "element_id":{"type":"string","enum":ids}
-            })));
+            let mut props = serde_json::Map::new();
+            props.insert("operation".into(), json!({"type":"string","enum":[op]}));
+            props.insert(key.into(), json!({"type":"string","enum":ids}));
+            let mut item = object(Value::Object(props));
+            item["description"] = json!(desc);
+            out.push(item);
         }
     };
     add(
-        &["select_row"],
+        "select_row",
+        "row_id",
         available
             .iter()
             .filter(|e| e.role == "AXRow")
             .map(|e| &e.id)
             .take(128)
             .collect(),
+        "Select an observed list or table row.",
     );
     add(
-        &["press"],
+        "press",
+        "press_id",
         available
             .iter()
             .filter(|e| crate::native::press::eligible(e))
             .map(|e| &e.id)
             .collect(),
+        "Click/activate an observed button, link, menu item, toolbar button, tab button, or checklist item button.",
     );
     add(
-        &["focus_field"],
+        "focus_field",
+        "target_field_id",
         available
             .iter()
             .filter(|e| crate::native::input::focusable_field(e))
             .map(|e| &e.id)
             .collect(),
+        "Focus an observed editable text input, search field, combobox, or textarea before typing.",
     );
-    add(
-        &["scroll_down", "scroll_up"],
+    let scrollbars = |only: Option<&str>| -> Vec<&String> {
         available
             .iter()
             .filter(|e| {
-                matches!(e.role.as_str(), "AXScrollBar" | "ScrollBar")
+                only.is_none_or(|b| e.id == b)
+                    && matches!(e.role.as_str(), "AXScrollBar" | "ScrollBar")
                     && e.bounds.height > e.bounds.width
             })
             .map(|e| &e.id)
-            .collect(),
-    );
-    for (kind, op) in [
-        (ControlKind::Toggle, "toggle"),
-        (ControlKind::Select, "select_tab"),
+            .collect()
+    };
+    match scroll_scope {
+        ScrollScope::Any => {
+            add(
+                "scroll_down",
+                "scroll_down_id",
+                scrollbars(None),
+                "Scroll a vertical scrollbar downward ONLY after all visible target controls in the current view are handled.",
+            );
+            add(
+                "scroll_up",
+                "scroll_up_id",
+                scrollbars(None),
+                "Scroll a vertical scrollbar upward ONLY when an unhandled target control is above the current view.",
+            );
+        }
+        ScrollScope::Continue { bar, down } => {
+            if *down {
+                add(
+                    "scroll_down",
+                    "scroll_down_id",
+                    scrollbars(Some(bar)),
+                    "Continue scrolling the active vertical scrollbar downward ONLY if the next target control is still off-screen.",
+                );
+            } else {
+                add(
+                    "scroll_up",
+                    "scroll_up_id",
+                    scrollbars(Some(bar)),
+                    "Continue scrolling the active vertical scrollbar upward ONLY if the next target control is still off-screen.",
+                );
+            }
+        }
+        ScrollScope::BlockedUntilAction => {}
+    }
+    for (kind, op, key, desc) in [
+        (
+            ControlKind::Toggle,
+            "toggle",
+            "toggle_id",
+            "Toggle an observed native checkbox or disclosure control.",
+        ),
+        (
+            ControlKind::Select,
+            "select_tab",
+            "tab_id",
+            "Select an observed native tab or radio button.",
+        ),
     ] {
         add(
-            &[op],
+            op,
+            key,
             available
                 .iter()
                 .filter(|e| has_binary_control_shape(e) && control_kind(&e.role) == Some(kind))
                 .map(|e| &e.id)
                 .collect(),
+            desc,
         );
     }
     out
@@ -288,6 +350,7 @@ pub(crate) fn restrict(
     checked: &[String],
     revise: bool,
     allow_named_width: bool,
+    scroll_scope: &crate::agent::ScrollScope,
 ) {
     use crate::native::{control_kind, has_binary_control_shape, ControlKind};
     let elements = obs
@@ -317,6 +380,7 @@ pub(crate) fn restrict(
     // The model can request review with edit_draft, including on sparse editors.
     let actions = std::cell::OnceCell::new();
     tools.retain_mut(|schema| match schema["name"].as_str() {
+        Some("open_for_task") => false,
         Some("request_search_scope")=>cfg!(target_os="macos"),
         Some("read_window")=>obs.is_some(),
         Some("guide_element")=> !available.is_empty(),
@@ -361,7 +425,7 @@ pub(crate) fn restrict(
             if final_step && !allow_named_width {
                 options[0]["properties"]["app"] = json!({"type":"null"});
             }
-            let scoped=actions.get_or_init(|| element_actions(&available));
+            let scoped=actions.get_or_init(|| element_actions(&available, scroll_scope));
             if !final_step {
                 // Undo is a terminal, separate request.
                 options.truncate(1);
@@ -382,17 +446,21 @@ pub(crate) fn restrict(
                     "text": {"type": "string", "minLength": 1, "maxLength": crate::native::input::MAX_TEXT_LEN},
                     "submit": {"type": "boolean"}
                 })));
-                options.push(object(json!({
+                let mut left_click = object(json!({
                     "operation": {"type": "string", "enum": ["click_point"]},
                     "x": {"type": "integer", "minimum": 1, "maximum": 999},
                     "y": {"type": "integer", "minimum": 1, "maximum": 999},
                     "double_click": {"type": "boolean"}
-                })));
-                options.push(object(json!({
+                }));
+                left_click["description"] = json!("Primary left-click (or double-click) at normalized 1..999 window coordinates. Use this for 'click ...', 'click right in the center', or 'click right here'.");
+                options.push(left_click);
+                let mut right_click = object(json!({
                     "operation": {"type": "string", "enum": ["right_click_point"]},
                     "x": {"type": "integer", "minimum": 1, "maximum": 999},
                     "y": {"type": "integer", "minimum": 1, "maximum": 999}
-                })));
+                }));
+                right_click["description"] = json!("Secondary context-menu right-click ONLY when the user explicitly requests right-clicking ('right-click ...') or opening a context menu.");
+                options.push(right_click);
                 options.push(object(json!({
                     "operation": {"type": "string", "enum": ["drag_point"]},
                     "from_x": {"type": "integer", "minimum": 1, "maximum": 999},
@@ -711,13 +779,19 @@ fn scoped_actions_never_offer_an_ambiguous_disabled_or_offscreen_id() {
         let options = schema["parameters"]["properties"]["tool"]["anyOf"]
             .as_array()
             .unwrap();
-        for (i, verb) in ["select_row", "press", "select_tab", "toggle", "scroll_down"]
-            .into_iter()
-            .enumerate()
+        for (i, (verb, id_key)) in [
+            ("select_row", "row_id"),
+            ("press", "press_id"),
+            ("select_tab", "tab_id"),
+            ("toggle", "toggle_id"),
+            ("scroll_down", "scroll_down_id"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let action = options
                 .iter()
-                .find(|op| op["properties"]["operation"]["enum"][0] == verb)
+                .find(|op| op["properties"]["operation"]["enum"] == json!([verb]))
                 .unwrap();
             // Disclosure triangles support opening or a verified toggle.
             let ids = if verb == "press" {
@@ -725,9 +799,25 @@ fn scoped_actions_never_offer_an_ambiguous_disabled_or_offscreen_id() {
             } else {
                 json!([format!("current-{i}")])
             };
-            assert_eq!(action["properties"]["element_id"]["enum"], ids);
+            assert_eq!(action["properties"][id_key]["enum"], ids);
+            let encoded = action["properties"].to_string();
+            assert!(
+                encoded.find("\"operation\"").unwrap() < encoded.find(id_key).unwrap(),
+                "operation discriminator must precede {id_key} in serialized strict schema: {encoded}"
+            );
         }
     }
+    let (_, via_wire) = bind(
+        "window_step",
+        r#"{"tool":{"operation":"press","press_id":"current-1"}}"#,
+    )
+    .unwrap();
+    let (_, via_legacy) = bind(
+        "window_step",
+        r#"{"tool":{"operation":"press","element_id":"current-1"}}"#,
+    )
+    .unwrap();
+    assert_eq!(via_wire, via_legacy);
     obs.semantic_available = false;
     let tools = menu.offered(Some(&obs)).unwrap();
     assert!(!tools.iter().any(|s| matches!(

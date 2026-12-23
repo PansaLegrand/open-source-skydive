@@ -596,6 +596,18 @@ fn focused_target(
     .then(|| w.clone())
 }
 impl Receipt {
+    pub fn matched_pid(&self) -> Option<u32> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::native::frontmost_bundle_pid(&self.0)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = &self.0;
+            None
+        }
+    }
+
     pub fn observe(
         &self,
         before: &[crate::native::WindowInfo],
@@ -615,7 +627,15 @@ impl Receipt {
                         return false;
                     };
                     target = focused_target(&after, |w| w.pid == pid);
-                    after.iter().any(|w| w.pid == pid && w.bounds.is_valid())
+                    let has_window = after.iter().any(|w| w.pid == pid && w.bounds.is_valid());
+                    if has_window
+                        && target.is_none()
+                        && start.elapsed() < Duration::from_millis(750)
+                    {
+                        crate::native::focus_pid(pid);
+                        return false;
+                    }
+                    has_window
                 }
                 #[cfg(not(target_os = "macos"))]
                 {

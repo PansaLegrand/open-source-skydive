@@ -1,6 +1,8 @@
 //! Arm direct and reviewed launches on their original turn. Finish the
 //! controller receipt even if a request is interrupted or its caller leaves.
 use super::*;
+#[cfg(target_os = "macos")]
+use tauri::{Emitter, Manager};
 
 impl Session {
     pub(super) fn arm_launch(&mut self, id: u64, name: String) -> Answer<()> {
@@ -53,6 +55,16 @@ pub(super) async fn execute_launch(
         }
     };
     tokio::spawn(async move {
+        #[cfg(target_os = "macos")]
+        if !smoke_requested() {
+            if let Some(composer) = handle.get_webview_window("main") {
+                if composer.is_focused().unwrap_or(false) {
+                    let _ = crate::symbol::yield_composer(&composer);
+                    let _ = handle.emit_to("main", "symbol:yielded", id);
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                }
+            }
+        }
         let dispatch = rt.clone();
         let receipt = tokio::task::spawn_blocking(move || {
             dispatch_launch(&dispatch, id, reviewed_task.as_deref())
@@ -130,10 +142,17 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
     let _guard = IssuingGuard { rt: rt.clone() };
     let name = permit.operation().0.clone();
     let requested = Launcher { session: rt, id }.execute(permit);
-    let (evidence, observed_target) = match &requested {
-        Ok(receipt) => receipt.observe(&before, || lock_session(rt).current(id)),
+    let (evidence, observed_target, fallback_pid) = match &requested {
+        Ok(receipt) => {
+            let (ev, target) = receipt.observe(&before, || lock_session(rt).current(id));
+            let pid = target
+                .as_ref()
+                .map(|w| w.pid)
+                .or_else(|| receipt.matched_pid());
+            (ev, target, pid)
+        }
         // Rejection before the platform launcher attempted any action.
-        Err(_) => (Some(0), None),
+        Err(_) => (Some(0), None, None),
     };
     let mut s = lock_session(rt);
     s.execution.revision += 1;
@@ -148,7 +167,10 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
         && name != launcher::REPORTS_REQUEST
         && !smoke_requested()
     {
-        observed_target.clone()
+        observed_target
+            .as_ref()
+            .map(|w| (w.pid, Some(w.id)))
+            .or_else(|| fallback_pid.map(|pid| (pid, None)))
     } else {
         None
     };
@@ -174,13 +196,11 @@ fn dispatch_launch(rt: &Runtime, id: u64, reviewed_task: Option<&str>) -> Answer
     // attach or switch to the newly verified foreground window so follow-up
     // commands observe and act on it immediately.
     if result.is_ok() {
-        if let Some(win) = attach_target {
-            if let Some(obs) = observe_attached_window(
-                win.pid,
-                Some(win.id),
-                attach_rev,
-                Duration::from_millis(1500),
-            ) {
+        if let Some((pid, win_id)) = attach_target {
+            native::focus_pid(pid);
+            if let Some(obs) =
+                observe_attached_window(pid, win_id, attach_rev, Duration::from_millis(1800))
+            {
                 let mut s = lock_session(rt);
                 if s.current(id) {
                     attach_window_observation(&mut s, obs);
@@ -202,6 +222,7 @@ pub(super) fn observe_attached_window(
 ) -> Option<WindowObservation> {
     let deadline = Instant::now() + timeout;
     let mut fallback: Option<WindowObservation> = None;
+    let is_main_frame = |w: &WindowInfo| w.bounds.width >= 360.0 && w.bounds.height >= 240.0;
     while Instant::now() < deadline {
         let windows = native::list_windows();
         let target = preferred_id
@@ -210,6 +231,17 @@ pub(super) fn observe_attached_window(
                     .iter()
                     .find(|w| w.id == wid && w.pid == pid && w.bounds.is_valid())
             })
+            .or_else(|| {
+                windows
+                    .iter()
+                    .find(|w| w.pid == pid && w.is_focused && is_main_frame(w))
+            })
+            .or_else(|| {
+                windows
+                    .iter()
+                    .find(|w| w.pid == pid && w.is_focused && w.bounds.is_valid())
+            })
+            .or_else(|| windows.iter().find(|w| w.pid == pid && is_main_frame(w)))
             .or_else(|| windows.iter().find(|w| w.pid == pid && w.bounds.is_valid()));
         if let Some(win) = target {
             match Desktop.snapshot(Scope::from(win), rev) {
@@ -217,10 +249,13 @@ pub(super) fn observe_attached_window(
                     if obs.check_disclosure().is_err() {
                         return None;
                     }
-                    if obs.semantic_available && !obs.elements.is_empty() {
+                    let has_title = !obs.window.title.trim().is_empty();
+                    if has_title && obs.semantic_available && !obs.elements.is_empty() {
                         return Some(obs);
                     }
-                    fallback = Some(obs);
+                    if has_title || fallback.is_none() {
+                        fallback = Some(obs);
+                    }
                 }
                 Err(_) => {
                     // Dynamic pages or animating windows can update their title while
@@ -229,14 +264,16 @@ pub(super) fn observe_attached_window(
                         if obs.check_disclosure().is_err() {
                             return None;
                         }
-                        fallback = Some(obs);
+                        if !obs.window.title.trim().is_empty() || fallback.is_none() {
+                            fallback = Some(obs);
+                        }
                     }
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(120));
     }
-    fallback
+    fallback.filter(|obs| !obs.window.title.trim().is_empty())
 }
 
 /// Attach or switch the session's active window scope to `obs`, clearing prior

@@ -175,7 +175,7 @@ async fn exchange(rt: &Runtime, settings: &Arc<Settings>, input: Input) -> Answe
                     ..completed(plan)
                 }),
             )?;
-            if reply.automatic.is_some()
+            if reply.automatic != Some(routine::Automatic::Consent)
                 || !matches!(
                     reply.review.as_ref().map(|card| card.kind),
                     Some(Kind::Excerpt)

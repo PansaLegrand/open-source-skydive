@@ -44,7 +44,7 @@ pub(crate) enum Focus {
 /// before disclosing the observation, independently of execution checks.
 pub(super) fn check_identity(expected: &WindowInfo, fresh: &WindowInfo) -> Answer<()> {
     if Scope::from(expected) != Scope::from(fresh)
-        || expected.title != fresh.title
+        || !expected.same_title(fresh)
         || expected.app_name != fresh.app_name
     {
         return Err("The window or document changed. Choose the target again before sharing.");

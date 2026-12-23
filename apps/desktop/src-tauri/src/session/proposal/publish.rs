@@ -210,9 +210,7 @@ pub(super) fn finish(
                 Plan::WindowAction { tool } if tool.width_app().is_some() => Some(Kind::Window),
                 Plan::CreateDocument { app, .. }
                     if native::editor::Open::supports(app)
-                        && !(scope.direct_document(&plan, &task)
-                            && s.execution.goal.initial()
-                            && (!contextual || s.scope().is_none())) =>
+                        && !(scope.direct_document(&plan, &task) && s.execution.goal.initial()) =>
                 {
                     Some(Kind::Create)
                 }
@@ -503,7 +501,7 @@ pub(super) fn finish(
             };
             s.push_history(&task, summary);
         }
-        let automatic = s.automatic(
+        let mut automatic = s.automatic(
             id,
             &plan,
             grounded
@@ -512,6 +510,21 @@ pub(super) fn finish(
                 || resumed_guide
                 || (voice_only && !voice_task),
         );
+        if automatic.is_none()
+            && blocked.is_none()
+            && !grounded
+            && !has_image
+            && (!continuing || acting)
+            && !resumed_guide
+            && (!voice_only || voice_task)
+            && !smoke_requested()
+            && s.reviews
+                .consent
+                .as_ref()
+                .is_some_and(|pending| pending.matches(&s, id, &plan))
+        {
+            automatic = Some(routine::Automatic::Consent);
+        }
         if matches!(
             plan,
             Plan::Answer { .. }

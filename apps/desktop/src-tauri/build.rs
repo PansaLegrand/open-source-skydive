@@ -3,6 +3,13 @@ mod voice_build;
 fn main() {
     for path in [
         "../pi",
+        "../pi/catalog.json",
+        "../pi/decisions.mjs",
+        "../pi/functions.json",
+        "../pi/functions.mjs",
+        "../pi/loop.mjs",
+        "../pi/tools.json",
+        "../pi/worker.mjs",
         "../../../package-lock.json",
         "../../../scripts/build-pi.mjs",
     ] {

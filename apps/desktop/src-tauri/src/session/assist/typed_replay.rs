@@ -487,7 +487,7 @@ impl Trial {
                 },
             }),
         )?;
-        assert_eq!(p.automatic, None);
+        assert_eq!(p.automatic, Some(routine::Automatic::Consent));
         let card = p.review.unwrap();
         assert_eq!(card.kind, consent::Kind::Window);
         assert_eq!(card.target, "TextEdit · Draft");

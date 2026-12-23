@@ -1152,6 +1152,26 @@ test(journeys.excerpt, async t=>{
   await f.deliver(1,{plan:{kind:"answer",text:"314 units."},excerpt_answer:true});
   await f.button("Review as Word draft").waitFor();
   assert.equal(f.starts.length,0);
+
+  // Automatic routine consent proceeds immediately without displaying a button click gate.
+  const auto=await fixture(t);
+  await auto.submit(task);
+  const autoId=auto.plans[0].id;
+  await auto.deliver(0,{
+    plan:{kind:"read_window",source:"excerpt"},
+    automatic:"consent",
+    review:{
+      kind:"excerpt",
+      target:"Reports · Public units 314",
+      detail:"Share the visible excerpt, your request and the local task date with the planner.",
+    },
+  });
+  await eventually(()=>auto.plans.length===2);
+  assert.equal(await auto.button("Share page text once").count(),0);
+  assert.equal(auto.plans[1].args.reviewTurn,autoId);
+  assert.equal(auto.plans[1].args.task,task);
+  await auto.deliver(1,{plan:{kind:"answer",text:"314 units."},excerpt_answer:true});
+  await auto.button("Review as Word draft").waitFor();
 });
 
 test(journeys.follow, async t=>{

@@ -109,7 +109,7 @@ impl Goal {
 }
 pub(in crate::session) fn prompt(task: &str, completed: &[Value]) -> String {
     json!({"user_request":task,"verified_tool_results":completed,
-        "instruction":"Assess the original goal against verified results. Respond in the user's language if done. If work remains, use an eligible capability for the next outstanding objective. A completed result is not permission to repeat it. Do not infer missing permissions or inspect private content."}).to_string()
+        "instruction":"Assess the original goal against verified results and the currently attached window observation (if any). Respond in the user's language only when the ENTIRE user request is verified complete (or blocked by credentials, private data, or a consequential boundary). If in-window steps remain after `open_app` or an earlier step (for example, navigating an attached browser window to a requested website/URL via `press_key` `cmd+t`/`ctrl+t` or `cmd+l`/`ctrl+l` followed by `type_text` with `submit: true`, focusing an input/search field with `focus_field` before `type_text` when needed, or clicking an observed control), propose the next `window_action` step now rather than stopping after launch alone. A completed result is not permission to repeat it. Do not infer missing permissions or inspect private content."}).to_string()
 }
 
 impl Goal {

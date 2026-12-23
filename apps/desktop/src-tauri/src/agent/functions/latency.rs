@@ -226,7 +226,7 @@ async fn correction_after_cancel_uses_fresh_ids_and_no_prior_revision_grant() {
                 .find(|option| option["properties"]["operation"]["enum"] == json!(["select_row"]))
                 .unwrap();
             assert_eq!(
-                row["properties"]["element_id"]["enum"],
+                row["properties"]["row_id"]["enum"],
                 json!([id, "ax:4", "ax:8", "ax:12"])
             );
         }

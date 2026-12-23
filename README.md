@@ -40,7 +40,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 | Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
 | Agent planning | 55% | 🟡 Partial | Shared typed function registry and streamed tool calls via Pi Agent Core |
 | Recovery and replanning | 45% | 🟠 Early | Bounded guide refresh, 4-step walkthroughs and write-ahead file receipts |
-| Browser navigation | 30% | 🟠 Early | Reviewed public site search in a fresh Chrome profile on Mac. Existing tabs stay outside the grant. |
+| Browser navigation | 40% | 🟠 Early | Normal-profile Mac Chrome search and cold-launch navigation (`open_app` → attached-window steps); physical qualification open |
 | Cross-platform parity | 55% | 🟡 Partial | Shared core + Windows UIA (`Hyperlink`/`InvokePattern`), `SendInput` (`PressKey`/`TypeText`/`Click`/`RightClick`/`Drag`), Explorer, PrintWindow, Word & Notepad drivers built; Windows device testing open |
 | Desktop manipulation | 55% | 🟡 Partial | Resize, tabs, scroll, buttons/links/menus, focused field edits, shortcuts, Unicode typing, click/right-click/drag, 1–32-file moves and Mac Pages/TextEdit dev checks; physical qualification open |
 | Continuous voice and vision | 25% | 🔴 Experimental | Local SCStream/WGC change signals and Gemini Live guide; moving-target trials open |
@@ -73,7 +73,7 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 
 **[Test the new desktop features](docs/desktop-preview.md).** In Settings, opt into local spoken replies and microphone interruption. Under **…**, review a browser excerpt, load a saved request or move a disposable file with native confirmation and Undo. On Mac, `npm run dev:mac` rebuilds and reopens the same signed app, **Skydive Preview**. [One-time setup](docs/desktop-preview.md#try-it-on-a-mac). [Test evidence and open gates](docs/benchmarks.md#desktop-implementation-trials).
 
-**Routine actions run automatically.** A direct request can launch an installed app or run up to ten supported operations in one selected window. It can keep scrolling in the same direction after checking that the last step moved the same scroll bar. Ask for a guide to keep it read-only. You still choose missing file locations, approve new sharing and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
+**Routine actions run automatically.** A direct request can launch an installed app, compose attached-window actions (`open_app` → `window_action`), navigate to a named public site, create an unsaved blank document or run supported operations in a selected window without intermediate approval popups. It can keep scrolling in the same direction after checking that the last step moved the same scroll bar. Ask for a guide to keep it read-only. You still choose missing file locations, review OS permission blockers and decide whether to accept a smaller fallback. Sending mail, deleting files and overwriting originals remain unavailable.
 
 **Connect first.** The default development profile uses Kie Responses with `gpt-6-sol`. Debug builds read an ignored `.env.local` at the checkout root with `SKY_LLM_PROTOCOL=responses`, `SKY_LLM_BASE`, `SKY_LLM_MODEL` and `SKY_LLM_KEY`. An explicit process profile takes precedence as a unit. Other builds can use **Settings** or environment variables. [Model setup](docs/models.md#responses-planner).
 

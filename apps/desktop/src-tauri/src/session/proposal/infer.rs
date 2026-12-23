@@ -62,14 +62,15 @@ pub(super) async fn run(
     let mut obs = if let Some(source) = spoken_source {
         Some(focus::inspect_previous(window, source, rev).await?)
     } else if let Some(scope) = selected_window {
+        let can_retry_tick = fresh_turn || advancing;
         let fetched = tauri::async_runtime::spawn_blocking(move || {
             match Desktop.snapshot(scope, rev) {
                 Ok(obs) => Ok(Some(obs)),
-                Err(first_err) if fresh_turn => {
-                    // If the previously attached window was closed by the user,
-                    // detach cleanly rather than dead-ending new commands.
+                Err(first_err) if can_retry_tick => {
+                    // If the previously attached window was closed by the user on a
+                    // fresh turn, detach cleanly rather than dead-ending new commands.
                     if Desktop.resolve_window(scope).is_err() {
-                        return Ok(None);
+                        return if fresh_turn { Ok(None) } else { Err(first_err) };
                     }
                     // Live web pages can tick their tab title during inspection;
                     // retry once before failing.
@@ -96,6 +97,7 @@ pub(super) async fn run(
     } else {
         None
     };
+    let mut progress = progress;
     if let Some(current) = obs.as_ref() {
         current.check_disclosure()?;
         if let Some(draft) = attached {
@@ -110,7 +112,11 @@ pub(super) async fn run(
         let expected = expected_window
             .as_ref()
             .ok_or("Select a window before sharing.")?;
-        if !advancing
+        let nav_advancing = advancing
+            && progress
+                .as_ref()
+                .is_some_and(window_task::Task::allows_navigation_title_change);
+        if (!advancing || nav_advancing)
             && !continuing
             && approved.is_none()
             && !has_spoken_source
@@ -122,6 +128,11 @@ pub(super) async fn run(
                 return Err(
                     "The window or document changed. Choose the target again before sharing.",
                 );
+            }
+            if nav_advancing {
+                if let Some(run) = progress.as_mut() {
+                    run.update_window(current.window.clone());
+                }
             }
         } else {
             focus::check_identity(expected, &current.window)?;
@@ -304,7 +315,6 @@ pub(super) async fn run(
     if smoke_requested() {
         pi::compare_smoke(&result_rt, &event_app, id).await?;
     }
-    let mut progress = progress;
     let mut paused = None;
     let mut evidence = agent::Evidence::default();
     let mut source_evidence = None;
@@ -444,8 +454,13 @@ pub(super) async fn run(
             matches!(s.reviews.undo.as_ref(), Some(assist::Inverse::Text(previous))
                         if previous.can_revise(&obs.window))
         });
+        let scroll_scope = follow_up
+            .map(window_task::Task::scroll_scope)
+            .unwrap_or_default();
         let infer = |query: String, menu: agent::Menu, _| {
-            let menu = menu.allow_revision(revisable);
+            let menu = menu
+                .allow_revision(revisable)
+                .with_scroll_scope(scroll_scope.clone());
             let (cfg, history, context, image, rt) = (
                 &cfg,
                 &history,

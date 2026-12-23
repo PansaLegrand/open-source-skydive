@@ -115,20 +115,26 @@ pub fn chrome_base_title(s: &str) -> &str {
 }
 
 impl WindowInfo {
+    /// Compare window titles while normalizing Google Chrome's `AXTitle`
+    /// profile suffix (`" - Google Chrome - <Profile>"`) against CoreGraphics'
+    /// `kCGWindowName` when Screen Recording is active.
+    pub fn same_title(&self, other: &Self) -> bool {
+        self.title == other.title
+            || (self.app_name == "Google Chrome"
+                && other.app_name == "Google Chrome"
+                && chrome_base_title(&self.title) == chrome_base_title(&other.title))
+    }
+
     /// Compare two observations of the same window, normalizing Google Chrome's
     /// `AXTitle` profile suffix (`" - Google Chrome - <Profile>"`) against
     /// CoreGraphics' `kCGWindowName` when Screen Recording is active.
     pub fn same_surface(&self, other: &Self) -> bool {
-        let title_ok = self.title == other.title
-            || (self.app_name == "Google Chrome"
-                && other.app_name == "Google Chrome"
-                && chrome_base_title(&self.title) == chrome_base_title(&other.title));
         self.id == other.id
             && self.pid == other.pid
             && self.app_name == other.app_name
             && self.is_focused == other.is_focused
             && self.bounds == other.bounds
-            && title_ok
+            && self.same_title(other)
     }
 }
 
@@ -502,6 +508,19 @@ pub fn frontmost_bundle_pid(path: &std::path::Path) -> Option<u32> {
     // SAFETY: Swift reads this NUL-terminated buffer synchronously and never retains it.
     let pid = unsafe { skydive_active_bundle_pid(name.as_ptr()) };
     (pid > 0).then_some(pid as u32)
+}
+
+/// Cooperatively request foreground focus for `pid` on macOS (`NSRunningApplication`
+/// + `AXFrontmost` + `AXRaise`), no-op on other platforms.
+pub fn focus_pid(pid: u32) {
+    #[cfg(target_os = "macos")]
+    {
+        macos::focus_pid(pid);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+    }
 }
 
 #[cfg(test)]

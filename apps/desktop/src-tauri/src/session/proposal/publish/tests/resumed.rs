@@ -169,7 +169,7 @@ async fn a_final_field_edit_needs_separate_review_and_cannot_be_substituted() {
         }),
     )
     .unwrap();
-    assert!(reply.automatic.is_none());
+    assert_eq!(reply.automatic, Some(routine::Automatic::Consent));
     assert_eq!(reply.review.unwrap().kind, Kind::Edit);
     let mut s = lock_session(&rt);
     assert!(s.reviews.pending_tool.is_none());

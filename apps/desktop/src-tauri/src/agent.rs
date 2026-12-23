@@ -21,6 +21,7 @@ pub(crate) mod toolbox;
 use registry::desktop as desktop_tools;
 pub(crate) mod feedback;
 pub(crate) mod functions;
+pub(crate) use catalog::ScrollScope;
 pub use catalog::{Menu, Profile};
 mod chat;
 #[cfg(debug_assertions)]
@@ -232,9 +233,11 @@ pub enum WindowTool {
         sheets: Vec<ExcelSheet>,
     },
     Press {
+        #[serde(alias = "press_id", alias = "target_id")]
         element_id: String,
     },
     FocusField {
+        #[serde(alias = "target_field_id", alias = "target_id")]
         element_id: String,
     },
     PressKey {
@@ -269,9 +272,11 @@ pub enum WindowTool {
         text: String,
     },
     ScrollDown {
+        #[serde(alias = "scroll_down_id", alias = "scrollbar_id", alias = "target_id")]
         element_id: String,
     },
     ScrollUp {
+        #[serde(alias = "scroll_up_id", alias = "scrollbar_id", alias = "target_id")]
         element_id: String,
     },
     Wider {
@@ -285,12 +290,15 @@ pub enum WindowTool {
     Undo,
     UndoResize,
     SelectRow {
+        #[serde(alias = "row_id", alias = "target_id")]
         element_id: String,
     },
     Toggle {
+        #[serde(alias = "toggle_id", alias = "target_id")]
         element_id: String,
     },
     SelectTab {
+        #[serde(alias = "tab_id", alias = "target_id")]
         element_id: String,
     },
 }

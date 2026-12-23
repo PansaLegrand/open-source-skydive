@@ -175,7 +175,7 @@ fn should_prioritize(node: &CfOwned, role: &str, inside_web: bool) -> bool {
     if !inside_web {
         return matches!(
             role,
-            "AXWebArea" | "AXDocument" | "AXScrollArea" | "AXSplitGroup"
+            "AXToolbar" | "AXWebArea" | "AXDocument" | "AXScrollArea" | "AXSplitGroup"
         );
     }
     // Prioritize form inputs and top search/banner landmarks so pages with

@@ -115,6 +115,18 @@ const offlineTasks = [
       "workspace_folder_synthesis_excel_export_and_security_controls",
     ],
   },
+  {
+    id: "O9",
+    name: "Cold app launch -> attached window navigation continuity + Chrome profile-title normalization + privacy veto",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "cold_launch_to_window_navigation_continuity_and_privacy_veto",
+    ],
+  },
 ];
 
 const liveTasks = [
@@ -253,9 +265,30 @@ const liveTasks = [
       "--nocapture",
     ],
   },
+  {
+    id: "L10",
+    name: "Cold app launch -> in-window primitive composition ('open bilibili in chrome', Notes search, B10 preservation)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::agent_bench::live_cold_app_to_in_window_primitive_composition",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
 ];
 
-const suite = live ? [...offlineTasks, ...liveTasks] : offlineTasks;
+const onlyIdx = process.argv.indexOf("--only");
+const onlyFilter =
+  onlyIdx >= 0 && process.argv[onlyIdx + 1]
+    ? new Set(process.argv[onlyIdx + 1].split(",").map((s) => s.trim()))
+    : null;
+const allTasks = live ? [...offlineTasks, ...liveTasks] : offlineTasks;
+const suite = onlyFilter ? allTasks.filter((t) => onlyFilter.has(t.id)) : allTasks;
 const results = [];
 let passed = 0;
 let skipped = 0;

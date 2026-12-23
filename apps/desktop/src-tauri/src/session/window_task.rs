@@ -178,10 +178,27 @@ impl Task {
         .await
         .map_err(|_| STALE)??;
         let s = lock_session(rt);
-        if !s.current(id) || s.scope() != Some(scope) || !expected.same_surface(&fresh) {
+        let nav_title_allowed = self.allows_navigation_title_change()
+            && fresh.app_name == expected.app_name
+            && fresh.bounds == expected.bounds
+            && fresh.is_focused
+            && !fresh.title.trim().is_empty()
+            && !native::privacy::sensitive(&fresh.title);
+        if !s.current(id)
+            || s.scope() != Some(scope)
+            || (!expected.same_surface(&fresh) && !nav_title_allowed)
+        {
             return Err(STALE);
         }
-        self.check_window(&fresh, &caps)?;
+        if !nav_title_allowed {
+            self.check_window(&fresh, &caps)?;
+        } else if !caps.global_stop
+            || !caps.window_listing
+            || !caps.overlay
+            || (caps.platform == "macos" && !caps.accessibility)
+        {
+            return Err("Window access or global Stop is unavailable. No follow-up was shared.");
+        }
         self.check_takeover(native::physical_input_age_ms())
     }
     pub(super) fn prompt(&self) -> String {
@@ -191,7 +208,7 @@ impl Task {
             .map(|(tool, message)| json!({"tool":tool,"verified":message}))
             .collect();
         let constraint = if self.scroll.is_some() {
-            "Verified scroll movement. Immediate scroll repetition must continue on the same bar in the same direction."
+            "Verified scroll movement (act directly on any visible target control now, or if continuing to scroll immediately, continue on the same bar in the same direction)."
         } else {
             ""
         };
@@ -219,7 +236,7 @@ impl Task {
             .as_deref()
             .map(|m| format!("\nPrior attempt notice: {m}"))
             .unwrap_or_default();
-        format!("VERIFIED_STEPS{window_note} {}{earlier}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Inspect the fresh view and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
+        format!("VERIFIED_STEPS{window_note} {}{earlier}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Act directly on any unhandled target control visible in the current view before scrolling, and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
     }
     pub(super) fn push_verified(&mut self, tool: WindowTool, message: String) {
         self.total_verified += 1;
@@ -229,6 +246,25 @@ impl Task {
             self.compressed_steps.record(&old_tool, &old_msg);
         }
     }
+    /// True when the latest verified action in this task could legitimately
+    /// trigger an asynchronous document/tab title update in the same window
+    /// (such as pressing Return on a URL, opening a new tab, or clicking a link).
+    pub(super) fn allows_navigation_title_change(&self) -> bool {
+        self.verified.last().is_some_and(|(tool, _)| {
+            matches!(
+                tool,
+                WindowTool::Press { .. }
+                    | WindowTool::FocusField { .. }
+                    | WindowTool::PressKey { .. }
+                    | WindowTool::TypeText { .. }
+                    | WindowTool::ClickPoint { .. }
+                    | WindowTool::RightClickPoint { .. }
+                    | WindowTool::DragPoint { .. }
+                    | WindowTool::SelectTab { .. }
+            )
+        })
+    }
+
     /// Update the tracked window metadata after a verified in-window navigation
     /// (such as clicking a link in a browser) while keeping `(id, pid, app_name)`
     /// invariant and refusing sensitive/private titles.
@@ -333,6 +369,25 @@ impl Task {
             op.can_continue_at(&fresh)
                 .then(|| Box::new((window, fresh)))
         });
+    }
+
+    pub(crate) fn scroll_scope(&self) -> crate::agent::ScrollScope {
+        let Some((last, _)) = self
+            .verified
+            .iter()
+            .rev()
+            .find(|(t, _)| !matches!(t, WindowTool::Wider { .. } | WindowTool::Narrower { .. }))
+            .filter(|(t, _)| scroll_tool(t).is_some())
+        else {
+            return crate::agent::ScrollScope::Any;
+        };
+        match (scroll_tool(last), self.scroll.is_some()) {
+            (Some((bar, down)), true) => crate::agent::ScrollScope::Continue {
+                bar: bar.to_owned(),
+                down,
+            },
+            _ => crate::agent::ScrollScope::BlockedUntilAction,
+        }
     }
 }
 

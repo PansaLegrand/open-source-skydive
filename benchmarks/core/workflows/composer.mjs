@@ -49,7 +49,7 @@ function host(task, exchange, failure) {
     active_mark_count: 0,
   };
   const phases = [];
-  let pending;
+  const pending = [];
   async function invoke(command, args = {}) {
     switch (command) {
       case "expand_launcher":
@@ -63,8 +63,7 @@ function host(task, exchange, failure) {
       case "live_status":
         return { active: false, configured: false, supported: false };
     }
-    const ticket = pending;
-    pending = null;
+    const ticket = pending.shift();
     try {
       check(ticket, "unexpected IPC");
       const { phase } = ticket;
@@ -122,18 +121,23 @@ function host(task, exchange, failure) {
     }
   }
 
-  async function step(phase, gesture) {
-    const receipt = Promise.withResolvers();
-    pending = { phase, resolve: receipt.resolve };
+  async function step(phaseOrList, gesture) {
+    const list = Array.isArray(phaseOrList) ? phaseOrList : [phaseOrList];
+    const receipts = list.map((phase) => {
+      const r = Promise.withResolvers();
+      pending.push({ phase, resolve: r.resolve });
+      return r.promise;
+    });
     await gesture();
     // A provider call can outlive the short DOM timeouts. Never repeat
     // the gesture on a missing receipt or a failed native exchange.
     let timer;
     const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Error("Composer: " + phase + " timeout")), 60000);
+      timer = setTimeout(() => reject(Error("Composer: " + list.join("+") + " timeout")), 60000);
     });
     try {
-      return await Promise.race([receipt.promise, failure.promise, deadline]);
+      const all = await Promise.race([Promise.all(receipts), failure.promise, deadline]);
+      return Array.isArray(phaseOrList) ? all : all[0];
     } finally {
       clearTimeout(timer);
     }
@@ -148,23 +152,14 @@ async function drive(page, { task, source, missing = false, title: requestedTitl
   await page.waitForFunction(() => document.activeElement?.id === "request");
   await page.keyboard.type(task);
   check((await input.inputValue()) === task, "typing changed the request");
-  const route = await step("route", () => page.keyboard.press("Enter"));
+  const [route, read] = await step(["route", "read"], () => page.keyboard.press("Enter"));
   check(
     route.plan?.kind === "read_window" &&
       route.plan.source === "excerpt" &&
       route.review?.kind === "excerpt" &&
-      !route.automatic,
-    "missing read-only proposal",
+      route.automatic === "consent",
+    "missing automatic read-only proposal",
   );
-  const share = button("Share page text once");
-  await share.waitFor();
-  check(
-    (await page.locator("#body").textContent()) === route.review.detail &&
-      (await page.locator("#details").textContent()).includes("local task date"),
-    "incomplete disclosure",
-  );
-
-  const read = await step("read", () => share.click());
   const { quotes, partial, calculated = 0, workings } = read.source_evidence ?? {};
   check(
     read.plan?.kind === "answer" &&

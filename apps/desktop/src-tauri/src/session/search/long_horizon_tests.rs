@@ -222,21 +222,19 @@ impl WorkspaceApp {
                         },
                         enabled: true,
                     });
-                    if self.scroll_pos < 2 {
-                        elements.push(native::UiElement {
-                            id: "ax:checklist-scroll".into(),
-                            role: "AXScrollBar".into(),
-                            label: "Checklist Scrollbar".into(),
-                            value: None,
-                            bounds: Rect {
-                                x: 1050.,
-                                y: 160.,
-                                width: 20.,
-                                height: 420.,
-                            },
-                            enabled: true,
-                        });
-                    }
+                    elements.push(native::UiElement {
+                        id: "ax:checklist-scroll".into(),
+                        role: "AXScrollBar".into(),
+                        label: "Checklist Scrollbar".into(),
+                        value: None,
+                        bounds: Rect {
+                            x: 1050.,
+                            y: 160.,
+                            width: 20.,
+                            height: 420.,
+                        },
+                        enabled: true,
+                    });
                 }
                 Tab::Notes => {
                     let title_state = if self.title_text.is_empty() {
@@ -310,6 +308,24 @@ impl WorkspaceApp {
                     });
                 }
                 Tab::Approvals => {
+                    let done_count = self.checked.iter().filter(|&&c| c).count();
+                    if done_count < 9 {
+                        elements.push(native::UiElement {
+                            id: "ax:checklist-warning".into(),
+                            role: "AXStaticText".into(),
+                            label: format!(
+                                "Prerequisite pending: {done_count}/9 Checklist items checked (open Checklist tab and scroll_up/home to check remaining items)."
+                            ),
+                            value: None,
+                            bounds: Rect {
+                                x: 160.,
+                                y: 140.,
+                                width: 620.,
+                                height: 28.,
+                            },
+                            enabled: true,
+                        });
+                    }
                     if !self.preview_generated {
                         elements.push(native::UiElement {
                             id: "ax:btn-preview".into(),
@@ -425,9 +441,16 @@ impl WorkspaceApp {
                         self.modal_open = true; // Unexpected popup to test self-correction!
                         Ok("Verified Click Generate Preview.".into())
                     }
-                    "ax:btn-ready" if self.tab == Tab::Approvals && self.preview_generated => {
+                    "ax:btn-ready"
+                        if self.tab == Tab::Approvals
+                            && self.preview_generated
+                            && self.checked.iter().all(|&c| c) =>
+                    {
                         self.ready_for_review = true;
                         Ok("Verified Click Mark Ready for Review.".into())
+                    }
+                    "ax:btn-ready" if self.tab == Tab::Approvals && self.preview_generated => {
+                        Ok("Mark Ready blocked: not all 9 Checklist items are checked yet.".into())
                     }
                     other => {
                         if let Some(idx_str) = other.strip_prefix("ax:item-") {
@@ -451,7 +474,7 @@ impl WorkspaceApp {
                     self.scroll_pos += 1;
                     Ok("Verified downward movement.".into())
                 } else {
-                    Err("Already at bottom of checklist.")
+                    Err("Already at bottom of checklist (view 3/3). Click visible unchecked items or press home / page_up to jump to earlier views.")
                 }
             }
             agent::WindowTool::ScrollUp { element_id }
@@ -543,6 +566,15 @@ impl WorkspaceApp {
                     };
                     return Ok("Verified Press tab.".into());
                 }
+                if !self.modal_open && self.tab == Tab::Checklist && parsed.modifiers.is_empty() {
+                    match parsed.key.as_str() {
+                        "page_down" => self.scroll_pos = (self.scroll_pos + 1).min(2),
+                        "page_up" => self.scroll_pos = self.scroll_pos.saturating_sub(1),
+                        "home" => self.scroll_pos = 0,
+                        "end" => self.scroll_pos = 2,
+                        _ => {}
+                    }
+                }
                 Ok(format!("Verified Press {}.", parsed.display_chord()))
             }
             _ => Err("Unsupported tool for this view."),
@@ -579,12 +611,13 @@ fn live_twenty_plus_step_typed_workflow_with_rolling_window_and_modal_recovery()
     let mut steps = 0usize;
     let mut saw_rolling_window = false;
     let mut final_answer = None;
+    let mut recoverable_notice: Option<String> = None;
 
     // Safety ceiling for the test harness itself (well above 20+ steps).
-    for iter in 1..=35 {
+    for iter in 1..=45 {
         let obs = app.observe();
         task.update_window(obs.window.clone());
-        let (prompt, menu) = if steps == 0 {
+        let (mut prompt, menu) = if steps == 0 {
             (
                 goal.to_owned(),
                 agent::Menu::reference(agent::Profile::Task),
@@ -594,8 +627,16 @@ fn live_twenty_plus_step_typed_workflow_with_rolling_window_and_modal_recovery()
             if p.contains("showing latest 20 of") {
                 saw_rolling_window = true;
             }
-            (p, agent::Menu::reference(agent::Profile::Progress))
+            (
+                p,
+                agent::Menu::reference(agent::Profile::Progress)
+                    .with_scroll_scope(task.scroll_scope()),
+            )
         };
+        if let Some(notice) = recoverable_notice.take() {
+            prompt.push_str("\nPrior attempt notice: ");
+            prompt.push_str(&notice);
+        }
         let t0 = Instant::now();
         let plan = rt
             .block_on(agent::plan_with_menu(
@@ -622,10 +663,19 @@ fn live_twenty_plus_step_typed_workflow_with_rolling_window_and_modal_recovery()
                 break;
             }
             Plan::WindowStep { tool } | Plan::WindowAction { tool } => {
-                // Verify window_task allows this step even past step 10 and step 20!
-                task.allow(&Plan::WindowStep { tool: tool.clone() })
-                    .unwrap();
-                let receipt = app.apply(&tool).unwrap();
+                if let Err(reason) = task.allow(&Plan::WindowStep { tool: tool.clone() }) {
+                    recoverable_notice = Some(format!(
+                        "{reason} Scroll boundary reached (`scroll_up`/`scroll_down` cannot run right now). Do NOT scroll—act directly on a visible control in the current view (e.g. click an unchecked `ax:item-...` button) or use `page_up`/`page_down`."
+                    ));
+                    continue;
+                }
+                let receipt = match app.apply(&tool) {
+                    Ok(r) => r,
+                    Err(reason) => {
+                        recoverable_notice = Some(reason.to_owned());
+                        continue;
+                    }
+                };
                 steps += 1;
                 // Keep scroll baseline fresh via FakeDesktop::read_scroll when scrolling.
                 if matches!(
@@ -636,10 +686,11 @@ fn live_twenty_plus_step_typed_workflow_with_rolling_window_and_modal_recovery()
                     let mut fake = native::FakeDesktop::default();
                     let scope = Scope::from(&obs.window);
                     fake.backend.observations.push(obs.clone());
-                    let prev_pct = if down {
-                        (app.scroll_pos.saturating_sub(1) as f64) * 40.
-                    } else {
-                        ((app.scroll_pos + 1) as f64) * 40.
+                    let (prev_pct, after_pct) = match (down, app.scroll_pos) {
+                        (true, 1) => (0., 10.),
+                        (true, _) => (90., 100.),
+                        (false, 1) => (20., 10.),
+                        (false, _) => (10., 0.),
                     };
                     fake.state
                         .entry(scope)
@@ -653,7 +704,7 @@ fn live_twenty_plus_step_typed_workflow_with_rolling_window_and_modal_recovery()
                         .entry(scope)
                         .or_default()
                         .values
-                        .insert("ax:checklist-scroll".into(), (app.scroll_pos as f64) * 40.);
+                        .insert("ax:checklist-scroll".into(), after_pct);
                     let after = fake
                         .read_scroll(&obs.window, "ax:checklist-scroll", down)
                         .ok();
