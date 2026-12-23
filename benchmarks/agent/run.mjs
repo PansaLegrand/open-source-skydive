@@ -127,6 +127,18 @@ const offlineTasks = [
       "cold_launch_to_window_navigation_continuity_and_privacy_veto",
     ],
   },
+  {
+    id: "O10",
+    name: "Arbitrary app document workflows beyond 4-app Editor + same-PID spawned window continuity",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "arbitrary_app_document_workflows_and_spawned_window_continuity",
+    ],
+  },
 ];
 
 const liveTasks = [
@@ -275,6 +287,21 @@ const liveTasks = [
       "--manifest-path",
       "apps/desktop/src-tauri/Cargo.toml",
       "session::search::agent_bench::live_cold_app_to_in_window_primitive_composition",
+      "--",
+      "--ignored",
+      "--nocapture",
+    ],
+  },
+  {
+    id: "L11",
+    name: "Arbitrary app document workflow beyond 4-app Editor ('create a new note in Obsidian...', B10 preservation)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "session::search::doc_bench::live_arbitrary_app_document_workflow_beyond_four_editors",
       "--",
       "--ignored",
       "--nocapture",

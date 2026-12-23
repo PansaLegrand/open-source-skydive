@@ -253,6 +253,8 @@ async fn execute_with_app(
 #[cfg(test)]
 mod agent_bench;
 #[cfg(test)]
+mod doc_bench;
+#[cfg(test)]
 mod follow_up_tests;
 #[cfg(test)]
 mod long_horizon_tests;

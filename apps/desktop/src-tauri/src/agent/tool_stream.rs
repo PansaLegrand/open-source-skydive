@@ -369,6 +369,7 @@ mod tests {
             "status": "completed"
         });
         let sse = [
+            json!({"type": "gateway.upstream_accepted", "upstream_id": "up_1"}),
             json!({"type": "codex.rate_limits", "plan_type": "business"}),
             json!({"type": "codex.response.metadata", "headers": {"x-etag": "1"}}),
             json!({"type": "response.output_item.added", "output_index": 0, "item": {"type": "message", "id": "msg_1", "role": "assistant", "phase": "commentary"}}),

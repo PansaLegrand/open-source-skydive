@@ -121,6 +121,7 @@ pub(super) fn inert_metadata(name: &str, msg: &Value) -> bool {
         || name.starts_with("rate_limits.")
         || name.starts_with("codex.")
         || name.starts_with("responsesapi.")
+        || name.starts_with("gateway.")
         || matches!(
             name,
             "ping" | "keepalive" | "response.keepalive" | "response.ping"

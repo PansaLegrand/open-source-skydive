@@ -266,14 +266,21 @@ impl Task {
     }
 
     /// Update the tracked window metadata after a verified in-window navigation
-    /// (such as clicking a link in a browser) while keeping `(id, pid, app_name)`
-    /// invariant and refusing sensitive/private titles.
+    /// or a same-process newly spawned foreground document window (such as
+    /// `cmd+n` / `ctrl+n` or clicking `New Document` opening an `Untitled`
+    /// window of the exact same `pid` and `app_name`), refusing bystander apps
+    /// and sensitive/private titles.
     pub(super) fn update_window(&mut self, fresh: WindowInfo) {
-        if Scope::from(&fresh) == Scope::from(&self.window)
+        if fresh.pid == self.window.pid
             && fresh.app_name == self.window.app_name
+            && fresh.bounds.is_valid()
             && !fresh.title.trim().is_empty()
             && !native::privacy::sensitive(&fresh.title)
+            && (Scope::from(&fresh) == Scope::from(&self.window) || fresh.is_focused)
         {
+            if fresh.id != self.window.id {
+                self.scroll = None;
+            }
             self.window = fresh;
         }
     }
@@ -397,6 +404,53 @@ fn scroll_tool(tool: &WindowTool) -> Option<(&str, bool)> {
         WindowTool::ScrollUp { element_id } => Some((element_id, false)),
         _ => None,
     }
+}
+
+/// Resolve the active post-action window for `before` after a verified mutation.
+/// Preserves `before` when it remains focused, or adopts a unique newly focused
+/// main window of the exact same `(pid, app_name)` (for example after `cmd+n` /
+/// `ctrl+n` or clicking `New Document` opens a new document window). Refuses
+/// unfocused windows, tiny utility popups, empty/sensitive titles, and other PIDs.
+pub(super) fn resolve_post_action_window(
+    before: &WindowInfo,
+    prior_same_pid_ids: &[u64],
+    windows: &[WindowInfo],
+) -> Option<WindowInfo> {
+    let eligible = |w: &WindowInfo| {
+        w.pid == before.pid
+            && w.app_name == before.app_name
+            && w.bounds.is_valid()
+            && !w.title.trim().is_empty()
+            && !native::privacy::sensitive(&w.title)
+    };
+    if let Some(same) = windows
+        .iter()
+        .find(|w| w.id == before.id && w.is_focused && eligible(w))
+    {
+        return Some(same.clone());
+    }
+    let is_main_frame = |w: &WindowInfo| w.bounds.width >= 240.0 && w.bounds.height >= 160.0;
+    let spawned: Vec<&WindowInfo> = windows
+        .iter()
+        .filter(|w| {
+            w.id != before.id
+                && w.is_focused
+                && eligible(w)
+                && is_main_frame(w)
+                && !prior_same_pid_ids.contains(&w.id)
+        })
+        .collect();
+    if spawned.len() == 1 {
+        return Some(spawned[0].clone());
+    }
+    if !spawned.is_empty() {
+        return None;
+    }
+    let focused_same_pid: Vec<&WindowInfo> = windows
+        .iter()
+        .filter(|w| w.is_focused && eligible(w) && is_main_frame(w))
+        .collect();
+    (focused_same_pid.len() == 1).then(|| focused_same_pid[0].clone())
 }
 
 impl Session {
@@ -796,5 +850,57 @@ mod tests {
             &press,
             "The observed control is no longer available."
         ));
+
+        // Arbitrary multi-window app document creation (`cmd+n` / `New Document`)
+        // adopts a unique newly focused same-PID document window while rejecting
+        // bystander PIDs, sensitive dialogs, and tiny floating palettes.
+        let welcome = WindowInfo {
+            id: 400,
+            pid: 9100,
+            app_name: "Sublime Text".into(),
+            title: "Welcome".into(),
+            bounds: Rect {
+                x: 80.,
+                y: 60.,
+                width: 960.,
+                height: 680.,
+            },
+            is_focused: false,
+        };
+        let spawned_doc = WindowInfo {
+            id: 401,
+            pid: 9100,
+            app_name: "Sublime Text".into(),
+            title: "untitled".into(),
+            is_focused: true,
+            ..welcome.clone()
+        };
+        assert_eq!(
+            resolve_post_action_window(&welcome, &[400], &[welcome.clone(), spawned_doc.clone()]),
+            Some(spawned_doc.clone())
+        );
+        // Bystander app stealing focus is never adopted.
+        let bystander = WindowInfo {
+            id: 500,
+            pid: 9999,
+            app_name: "Terminal".into(),
+            title: "zsh".into(),
+            is_focused: true,
+            ..welcome.clone()
+        };
+        assert_eq!(
+            resolve_post_action_window(&welcome, &[400], &[welcome.clone(), bystander]),
+            None
+        );
+        // Sensitive/password sheet in the same PID is never adopted.
+        let secret_sheet = WindowInfo {
+            id: 402,
+            title: "Enter Password".into(),
+            ..spawned_doc.clone()
+        };
+        assert_eq!(
+            resolve_post_action_window(&welcome, &[400], &[welcome.clone(), secret_sheet]),
+            None
+        );
     }
 }

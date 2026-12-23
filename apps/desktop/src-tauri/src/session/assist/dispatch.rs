@@ -151,6 +151,16 @@ impl Step {
         };
         let _issue = IssuingGuard { rt: rt.clone() };
         trace("permitted", token);
+        let prior_same_pid_ids: Vec<u64> = if let Some(ref w) = refresh_after {
+            Desktop
+                .windows()
+                .into_iter()
+                .filter(|win| win.pid == w.pid)
+                .map(|win| win.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let active = || guard.gate.can_dispatch(g) && safe();
         let Readback {
             result: readback,
@@ -158,10 +168,7 @@ impl Step {
         } = actuate(permit, &active, scroll.as_ref().map(|(_, op)| op));
         let refreshed_window =
             if let Some(w) = refresh_after.filter(|_| matches!(readback, Ok(Some(1))) && safe()) {
-                Desktop
-                    .resolve_window(Scope::from(&w))
-                    .ok()
-                    .filter(|v| v.app_name == w.app_name)
+                window_task::resolve_post_action_window(&w, &prior_same_pid_ids, &Desktop.windows())
             } else {
                 None
             };
@@ -189,13 +196,16 @@ impl Step {
                     .as_ref()
                     .filter(|w| !native::privacy::sensitive(&w.title))
                 {
-                    s.target.last_window_bounds = Some(fresh.bounds);
-                    if let Some(obs) = s
-                        .target
-                        .last_observation
-                        .as_mut()
-                        .filter(|o| Scope::from(&o.window) == Scope::from(fresh))
+                    if target.selected
+                        && fresh.pid == target.window.pid
+                        && fresh.app_name == target.window.app_name
                     {
+                        s.target.selected_window = Some(Scope::from(fresh));
+                    }
+                    s.target.last_window_bounds = Some(fresh.bounds);
+                    if let Some(obs) = s.target.last_observation.as_mut().filter(|o| {
+                        o.window.pid == fresh.pid && o.window.app_name == fresh.app_name
+                    }) {
                         obs.window = fresh.clone();
                         obs.elements.clear();
                     }

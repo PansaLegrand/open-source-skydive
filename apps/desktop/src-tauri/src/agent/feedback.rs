@@ -17,7 +17,7 @@ impl Feedback {
             }
             Plan::CreateDocument { app, body: None }
                 if !crate::native::editor::Open::supports(app) => {
-                "The requested editor has no verified creation capability. This proposal can only offer a launch for review."
+                "The requested application has no dedicated creation adapter. Use `open_app` for that same application to attach its window and create the document via UI controls or `cmd+n`/`ctrl+n`, or retain `create_document` only to offer a reviewed launch."
             }
             _=>return None,
         };
@@ -43,6 +43,17 @@ impl Feedback {
         if name == "request_search_scope" {
             return self.preserve && matches!(self.original, Plan::OpenForTask { .. });
         }
+        // An unregistered editor `create_document` can switch to `open_app` for
+        // the exact same application so the general attached-window ReAct loop
+        // (`cmd+n`/`ctrl+n` or `New` button + `type_text`) can create the doc.
+        if name == "open_app" {
+            return self.preserve
+                && matches!(
+                    &self.original,
+                    Plan::CreateDocument { app, body: None }
+                        if !crate::native::editor::Open::supports(app)
+                );
+        }
         name != "inspect_control"
             && registration(name).is_ok_and(|tool| tool.allows(RiskTier::ReadOnly))
     }
@@ -66,6 +77,17 @@ impl Feedback {
             || (next.decision() == self.original.decision() && next != self.original)
         {
             return Err(INVALID);
+        }
+        if let (
+            Plan::CreateDocument {
+                app: original_app, ..
+            },
+            Plan::OpenApp { app: next_app },
+        ) = (&self.original, &next)
+        {
+            if next_app != original_app {
+                return Err(INVALID);
+            }
         }
         if let Plan::WindowAction {
             tool: WindowTool::RequestSearchScope { host, query },
@@ -214,5 +236,27 @@ mod tests {
             assert!(!Menu::reference(scope).contains(&handoff));
         }
         assert!(Feedback::partial(&handoff).is_some());
+
+        let unregistered = Plan::CreateDocument {
+            app: "Obsidian".into(),
+            body: None,
+        };
+        let fb = Feedback::partial(&unregistered).unwrap();
+        assert!(fb
+            .accept(
+                "open a new note in Obsidian",
+                Plan::OpenApp {
+                    app: "Obsidian".into()
+                }
+            )
+            .is_ok());
+        assert!(fb
+            .accept(
+                "open a new note in Obsidian",
+                Plan::OpenApp {
+                    app: "Notes".into()
+                }
+            )
+            .is_err());
     }
 }
