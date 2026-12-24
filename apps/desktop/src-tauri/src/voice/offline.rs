@@ -9,10 +9,50 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, Weak,
     },
     time::{Duration, Instant},
 };
+
+static ACTIVE_INPUT: Mutex<Weak<Input>> = Mutex::new(Weak::new());
+
+pub(crate) fn set_hold_active(hold: bool) {
+    let active = ACTIVE_INPUT.lock().ok().and_then(|slot| slot.upgrade());
+    if let Some(input) = active {
+        input.set_hold_mode(hold);
+    }
+}
+
+pub(crate) fn flush_active() {
+    let active = ACTIVE_INPUT.lock().ok().and_then(|slot| slot.upgrade());
+    if let Some(input) = active {
+        input.flush();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apple_fallback(pcm: &[i16]) -> Option<String> {
+    unsafe extern "C" {
+        fn skydive_apple_fallback_transcribe(
+            pcm: *const i16,
+            sample_count: usize,
+            out: *mut u8,
+            capacity: usize,
+        ) -> i32;
+    }
+    if pcm.is_empty() {
+        return None;
+    }
+    let mut buf = [0u8; 2048];
+    let n = unsafe {
+        skydive_apple_fallback_transcribe(pcm.as_ptr(), pcm.len(), buf.as_mut_ptr(), buf.len())
+    };
+    if !(1..=2048).contains(&n) {
+        return None;
+    }
+    let text = std::str::from_utf8(&buf[..n as usize]).ok()?.trim();
+    (!text.is_empty() && !text.chars().any(char::is_control)).then(|| text.to_owned())
+}
 
 type Answer<T> = Result<T, &'static str>;
 const BUSY: &str = "The speech queue filled up. Listening stopped. Please try again.";
@@ -124,6 +164,36 @@ impl Input {
             }
         }
     }
+
+    pub(crate) fn set_hold_mode(&self, hold: bool) {
+        if let Some((mut c, _)) = self.active_capture() {
+            c.frames.set_hold_mode(hold);
+        }
+    }
+
+    pub(crate) fn flush(&self) {
+        let Some((mut c, now)) = self.active_capture() else {
+            return;
+        };
+        match c.frames.flush() {
+            UtteranceEvent::Complete(pcm) => {
+                self.gate.emit(c.id, CommandEvent::Transcribing);
+                if self
+                    .tx
+                    .try_send(Job {
+                        id: c.id,
+                        pcm,
+                        end: now,
+                    })
+                    .is_err()
+                {
+                    self.gate.emit(0, CommandEvent::Error(BUSY));
+                }
+            }
+            UtteranceEvent::Discarded => self.gate.emit(c.id, CommandEvent::Discarded),
+            _ => {}
+        }
+    }
 }
 
 pub(crate) struct Pipeline {
@@ -189,6 +259,9 @@ impl Pipeline {
             tx,
             deadline,
         });
+        if let Ok(mut slot) = ACTIVE_INPUT.lock() {
+            *slot = Arc::downgrade(&input);
+        }
         let source = Arc::downgrade(&input);
         let worker = std::thread::Builder::new()
             .name("whisper-local".into())
@@ -245,6 +318,14 @@ impl Pipeline {
                             }
                         }
                         continue;
+                    }
+                    #[allow(unused_mut)]
+                    let mut outcome = outcome;
+                    #[cfg(target_os = "macos")]
+                    if matches!(outcome, Ok(None)) && now.duration_since(end) < MAX_DECODE {
+                        if let Some(fallback_text) = apple_fallback(&pcm) {
+                            outcome = Ok(Some(fallback_text));
+                        }
                     }
                     let event = match outcome {
                         Ok(Some(text))

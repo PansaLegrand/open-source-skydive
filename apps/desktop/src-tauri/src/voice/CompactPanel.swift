@@ -228,6 +228,7 @@ private func hotKeyHandler(
   private var registration: EventHotKeyRef?
   private var handler: EventHandlerRef?
   private var keyDown = false
+  private var keyDownTime: TimeInterval = 0
 
   init(action: @escaping SkydivePanelAction, approval: @escaping SkydivePanelApproval) {
     event = action
@@ -324,12 +325,27 @@ private func hotKeyHandler(
     let wasDown = keyDown
     keyDown = pressed
     if pressed && !wasDown {
+      let token = ProcessInfo.processInfo.systemUptime
+      keyDownTime = token
       if phase == .idle {
         display = nil
         expanded = false
         reflow()
       }
       voice()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
+        guard let self, self.keyDown, self.keyDownTime == token else { return }
+        self.event(10)
+      }
+    } else if !pressed && wasDown {
+      let held = ProcessInfo.processInfo.systemUptime - keyDownTime
+      keyDownTime = 0
+      // Hold-to-Talk: releasing ⌘⇧Space after holding >= 280 ms flushes the
+      // active utterance immediately with 0 ms silence wait, while quick taps
+      // (< 280 ms) keep standard toggle-listening behavior.
+      if held >= 0.28 {
+        event(9)
+      }
     }
   }
 

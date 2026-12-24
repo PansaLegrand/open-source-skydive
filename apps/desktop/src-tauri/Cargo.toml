@@ -50,6 +50,15 @@ libc = "0.2"
 # Local voice verifies 148 MB before opening the microphone, even in previews.
 opt-level = 3
 
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
+
+[profile.dev.package.whisper-rs]
+opt-level = 3
+
+[profile.dev.package.skydive-local-asr]
+opt-level = 3
+
 [profile.dev]
 debug = 0
 incremental = false

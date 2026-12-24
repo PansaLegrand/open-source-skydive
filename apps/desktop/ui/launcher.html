@@ -197,6 +197,9 @@
         <label><input type="checkbox" id="continuous-voice" checked />
           Keep microphone listening between commands (hands-free until Stop or Mute).
         </label>
+        <label><input type="checkbox" id="background-mode" />
+          Background actuation mode (macOS): act on the selected window via Accessibility and PID-targeted events without stealing focus or moving the cursor.
+        </label>
         <label><input type="checkbox" id="track-guide" /> Follow steps uses a local single-window frame stream to detect changes. No frames are shared.</label>
         <label><input type="checkbox" id="spoken-reply" /> Speak answers and guidance with a local voice</label>
         <label><input type="checkbox" id="barge-in" disabled /> Use the microphone during replies to interrupt playback. Use headphones to avoid echo. This audio stays local.</label>
@@ -205,9 +208,12 @@
             >Preset
             <select id="provider-preset">
               <option value="">Current / custom</option>
-              <option value="kie">Kie.ai · Responses</option>
               <option value="openai">OpenAI · Responses</option>
-              <option value="local">Local · Ollama / llama.cpp</option>
+              <option value="openrouter">OpenRouter · Claude / GPT / Qwen</option>
+              <option value="gemini">Google Gemini · OpenAI-compatible</option>
+              <option value="deepseek">DeepSeek · Chat</option>
+              <option value="kie">Kie.ai · Responses</option>
+              <option value="local">Local · Ollama / LM Studio</option>
             </select>
           </label>
           <label

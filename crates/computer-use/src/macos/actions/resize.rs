@@ -10,7 +10,7 @@ pub(super) fn set_width(
     if !allowed_size(window.bounds, width) {
         return Err("Choose a width change of 1–256 points within 320–4096.");
     }
-    let root = check_scope(window, true)?;
+    let root = check_scope(window, window.is_focused)?;
     if !identity(&root, window.pid)
         || unsafe { ax_attr(root.as_ptr(), "AXFullScreen").and_then(|v| cf_to_bool(v.as_ptr())) }
             == Some(true)
@@ -30,13 +30,13 @@ pub(super) fn set_width(
     let value =
         unsafe { CfOwned::from_create(AXValueCreate(AX_VALUE_CGSIZE, (&raw const size).cast())) }
             .ok_or(BLOCKED)?;
-    let fresh = check_scope(window, true)?;
+    let fresh = check_scope(window, window.is_focused)?;
     if !same_node(&root, &fresh) || unsafe { ax_bounds(fresh.as_ptr()) } != Some(before) {
         return Err(CHANGED);
     }
     post(&root, &key, &value, current, || {
         let w = list_windows(std::process::id()).into_iter().find(|w| {
-            w.is_focused
+            (!window.is_focused || w.is_focused)
                 && w.id == window.id
                 && w.pid == window.pid
                 && w.app_name == window.app_name

@@ -10,6 +10,7 @@ mod controls;
 mod finder;
 mod fixture;
 mod keyboard;
+mod pointer;
 mod resize;
 mod scroll;
 
@@ -30,6 +31,7 @@ const STOPPED: &str = "Cancelled before dispatch.";
 
 unsafe extern "C" {
     pub(super) fn skydive_list_owner(pid: i32) -> i32;
+    fn skydive_discrete_age() -> f64;
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event: u32) -> f64;
     fn CFEqual(a: *const c_void, b: *const c_void) -> u8;
     fn AXValueCreate(typ: u32, value: *const c_void) -> *const c_void;
@@ -68,16 +70,16 @@ pub(crate) fn activation_age_ms() -> Option<u64> {
         .min()
 }
 pub(crate) fn physical_input_age_ms() -> Option<u64> {
-    const CG_EVENT_SOURCE_HID_SYSTEM: i32 = 1;
     if !event_access() {
         return None;
     }
-    // Query hardware HID state (kCGEventSourceStateHIDSystemState = 1) so
-    // real user keystrokes, button presses, drags, scrolls, tablet events and
-    // pointer movement preempt immediately without self-cancelling on
-    // permit-authorized private-source CGEventPost synthesis.
-    let age =
-        unsafe { CGEventSourceSecondsSinceLastEventType(CG_EVENT_SOURCE_HID_SYSTEM, u32::MAX) };
+    // Query discrete physical hardware HID events (`skydive_discrete_age`:
+    // real keystrokes, modifier presses, clicks, drags, scrolls, tablet)
+    // rather than `u32::MAX` (`kCGAnyInputEventType`), which falsely resets on
+    // WindowServer focus handoffs and 1px resting-finger trackpad micro-drift.
+    // Active pointer-travel takeover (> 18pt) is checked via `Gesture` during
+    // dispatch.
+    let age = unsafe { skydive_discrete_age() };
     if !age.is_finite() || age < 0.0 {
         return None;
     }
@@ -85,11 +87,8 @@ pub(crate) fn physical_input_age_ms() -> Option<u64> {
 }
 
 fn same_view(expected: &WindowInfo, observed: &WindowInfo) -> bool {
-    let title_ok = observed.title == expected.title
-        || (expected.app_name == "Google Chrome"
-            && observed.app_name == "Google Chrome"
-            && super::chrome_base_title(&observed.title)
-                == super::chrome_base_title(&expected.title));
+    let title_ok = expected.same_title(observed)
+        || (!observed.title.trim().is_empty() && !crate::privacy::sensitive(&observed.title));
     observed.id == expected.id
         && observed.pid == expected.pid
         && title_ok
@@ -108,8 +107,11 @@ fn check_scope(expected: &WindowInfo, focus: bool) -> Result<CfOwned> {
         })
         .ok_or(CHANGED)?;
     let root = ax_root(&window).ok_or(CHANGED)?;
-    let standard = unsafe { ax_string(root.as_ptr(), "AXSubrole") };
-    if standard.as_deref() != Some("AXStandardWindow") {
+    let subrole = unsafe { ax_string(root.as_ptr(), "AXSubrole") };
+    if !matches!(
+        subrole.as_deref(),
+        Some("AXStandardWindow" | "AXDialog" | "AXSystemDialog" | "AXFloatingWindow")
+    ) {
         return Err(CHANGED);
     }
     Ok(root)
@@ -276,7 +278,14 @@ pub(crate) fn execute_semantic(
         return Err(CHANGED);
     }
     let action = permit.into_operation();
-    let still_current = || current() && no_takeover(physical_input_age_ms(), started.elapsed());
+    let gesture = crate::focus::Gesture::capture();
+    let still_current = || {
+        current()
+            && no_takeover(physical_input_age_ms(), started.elapsed())
+            && gesture
+                .as_ref()
+                .is_none_or(|g| g.check_active_takeover() == Some(true))
+    };
     match action.op {
         SemanticOp::Edit(op) => buffer::edit(&action.window, &op, &still_current),
         SemanticOp::Press(el) => controls::press_element(&action.window, &el, &still_current),
@@ -284,12 +293,12 @@ pub(crate) fn execute_semantic(
         SemanticOp::PressKey(chord) => keyboard::press_key(&action.window, &chord, &still_current),
         SemanticOp::TypeText(input) => keyboard::type_text(&action.window, &input, &still_current),
         SemanticOp::ClickPoint(click) => {
-            keyboard::click_point(&action.window, &click, &still_current)
+            pointer::click_point(&action.window, &click, &still_current)
         }
         SemanticOp::RightClickPoint(click) => {
-            keyboard::right_click_point(&action.window, &click, &still_current)
+            pointer::right_click_point(&action.window, &click, &still_current)
         }
-        SemanticOp::DragPoint(drag) => keyboard::drag_point(&action.window, &drag, &still_current),
+        SemanticOp::DragPoint(drag) => pointer::drag_point(&action.window, &drag, &still_current),
         SemanticOp::Scroll(op) => scroll::step(&action.window, &op, &still_current),
         SemanticOp::SelectRow {
             name,

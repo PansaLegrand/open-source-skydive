@@ -373,6 +373,7 @@ fn live_arbitrary_app_document_workflow_beyond_four_editors() {
             default_browser: Some("Safari".into()),
         },
         browser: None,
+        ..Default::default()
     };
 
     // Case A: Unregistered app (`Obsidian`) with requested draft text must compose

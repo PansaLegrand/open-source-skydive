@@ -542,6 +542,9 @@ fn listen(app: &AppHandle, rt: &Runtime, signal: &Arc<Signal>) -> Answer<()> {
             if update.phase == "onset" {
                 overlay::hide(app);
                 focus::remember_utterance(rt, update.turn, arrived);
+                super::warm_selected_window(rt);
+            } else if update.phase == "transcribing" {
+                super::warm_selected_window(rt);
             }
             let _ = notify(app, update);
         }
@@ -635,6 +638,7 @@ pub(crate) fn start(app: &AppHandle, rt: &Runtime, expected_turn: u64) -> Answer
     if smoke_requested() {
         return Err("Speech is disabled during smoke checks.");
     }
+    crate::voice::native_tts_stop();
     let signal = Signal::new();
     let turn = begin_listening(&mut lock_session(rt), expected_turn, signal.clone())?;
     overlay::hide(app);

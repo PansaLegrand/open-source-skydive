@@ -154,6 +154,18 @@ const offlineTasks = [
       "unified_worker_five_stage_qualification_and_late_interruption",
     ],
   },
+  {
+    id: "O12",
+    name: "Everyday first-try & negative controls (STILL_PAGE scroll refusal, cross-app Calculator isolation, Background Mode Jev flow, --busy-screen modal replan filter)",
+    cmd: [
+      "cargo",
+      "test",
+      "--locked",
+      "--manifest-path",
+      "apps/desktop/src-tauri/Cargo.toml",
+      "everyday_first_try_still_page_cross_app_and_busy_screen_resilience",
+    ],
+  },
 ];
 
 const liveTasks = [

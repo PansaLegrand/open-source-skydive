@@ -161,6 +161,7 @@ fn loopback_planner_receives_machine_context_and_resolves_natural_browser_launch
             apps: vec!["Calculator".into(), "Google Chrome".into()],
             default_browser: Some("Google Chrome".into()),
         },
+        ..Default::default()
     };
     let result = rt
         .block_on(plan(

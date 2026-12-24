@@ -7,6 +7,7 @@ const CHANGED: &str = "The approved window changed. Check the target and ask aga
 pub(super) struct Capture {
     pub scope: Scope,
     pub data: String,
+    raw_jpeg: Vec<u8>,
     pub observed: WindowObservation,
     badges: Vec<native::grounding::Badge>,
     luma: Luma,
@@ -43,6 +44,7 @@ impl Capture {
                 return Err(CHANGED);
             }
             let frame = Desktop.capture_frame(scope)?;
+            let raw_jpeg = frame.jpeg.clone();
             let observed = Desktop.snapshot(scope, expected.revision)?;
             observed.check_disclosure()?;
             if !same(&before, &observed) || !current() {
@@ -55,6 +57,7 @@ impl Capture {
             Ok(Self {
                 scope,
                 data: native::encode_jpeg_data_url(&jpeg),
+                raw_jpeg,
                 observed,
                 badges,
                 luma,
@@ -188,28 +191,69 @@ pub(super) async fn plan_with_frame(
     } else {
         agent::Profile::Vision
     };
-    let (proposal, _, waiting) = pi::Bridge::new(rt, app, id)
+    let zoom_state: std::sync::Mutex<(Option<String>, Vec<String>)> =
+        std::sync::Mutex::new((None, Vec::new()));
+    let mut on_zoom = |rect: [u16; 4]| -> Answer<String> {
+        if !use_visual_task {
+            return Err(CHANGED);
+        }
+        let cropped = native::grounding::crop_zoom_jpeg(&grant.raw_jpeg, rect)
+            .ok_or("The requested zoom region is too small or outside the window.")?;
+        let [l, t, r, b] = rect;
+        let (cx, cy) = ((l + r) / 2, (t + b) / 2);
+        let ax_chain = native::point_ax_chain(&grant.observed.window, rect)
+            .unwrap_or_else(|| "no semantic Accessibility node at region center".into());
+        let mut guard = zoom_state.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = guard.1.len() + 1;
+        let note = format!(
+            "ZOOM_REGION_{idx} [{l},{t},{r},{b}] (center=({cx},{cy})): attached image now shows up to 4x Retina crop of full-window box [{l},{t},{r},{b}]. Live point Accessibility chain at ({cx},{cy}): {ax_chain}. Keep all click_point / drag_point / guide_region coordinates in FULL-WINDOW 0..1000 space (within {l}..{r}, {t}..{b}), or choose an observed semantic element_id."
+        );
+        guard.0 = Some(native::encode_jpeg_data_url(&cropped));
+        guard.1.push(note.clone());
+        Ok(note)
+    };
+    let mut bridge = pi::Bridge::new(rt, app, id)
         .scoped(profile)
-        .with_steps(use_visual_task)
+        .with_steps(use_visual_task);
+    if use_visual_task {
+        bridge = bridge.with_zoom(&mut on_zoom);
+    }
+    let (proposal, _, waiting) = bridge
         .run(
             task,
             false,
-            |query, menu, _| async move {
-                if !lock_session(rt).current(id) {
-                    return Err(CHANGED);
+            |query, menu, _| {
+                let zoom_ref = &zoom_state;
+                async move {
+                    if !lock_session(rt).current(id) {
+                        return Err(CHANGED);
+                    }
+                    let (zoomed_url, notes) = {
+                        let guard = zoom_ref.lock().unwrap_or_else(|e| e.into_inner());
+                        (guard.0.clone(), guard.1.clone())
+                    };
+                    let effective_query = if notes.is_empty() {
+                        query
+                    } else {
+                        format!("{query}\n\n{}", notes.join("\n"))
+                    };
+                    let visual = match zoomed_url.as_deref() {
+                        Some(url) => agent::Image::Scoped(url, &[]),
+                        None => grant.image(),
+                    };
+                    agent::plan_with_menu(
+                        cfg,
+                        &effective_query,
+                        &[],
+                        &agent::DesktopContext::default(),
+                        Some(&grant.observed),
+                        Some(visual),
+                        menu,
+                        true,
+                        |_| {},
+                    )
+                    .await
                 }
-                agent::plan_with_menu(
-                    cfg,
-                    &query,
-                    &[],
-                    &agent::DesktopContext::default(),
-                    Some(&grant.observed),
-                    Some(grant.image()),
-                    menu,
-                    true,
-                    |_| {},
-                )
-                .await
             },
             pi::no_read,
             |_| {},

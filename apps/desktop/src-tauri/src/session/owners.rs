@@ -19,6 +19,7 @@ pub(crate) struct TargetState {
     pub(super) active_marks: Vec<OverlayMark>,
     pub(super) guide_request: Option<(String, Instant)>,
     pub(super) excerpt: Option<excerpt::Preview>,
+    pub(super) warm_observation: Option<(Instant, Scope, WindowObservation)>,
 }
 
 #[derive(Default)]
@@ -76,6 +77,7 @@ impl TargetState {
         self.guided = None;
         self.guide_request = None;
         self.excerpt = None;
+        self.warm_observation = None;
     }
 }
 impl VoiceDuplexState {

@@ -121,7 +121,8 @@ impl Step {
         .then(|| action.window.clone());
         let (id, view, permit) = {
             let mut s = lock_session(rt);
-            if !action.window.is_focused
+            let allow_background = cfg!(target_os = "macos") && s.background_mode;
+            if (!allow_background && !action.window.is_focused)
                 || !same_target(&target.window, &action.window)
                 || !target.current(&s)
             {
@@ -168,7 +169,12 @@ impl Step {
         } = actuate(permit, &active, scroll.as_ref().map(|(_, op)| op));
         let refreshed_window =
             if let Some(w) = refresh_after.filter(|_| matches!(readback, Ok(Some(1))) && safe()) {
-                window_task::resolve_post_action_window(&w, &prior_same_pid_ids, &Desktop.windows())
+                window_task::resolve_post_action_window_mode(
+                    &w,
+                    &prior_same_pid_ids,
+                    &Desktop.windows(),
+                    !w.is_focused,
+                )
             } else {
                 None
             };

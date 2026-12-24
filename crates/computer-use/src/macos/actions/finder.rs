@@ -242,13 +242,13 @@ pub(crate) fn tracked_row(window: &WindowInfo, name: &str) -> Result<crate::Trac
 }
 
 pub(crate) fn row_target(window: &WindowInfo, name: &str) -> Result<(Rect, u64)> {
-    let list = rows(window, check_scope(window, true)?)?;
+    let list = rows(window, check_scope(window, window.is_focused)?)?;
     let row = list.resolve(name)?;
     Ok((row.bounds, binding(&row.node, &row.name, list.finder)?))
 }
 
 pub(crate) fn visible_rows(window: &WindowInfo) -> Result<Vec<(String, Rect)>> {
-    let list = rows(window, check_scope(window, true)?)?;
+    let list = rows(window, check_scope(window, window.is_focused)?)?;
     Ok(list.rows.into_iter().map(|r| (r.name, r.bounds)).collect())
 }
 
@@ -259,7 +259,7 @@ pub(super) fn select(
     expected_key: u64,
     current: &impl Fn() -> bool,
 ) -> Result<Option<u64>> {
-    let root = check_scope(window, true)?;
+    let root = check_scope(window, window.is_focused)?;
     let list = rows(window, root)?;
     let row = list.resolve(name)?;
     if row.bounds != expected_bounds || binding(&row.node, &row.name, list.finder)? != expected_key
@@ -287,7 +287,7 @@ pub(super) fn select(
         ))
     }
     .ok_or(BLOCKED)?;
-    let fresh = rows(window, check_scope(window, true)?)?;
+    let fresh = rows(window, check_scope(window, window.is_focused)?)?;
     let latest = fresh.resolve(name)?;
     let table = &fresh.table;
     if !same_node(table, &list.table)
@@ -308,7 +308,7 @@ pub(super) fn select(
     }
     if !list_windows(std::process::id())
         .iter()
-        .any(|w| w.is_focused && same_view(window, w))
+        .any(|w| (!window.is_focused || w.is_focused) && same_view(window, w))
     {
         return Err(CHANGED);
     }
@@ -319,7 +319,7 @@ pub(super) fn select(
         return Err(REFRESH);
     }
     post(table, &key, &value, current, || {
-        let after = find_table(window, check_scope(window, true).ok()?).ok()?;
+        let after = find_table(window, check_scope(window, window.is_focused).ok()?).ok()?;
         if !same_node(&after, &list.table) {
             return None;
         }

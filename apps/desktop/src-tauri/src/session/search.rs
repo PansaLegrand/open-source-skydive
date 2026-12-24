@@ -255,6 +255,8 @@ mod agent_bench;
 #[cfg(test)]
 mod doc_bench;
 #[cfg(test)]
+mod everyday_bench;
+#[cfg(test)]
 mod follow_up_tests;
 #[cfg(test)]
 mod long_horizon_tests;

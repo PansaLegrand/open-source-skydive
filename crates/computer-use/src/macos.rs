@@ -5,9 +5,11 @@ pub(crate) mod actions;
 pub(super) mod focus;
 mod group;
 mod structure;
+pub(crate) mod transient_verify;
 mod traverse;
 pub(crate) use group::guide_surface;
-pub(crate) use traverse::focus_pid;
+pub(crate) use transient_verify::verify_transient_ax_for_pid;
+pub(crate) use traverse::{focus_pid, point_ax_chain};
 pub(crate) mod document;
 pub(crate) use actions::{
     control_target, execute_semantic, physical_input_age_ms, read_scroll, review_choices,
@@ -795,6 +797,10 @@ pub fn query_elements(window: &WindowInfo) -> (Vec<UiElement>, bool) {
     {
         return (Vec::new(), false);
     }
+    // Stable-sort transient top-layer controls (`menu`, `popover`, `sheet`,
+    // `dialog`) into Group 0 ahead of background window controls so open modals
+    // and dropdowns always appear first in the planner's element table.
+    elements.sort_by_key(|el| u8::from(crate::top_layer_of_id(&el.id).is_none()));
     (elements, true)
 }
 

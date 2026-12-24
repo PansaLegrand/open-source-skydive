@@ -121,7 +121,7 @@ fn scan_controls(window: &WindowInfo, focus: bool) -> Result<Vec<Control>> {
 }
 
 pub(crate) fn visible_controls(window: &WindowInfo) -> Result<Vec<(UiElement, i64)>> {
-    Ok(scan_controls(window, true)?
+    Ok(scan_controls(window, window.is_focused)?
         .into_iter()
         .map(|c| (c.element, c.state))
         .collect())
@@ -144,7 +144,7 @@ pub(crate) fn review_control(window: &WindowInfo, expected_id: &str) -> Result<(
 }
 
 pub(crate) fn control_target(window: &WindowInfo, expected_id: &str) -> Result<(UiElement, i64)> {
-    let c = find_control(window, expected_id, true)?;
+    let c = find_control(window, expected_id, window.is_focused)?;
     Ok((c.element, c.state))
 }
 
@@ -179,7 +179,7 @@ pub(super) fn invoke_element(
     }
     let kind = control_kind(expected_role).ok_or(CONTROL_UNSUPPORTED)?;
     let expected_after = expected_after_state(kind, before_state)?;
-    let found = find_control(window, expected_id, true)?;
+    let found = find_control(window, expected_id, window.is_focused)?;
     if found.element.role != expected_role
         || found.element.label != expected_label
         || found.element.bounds != expected_bounds
@@ -190,7 +190,7 @@ pub(super) fn invoke_element(
     let press = cf_str("AXPress").ok_or(BLOCKED)?;
     // Traversal can be slow. Check the running app, window and the exact node
     // again after discovery, including its state just before the last gate.
-    let root = control_root(window, true)?;
+    let root = control_root(window, window.is_focused)?;
     if control_state(window, &root, &found.node, &found.element)? != before_state {
         return Err(CONTROL_MISSING);
     }
@@ -219,7 +219,7 @@ pub(super) fn invoke_element(
         if !current() {
             return None;
         }
-        let after = match find_control(window, expected_id, true) {
+        let after = match find_control(window, expected_id, window.is_focused) {
             Ok(control) => control,
             Err(_) => {
                 if trace {
@@ -245,11 +245,49 @@ fn near_bounds(a: Rect, b: Rect) -> bool {
         && (a.height - b.height).abs() <= 6.0
 }
 
+fn enclosing_dialog_blocks_press(node: &CfOwned, label: &str) -> bool {
+    if crate::semantic::backs_out_label(label) {
+        return false;
+    }
+    let Some(mut cur) = (unsafe { ax_attr(node.as_ptr(), "AXParent") }) else {
+        return false;
+    };
+    for _ in 0..16 {
+        if !prepare_ax(cur.as_ptr()) {
+            break;
+        }
+        let role = unsafe { ax_string(cur.as_ptr(), "AXRole") }.unwrap_or_default();
+        if matches!(role.as_str(), "AXWindow" | "AXApplication" | "") {
+            break;
+        }
+        let sub = unsafe { ax_string(cur.as_ptr(), "AXSubrole") };
+        if matches!(role.as_str(), "AXSheet" | "AXDialog")
+            || matches!(
+                sub.as_deref(),
+                Some(
+                    "AXDialog"
+                        | "AXSystemDialog"
+                        | "AXApplicationDialog"
+                        | "AXApplicationAlertDialog"
+                )
+            )
+        {
+            let dialog_text = traverse::collect_dialog_text(&cur);
+            return crate::semantic::dialog_text_is_consequential(&dialog_text);
+        }
+        let Some(parent) = (unsafe { ax_attr(cur.as_ptr(), "AXParent") }) else {
+            break;
+        };
+        cur = parent;
+    }
+    false
+}
+
 fn press_node(
     w: &WindowInfo,
     expected: &UiElement,
 ) -> Result<(CfOwned, CfOwned, Option<bool>, bool)> {
-    let root = check_scope(w, true)?;
+    let root = check_scope(w, w.is_focused)?;
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
     let mut id_hits = 0usize;
@@ -282,14 +320,17 @@ fn press_node(
     let node = found.ok_or(CHANGED)?;
     let live_bounds = unsafe { ax_bounds(node.as_ptr()) }.ok_or(CHANGED)?;
     let has_ax_press = supports_action(&node, "AXPress");
+    let is_top_layer = crate::top_layer_of_id(&expected.id).is_some();
     if id_hits != 1
         || (!is_link && overlapping_label_hits != 1)
         || !identity(&node, w.pid)
-        || !inside(w.bounds, live_bounds)
+        || (!is_top_layer && !inside(w.bounds, live_bounds))
         || !near_bounds(live_bounds, expected.bounds)
-        || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_none_or(|p| same_node(&p, &root))
+        || (!is_top_layer
+            && !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_none_or(|p| same_node(&p, &root)))
         || (!has_ax_press && !is_web_clickable)
-        || !same_node(&root, &check_scope(w, true)?)
+        || enclosing_dialog_blocks_press(&node, &expected.label)
+        || !same_node(&root, &check_scope(w, w.is_focused)?)
     {
         return Err(CHANGED);
     }
@@ -309,7 +350,7 @@ pub(crate) fn focus_field(
     if !crate::input::focusable_field(el) {
         return Err(BLOCKED);
     }
-    let root = check_scope(w, true)?;
+    let root = check_scope(w, w.is_focused)?;
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     let mut found = None;
     let mut id_hits = 0usize;
@@ -353,10 +394,10 @@ pub(crate) fn focus_field(
         set_via_ax = status == AX_ERROR_SUCCESS
             && unsafe { ax_attr(node.as_ptr(), "AXFocused").and_then(|v| cf_to_bool(v.as_ptr())) }
                 == Some(true)
-            && traverse::focused_element_hash(w.pid) == Some(node_hash);
+            && (!w.is_focused || traverse::focused_element_hash(w.pid) == Some(node_hash));
     }
     if !set_via_ax {
-        keyboard::click_center(w, live_bounds, active)?;
+        pointer::click_center(w, live_bounds, active)?;
     }
     std::thread::sleep(Duration::from_millis(60));
     if !active() {
@@ -415,6 +456,7 @@ pub(crate) fn press_element(
     let before_title = text(&root, "AXTitle");
     let before_url = traverse::active_web_url(&root);
     let before_focus = traverse::focused_element_hash(w.pid);
+    let before_tree = traverse::quick_tree_fingerprint(&root);
     let before_windows = list_windows(std::process::id())
         .into_iter()
         .filter(|win| win.pid == w.pid)
@@ -431,12 +473,12 @@ pub(crate) fn press_element(
                 "AXLink" | "AXButton" | "AXMenuItem" | "AXMenuBarItem" | "AXToolbarButton"
             )
         {
-            keyboard::click_center(w, live_bounds, active)?;
+            pointer::click_center(w, live_bounds, active)?;
         } else if !matches!(response, AX_ERROR_SUCCESS | AX_ERROR_CANNOT_COMPLETE) {
             return Ok(None);
         }
     } else {
-        keyboard::click_center(w, live_bounds, active)?;
+        pointer::click_center(w, live_bounds, active)?;
     }
 
     let deadline = Instant::now() + Duration::from_millis(5000);
@@ -462,6 +504,9 @@ pub(crate) fn press_element(
             return Ok(Some(1));
         }
         if before_focus.is_some() && traverse::focused_element_hash(w.pid) != before_focus {
+            return Ok(Some(1));
+        }
+        if before_tree != 0 && traverse::quick_tree_fingerprint(&root) != before_tree {
             return Ok(Some(1));
         }
         if !unsafe { ax_bounds(node.as_ptr()) }.is_some_and(|b| near_bounds(b, live_bounds)) {

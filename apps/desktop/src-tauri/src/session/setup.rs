@@ -6,7 +6,8 @@ use std::io::Write;
 use tauri::Manager;
 
 const EXPIRED: &str = "Setup interrupted. Review the active settings.";
-const BAD: &str = "Provide the complete HTTPS Kie.ai endpoint, model and token.";
+const BAD: &str =
+    "Provide a valid HTTPS API endpoint (with model and API key) or loopback HTTP endpoint.";
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Choice {
@@ -17,19 +18,48 @@ pub enum Choice {
 }
 
 fn profile(cfg: Settings) -> Answer<Settings> {
-    let u = reqwest::Url::parse(&cfg.base).map_err(|_| BAD)?;
+    let u = reqwest::Url::parse(cfg.base.trim()).map_err(|_| BAD)?;
+    let local = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let remote_https = u.scheme() == "https"
+        && u.domain().is_some_and(|d| {
+            let lower = d.to_ascii_lowercase();
+            lower.contains('.') && !lower.ends_with(".invalid")
+        })
+        && !cfg.key.trim().is_empty();
+    let local_loopback = u.scheme() == "http" && local && u.port().is_some();
     if !cfg.ready()
-        || cfg.key.trim().is_empty()
-        || u.scheme() != "https"
-        || !u
-            .domain()
-            .is_some_and(|d| d == "kie.ai" || d.ends_with(".kie.ai"))
+        || !(remote_https || local_loopback)
+        || !u.username().is_empty()
+        || u.password().is_some()
+        || u.query().is_some()
+        || u.fragment().is_some()
         || cfg.key.chars().any(char::is_control)
         || cfg.model.chars().any(char::is_control)
     {
         return Err(BAD);
     }
     Ok(cfg)
+}
+
+/// Restore a previously tested-and-saved OS Keychain planner profile on cold
+/// app startup when no environment/dotenv planner configuration is active.
+pub(crate) fn auto_restore_on_startup(rt: &Runtime) {
+    if smoke_requested() || lock_session(rt).settings.ready() {
+        return;
+    }
+    let Ok(Some(bytes)) = Slot::Planner.read() else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_slice::<Settings>(&bytes) else {
+        return;
+    };
+    let Ok(valid) = profile(parsed) else {
+        return;
+    };
+    let mut s = lock_session(rt);
+    if !s.settings.ready() {
+        s.settings = Arc::new(valid);
+    }
 }
 
 fn claim(rt: &Runtime, expected: u64) -> Answer<u64> {
@@ -177,6 +207,7 @@ fn credential_test_never_uses_an_untrusted_destination() {
         "https://kie.ai@other.invalid",
         "https://other.invalid",
         "http://127.0.0.1",
+        "http://192.168.1.10:11434/v1",
     ] {
         assert!(profile(Settings {
             base: url.into(),
@@ -186,10 +217,34 @@ fn credential_test_never_uses_an_untrusted_destination() {
         })
         .is_err());
     }
+    for url in [
+        "https://kie.ai",
+        "https://api.kie.ai/v1",
+        "https://api.openai.com/v1",
+        "https://openrouter.ai/api/v1",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "https://api.deepseek.com/v1",
+    ] {
+        assert!(profile(Settings {
+            base: url.into(),
+            model: "test".into(),
+            key: "synthetic".into(),
+            ..Default::default()
+        })
+        .is_ok());
+    }
+    // Remote HTTPS requires a non-empty API key, whereas local loopback with port allows empty key.
     assert!(profile(Settings {
-        base: "https://kie.ai".into(),
-        model: "test".into(),
-        key: "synthetic".into(),
+        base: "https://api.openai.com/v1".into(),
+        model: "gpt-5".into(),
+        key: String::new(),
+        ..Default::default()
+    })
+    .is_err());
+    assert!(profile(Settings {
+        base: "http://127.0.0.1:11434/v1".into(),
+        model: "qwen2.5-vl".into(),
+        key: String::new(),
         ..Default::default()
     })
     .is_ok());

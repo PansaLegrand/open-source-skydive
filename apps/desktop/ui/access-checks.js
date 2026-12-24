@@ -10,15 +10,24 @@ export function bindAccessChecks({ state, $, invoke, resize, hasVoice }) {
   function render() {
     const c = state.session.capabilities;
     $("caps").replaceChildren();
-    for (const [label, ok] of [
-      ["Controls", c.accessibility],
-      ["Capture", c.screen_capture],
-      ["Global stop", c.global_stop],
+    for (const [label, ok, perm] of [
+      ["Controls", c.accessibility, "accessibility"],
+      ["Capture", c.screen_capture, "screen"],
+      ["Global stop", c.global_stop, "input"],
     ]) {
       const span = document.createElement("span");
       span.className = "cap " + (ok ? "ok" : "off");
       span.textContent = label + (ok ? " · on" : " · off");
-      span.title = ok ? label + " available" : label + " unavailable or not granted";
+      span.title = ok
+        ? label + " available"
+        : label + " unavailable — click to open System Settings → Privacy & Security";
+      if (!ok && c.platform === "macos") {
+        span.style.cursor = "pointer";
+        span.onclick = () => {
+          if (!ready() || !state.subscribed || state.proposalId != null) return;
+          void invoke("request_assist_permission", { permission: perm }).catch(() => {});
+        };
+      }
       $("caps").append(span);
     }
     $("caps").hidden = c.platform !== "macos" || state.session.private;

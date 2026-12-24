@@ -8,6 +8,8 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "return",
     "escape",
     "tab",
+    "backspace",
+    "delete",
     "left",
     "right",
     "up",
@@ -68,14 +70,17 @@ impl KeyPress {
         }
         mods.sort_unstable();
         let allowed = match (mods.as_slice(), key.as_str()) {
-            // Bare navigation, dialog, and media playback keys.
+            // Bare navigation, field-editing, dialog, and media playback keys.
             (
                 [],
-                "space" | "return" | "escape" | "tab" | "left" | "right" | "up" | "down"
-                | "page_up" | "page_down" | "home" | "end" | "f" | "k" | "m" | "j" | "l",
+                "space" | "return" | "escape" | "tab" | "backspace" | "delete" | "left" | "right"
+                | "up" | "down" | "page_up" | "page_down" | "home" | "end" | "f" | "k" | "m" | "j"
+                | "l",
             ) => true,
             // Reverse tab focus navigation.
             (["shift"], "tab") => true,
+            // Word / line backspace inside an editable text field (Shift+Delete remains blocked).
+            (["alt"] | ["cmd"] | ["ctrl"], "backspace") => true,
             // Non-destructive app navigation, find, address bar, new tab/doc,
             // reload, zoom, copy, select-all, undo (macOS `cmd` or Windows `ctrl`).
             (
@@ -116,6 +121,10 @@ mod tests {
         for (key, mods, expected) in [
             ("space", vec![], "space"),
             ("Escape", vec![], "escape"),
+            ("backspace", vec![], "backspace"),
+            ("delete", vec![], "delete"),
+            ("backspace", vec!["alt"], "alt+backspace"),
+            ("backspace", vec!["cmd"], "cmd+backspace"),
             ("f", vec![], "f"),
             ("tab", vec!["shift"], "shift+tab"),
             ("l", vec!["cmd"], "cmd+l"),
@@ -151,8 +160,8 @@ mod tests {
             ("space", vec!["cmd"]),
             ("escape", vec!["cmd", "alt"]),
             ("f4", vec!["alt"]),
-            ("backspace", vec![]),
-            ("delete", vec![]),
+            ("delete", vec!["shift"]),
+            ("delete", vec!["cmd"]),
             ("l", vec!["cmd", "cmd"]),
             ("t", vec![]),
             ("n", vec![]),

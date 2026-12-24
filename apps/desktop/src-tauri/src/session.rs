@@ -111,6 +111,7 @@ pub struct SessionStatus {
     pub speech_card: Option<handsfree::Card>,
     pub voice_window_grant: Option<u64>,
     pub speech_partial: Option<String>,
+    pub background_mode: bool,
     pub capabilities: CapabilityReport,
 }
 
@@ -159,6 +160,7 @@ pub struct Session {
     pub(crate) reviews: owners::ReviewLedger,
 
     private: bool,
+    pub(crate) background_mode: bool,
     controller: Controller,
     settings: Arc<Settings>,
     local: Option<local::Worker>,
@@ -173,6 +175,48 @@ pub type Runtime = Arc<Mutex<Session>>;
 
 pub(crate) fn lock_session(rt: &Runtime) -> std::sync::MutexGuard<'_, Session> {
     rt.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Asynchronously pre-warm the Accessibility observation of an already-attached
+/// `selected_window` on composer wake or speech decoding so Turn 1 planning
+/// starts with 0 ms cold AX traversal wait. Never inspects unapproved windows.
+pub(crate) fn warm_selected_window(rt: &Runtime) {
+    if smoke_requested() {
+        return;
+    }
+    let (scope, rev) = {
+        let s = lock_session(rt);
+        let Some(scope) = s.target.selected_window else {
+            return;
+        };
+        if s.private
+            || s.execution.issuing
+            || s.execution.assist.is_some()
+            || s.execution.in_flight.is_some()
+            || s.target
+                .warm_observation
+                .as_ref()
+                .is_some_and(|(at, sc, _)| {
+                    *sc == scope && at.elapsed() < Duration::from_millis(600)
+                })
+        {
+            return;
+        }
+        (scope, s.execution.revision)
+    };
+    let rt = Arc::clone(rt);
+    let _ = std::thread::Builder::new()
+        .name("warm-obs".into())
+        .spawn(move || {
+            if let Ok(obs) = Desktop.snapshot(scope, rev) {
+                if obs.check_disclosure().is_ok() {
+                    let mut s = lock_session(&rt);
+                    if !s.private && s.target.selected_window == Some(scope) {
+                        s.target.warm_observation = Some((Instant::now(), scope, obs));
+                    }
+                }
+            }
+        });
 }
 
 /// RAII guard guaranteeing `issuing` resets to `false` even if an async IPC
@@ -194,6 +238,9 @@ impl Session {
         } else {
             Settings::from_env()
         };
+        let background_mode = !smoke_requested()
+            && std::env::var("SKY_BACKGROUND_MODE")
+                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         Self {
             target: Default::default(),
             execution: owners::TurnExecution {
@@ -203,6 +250,7 @@ impl Session {
             voice: Default::default(),
             reviews: Default::default(),
             private: false,
+            background_mode,
             controller: Controller::default(),
             settings: Arc::new(config),
             local: None,
@@ -319,6 +367,7 @@ impl Session {
     }
 
     fn stop_all(&mut self) {
+        crate::voice::native_tts_stop();
         self.retire_proposals();
         self.voice = Default::default();
         self.target.capture = None;
@@ -446,6 +495,7 @@ impl Session {
                 .as_ref()
                 .is_some_and(|o| o.semantic_available),
             active_mark_count: self.target.active_marks.len(),
+            background_mode: self.background_mode,
             controller_state,
             pending_reconciliation_id,
             capabilities: native::capabilities(),
@@ -741,6 +791,10 @@ pub async fn request_assist_permission(window: WebviewWindow, permission: String
         let accessibility = match permission.as_str() {
             "pages"=>return tauri::async_runtime::spawn_blocking(native::request_pages_access).await
                 .ok().filter(|v|*v).map(|_|()).ok_or("Use a bundled app with Pages running. Check Automation access in System Settings."),
+            "screen" => {
+                native::open_privacy_pane(2);
+                return Ok(());
+            }
             "accessibility" => true,
             "input" => false,
             _ => return Err("Unknown permission."),

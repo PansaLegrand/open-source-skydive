@@ -2,7 +2,7 @@
 use super::*;
 
 fn bar(window: &WindowInfo, id: &str, down: bool) -> Result<(crate::Scroll, CfOwned)> {
-    let root = check_scope(window, true)?;
+    let root = check_scope(window, window.is_focused)?;
     let mut hits = Vec::new();
     let start = unsafe { CfOwned::from_retain(root.as_ptr()) }.ok_or(CHANGED)?;
     walk_rich_elements(window, start, |node, el| {
@@ -20,7 +20,7 @@ fn bar(window: &WindowInfo, id: &str, down: bool) -> Result<(crate::Scroll, CfOw
         || !identity(&node, window.pid)
         || text(&node, "AXOrientation").as_deref() != Some("AXVerticalOrientation")
         || !unsafe { ax_attr(node.as_ptr(), "AXWindow") }.is_none_or(|w| same_node(&root, &w))
-        || !same_node(&root, &check_scope(window, true)?)
+        || !same_node(&root, &check_scope(window, window.is_focused)?)
     {
         return Err(CHANGED);
     }
@@ -85,7 +85,7 @@ pub(super) fn step(
     }
     .ok_or(BLOCKED)?;
     let mut after_win = crate::find_window(window.id)
-        .filter(|w| w.is_focused)
+        .filter(|w| !window.is_focused || w.is_focused)
         .ok_or(CHANGED)?;
     fill_missing_title(&mut after_win);
     if bar_value(&node) != Some(op.before) || !same_view(window, &after_win) {

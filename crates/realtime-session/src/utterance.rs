@@ -39,6 +39,7 @@ pub struct UtteranceStream {
     vad: AdaptiveVad,
     frames: VecDeque<Pcm16>,
     phase: Phase,
+    hold_mode: bool,
 }
 
 impl Default for UtteranceStream {
@@ -47,17 +48,26 @@ impl Default for UtteranceStream {
             vad: AdaptiveVad::default(),
             frames: VecDeque::with_capacity(CAPACITY),
             phase: Phase::Idle,
+            hold_mode: false,
         }
     }
 }
 
 impl UtteranceStream {
+    /// Enable or disable Hold-to-Talk mode. While `hold` is true, mid-sentence
+    /// thinking pauses (`>= 500 ms`, up to `MAX_SPAN`) do not prematurely cut off
+    /// the utterance before key release (`flush()`).
+    pub fn set_hold_mode(&mut self, hold: bool) {
+        self.hold_mode = hold;
+    }
+
     /// End the capture scope without producing a partial command. After a
     /// dropped input block, retire that stream instead of joining the pieces.
     pub fn reset(&mut self) {
         self.frames.clear();
         self.vad.reset();
         self.phase = Phase::Idle;
+        self.hold_mode = false;
     }
 
     fn keep_quiet_tail(&mut self) {
@@ -93,6 +103,28 @@ impl UtteranceStream {
 
     pub fn recording(&self) -> bool {
         matches!(self.phase, Phase::Recording { .. })
+    }
+
+    /// Immediately finalize an in-progress utterance on Hold-to-Talk key release
+    /// without waiting for the 500 ms trailing quiet window.
+    pub fn flush(&mut self) -> UtteranceEvent {
+        use UtteranceEvent::*;
+        self.hold_mode = false;
+        match self.phase {
+            Phase::Recording { elapsed, .. } if elapsed >= 3 => {
+                let (head, tail) = self.frames.as_slices();
+                let mut samples = Vec::with_capacity(self.frames.len() * SAMPLES_PER_CHUNK);
+                samples.extend_from_slice(head.as_flattened());
+                samples.extend_from_slice(tail.as_flattened());
+                self.keep_quiet_tail();
+                Complete(samples)
+            }
+            Phase::Recording { .. } => {
+                self.keep_quiet_tail();
+                Discarded
+            }
+            _ => None,
+        }
     }
 
     pub fn push(&mut self, pcm: &Pcm16) -> UtteranceEvent {
@@ -155,7 +187,7 @@ impl UtteranceStream {
                 }
                 *run = 0;
                 *quiet += 1;
-                if *quiet < END_QUIET {
+                if *quiet < END_QUIET || self.hold_mode {
                     return None;
                 }
                 let result = if *sustained {
@@ -331,5 +363,26 @@ mod tests {
             assert_eq!(pcm.len(), (MIN_RUN + END_QUIET) * SAMPLES_PER_CHUNK);
             assert!(pcm.iter().all(|&x| x == 0 || x == -900));
         }
+    }
+
+    #[test]
+    fn hold_to_talk_preserves_mid_sentence_thinking_pauses_until_key_release() {
+        let mut stream = UtteranceStream::default();
+        stream.set_hold_mode(true);
+        feed(&mut stream, &QUIET, PRE_ROLL);
+        assert!(matches!(stream.push(&SPEECH), Onset));
+        feed(&mut stream, &SPEECH, 14);
+        // 45 blocks = 900 ms thinking pause (exceeding Freefall's 800 ms `pause.wav` gap)
+        // must NOT cut off while the user is still holding the Push-to-Talk key.
+        feed(&mut stream, &QUIET, 45);
+        feed(&mut stream, &SPEECH, 15);
+        let Complete(samples) = stream.flush() else {
+            panic!("Hold-to-Talk release must flush the unbroken two-clause utterance");
+        };
+        assert_eq!(samples.len(), (PRE_ROLL + 15 + 45 + 15) * SAMPLES_PER_CHUNK);
+        // After flush, hold_mode resets to normal hands-free endpointing.
+        assert!(matches!(stream.push(&SPEECH), Onset));
+        feed(&mut stream, &SPEECH, MIN_RUN - 1);
+        let _ = finish(&mut stream, &QUIET);
     }
 }

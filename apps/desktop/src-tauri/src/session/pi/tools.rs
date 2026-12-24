@@ -193,6 +193,7 @@ pub(in crate::session) async fn drive(
                 failed: true,
             });
         } else {
+            failures = 0;
             receipts.push(
                 json!({"action":verb,"observed":after.facts,"state":after.state,"revision":revision}),
             );
@@ -284,7 +285,8 @@ pub(super) fn return_result(plan: Plan) -> Plan {
                 | SelectRow { .. }
                 | SelectTab { .. }
                 | ScrollDown { .. }
-                | ScrollUp { .. }),
+                | ScrollUp { .. }
+                | Batch { .. }),
         } => Plan::WindowStep { tool },
         other => other,
     }

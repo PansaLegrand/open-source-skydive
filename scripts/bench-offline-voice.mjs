@@ -2,7 +2,7 @@
 // node scripts/bench-offline-voice.mjs [--fixtures-only /absolute/empty/folder]
 import { spawnSync } from "node:child_process";
 import {
-  lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -68,7 +68,59 @@ function extractPcm(wave) {
 
 function generate(directory) {
   const scratch = mkdtempSync(join(directory, ".synthesis-"));
+  const freefallMode = process.argv.includes("--freefall-audio");
   try {
+    if (freefallMode) {
+      const aiff = join(scratch, "pause-jev.aiff");
+      const wave = join(scratch, "pause-jev.wav");
+      synthesize("/usr/bin/say", [
+        "-v",
+        "Samantha",
+        "-r",
+        "170",
+        "-o",
+        aiff,
+        "Search for Jev. [[slnc 800]] Then open the second result.",
+      ]);
+      synthesize("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff, wave]);
+      writeFileSync(join(directory, "pause-jev.pcm"), extractPcm(readFileSync(wave)), {
+        flag: "wx",
+        mode: 0o600,
+      });
+
+      const ffRoot = resolve(root, "../freefall/tests/fixtures");
+      const wavMap = [
+        ["ff-search", join(ffRoot, "voice-bench/search.wav")],
+        ["ff-answer", join(ffRoot, "voice-bench/answer.wav")],
+        ["ff-click", join(ffRoot, "voice-bench/click.wav")],
+        ["ff-find", join(ffRoot, "voice-bench/find.wav")],
+        ["ff-scroll", join(ffRoot, "voice-bench/scroll.wav")],
+        ["ff-pause", join(ffRoot, "voice-bench/pause.wav")],
+        ["ff-trailing", join(ffRoot, "voice-bench/trailing.wav")],
+        ["ff-en-fast", join(ffRoot, "voice/en_fast.wav")],
+        ["ff-fr-open-type", join(ffRoot, "voice/fr_open_type.wav")],
+        ["ff-ar-open-type", join(ffRoot, "voice/ar_open_type.wav")],
+        ["ff-cough", join(ffRoot, "voice/cough.wav")],
+        ["ff-silence", join(ffRoot, "voice/silence.wav")],
+      ];
+      let imported = 0;
+      for (const [tag, srcWav] of wavMap) {
+        if (!existsSync(srcWav)) continue;
+        const conv = join(scratch, tag + ".wav");
+        synthesize("/usr/bin/afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", srcWav, conv]);
+        const raw = readFileSync(conv);
+        try {
+          writeFileSync(join(directory, tag + ".pcm"), extractPcm(raw), { flag: "wx", mode: 0o600 });
+        } catch {
+          // Pure digital silence WAVs (all-zero samples) are rejected by extractPcm's
+          // non-zero speech guard; write a zeroed 16 kHz buffer for silence testing.
+          writeFileSync(join(directory, tag + ".pcm"), Buffer.alloc(rate * 2), { flag: "wx", mode: 0o600 });
+        }
+        imported++;
+      }
+      console.log(`Prepared mid-sentence pause fixture + ${imported} Freefall WAV fixtures.`);
+      return;
+    }
     const samples = Object.entries(phrases).filter(([key])=>
       process.argv.includes("--multilingual") || !["french","chinese"].includes(key)).map(([name, phrase]) => {
       const aiff = join(scratch, name + ".aiff");
@@ -87,8 +139,15 @@ function generate(directory) {
 
 function run(directory, vocabulary) {
   const multilingual = process.argv.includes("--multilingual");
-  const test = multilingual ? "whisper::language_trial" : vocabulary ? "whisper::tests::vocabulary_trial" : benchmark;
-  const manifest = (multilingual || vocabulary) ? "apps/desktop/src-tauri/asr/Cargo.toml" : "apps/desktop/src-tauri/Cargo.toml";
+  const freefallAudio = process.argv.includes("--freefall-audio");
+  const test = freefallAudio
+    ? "whisper::freefall_audio_and_pause_trial"
+    : multilingual
+      ? "whisper::language_trial"
+      : vocabulary
+        ? "whisper::tests::vocabulary_trial"
+        : benchmark;
+  const manifest = (multilingual || vocabulary || freefallAudio) ? "apps/desktop/src-tauri/asr/Cargo.toml" : "apps/desktop/src-tauri/Cargo.toml";
   const model = resolve(process.env.SKY_WHISPER_MODEL_PATH || join(root, "models/ggml-base.bin"));
   const result = spawnSync("cargo", [
     "test", "--locked", "--manifest-path", manifest,
@@ -113,7 +172,8 @@ function run(directory, vocabulary) {
 function main(args) {
   if (process.platform !== "darwin") throw Error("Fixture synthesis requires macOS.");
   const vocabulary = args.length === 1 && args[0] === "--vocabulary";
-  if (args.length && !vocabulary && args[0] !== "--multilingual") {
+  const freefallAudio = args.length === 1 && args[0] === "--freefall-audio";
+  if (args.length && !vocabulary && !freefallAudio && args[0] !== "--multilingual") {
     if (args.length !== 2 || args[0] !== "--fixtures-only" || !isAbsolute(args[1]))
       throw Error("Use --fixtures-only with an absolute path to an empty directory.");
     const directory = resolve(args[1]);

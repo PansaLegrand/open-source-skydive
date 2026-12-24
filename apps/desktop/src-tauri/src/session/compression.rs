@@ -179,6 +179,10 @@ fn describe_tool(tool: &WindowTool) -> String {
         WindowTool::ExportExcel {
             folder, filename, ..
         } => format!("ExportExcel({}/{})", clip(folder, 36), clip(filename, 36)),
+        WindowTool::Batch { steps } => {
+            let parts: Vec<String> = steps.iter().map(describe_tool).collect();
+            format!("Batch([{}])", parts.join(", "))
+        }
     }
 }
 

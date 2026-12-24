@@ -115,6 +115,19 @@ impl WindowTool {
             }
             Self::Undo => return Ok("Undo last verified change".into()),
             Self::UndoResize => return Ok("Undo last verified resize".into()),
+            Self::Batch { steps } => {
+                if !(2..=5).contains(&steps.len()) || !steps.iter().all(super::is_batchable_substep)
+                {
+                    return Err(
+                        "A pipelined batch requires 2 to 5 supported atomic in-window steps.",
+                    );
+                }
+                let mut parts = Vec::with_capacity(steps.len());
+                for step in steps {
+                    parts.push(step.describe(obs)?);
+                }
+                return Ok(parts.join(" then "));
+            }
             Self::ScrollDown { .. } => "Scroll down 10% in",
             Self::ScrollUp { .. } => "Scroll up 10% in",
             Self::SelectRow { .. } => "Select row",
@@ -379,17 +392,26 @@ pub(super) fn validate_scoped(
             }
         }
         Plan::InspectControl { element_id } => {
-            let stale = "Cannot inspect that control in the current window.";
-            let o = observation
-                .filter(|o| o.semantic_available && !has_image)
-                .ok_or(stale)?;
-            let el = unique_element(o, &element_id).ok_or(stale)?;
-            if !crate::native::has_binary_control_shape(el)
-                || !el.bounds.intersects(o.window.bounds)
-            {
-                return Err(stale);
+            if let Some([l, t, r, b]) = super::parse_zoom_region(&element_id) {
+                if !has_image || !allow_visual_actions || observation.is_none() {
+                    return Err("Region zoom requires an active visual task window.");
+                }
+                Plan::InspectControl {
+                    element_id: format!("region:{l},{t},{r},{b}"),
+                }
+            } else {
+                let stale = "Cannot inspect that control in the current window.";
+                let o = observation
+                    .filter(|o| o.semantic_available && !has_image)
+                    .ok_or(stale)?;
+                let el = unique_element(o, &element_id).ok_or(stale)?;
+                if !crate::native::has_binary_control_shape(el)
+                    || !el.bounds.intersects(o.window.bounds)
+                {
+                    return Err(stale);
+                }
+                Plan::InspectControl { element_id }
             }
-            Plan::InspectControl { element_id }
         }
         Plan::WindowStep { tool } => {
             if (has_image && !allow_visual_actions)

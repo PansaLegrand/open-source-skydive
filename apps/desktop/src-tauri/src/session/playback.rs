@@ -31,6 +31,7 @@ impl Session {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn monitor_reply(
     app: AppHandle,
@@ -38,17 +39,37 @@ pub async fn monitor_reply(
     state: State<'_, Runtime>,
     turn: u64,
     enable: bool,
+    listen: Option<bool>,
+    text: Option<String>,
+    lang: Option<String>,
 ) -> Answer<bool> {
     check_main(&window)?;
+    if !enable {
+        crate::voice::native_tts_stop();
+        let mut s = lock_session(&state);
+        if s.voice.playback.as_ref().is_some_and(|m| m.id == turn) {
+            s.voice.playback = None;
+        }
+        return Ok(false);
+    }
+    if listen == Some(false) {
+        {
+            let s = lock_session(&state);
+            if smoke_requested() || !s.current(turn) {
+                return Err("Reply expired.");
+            }
+        }
+        let Some(words) = text.as_deref() else {
+            return Ok(false);
+        };
+        return Ok(crate::voice::native_tts_speak(
+            words,
+            lang.as_deref().unwrap_or(""),
+        ));
+    }
     let alive = Arc::new(AtomicBool::new(true));
     {
         let mut s = lock_session(&state);
-        if !enable {
-            if s.voice.playback.as_ref().is_some_and(|m| m.id == turn) {
-                s.voice.playback = None;
-            }
-            return Ok(false);
-        }
         if smoke_requested() || !s.may_listen(turn) {
             return Err("Reply expired.");
         }
@@ -63,14 +84,21 @@ pub async fn monitor_reply(
     tauri::async_runtime::spawn_blocking(move || {
         let deadline = Instant::now() + Duration::from_secs(25);
         let mic = crate::voice::interrupt_monitor(alive.clone(), deadline);
-        if ready
-            .send(mic.is_ok() && alive.load(Ordering::Acquire))
-            .is_ok()
-            && mic.is_ok()
-        {
+        let mut ok = mic.is_ok() && alive.load(Ordering::Acquire);
+        let mut native_spoke = false;
+        if ok {
+            if let Some(words) = text.as_deref() {
+                native_spoke = crate::voice::native_tts_speak(words, lang.as_deref().unwrap_or(""));
+                ok = native_spoke;
+            }
+        }
+        if ready.send(ok).is_ok() && ok {
             while alive.load(Ordering::Acquire) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
             }
+        }
+        if native_spoke {
+            crate::voice::native_tts_stop();
         }
         alive.store(false, Ordering::Release);
         let _ = app.emit_to("main", "reply:quiet", turn);

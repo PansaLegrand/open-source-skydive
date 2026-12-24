@@ -12,9 +12,31 @@ public func requestAssistPermission(_ accessibility: Bool) {
     if accessibility {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        if !AXIsProcessTrusted() {
+            openPrivacyPane(0)
+        }
     } else if !skydiveEventAccess() {
         _ = CGRequestListenEventAccess()
+        if !skydiveEventAccess() {
+            openPrivacyPane(1)
+        }
     }
+}
+
+@_cdecl("skydive_open_privacy_pane")
+public func openPrivacyPane(_ kind: Int32) {
+    let anchor: String
+    switch kind {
+    case 0: anchor = "Privacy_Accessibility"
+    case 1: anchor = "Privacy_ListenEvent"
+    case 2: anchor = "Privacy_ScreenCapture"
+    default: return
+    }
+    guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else {
+        return
+    }
+    let open = { _ = NSWorkspace.shared.open(url) }
+    if Thread.isMainThread { open() } else { DispatchQueue.main.async(execute: open) }
 }
 
 // AX roles and bundle identifiers can be copied by unrelated apps. Allow a

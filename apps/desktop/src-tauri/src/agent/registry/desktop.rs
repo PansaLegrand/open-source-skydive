@@ -66,6 +66,19 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
         ),
         "clarify" => (0, typed!(Clarify,question:String,candidates:Vec<String>)),
         "inspect_control" => (0, typed!(InspectControl,element_id:String)),
+        "zoom_region" => (0, |raw| {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Args {
+                rect: [u16; 4],
+            }
+            let Args { rect: [l, t, r, b] } = serde_json::from_str(raw).map_err(|_| INVALID)?;
+            let id = format!("region:{l},{t},{r},{b}");
+            if crate::agent::parse_zoom_region(&id).is_none() {
+                return Err(INVALID);
+            }
+            Ok(Plan::InspectControl { element_id: id })
+        }),
         "request_search_scope" => (1, |raw| {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -181,6 +194,9 @@ pub(in crate::agent) fn register(name: &str, definition: &str) -> Answer<Tool> {
         "guide_element" => json!({"element_id":string,"label":string,"instruction":string}),
         "guide_region" => {
             json!({"label":string,"instruction":string,"rect":{"description":"[left, top, right, bottom]. Scale horizontal coordinates to 0..1000 using image width. Scale vertical coordinates separately to 0..1000 using image height. The image center is [500,500] at every aspect ratio.","type":"array","items":{"type":"integer","minimum":0,"maximum":1000},"minItems":4,"maxItems":4}})
+        }
+        "zoom_region" => {
+            json!({"rect":{"description":"[left, top, right, bottom] normalized to 0..1000 of the full window image (each span >= 16).","type":"array","items":{"type":"integer","minimum":0,"maximum":1000},"minItems":4,"maxItems":4}})
         }
         "clarify" => {
             json!({"question":string,"candidates":{"type":"array","items":string,"minItems":2,"maxItems":4}})
@@ -383,6 +399,7 @@ pub(crate) fn restrict(
         Some("open_for_task") => false,
         Some("request_search_scope")=>cfg!(target_os="macos"),
         Some("read_window")=>obs.is_some(),
+        Some("zoom_region")=>obs.is_some(),
         Some("guide_element")=> !available.is_empty(),
         Some("clarify")=> available.len()>=2,
         Some("edit_draft")=>{
@@ -468,6 +485,43 @@ pub(crate) fn restrict(
                     "to_x": {"type": "integer", "minimum": 1, "maximum": 999},
                     "to_y": {"type": "integer", "minimum": 1, "maximum": 999}
                 })));
+                let batch_items: Vec<Value> = options
+                    .iter()
+                    .filter(|item| {
+                        item["properties"]["operation"]["enum"]
+                            .as_array()
+                            .and_then(|arr| arr.first())
+                            .and_then(Value::as_str)
+                            .is_some_and(|op| {
+                                matches!(
+                                    op,
+                                    "press"
+                                        | "focus_field"
+                                        | "press_key"
+                                        | "type_text"
+                                        | "click_point"
+                                        | "right_click_point"
+                                        | "drag_point"
+                                )
+                            })
+                    })
+                    .cloned()
+                    .collect();
+                if batch_items.len() >= 2 {
+                    let mut batch_schema = object(json!({
+                        "operation": {"type": "string", "enum": ["batch"]},
+                        "steps": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 5,
+                            "items": {"anyOf": batch_items}
+                        }
+                    }));
+                    batch_schema["description"] = json!(
+                        "Execute 2 to 5 sequential in-window primitives in one pipelined batch (for example `focus_field` + `type_text`, or `press_key` `cmd+l`/`cmd+t` + `type_text` with `submit: true`), stopping immediately if any step diverges or the user interrupts."
+                    );
+                    options.push(batch_schema);
+                }
             }
             true
         }
@@ -622,6 +676,7 @@ mod tests {
             r#"{"tool":{"operation":"click_point","x":500,"y":300,"double_click":false}}"#,
             r#"{"tool":{"operation":"right_click_point","x":500,"y":300}}"#,
             r#"{"tool":{"operation":"drag_point","from_x":250,"from_y":300,"to_x":750,"to_y":300}}"#,
+            r#"{"tool":{"operation":"batch","steps":[{"operation":"press_key","key":"l","modifiers":["cmd"]},{"operation":"type_text","text":"github.com","submit":true}]}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
             assert!(crate::agent::validate(plan, Some(&obs), false).is_ok());
@@ -637,6 +692,8 @@ mod tests {
             r#"{"tool":{"operation":"right_click_point","x":0,"y":500}}"#,
             r#"{"tool":{"operation":"drag_point","from_x":400,"from_y":400,"to_x":400,"to_y":400}}"#,
             r#"{"tool":{"operation":"drag_point","from_x":400,"from_y":400,"to_x":1000,"to_y":400}}"#,
+            r#"{"tool":{"operation":"batch","steps":[{"operation":"press_key","key":"l","modifiers":["cmd"]}]}}"#,
+            r#"{"tool":{"operation":"batch","steps":[{"operation":"undo"},{"operation":"press_key","key":"l","modifiers":["cmd"]}]}}"#,
         ] {
             let (_, plan) = bind("window_action", raw).unwrap();
             assert!(crate::agent::validate(plan, Some(&obs), false).is_err());

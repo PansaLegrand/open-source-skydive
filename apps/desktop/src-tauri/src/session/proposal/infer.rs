@@ -2,6 +2,15 @@
 //! native evidence to the session without arming any operation here.
 use super::*;
 
+pub(in crate::session) fn top_layer_signature(obs: &WindowObservation) -> Vec<String> {
+    obs.elements
+        .iter()
+        .filter(|e| native::top_layer_of_id(&e.id).is_some())
+        .take(32)
+        .map(|e| format!("{}:{}:{}", e.id, e.label, e.enabled))
+        .collect()
+}
+
 pub(super) async fn run(
     result_rt: Runtime,
     event_app: AppHandle,
@@ -41,6 +50,7 @@ pub(super) async fn run(
         rev,
         progress,
         spoken_source,
+        foreground_hint,
         launch_worker,
         approved,
         excerpt,
@@ -62,8 +72,30 @@ pub(super) async fn run(
     let mut obs = if let Some(source) = spoken_source {
         Some(focus::inspect_previous(window, source, rev).await?)
     } else if let Some(scope) = selected_window {
+        let warm = if fresh_turn {
+            lock_session(&result_rt)
+                .target
+                .warm_observation
+                .take()
+                .filter(|(at, sc, _)| *sc == scope && at.elapsed() <= Duration::from_millis(900))
+                .map(|(_, _, obs)| obs)
+        } else {
+            lock_session(&result_rt).target.warm_observation = None;
+            None
+        };
         let can_retry_tick = fresh_turn || advancing;
         let fetched = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(mut cached) = warm {
+                if let Ok(live_win) = Desktop.resolve_window(scope) {
+                    if cached.window.same_surface(&live_win)
+                        && cached.window.is_focused == live_win.is_focused
+                    {
+                        cached.window = live_win;
+                        cached.revision = rev;
+                        return Ok(Some(cached));
+                    }
+                }
+            }
             match Desktop.snapshot(scope, rev) {
                 Ok(obs) => Ok(Some(obs)),
                 Err(first_err) if can_retry_tick => {
@@ -293,10 +325,16 @@ pub(super) async fn run(
     {
         agent::DesktopContext::default()
     } else {
-        tauri::async_runtime::spawn_blocking(|| agent::DesktopContext {
-            platform: native::capabilities().platform,
-            catalog: launcher::catalog(),
-            ..Default::default()
+        tauri::async_runtime::spawn_blocking(move || {
+            let catalog = launcher::catalog();
+            let foreground_app =
+                foreground_hint.and_then(|name| launcher::resolve_in_catalog(&name, &catalog));
+            agent::DesktopContext {
+                platform: native::capabilities().platform,
+                catalog,
+                foreground_app,
+                ..Default::default()
+            }
         })
         .await
         .unwrap_or_default()
@@ -457,6 +495,16 @@ pub(super) async fn run(
         let scroll_scope = follow_up
             .map(window_task::Task::scroll_scope)
             .unwrap_or_default();
+        let watch_allowed = !cfg!(test)
+            && !smoke_requested()
+            && !has_image
+            && image.is_none()
+            && approved.is_none()
+            && !acting
+            && speech_window.is_none();
+        let replanned_obs: std::sync::Mutex<Option<WindowObservation>> =
+            std::sync::Mutex::new(None);
+        let replanned_ref = &replanned_obs;
         let infer = |query: String, menu: agent::Menu, _| {
             let menu = menu
                 .allow_revision(revisable)
@@ -478,13 +526,84 @@ pub(super) async fn run(
                 if let Some(token) = speech_previous {
                     lock_session(rt).check_spoken_target(id, token)?;
                 }
+                let latest_override = replanned_ref
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let active_obs = latest_override.as_ref().or(snapshot);
                 if let Some(run) = follow_up {
-                    run.recheck(rt, id, &snapshot.ok_or("Missing window.")?.window)
+                    run.recheck(rt, id, &active_obs.ok_or("Missing window.")?.window)
                         .await?;
                 }
                 recheck_launch().await?;
+                if let Some(base_obs) =
+                    active_obs.filter(|_| watch_allowed && latest_override.is_none())
+                {
+                    let base_layers = top_layer_signature(base_obs);
+                    let watch_scope = Scope::from(&base_obs.window);
+                    let base_win = base_obs.window.clone();
+                    let mut primary = Box::pin(agent::plan_with_menu(
+                        cfg,
+                        &query,
+                        history,
+                        context,
+                        Some(base_obs),
+                        image,
+                        menu.clone(),
+                        true,
+                        preview,
+                    ));
+                    let mut poll = tokio::time::interval(Duration::from_millis(180));
+                    poll.tick().await;
+                    let started = Instant::now();
+                    let shifted = loop {
+                        tokio::select! {
+                            res = &mut primary => return res,
+                            _ = poll.tick() => {
+                                if started.elapsed() < Duration::from_millis(260) {
+                                    continue;
+                                }
+                                if !lock_session(rt).current(id) {
+                                    return Err("Task stopped.");
+                                }
+                                let probe = tauri::async_runtime::spawn_blocking(move || {
+                                    Desktop.snapshot(watch_scope, rev).ok()
+                                })
+                                .await
+                                .ok()
+                                .flatten();
+                                if let Some(fresh) = probe {
+                                    if fresh.window.same_surface(&base_win)
+                                        && fresh.window.title == base_win.title
+                                        && fresh.window.bounds == base_win.bounds
+                                        && fresh.semantic_available == base_obs.semantic_available
+                                        && fresh.check_disclosure().is_ok()
+                                        && top_layer_signature(&fresh) != base_layers
+                                    {
+                                        break fresh;
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    drop(primary);
+                    *replanned_ref.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(shifted.clone());
+                    return agent::plan_with_menu(
+                        cfg,
+                        &query,
+                        history,
+                        context,
+                        Some(&shifted),
+                        image,
+                        menu,
+                        true,
+                        preview,
+                    )
+                    .await;
+                }
                 agent::plan_with_menu(
-                    cfg, &query, history, context, snapshot, image, menu, true, preview,
+                    cfg, &query, history, context, active_obs, image, menu, true, preview,
                 )
                 .await
             }
@@ -516,17 +635,28 @@ pub(super) async fn run(
             .await?;
         if acting {
             recheck_launch().await?;
+            let (prior, bg) = {
+                let s = lock_session(&result_rt);
+                (s.execution.goal.history(), s.background_mode)
+            };
             let run = window_task::Task::new(
                 &input,
                 &snapshot.ok_or("Missing window.")?.window,
                 request_date,
             )?
-            .with_prior(lock_session(&result_rt).execution.goal.history());
+            .with_prior(prior)
+            .with_background(bg);
             run.allow(&result)?;
             progress = Some(run);
         }
         paused = waiting;
         evidence = checks;
+        if let Some(fresh) = replanned_obs
+            .into_inner()
+            .unwrap_or_else(|e| e.into_inner())
+        {
+            obs = Some(fresh);
+        }
         result
     };
     if resumed_guide && !matches!(plan, Plan::Answer { .. } | Plan::GuideElement { .. }) {
@@ -619,8 +749,15 @@ pub(super) async fn run(
         let w = &obs.as_ref().ok_or("Select a window for this task.")?.window;
         let mut run = match progress {
             Some(run) => run,
-            None => window_task::Task::new(&input, w, request_date)?
-                .with_prior(lock_session(&result_rt).execution.goal.history()),
+            None => {
+                let (prior, bg) = {
+                    let s = lock_session(&result_rt);
+                    (s.execution.goal.history(), s.background_mode)
+                };
+                window_task::Task::new(&input, w, request_date)?
+                    .with_prior(prior)
+                    .with_background(bg)
+            }
         };
         run.paused = Some(paused.take().ok_or("Missing Pi follow-up.")?);
         remaining = Some(run);

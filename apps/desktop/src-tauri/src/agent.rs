@@ -21,7 +21,7 @@ pub(crate) mod toolbox;
 use registry::desktop as desktop_tools;
 pub(crate) mod feedback;
 pub(crate) mod functions;
-pub(crate) use catalog::ScrollScope;
+pub(crate) use catalog::{parse_zoom_region, ScrollScope};
 pub use catalog::{Menu, Profile};
 mod chat;
 #[cfg(debug_assertions)]
@@ -190,6 +190,7 @@ pub struct DesktopContext {
     pub platform: &'static str,
     pub request_date: Option<time::Date>,
     pub catalog: AppCatalog,
+    pub foreground_app: Option<String>,
     pub browser: Option<crate::native::browser::Page>,
 }
 
@@ -301,6 +302,24 @@ pub enum WindowTool {
         #[serde(alias = "tab_id", alias = "target_id")]
         element_id: String,
     },
+    /// Execute 2..=5 sequential atomic in-window primitives under individual
+    /// Controller permits in one LLM round-trip, halting immediately on divergence.
+    Batch {
+        steps: Vec<WindowTool>,
+    },
+}
+
+pub fn is_batchable_substep(tool: &WindowTool) -> bool {
+    matches!(
+        tool,
+        WindowTool::Press { .. }
+            | WindowTool::FocusField { .. }
+            | WindowTool::PressKey { .. }
+            | WindowTool::TypeText { .. }
+            | WindowTool::ClickPoint { .. }
+            | WindowTool::RightClickPoint { .. }
+            | WindowTool::DragPoint { .. }
+    )
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -628,33 +647,65 @@ pub async fn plan_with_menu(
         let allow_visual_actions =
             matches!(visual, Some(Image::Scoped(..))) && menu.allows_visual_actions();
         let schemas = menu.offered(observation)?;
-        let plan = functions::desktop(s, body, &schemas, desktop_tools::bind, |name, args| {
-            if !schemas.iter().any(|s| s["name"] == name) {
-                return;
-            }
-            if let Ok((_, p)) = desktop_tools::bind(name, args) {
-                if let Ok(read) = validate::validate_scoped(
-                    p,
-                    observation,
-                    Some(context),
-                    image.is_some(),
-                    allow_visual_actions,
-                ) {
-                    if menu.contains(&read)
-                        && matches!(
-                            read,
-                            Plan::Answer { .. }
-                                | Plan::GuideElement { .. }
-                                | Plan::GuideRegion { .. }
-                                | Plan::Clarify { .. }
-                        )
-                    {
-                        on_preview(&read);
+        #[cfg(not(test))]
+        let max_attempts = if crate::smoke_requested() { 1 } else { 2 };
+        #[cfg(test)]
+        let max_attempts = 1usize;
+        let mut last_err = "The provider returned no valid completed tool or answer.";
+        let mut chosen = None;
+        for attempt in 0..max_attempts {
+            let res = functions::desktop(
+                s,
+                body.clone(),
+                &schemas,
+                desktop_tools::bind,
+                |name, args| {
+                    if !schemas.iter().any(|s| s["name"] == name) {
+                        return;
                     }
+                    if let Ok((_, p)) = desktop_tools::bind(name, args) {
+                        if let Ok(read) = validate::validate_scoped(
+                            p,
+                            observation,
+                            Some(context),
+                            image.is_some(),
+                            allow_visual_actions,
+                        ) {
+                            if menu.contains(&read)
+                                && matches!(
+                                    read,
+                                    Plan::Answer { .. }
+                                        | Plan::GuideElement { .. }
+                                        | Plan::GuideRegion { .. }
+                                        | Plan::Clarify { .. }
+                                )
+                            {
+                                on_preview(&read);
+                            }
+                        }
+                    }
+                },
+            )
+            .await;
+            match res {
+                Ok(plan) => {
+                    chosen = Some(plan);
+                    break;
                 }
+                Err(err)
+                    if attempt + 1 < max_attempts
+                        && matches!(
+                            err,
+                            "The provider returned no valid completed tool or answer."
+                                | "Invalid desktop function or arguments. No action ran."
+                        ) =>
+                {
+                    last_err = err;
+                }
+                Err(err) => return Err(err),
             }
-        })
-        .await?;
+        }
+        let plan = chosen.ok_or(last_err)?;
         if !menu.contains(&plan) {
             return Err("Tool outside the current Pi menu.");
         }

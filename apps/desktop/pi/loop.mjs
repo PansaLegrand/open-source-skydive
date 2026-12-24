@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 
 const model = { id: "desktop", api: "native", provider: "skydive" };
 const name = "inspect_control";
+const zoomName = "zoom_region";
 const stepName = "await_verified_step";
 const text = (value) => ({ type: "text", text: value });
 
@@ -20,6 +21,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
   const actions = toolRuntime(call);
   let granted = false;
   let grants = 0;
+  let consecutiveFailures = 0;
   const resumeGoal = {
     name: "resume_goal",
     label: "Continue the original request",
@@ -78,6 +80,37 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     },
   };
 
+  const zoom = {
+    name: zoomName,
+    label: "Zoom region",
+    description: "Inspect a higher-resolution sub-region crop and point Accessibility chain inside the scoped window.",
+    parameters: {
+      type: "object",
+      properties: {
+        rect: {
+          type: "array",
+          items: { type: "integer", minimum: 0, maximum: 1000 },
+          minItems: 4,
+          maxItems: 4,
+        },
+      },
+      required: ["rect"],
+      additionalProperties: false,
+    },
+    async execute(_id, { rect }) {
+      const result = await call({ op: "zoom_region", rect });
+      if (
+        result.kind !== "zoomed" ||
+        !Array.isArray(rect) ||
+        rect.length !== 4 ||
+        typeof result.detail !== "string"
+      )
+        throw Error("Invalid zoom observation");
+      const details = { rect, detail: result.detail };
+      return { content: [text(result.detail)], details };
+    },
+  };
+
   const step = {
     name: stepName,
     label: "Wait for verification",
@@ -85,8 +118,20 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     parameters: { type: "object", properties: {}, additionalProperties: false },
     async execute() {
       const result = await call({ op: "await_step" });
+      if (
+        result.kind === "step_failed" &&
+        Number.isSafeInteger(result.receipt) &&
+        result.receipt >= 1 &&
+        typeof result.reason === "string"
+      ) {
+        if (++consecutiveFailures >= 3)
+          throw Error("Task halted after 3 consecutive unverified steps");
+        const details = { receipt: result.receipt, failed: true, reason: result.reason };
+        return { content: [text(result.reason)], details };
+      }
       if (result.kind !== "verified" || !Number.isSafeInteger(result.receipt) || result.receipt < 1)
         throw Error("Unverified step");
+      consecutiveFailures = 0;
       const details = { receipt: result.receipt };
       if (result.window_actions === true) {
         details.windowActions = true;
@@ -147,7 +192,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
     if (
       results.some(
         (m) =>
-          m.isError || !m.details || ![name, stepName, launch.name, observe.name, checkProposal.name].includes(m.toolName),
+          m.isError || !m.details || ![name, zoom.name, stepName, launch.name, observe.name, checkProposal.name].includes(m.toolName),
       )
     )
       throw Error("Unverified tool result");
@@ -161,8 +206,11 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
       .slice(lastStep + 1)
       .filter((m) => m.toolName === name)
       .map((m) => m.details);
+    const zooms = results
+      .slice(lastStep + 1)
+      .filter((m) => m.toolName === zoom.name);
     const after = lastStep < 0 ? {} : { after: results[lastStep].details.receipt };
-    const menu = decisionsFor({ scope, canInspect, canStep }, checks, after.after);
+    const menu = decisionsFor({ scope, canInspect, canStep }, checks, after.after, zooms.length);
     const next = await call({ op: "infer", checks, menu, ...after });
     const decision = next.kind === "next_guide" ? "guide_element" : ["proposed", "await_tools"].includes(next.kind) ? next.decision : next.kind;
     if (decision !== "reconsider" && !menu.decisions.includes(decision)) throw Error("Decision outside current menu");
@@ -179,6 +227,22 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
           name,
           id: "read-" + results.length,
           arguments: { element_id: next.element_id },
+        },
+      ];
+      stopReason = "toolUse";
+    } else if (
+      next.kind === "zoom_region" &&
+      scope === "visual_task" &&
+      zooms.length < 2 &&
+      Array.isArray(next.rect) &&
+      next.rect.length === 4
+    ) {
+      content = [
+        {
+          type: "toolCall",
+          name: zoom.name,
+          id: "zoom-" + zooms.length,
+          arguments: { rect: next.rect },
         },
       ];
       stopReason = "toolUse";
@@ -228,6 +292,7 @@ export async function runDesktopTurn({ task, canInspect, canStep, scope = "task"
       messages: [],
       tools: [
         ...(scope === "task" ? [checkProposal, waitForScope, resumeGoal, ...actions.tools] : []),
+        ...(scope === "visual_task" ? [zoom] : []),
         ...(canInspect || scope === "task" ? [inspect] : []),
         ...(canStep || scope === "task" ? [step] : []),
         ...(["launch","guide"].includes(scope) ? [observe] : scope === "task" ? [launch, observe] : []),

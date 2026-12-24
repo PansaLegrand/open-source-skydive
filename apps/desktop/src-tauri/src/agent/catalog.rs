@@ -247,6 +247,26 @@ impl Menu {
     }
 }
 
+pub(crate) fn parse_zoom_region(id: &str) -> Option<[u16; 4]> {
+    let raw = id.strip_prefix("region:")?;
+    let mut parts = raw.split(',');
+    let l: u16 = parts.next()?.parse().ok()?;
+    let t: u16 = parts.next()?.parse().ok()?;
+    let r: u16 = parts.next()?.parse().ok()?;
+    let b: u16 = parts.next()?.parse().ok()?;
+    if parts.next().is_some()
+        || l >= r
+        || t >= b
+        || r > 1000
+        || b > 1000
+        || (r - l) < 16
+        || (b - t) < 16
+    {
+        return None;
+    }
+    Some([l, t, r, b])
+}
+
 impl Plan {
     pub fn decision(&self) -> &'static str {
         match self {
@@ -274,6 +294,9 @@ impl Plan {
             } => "export_excel",
             Self::WindowAction { .. } => "window_action",
             Self::WindowStep { .. } => "window_step",
+            Self::InspectControl { element_id } if parse_zoom_region(element_id).is_some() => {
+                "zoom_region"
+            }
             Self::InspectControl { .. } => "inspect_control",
             Self::FollowLink { .. } => "follow_link",
         }
@@ -322,6 +345,7 @@ mod tests {
                     "clarify",
                     "window_action",
                     "window_step",
+                    "zoom_region",
                 ],
             ),
             (Profile::Links, &["answer", "follow_link"]),

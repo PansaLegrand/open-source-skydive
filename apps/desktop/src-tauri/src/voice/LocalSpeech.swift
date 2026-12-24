@@ -254,3 +254,125 @@ public func speechAuthorizeMic() -> Bool {
   }
   return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 }
+
+// Non-prompting on-device SFSpeechRecognizer fallback when Whisper rejects a short
+// or accented utterance. Never requests permissions or uploads audio off-device.
+@_cdecl("skydive_apple_fallback_transcribe")
+public func appleFallbackTranscribe(
+  _ samples: UnsafePointer<Int16>?,
+  _ sampleCount: Int,
+  _ output: UnsafeMutablePointer<UInt8>?,
+  _ capacity: Int
+) -> Int32 {
+  autoreleasepool {
+    guard !Thread.isMainThread,
+          let samples, let output, sampleCount >= 1600, capacity >= 16,
+          hasSpeechDescriptions(),
+          SFSpeechRecognizer.authorizationStatus() == .authorized
+    else { return 0 }
+    let recognizer: SFSpeechRecognizer? = {
+      if let current = SFSpeechRecognizer(locale: Locale.current),
+         current.supportsOnDeviceRecognition, current.isAvailable {
+        return current
+      }
+      return EnglishSpeech.discover().recognizer
+    }()
+    guard let recognizer,
+          let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                     channels: 1, interleaved: false),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                        frameCapacity: AVAudioFrameCount(sampleCount)),
+          let channel = buffer.int16ChannelData?[0]
+    else { return 0 }
+    buffer.frameLength = AVAudioFrameCount(sampleCount)
+    channel.update(from: samples, count: sampleCount)
+    let req = SFSpeechAudioBufferRecognitionRequest()
+    req.requiresOnDeviceRecognition = true
+    req.shouldReportPartialResults = false
+    req.append(buffer)
+    req.endAudio()
+    let done = DispatchSemaphore(value: 0)
+    let lock = NSLock()
+    var recognized = ""
+    let task = recognizer.recognitionTask(with: req) { result, error in
+      if let text = result?.bestTranscription.formattedString
+        .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+        lock.lock()
+        recognized = text
+        lock.unlock()
+      }
+      if error != nil || (result?.isFinal ?? false) {
+        done.signal()
+      }
+    }
+    _ = done.wait(timeout: .now() + 1.8)
+    task.cancel()
+    lock.lock()
+    let words = recognized
+    lock.unlock()
+    let bytes = Array(words.utf8)
+    guard !bytes.isEmpty, bytes.count <= capacity else { return 0 }
+    bytes.withUnsafeBufferPointer {
+      if let base = $0.baseAddress { output.update(from: base, count: $0.count) }
+    }
+    return Int32(bytes.count)
+  }
+}
+
+@MainActor private final class NativeSpeaker {
+  static let shared = NativeSpeaker()
+  private let synthesizer = AVSpeechSynthesizer()
+
+  func speak(_ text: String, language: String) -> Bool {
+    let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return false }
+    if synthesizer.isSpeaking || synthesizer.isPaused {
+      synthesizer.stopSpeaking(at: .immediate)
+    }
+    let utterance = AVSpeechUtterance(string: clean)
+    let voices = AVSpeechSynthesisVoice.speechVoices()
+    let requested = language.trimmingCharacters(in: .whitespacesAndNewlines)
+    let prefix = requested.split { $0 == "-" || $0 == "_" }.first?.lowercased() ?? ""
+    let chosen = (!requested.isEmpty ? AVSpeechSynthesisVoice(language: requested) : nil)
+      ?? (!prefix.isEmpty ? voices.first {
+        $0.language.lowercased().hasPrefix(prefix + "-") || $0.language.lowercased() == prefix
+      } : nil)
+      ?? AVSpeechSynthesisVoice(language: AVSpeechSynthesisVoice.currentLanguageCode())
+      ?? voices.first
+    guard let chosen else { return false }
+    utterance.voice = chosen
+    synthesizer.speak(utterance)
+    return true
+  }
+
+  func stop() {
+    if synthesizer.isSpeaking || synthesizer.isPaused {
+      synthesizer.stopSpeaking(at: .immediate)
+    }
+  }
+}
+
+@_cdecl("skydive_tts_speak")
+public func ttsSpeak(
+  _ textPtr: UnsafePointer<UInt8>?,
+  _ textLen: Int,
+  _ langPtr: UnsafePointer<UInt8>?,
+  _ langLen: Int
+) -> Bool {
+  guard let textPtr, textLen > 0,
+        let text = String(bytes: UnsafeBufferPointer(start: textPtr, count: textLen), encoding: .utf8)
+  else { return false }
+  let lang: String = {
+    guard let langPtr, langLen > 0 else { return "" }
+    return String(bytes: UnsafeBufferPointer(start: langPtr, count: langLen), encoding: .utf8) ?? ""
+  }()
+  let run: () -> Bool = { MainActor.assumeIsolated { NativeSpeaker.shared.speak(text, language: lang) } }
+  return Thread.isMainThread ? run() : DispatchQueue.main.sync(execute: run)
+}
+
+@_cdecl("skydive_tts_stop")
+public func ttsStop() {
+  DispatchQueue.main.async {
+    MainActor.assumeIsolated { NativeSpeaker.shared.stop() }
+  }
+}

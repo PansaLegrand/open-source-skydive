@@ -193,6 +193,32 @@ fn main() {
     // The installed app must report its own effective rights. A Terminal
     // process or a different bundle can have a completely different grant.
     #[cfg(all(target_os = "macos", debug_assertions))]
+    if std::env::args().nth(1).as_deref() == Some("--verify-transient-ax") {
+        let args: Vec<String> = std::env::args().collect();
+        let pid = args.get(2).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        let scenario = args.get(3).map_or("menu", String::as_str);
+        if pid == 0 {
+            println!(
+                "{}",
+                serde_json::json!({ "ok": false, "error": "invalid pid" })
+            );
+            std::process::exit(1);
+        }
+        match native::verify_transient_ax_for_pid(pid, scenario) {
+            Ok(report) => {
+                println!("{report}");
+                std::process::exit(0);
+            }
+            Err(reason) => {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": false, "scenario": scenario, "error": reason })
+                );
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(all(target_os = "macos", debug_assertions))]
     if std::env::args().skip(1).eq(["--check-preview-access"]) {
         let caps = native::capabilities();
         println!(
@@ -252,6 +278,9 @@ fn main() {
     }
     skydive_local_asr::init_from_env();
     let runtime = session::build_runtime();
+    if !smoke_requested() {
+        session::setup::auto_restore_on_startup(&runtime);
+    }
     for name in [
         "SKY_TEST_JPEG",
         "SKY_PI_TRIAL_SCOPE",

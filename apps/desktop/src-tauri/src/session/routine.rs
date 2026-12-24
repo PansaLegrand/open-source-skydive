@@ -112,7 +112,8 @@ impl Session {
                     | WindowTool::DragPoint { .. }
                     | WindowTool::EditText { .. }
                     | WindowTool::ScrollDown { .. }
-                    | WindowTool::ScrollUp { .. } => self.scope().is_some(),
+                    | WindowTool::ScrollUp { .. }
+                    | WindowTool::Batch { .. } => self.scope().is_some(),
                     WindowTool::SelectRow { .. } => {
                         self.scope().is_some() && self.target.guided.is_some()
                     }

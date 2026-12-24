@@ -33,8 +33,10 @@ pub(crate) struct Task {
     // Native evidence only. A model never supplies a scroll position.
     scroll: Option<Box<(WindowInfo, native::Scroll)>>,
     missed: u8,
+    last_missed_tool: Option<WindowTool>,
     last_miss: Option<String>,
     terminal: bool,
+    background: bool,
     pub(super) paused: Option<pi::Paused>,
 }
 
@@ -71,8 +73,10 @@ impl Task {
             verified: vec![],
             scroll: None,
             missed: 0,
+            last_missed_tool: None,
             last_miss: None,
             terminal: false,
+            background: false,
             paused: None,
         })
     }
@@ -142,6 +146,10 @@ impl Task {
         self.prior_results = prior;
         self
     }
+    pub(super) fn with_background(mut self, background: bool) -> Self {
+        self.background = background;
+        self
+    }
     pub(super) fn more_steps(&self) -> bool {
         !self.terminal
     }
@@ -157,7 +165,7 @@ impl Task {
 
     pub(super) fn check_window(&self, w: &WindowInfo, caps: &CapabilityReport) -> Answer<()> {
         focus::check_identity(&self.window, w)?;
-        if !w.is_focused
+        if (!self.background && !w.is_focused)
             || !caps.global_stop
             || !caps.window_listing
             || !caps.overlay
@@ -181,7 +189,7 @@ impl Task {
         let nav_title_allowed = self.allows_navigation_title_change()
             && fresh.app_name == expected.app_name
             && fresh.bounds == expected.bounds
-            && fresh.is_focused
+            && (self.background || fresh.is_focused)
             && !fresh.title.trim().is_empty()
             && !native::privacy::sensitive(&fresh.title);
         if !s.current(id)
@@ -261,6 +269,7 @@ impl Task {
                     | WindowTool::RightClickPoint { .. }
                     | WindowTool::DragPoint { .. }
                     | WindowTool::SelectTab { .. }
+                    | WindowTool::Batch { .. }
             )
         })
     }
@@ -273,6 +282,7 @@ impl Task {
     pub(super) fn update_window(&mut self, fresh: WindowInfo) {
         if fresh.pid == self.window.pid
             && fresh.app_name == self.window.app_name
+            && !native::privacy::blocked_system_owner(&fresh.app_name)
             && fresh.bounds.is_valid()
             && !fresh.title.trim().is_empty()
             && !native::privacy::sensitive(&fresh.title)
@@ -299,6 +309,17 @@ impl Task {
     }
 
     fn allow_tool(&self, tool: &WindowTool, _more: bool) -> Answer<()> {
+        if let WindowTool::Batch { steps } = tool {
+            if !(2..=5).contains(&steps.len())
+                || !steps.iter().all(crate::agent::is_batchable_substep)
+            {
+                return Err(BLOCKED);
+            }
+            for step in steps {
+                self.allow_tool(step, _more)?;
+            }
+            return Ok(());
+        }
         if tool.width_app().is_some()
             || matches!(
                 tool,
@@ -411,23 +432,38 @@ fn scroll_tool(tool: &WindowTool) -> Option<(&str, bool)> {
 /// main window of the exact same `(pid, app_name)` (for example after `cmd+n` /
 /// `ctrl+n` or clicking `New Document` opens a new document window). Refuses
 /// unfocused windows, tiny utility popups, empty/sensitive titles, and other PIDs.
+#[cfg(test)]
 pub(super) fn resolve_post_action_window(
     before: &WindowInfo,
     prior_same_pid_ids: &[u64],
     windows: &[WindowInfo],
 ) -> Option<WindowInfo> {
+    resolve_post_action_window_mode(before, prior_same_pid_ids, windows, false)
+}
+
+pub(super) fn resolve_post_action_window_mode(
+    before: &WindowInfo,
+    prior_same_pid_ids: &[u64],
+    windows: &[WindowInfo],
+    allow_background: bool,
+) -> Option<WindowInfo> {
     let eligible = |w: &WindowInfo| {
         w.pid == before.pid
             && w.app_name == before.app_name
+            && !native::privacy::blocked_system_owner(&w.app_name)
             && w.bounds.is_valid()
             && !w.title.trim().is_empty()
             && !native::privacy::sensitive(&w.title)
     };
     if let Some(same) = windows
         .iter()
-        .find(|w| w.id == before.id && w.is_focused && eligible(w))
+        .find(|w| w.id == before.id && (w.is_focused || allow_background) && eligible(w))
     {
-        return Some(same.clone());
+        let mut next = same.clone();
+        if allow_background && !before.is_focused {
+            next.is_focused = false;
+        }
+        return Some(next);
     }
     let is_main_frame = |w: &WindowInfo| w.bounds.width >= 240.0 && w.bounds.height >= 160.0;
     let spawned: Vec<&WindowInfo> = windows
@@ -497,6 +533,7 @@ impl Session {
         {
             task.last_effect = Some(Instant::now());
             task.last_miss = None;
+            task.last_missed_tool = None;
             task.missed = 0;
             task.push_verified(tool, message.to_owned());
             self.execution.window_task = Some(Progress::Ready {
@@ -507,9 +544,10 @@ impl Session {
         }
     }
 
-    /// Park a bounded single-retry self-correction step ONLY when a control
-    /// disappeared before any permit was armed (controller still Idle, no Stop
-    /// or takeover, same approved window).
+    /// Park a bounded self-correction step ONLY when a control disappeared
+    /// before any permit was armed (controller still Idle, no Stop or takeover,
+    /// same approved window). Rejects repeating the identical dead tool and
+    /// halts via a 3-strike circuit breaker across consecutive failures.
     pub(super) fn advance_recoverable(
         &mut self,
         turn: u64,
@@ -518,16 +556,19 @@ impl Session {
         reason: &str,
     ) -> bool {
         if task.more_steps()
-            && task.missed < 1
+            && task.missed < 2
+            && task.last_missed_tool.as_ref() != Some(tool)
             && self.current(turn)
             && self.scope() == Some(Scope::from(&task.window))
             && self.controller.state() == ControllerState::Idle
             && self.execution.window_task.is_none()
         {
             task.missed += 1;
+            task.last_missed_tool = Some(tool.clone());
             task.last_effect = Some(Instant::now());
             task.last_miss = Some(format!(
-                "Step {tool:?} did not run before dispatch ({reason}). Inspect the fresh controls and pick a valid current control or explain."
+                "Step {tool:?} did not run before dispatch ({reason}; strike {}/3). Inspect the fresh controls and pick a distinct current control or explain.",
+                task.missed
             ));
             self.execution.window_task = Some(Progress::Ready {
                 turn,
@@ -749,6 +790,16 @@ mod tests {
                 &caps
             )
             .is_err());
+        let bg_task = Task::new(GOAL, &w, None).unwrap().with_background(true);
+        assert!(bg_task
+            .check_window(
+                &WindowInfo {
+                    is_focused: false,
+                    ..w.clone()
+                },
+                &caps
+            )
+            .is_ok());
         assert!(next
             .check_window(
                 &WindowInfo {
@@ -843,13 +894,33 @@ mod tests {
         ));
         let resumed = s.take_next(turn, "Open the Red Bull video").unwrap();
         assert!(resumed.prompt().contains("Prior attempt notice:"));
-        // A second miss on the same task is bounded and refused.
+        // Repeating the identical dead control is refused immediately.
         assert!(!s.advance_recoverable(
             turn,
             resumed,
             &press,
             "The observed control is no longer available."
         ));
+
+        // Distinct fallback tools can recover twice before the 3-strike circuit breaker halts.
+        let mut s_cb = Session::new();
+        let turn_cb = s_cb.begin_turn().unwrap();
+        s_cb.target.selected_window = Some(Scope::from(&navigated));
+        let cb_task = Task::new("Open the Red Bull video", &navigated, None).unwrap();
+        let alt1 = WindowTool::Press {
+            element_id: "ax:stale-1".into(),
+        };
+        let alt2 = WindowTool::Press {
+            element_id: "ax:stale-2".into(),
+        };
+        let alt3 = WindowTool::Press {
+            element_id: "ax:stale-3".into(),
+        };
+        assert!(s_cb.advance_recoverable(turn_cb, cb_task, &alt1, "gone"));
+        let cb_step2 = s_cb.take_next(turn_cb, "Open the Red Bull video").unwrap();
+        assert!(s_cb.advance_recoverable(turn_cb, cb_step2, &alt2, "gone"));
+        let cb_step3 = s_cb.take_next(turn_cb, "Open the Red Bull video").unwrap();
+        assert!(!s_cb.advance_recoverable(turn_cb, cb_step3, &alt3, "gone"));
 
         // Arbitrary multi-window app document creation (`cmd+n` / `New Document`)
         // adopts a unique newly focused same-PID document window while rejecting

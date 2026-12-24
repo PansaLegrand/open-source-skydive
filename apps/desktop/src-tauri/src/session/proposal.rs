@@ -8,6 +8,8 @@ mod publish;
 mod resize;
 
 #[cfg(test)]
+pub(in crate::session) use infer::top_layer_signature;
+#[cfg(test)]
 pub(super) use publish::tests::{publish_resize, publish_typed};
 
 /// Native decisions shared by the worker and the session that receives it.
@@ -64,6 +66,7 @@ struct Inputs {
     rev: u64,
     progress: Option<window_task::Task>,
     spoken_source: Option<focus::Candidate>,
+    foreground_hint: Option<String>,
     launch_worker: Option<(pi::Paused, u64)>,
     approved: Option<consent::Pending>,
     excerpt: Option<excerpt::Preview>,
@@ -381,6 +384,16 @@ pub async fn propose(
         } else if speech_sharing.is_none() && !advancing {
             s.voice.voice_scope = None;
         }
+        let foreground_hint = prior_candidate
+            .as_ref()
+            .or_else(|| {
+                s.voice
+                    .handsfree
+                    .as_ref()
+                    .and_then(|h| h.foreground.as_ref())
+            })
+            .map(|c| c.window().app_name.clone())
+            .filter(|name| !name.trim().is_empty() && !native::privacy::sensitive(name));
         // Keep this revocable on focus loss while inference is pending.
         s.target.candidate = prior_candidate;
         s.execution.revision += 1;
@@ -457,6 +470,7 @@ pub async fn propose(
             rev: s.execution.revision,
             progress,
             spoken_source,
+            foreground_hint,
             launch_worker,
             approved,
             excerpt,

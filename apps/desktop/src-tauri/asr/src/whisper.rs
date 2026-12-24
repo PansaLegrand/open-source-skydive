@@ -123,13 +123,15 @@ impl AsrConfig {
             .and_then(|v| ModelTier::parse(&v).ok())
             .unwrap_or(ModelTier::Base);
         let language = if let Ok(lang) = std::env::var("SKY_ASR_LANGUAGE") {
-            LanguagePolicy::parse(&lang).unwrap_or(LanguagePolicy::English)
-        } else if std::env::var_os("SKY_ASR_MULTILINGUAL")
-            .is_some_and(|v| !v.is_empty() && v != "0")
-        {
-            LanguagePolicy::Auto
+            LanguagePolicy::parse(&lang).unwrap_or(LanguagePolicy::Auto)
+        } else if let Some(multi) = std::env::var_os("SKY_ASR_MULTILINGUAL") {
+            if !multi.is_empty() && multi != "0" {
+                LanguagePolicy::Auto
+            } else {
+                LanguagePolicy::English
+            }
         } else {
-            LanguagePolicy::English
+            LanguagePolicy::Auto
         };
         Self { tier, language }
     }
@@ -163,6 +165,26 @@ pub fn active_language_policy() -> LanguagePolicy {
 #[cfg(test)]
 type Cache<T> = Mutex<Option<Arc<T>>>;
 static WEIGHTS: Mutex<Option<(ModelTier, Arc<Mutex<WhisperContext>>)>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn register_atexit_release() {
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    extern "C" fn release_weights() {
+        if let Ok(mut guard) = WEIGHTS.try_lock() {
+            *guard = None;
+        }
+    }
+    unsafe extern "C" {
+        fn atexit(cb: extern "C" fn()) -> i32;
+    }
+    if !REGISTERED.swap(true, Ordering::AcqRel) {
+        // Registered AFTER `ggml_metal_device_init()` so LIFO `atexit` order
+        // frees `WhisperContext` Metal residency sets before `ggml_metal_device_free`.
+        unsafe {
+            let _ = atexit(release_weights);
+        }
+    }
+}
 
 // whisper-rs 0.16 stores the language as a raw C string. Build params using
 // `'static` language tags only before attaching a per-call callback.
@@ -257,6 +279,8 @@ impl Decoder {
             return Err(STOPPED);
         }
         let value = Arc::new(Mutex::new(Self::load(actual_tier, &bytes)?));
+        #[cfg(target_os = "macos")]
+        register_atexit_release();
         if !current() {
             return Err(STOPPED);
         }
@@ -283,9 +307,17 @@ impl Decoder {
         // With both optional log backends disabled this silences whisper.cpp and ggml.
         whisper_rs::install_logging_hooks();
         let mut options = WhisperContextParameters::default();
-        options.use_gpu(false);
-        let context =
-            WhisperContext::new_from_buffer_with_params(bytes, options).map_err(|_| LOAD)?;
+        options.use_gpu(cfg!(target_os = "macos"));
+        let context = match WhisperContext::new_from_buffer_with_params(bytes, options) {
+            Ok(ctx) => ctx,
+            Err(_) if cfg!(target_os = "macos") => {
+                let mut cpu_fallback = WhisperContextParameters::default();
+                cpu_fallback.use_gpu(false);
+                WhisperContext::new_from_buffer_with_params(bytes, cpu_fallback)
+                    .map_err(|_| LOAD)?
+            }
+            Err(_) => return Err(LOAD),
+        };
         if !context.is_multilingual() {
             return Err(LOAD);
         }
@@ -349,8 +381,8 @@ impl Decoder {
         params.set_print_realtime(false);
         params.set_print_progress(false);
         params.set_print_timestamps(false);
-        params.set_no_timestamps(true);
-        params.set_single_segment(true);
+        params.set_no_timestamps(false);
+        params.set_single_segment(false);
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
         params.set_max_tokens(TOKEN_LIMIT);
@@ -375,25 +407,53 @@ impl Decoder {
             return Ok(None);
         }
         result.map_err(|_| FAILED)?;
-        let Some(segment) = state.get_segment(0) else {
+        let n_segments = state.full_n_segments();
+        if n_segments <= 0 {
             return Ok(None);
-        };
-        // A partial prefix of a longer request must never become a final command.
-        if state.full_n_segments() != 1 || segment.n_tokens() >= TOKEN_LIMIT {
-            return Err(LONG);
         }
-        let mut total = 0.0;
-        let mut count = 0;
-        for i in 0..segment.n_tokens() {
-            let token = segment.get_token(i).ok_or(FAILED)?;
-            if (0..context.token_eot()).contains(&token.token_id()) {
-                total += token.token_probability().ln();
-                count += 1;
+        let mut joined = String::new();
+        let mut last_piece = String::new();
+        let mut total = 0.0f32;
+        let mut count = 0i32;
+        let mut total_tokens = 0i32;
+        let mut weighted_silence = 0.0f32;
+        let mut non_empty_segments = 0i32;
+        for seg_idx in 0..n_segments {
+            let Some(segment) = state.get_segment(seg_idx) else {
+                continue;
+            };
+            let piece = segment.to_str().map_err(|_| FAILED)?.trim();
+            if piece.is_empty() || piece.eq_ignore_ascii_case(&last_piece) {
+                continue;
             }
+            let seg_tokens = segment.n_tokens();
+            total_tokens += seg_tokens;
+            if total_tokens >= TOKEN_LIMIT * 2 {
+                return Err(LONG);
+            }
+            last_piece.clear();
+            last_piece.push_str(piece);
+            non_empty_segments += 1;
+            weighted_silence += segment.no_speech_probability();
+            for i in 0..seg_tokens {
+                let token = segment.get_token(i).ok_or(FAILED)?;
+                if (0..context.token_eot()).contains(&token.token_id()) {
+                    total += token.token_probability().ln();
+                    count += 1;
+                }
+            }
+            if !joined.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(piece);
         }
-        let text = segment.to_str().map_err(|_| FAILED)?.trim();
-        let credible =
-            count > 0 && plausible(text, segment.no_speech_probability(), total / count as f32);
+        let avg_silence = if non_empty_segments > 0 {
+            weighted_silence / non_empty_segments as f32
+        } else {
+            1.0
+        };
+        let text = joined.trim();
+        let credible = count > 0 && plausible(text, avg_silence, total / count as f32);
         Ok((credible && !guard.cancelled()).then(|| text.to_owned()))
     }
 }
@@ -466,8 +526,8 @@ fn varied_signal(pcm: &[i16]) -> bool {
 }
 
 fn plausible(text: &str, silence: f32, mean_log_p: f32) -> bool {
-    if !(0.0..0.6).contains(&silence)
-        || !(-1.0..=0.0).contains(&mean_log_p)
+    if !(0.0..0.72).contains(&silence)
+        || !(-1.55..=0.0).contains(&mean_log_p)
         || !text.chars().any(char::is_alphanumeric)
         || text.chars().any(char::is_control)
         || text.starts_with(['[', '(', '♪', '♫'])
@@ -613,9 +673,10 @@ mod tests {
         ] {
             assert!(!plausible(text, 0.01, -0.2));
         }
-        for (silence, lp) in [(0.61, -0.2), (0.2, -1.2), (f32::NAN, -0.1), (0.0, f32::NAN)] {
+        for (silence, lp) in [(0.75, -0.2), (0.2, -1.7), (f32::NAN, -0.1), (0.0, f32::NAN)] {
             assert!(!plausible("Open Notes.", silence, lp));
         }
+        assert!(plausible("Open Notes.", 0.35, -1.35));
         assert!(plausible("Wait!", 0.02, -0.3));
         assert!(plausible("Type thank you.", 0.04, -0.45));
     }
@@ -783,4 +844,82 @@ fn language_trial() {
         matches += usize::from(found);
     }
     assert_eq!(matches, 4);
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Requires verified multilingual weights and synthetic/Freefall audio fixtures"]
+fn freefall_audio_and_pause_trial() {
+    let dir = std::path::PathBuf::from(std::env::var_os("SKY_VOICE_FIXTURES_DIR").unwrap());
+    let mut decoder = Decoder::open(|| true).unwrap();
+    let read_pcm = |name: &str| -> Option<Vec<i16>> {
+        let bytes = std::fs::read(dir.join(format!("{name}.pcm"))).ok()?;
+        Some(
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(i16::from_le_bytes)
+                .collect(),
+        )
+    };
+
+    // 1. Mid-sentence 800 ms thinking pause ("Search for Jev. [[slnc 800]] Then open the second result.")
+    //    must decode BOTH clauses across the pause when `single_segment = false`.
+    let pause_pcm = read_pcm("pause-jev").expect("pause-jev.pcm must exist");
+    let pause_text = decoder
+        .decode(&pause_pcm, || true, MULTILINGUAL.clone())
+        .unwrap()
+        .unwrap_or_default();
+    let lower_pause = pause_text.to_lowercase();
+    println!("freefall_audio=pause-jev text={pause_text:?}");
+    assert!(
+        lower_pause.contains("search") && lower_pause.contains("second") && lower_pause.contains("result"),
+        "800 ms mid-sentence pause must preserve both clauses, got: {pause_text:?}"
+    );
+
+    // 2. If Freefall's committed WAV fixtures were resampled into the directory,
+    //    verify multilingual spoken files and confirm silence/cough produce zero false commands.
+    for (name, must_have_any) in [
+        ("ff-search", &["search", "type", "jev", "jeb"][..]),
+        ("ff-answer", &["result", "label", "what", "say"]),
+        ("ff-click", &["click", "search", "button"]),
+        ("ff-find", &["find", "open", "bar"]),
+        ("ff-scroll", &["scroll", "down"]),
+        ("ff-pause", &["press", "search", "then"]),
+        ("ff-trailing", &["bit", "more"]),
+        ("ff-en-fast", &["open", "note", "hello"]),
+        ("ff-fr-open-type", &["ouvr", "notes", "bonjour", "tape"]),
+        ("ff-ar-open-type", &["افتح", "الملاحظات", "كتب", "مرحب"]),
+    ] {
+        if let Some(samples) = read_pcm(name) {
+            let text = decoder
+                .decode(&samples, || true, MULTILINGUAL.clone())
+                .unwrap()
+                .unwrap_or_default();
+            let lc = text.to_lowercase();
+            let ok = !text.trim().is_empty()
+                && text.chars().count() <= 140
+                && must_have_any.iter().any(|k| lc.contains(k.trim()));
+            println!("freefall_audio={name} ok={ok} text={text:?}");
+            assert!(
+                ok,
+                "expected {name} (<= 140 chars, non-looping) to match one of {must_have_any:?}, got {text:?}"
+            );
+        }
+    }
+
+    for noise_name in ["ff-silence", "ff-cough"] {
+        if let Some(samples) = read_pcm(noise_name) {
+            let out = decoder
+                .decode(&samples, || true, MULTILINGUAL.clone())
+                .unwrap();
+            println!("freefall_noise={noise_name} decoded={out:?}");
+            assert!(
+                out.as_deref().is_none_or(|t| t.trim().is_empty()),
+                "noise fixture {noise_name} must not produce a command: {out:?}"
+            );
+        }
+    }
 }

@@ -116,12 +116,28 @@ pub fn chrome_base_title(s: &str) -> &str {
         .map_or(s, |idx| &s[..idx])
 }
 
+pub fn normalized_window_title(s: &str) -> &str {
+    let mut t = s.trim();
+    for prefix in ["● ", "• "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            t = rest.trim_start();
+        }
+    }
+    for suffix in [" — Edited", " - Edited", " – Edited", " ●", " •"] {
+        if let Some(rest) = t.strip_suffix(suffix) {
+            t = rest.trim_end();
+        }
+    }
+    t
+}
+
 impl WindowInfo {
     /// Compare window titles while normalizing Google Chrome's `AXTitle`
-    /// profile suffix (`" - Google Chrome - <Profile>"`) against CoreGraphics'
-    /// `kCGWindowName` when Screen Recording is active.
+    /// profile suffix (`" - Google Chrome - <Profile>"`) and standard
+    /// AppKit/editor dirty markers (`" — Edited"`, `"● "`).
     pub fn same_title(&self, other: &Self) -> bool {
         self.title == other.title
+            || normalized_window_title(&self.title) == normalized_window_title(&other.title)
             || (self.app_name == "Google Chrome"
                 && other.app_name == "Google Chrome"
                 && chrome_base_title(&self.title) == chrome_base_title(&other.title))
@@ -148,6 +164,34 @@ pub struct UiElement {
     pub value: Option<String>,
     pub bounds: Rect,
     pub enabled: bool,
+}
+
+impl UiElement {
+    /// Pre-dispatch identity check: compares `(id, role, label, enabled)` and
+    /// `bounds` within `±2.0 pt` subpixel tolerance while deliberately ignoring
+    /// `value` so live field previews or counters do not cause false aborts.
+    pub fn same_target(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.role == other.role
+            && self.label == other.label
+            && self.enabled == other.enabled
+            && (self.bounds.x - other.bounds.x).abs() <= 2.0
+            && (self.bounds.y - other.bounds.y).abs() <= 2.0
+            && (self.bounds.width - other.bounds.width).abs() <= 2.0
+            && (self.bounds.height - other.bounds.height).abs() <= 2.0
+    }
+}
+
+/// Extract the transient top-layer container kind (`"menu"`, `"popover"`,
+/// `"sheet"`, or `"dialog"`) encoded in an `ax:<layer>_<hash>` element ID.
+pub fn top_layer_of_id(id: &str) -> Option<&'static str> {
+    let rest = id.strip_prefix("ax:")?;
+    ["menu", "popover", "sheet", "dialog"]
+        .into_iter()
+        .find(|&layer| {
+            rest.strip_prefix(layer)
+                .is_some_and(|tail| tail.starts_with('_'))
+        })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -466,6 +510,14 @@ pub fn request_assist_permission(accessibility: bool) {
 }
 
 #[cfg(target_os = "macos")]
+pub fn open_privacy_pane(kind: i32) {
+    unsafe extern "C" {
+        fn skydive_open_privacy_pane(kind: i32);
+    }
+    unsafe { skydive_open_privacy_pane(kind) }
+}
+
+#[cfg(target_os = "macos")]
 pub fn reports_bundle() -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     unsafe extern "C" {
@@ -525,9 +577,79 @@ pub fn focus_pid(pid: u32) {
     }
 }
 
+/// Probe up to 3 levels of live Accessibility hierarchy (`role("label")`) at
+/// the center of normalized `rect` (`0..=1000`) inside `window`.
+pub fn point_ax_chain(window: &WindowInfo, rect: [u16; 4]) -> Option<String> {
+    let [l, t, r, b] = rect;
+    if !window.bounds.is_valid() || l >= r || t >= b || r > 1000 || b > 1000 {
+        return None;
+    }
+    let sub = Rect::from_normalized_in(window.bounds, rect);
+    let cx = sub.x + sub.width * 0.5;
+    let cy = sub.y + sub.height * 0.5;
+    #[cfg(target_os = "macos")]
+    {
+        macos::point_ax_chain(window.pid, cx, cy)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (cx, cy);
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn verify_transient_ax_for_pid(pid: u32, scenario: &str) -> Result<serde_json::Value, String> {
+    macos::verify_transient_ax_for_pid(pid, scenario)
+}
+
+#[cfg(test)]
+mod gate_corpus_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_target_ignores_value_drift_and_subpixel_jitter_only() {
+        let base = UiElement {
+            id: "ax:dialog_1a2b".into(),
+            role: "AXTextField".into(),
+            label: "Search".into(),
+            value: Some("old".into()),
+            bounds: Rect {
+                x: 100.0,
+                y: 200.0,
+                width: 300.0,
+                height: 32.0,
+            },
+            enabled: true,
+        };
+        assert_eq!(top_layer_of_id(&base.id), Some("dialog"));
+        assert_eq!(top_layer_of_id("ax:menu_99ff"), Some("menu"));
+        assert_eq!(top_layer_of_id("ax:99ff"), None);
+
+        let jittered = UiElement {
+            value: Some("live preview".into()),
+            bounds: Rect {
+                x: 101.5,
+                y: 198.5,
+                width: 301.0,
+                height: 32.5,
+            },
+            ..base.clone()
+        };
+        assert!(base.same_target(&jittered));
+
+        let moved = UiElement {
+            bounds: Rect {
+                x: 108.0,
+                ..base.bounds
+            },
+            ..base.clone()
+        };
+        assert!(!base.same_target(&moved));
+    }
 
     #[test]
     fn double_escape_triggers_within_one_second_and_ignores_hold() {

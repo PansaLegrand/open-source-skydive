@@ -509,3 +509,86 @@ test("recoverable native tool diagnostics return to Pi for self-correction witho
   ]);
   assert.equal(calls.at(-1).op, "finish");
 });
+
+test("visual_task supports up to two Retina zoom_region inspections before proposing an action", async () => {
+  const menus = [];
+  const calls = [];
+  const replies = [
+    { kind: "zoom_region", rect: [100, 50, 300, 150] },
+    { kind: "zoomed", detail: 'AXButton("Filter")' },
+    { kind: "zoom_region", rect: [140, 70, 220, 120] },
+    { kind: "zoomed", detail: 'AXButton("Sort Ascending")' },
+    { kind: "proposed", decision: "window_action" },
+    null,
+  ];
+  await runDesktopTurn(
+    { task: "Click the sort icon", scope: "visual_task", canStep: true },
+    async (call) => {
+      calls.push(call);
+      if (call.op === "infer") menus.push(call.menu);
+      return replies.shift();
+    },
+    new AbortController().signal,
+  );
+  assert.equal(menus.length, 3);
+  assert.ok(menus[0].decisions.includes("zoom_region"));
+  assert.ok(menus[1].decisions.includes("zoom_region"));
+  assert.ok(!menus[2].decisions.includes("zoom_region"));
+  assert.deepEqual(
+    calls.map((c) => c.op),
+    ["infer", "zoom_region", "infer", "zoom_region", "infer", "finish"],
+  );
+  assert.equal(calls.at(-1).decision, "window_action");
+});
+
+test("three-strike circuit breaker halts consecutive failed steps while resetting on recovery", async () => {
+  // 3 consecutive failed tool results in runFunctions trips the circuit breaker.
+  const fnReplies = [
+    { kind: "function", id: "f-1", name: "click_element", args: { element_id: "a" } },
+    { kind: "tool_result", id: "f-1", revision: 2, failed: true },
+    { kind: "function", id: "f-2", name: "click_element", args: { element_id: "b" } },
+    { kind: "tool_result", id: "f-2", revision: 3, failed: true },
+    { kind: "function", id: "f-3", name: "click_element", args: { element_id: "c" } },
+    { kind: "tool_result", id: "f-3", revision: 4, failed: true },
+  ];
+  await assert.rejects(
+    runFunctions("Open item", async () => fnReplies.shift(), new AbortController().signal),
+    /3 consecutive failed steps/,
+  );
+
+  // 2 step_failed followed by a verified step resets the strike counter, whereas 3 consecutive halts.
+  const recoverReplies = [
+    { kind: "window_step" },
+    { kind: "step_failed", receipt: 1, reason: "Transient modal" },
+    { kind: "window_step" },
+    { kind: "step_failed", receipt: 2, reason: "Stale target" },
+    { kind: "window_step" },
+    { kind: "verified", receipt: 3 },
+    { kind: "window_step" },
+    { kind: "step_failed", receipt: 4, reason: "Shift" },
+    { kind: "proposed", decision: "answer" },
+    null,
+  ];
+  await runDesktopTurn(
+    { task: "Complete steps", canStep: true },
+    async () => recoverReplies.shift(),
+    new AbortController().signal,
+  );
+
+  const stuckReplies = [
+    { kind: "window_step" },
+    { kind: "step_failed", receipt: 1, reason: "Miss 1" },
+    { kind: "window_step" },
+    { kind: "step_failed", receipt: 2, reason: "Miss 2" },
+    { kind: "window_step" },
+    { kind: "step_failed", receipt: 3, reason: "Miss 3" },
+  ];
+  await assert.rejects(
+    runDesktopTurn(
+      { task: "Stuck loop", canStep: true },
+      async () => stuckReplies.shift(),
+      new AbortController().signal,
+    ),
+    /No verified observation|3 consecutive unverified steps/,
+  );
+});

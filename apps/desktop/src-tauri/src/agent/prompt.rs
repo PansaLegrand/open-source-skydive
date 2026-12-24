@@ -108,6 +108,15 @@ pub(super) fn format_context(ctx: &DesktopContext) -> Option<String> {
     if let Some(browser) = &ctx.catalog.default_browser {
         lines.push(format!("Default web browser: {browser:?}"));
     }
+    if let Some(fg) = ctx
+        .foreground_app
+        .as_deref()
+        .filter(|name| !name.trim().is_empty() && !crate::native::privacy::sensitive(name))
+    {
+        lines.push(format!(
+            "Foreground application active when user invoked Skydive: {fg:?}"
+        ));
+    }
     if !ctx.catalog.apps.is_empty() {
         lines.push(format!(
             "Installed applications (exact launchable names): {}",
@@ -193,8 +202,11 @@ pub(super) fn format_observation(obs: &WindowObservation) -> String {
                 })
                 .map(|v| format!(" val={v:?}"))
                 .unwrap_or_default();
+            let layer_note = crate::native::top_layer_of_id(&el.id)
+                .map(|layer| format!(" (in open {layer})"))
+                .unwrap_or_default();
             lines.push(format!(
-                "- {} | {} | {:?} | [{},{},{},{}]{}{}",
+                "- {} | {} | {:?} | [{},{},{},{}]{}{}{}",
                 el.id,
                 el.role,
                 el.label,
@@ -203,6 +215,7 @@ pub(super) fn format_observation(obs: &WindowObservation) -> String {
                 r,
                 b,
                 state,
+                layer_note,
                 if el.enabled { "" } else { " (disabled)" }
             ));
         }

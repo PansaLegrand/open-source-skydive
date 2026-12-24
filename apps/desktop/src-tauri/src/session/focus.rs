@@ -248,6 +248,7 @@ impl Session {
         self.execution.revision = obs.revision;
         self.target.attached_draft = candidate.draft;
         self.target.selected_window = Some(candidate.scope());
+        self.target.session_owned_window = true;
         self.target.last_window_bounds = Some(obs.window.bounds);
         self.target.last_observation = Some(obs);
         self.target.candidate = Some(candidate);

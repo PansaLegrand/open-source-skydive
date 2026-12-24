@@ -9,6 +9,57 @@ pub(crate) fn verify_bundled_model() -> Result<(), &'static str> {
     skydive_local_asr::Decoder::open(|| true).map(drop)
 }
 
+pub(crate) fn set_hold_to_talk(hold: bool) {
+    offline::set_hold_active(hold);
+}
+
+pub(crate) fn flush_active_utterance() {
+    offline::flush_active();
+}
+
+pub(crate) fn native_tts_speak(text: &str, lang: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn skydive_tts_speak(
+                text: *const u8,
+                text_len: usize,
+                lang: *const u8,
+                lang_len: usize,
+            ) -> bool;
+        }
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let clipped: String = trimmed.chars().take(480).collect();
+        let lang_trimmed = lang.trim();
+        unsafe {
+            skydive_tts_speak(
+                clipped.as_ptr(),
+                clipped.len(),
+                lang_trimmed.as_ptr(),
+                lang_trimmed.len(),
+            )
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (text, lang);
+        false
+    }
+}
+
+pub(crate) fn native_tts_stop() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn skydive_tts_stop();
+        }
+        unsafe { skydive_tts_stop() };
+    }
+}
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

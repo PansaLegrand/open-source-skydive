@@ -213,6 +213,10 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                     let _ = normal.try_send((7, session::current_turn(&priority_rt)));
                 } else if event == 3 {
                     session::panel_stop(&priority_host, &priority_rt);
+                } else if event == 9 {
+                    crate::voice::flush_active_utterance();
+                } else if event == 10 {
+                    crate::voice::set_hold_to_talk(true);
                 } else if event == 5 {
                     session::shutdown(&priority_rt);
                     priority_host.exit(0);
@@ -246,8 +250,12 @@ pub fn install(app: &AppHandle, rt: Runtime) {
                     }
                 }
                 match event {
-                    1 => show(&host, "type"),
+                    1 => {
+                        session::warm_selected_window(&control);
+                        show(&host, "type");
+                    }
                     2 => {
+                        session::warm_selected_window(&control);
                         // The visible composer owns the microphone gesture and its
                         // disclosure. Only the original turn can start listening.
                         if session::lock_session(&control).voice.handsfree.is_some() {
@@ -343,6 +351,14 @@ pub fn shell_action(
             Ok(())
         }
         "voice" => session::toggle_handsfree(&app, &state, Some(expected_turn)),
+        "voice_flush" => {
+            crate::voice::flush_active_utterance();
+            Ok(())
+        }
+        "background_on" | "background_off" => {
+            session::lock_session(&state).background_mode = action == "background_on";
+            Ok(())
+        }
         "mute" => {
             if session::current_turn(&state) != expected_turn {
                 return Err("Voice session changed.");

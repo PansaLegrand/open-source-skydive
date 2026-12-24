@@ -26,8 +26,16 @@ pub fn eligible(element: &UiElement) -> bool {
         && crate::semantic::safe_control_label(&element.label)
 }
 pub fn read(w: &WindowInfo, id: &str) -> Result<UiElement, &'static str> {
+    read_target(w, id, true)
+}
+
+pub fn read_target(
+    w: &WindowInfo,
+    id: &str,
+    require_focus: bool,
+) -> Result<UiElement, &'static str> {
     let snapshot = Desktop.snapshot(Scope::from(w), 0)?;
-    review(&snapshot, w, id)
+    review_target(&snapshot, w, id, require_focus)
 }
 
 pub(crate) fn review(
@@ -35,8 +43,17 @@ pub(crate) fn review(
     w: &WindowInfo,
     id: &str,
 ) -> Result<UiElement, &'static str> {
+    review_target(snapshot, w, id, true)
+}
+
+pub(crate) fn review_target(
+    snapshot: &crate::WindowObservation,
+    w: &WindowInfo,
+    id: &str,
+    require_focus: bool,
+) -> Result<UiElement, &'static str> {
     snapshot.check_disclosure()?;
-    if !snapshot.window.is_focused
+    if (require_focus && !snapshot.window.is_focused)
         || !snapshot.window.same_surface(w)
         || !snapshot.semantic_available
     {

@@ -6,10 +6,11 @@ export function bindSettingsPanel(
     if (state.issuing) return;
     if (show) {
       stopAll("");
-      status("Connect for this session or test and save a Kie.ai profile.");
+      status("Connect for this session or test and save an API profile in Keychain.");
     }
     $("credentials").reset();
     $("protocol").value = state.session.protocol || "chat";
+    if ($("background-mode")) $("background-mode").checked = !!state.session.background_mode;
     $("config").hidden = !show;
     renderStatus();
     controls();
@@ -20,11 +21,37 @@ export function bindSettingsPanel(
 
   $("settings").onclick = () => toggleSettings($("config").hidden);
   $("close").onclick = () => toggleSettings(false);
+  if ($("background-mode")) {
+    $("background-mode").onchange = async () => {
+      const enable = $("background-mode").checked;
+      try {
+        await invoke("shell_action", {
+          action: enable ? "background_on" : "background_off",
+          expectedTurn: state.session.turn_id,
+        });
+        state.session.background_mode = enable;
+      } catch (err) {
+        $("background-mode").checked = !enable;
+        status(err, true);
+      }
+    };
+  }
   if ($("quick-connect")) $("quick-connect").onclick = () => toggleSettings(true);
   if ($("provider-preset")) {
     const presets = {
-      kie: { protocol: "responses", base: "https://api.kie.ai/v1", model: "gpt-6-sol" },
       openai: { protocol: "responses", base: "https://api.openai.com/v1", model: "gpt-5" },
+      openrouter: {
+        protocol: "chat",
+        base: "https://openrouter.ai/api/v1",
+        model: "anthropic/claude-sonnet-4.5",
+      },
+      gemini: {
+        protocol: "chat",
+        base: "https://generativelanguage.googleapis.com/v1beta/openai",
+        model: "gemini-2.5-flash",
+      },
+      deepseek: { protocol: "chat", base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+      kie: { protocol: "responses", base: "https://api.kie.ai/v1", model: "gpt-6-sol" },
       local: { protocol: "chat", base: "http://127.0.0.1:11434/v1", model: "qwen2.5-vl" },
     };
     $("provider-preset").onchange = () => {

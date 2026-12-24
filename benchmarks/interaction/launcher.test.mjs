@@ -19,7 +19,7 @@ import { setTimeout as wait } from "node:timers/promises";
 const assets = new Set([
   "/launcher.html", "/launcher.css", "/launcher.js", "/align.js", "/speech-output.js",
   "/pi-bridge.js", "/pi-worker.js", "/assist-panel.js", "/live-panel.js",
-  "/voice-ui.js", "/voice-continuous.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
+  "/voice-ui.js", "/voice-speaker.js", "/voice-continuous.js", "/sources-panel.js", "/settings-panel.js", "/consent-cards.js",
   "/answer-review.js", "/editor-recovery.js", "/search-review.js", "/access-checks.js",
 ]);
 let browser;
@@ -121,6 +121,10 @@ async function fixture(t, permission=true, previous=null, symbol=false, desktop=
       }
       case "shell_action":
         if (symbol && args.action==="collapse") {audio.collapsed=true;return;}
+        if (["background_on","background_off"].includes(args.action)) {
+          state.background_mode=args.action==="background_on";
+          return;
+        }
         if (!["voice","mute"].includes(args.action)) errors.push("Unexpected shell action");
         if (args.action==="voice") {
           if (state.turn_id!==args.expectedTurn || state.listening) errors.push("Unexpected microphone start");

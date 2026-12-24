@@ -3,10 +3,17 @@ use super::*;
 mod activation;
 pub(super) use activation::Priority;
 mod dispatch;
+mod prepare;
 mod reference;
 mod review;
 use crate::agent::WindowTool;
 use native::{control_kind, ControlKind, SemanticAction, SemanticDriver, SemanticOp, UiElement};
+pub(in crate::session) use prepare::resize_target;
+#[cfg(test)]
+use prepare::resolve_control;
+use prepare::{
+    check_platform, prepare_resize, prepare_row, resolve_control_target, scroll_preview,
+};
 pub(super) use reference::Reference;
 pub(super) use review::{ControlReview, ReviewHint};
 use skydive_realtime_session::{Interrupt, InterruptGate};
@@ -20,7 +27,7 @@ const CONTROL_MISSING: &str = "The observed control is no longer available.";
 const CONTROL_AMBIGUOUS: &str = "The control ID is ambiguous. Action refused.";
 const MAX_ACTION_TIME: Duration = Duration::from_secs(90);
 const WAIT_FOCUS: Duration = Duration::from_secs(20);
-const PREVIEW: Duration = Duration::from_millis(750);
+const PREVIEW: Duration = Duration::from_millis(120);
 
 fn trace(phase: &str, token: u64) {
     if std::env::var_os("SKY_ASSIST_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
@@ -105,143 +112,6 @@ impl Session {
 fn same_target(a: &WindowInfo, b: &WindowInfo) -> bool {
     Scope::from(a) == Scope::from(b) && a.same_title(b) && a.app_name == b.app_name
 }
-fn resolve_control(
-    expected_kind: ControlKind,
-    query: &str,
-    w: &WindowInfo,
-    controls: &[(UiElement, i64)],
-) -> Answer<(UiElement, i64)> {
-    if !w.is_focused {
-        return Err(CHANGED);
-    }
-    if query.trim().is_empty() || query.chars().any(char::is_control) {
-        return Err(NO_MATCH);
-    }
-    let mut hits = controls.iter().filter(|(el, _)| {
-        control_kind(&el.role) == Some(expected_kind)
-            && native::has_binary_control_shape(el)
-            && el.id == query
-            && el.bounds.intersects(w.bounds)
-    });
-    let first = hits.next().ok_or(CONTROL_MISSING)?;
-    if hits.next().is_some() {
-        return Err(CONTROL_AMBIGUOUS);
-    }
-    if first.0.label.len() > 192
-        || first.0.label.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-    {
-        return Err(CHANGED);
-    }
-    Ok(first.clone())
-}
-
-pub(super) fn resize_target(
-    w: &WindowInfo,
-    intent: &WindowTool,
-    undo: Option<&Inverse>,
-) -> Answer<u32> {
-    let width = w.bounds.width;
-    if !width.is_finite() || width.fract() != 0.0 || !(320.0..=4096.0).contains(&width) {
-        return Err("Unsupported window dimensions.");
-    }
-    let new = match intent {
-        WindowTool::Wider { app: None } => width as u32 + 80,
-        WindowTool::Narrower { app: None } => width as u32 - 80,
-        WindowTool::Undo | WindowTool::UndoResize => {
-            let Some(Inverse::Resize { before, width }) = undo else {
-                return Err("No verified resize to undo for this window.");
-            };
-            if !same_target(w, before)
-                || w.bounds
-                    != (Rect {
-                        width: f64::from(*width),
-                        ..before.bounds
-                    })
-            {
-                return Err("The window changed after the resize. Undo refused.");
-            }
-            before.bounds.width as u32
-        }
-        _ => return Err(NO_MATCH),
-    };
-    if !(320..=4096).contains(&new) {
-        return Err("That width is outside the permitted range.");
-    }
-    Ok(new)
-}
-
-fn prepare_resize(
-    w: &WindowInfo,
-    intent: &WindowTool,
-    undo: Option<&Inverse>,
-    undo_after: &mut Option<Inverse>,
-) -> Answer<(SemanticOp, Rect, String)> {
-    let width = resize_target(w, intent, undo)?;
-    if matches!(
-        intent,
-        WindowTool::Wider { app: None } | WindowTool::Narrower { app: None }
-    ) {
-        *undo_after = Some(Inverse::Resize {
-            before: w.clone(),
-            width,
-        });
-    }
-    let bounds = Rect {
-        x: w.bounds.x + w.bounds.width - 30.,
-        y: w.bounds.y + w.bounds.height / 2. - 24.,
-        width: 24.,
-        height: 48.,
-    };
-    Ok((
-        SemanticOp::Resize { width },
-        bounds,
-        format!(
-            "{} → {width} {}",
-            w.bounds.width,
-            if cfg!(target_os = "windows") {
-                "px"
-            } else {
-                "pt"
-            }
-        ),
-    ))
-}
-
-fn prepare_row(
-    w: &WindowInfo,
-    previous: Option<&Reference>,
-    element_id: &str,
-    rows: &[(String, Rect)],
-    lookup: impl FnOnce(&WindowInfo, &str) -> Answer<(Rect, u64)>,
-) -> Answer<(SemanticOp, Rect, String)> {
-    let proof = previous.ok_or(reference::EXPIRED)?;
-    let (name, bounds) = proof.resolve(element_id, w, rows, Instant::now())?;
-    let (latest, binding) = lookup(w, &name)?;
-    if latest != bounds || !proof.matches_item(binding, Instant::now()) {
-        return Err(CHANGED);
-    }
-    Ok((
-        SemanticOp::SelectRow {
-            name: name.clone(),
-            bounds,
-            binding,
-        },
-        bounds,
-        name,
-    ))
-}
-
-fn scroll_preview(scroll: native::Scroll) -> (SemanticOp, Rect, String) {
-    let direction = if scroll.down { "down" } else { "up" };
-    let bounds = scroll.element.bounds;
-    (
-        SemanticOp::Scroll(scroll),
-        bounds,
-        format!("Scroll {direction} by up to 10%"),
-    )
-}
 
 #[derive(Clone)]
 struct Guard {
@@ -299,6 +169,7 @@ struct Host {
     follow_up: Option<window_task::Task>,
     target: dispatch::Target,
     session_owned: bool,
+    background: bool,
     handoff: Option<(focus::Candidate, WebviewWindow)>,
     composer: Option<WebviewWindow>,
     activation: Option<(native::focus::Focus, Priority)>,
@@ -323,6 +194,28 @@ impl Host {
             .ok_or(CHANGED)
     }
     fn wait_focus(&self, g: u64) -> Answer<WindowInfo> {
+        if self.background {
+            if !self.guard.valid(g) {
+                return Err(STOPPED);
+            }
+            if self
+                .review
+                .as_ref()
+                .is_some_and(|r| !r.fresh(Instant::now()))
+            {
+                return Err(review::STALE);
+            }
+            let age = native::physical_input_age_ms().ok_or("Input monitoring unavailable.")?;
+            if age < 80 {
+                std::thread::sleep(Duration::from_millis(80 - age));
+            }
+            if !self.guard.valid(g) {
+                return Err(STOPPED);
+            }
+            let mut w = self.window()?;
+            w.is_focused = false;
+            return Ok(w);
+        }
         if let Some((activation, priority)) = self.activation.as_ref() {
             return self.activate_reviewed(activation, *priority, g);
         }
@@ -384,13 +277,75 @@ impl Host {
             } else if w.is_focused {
                 first_focus = Some((Instant::now(), w.bounds));
             }
-            if w.is_focused && age >= 350 {
+            if w.is_focused && age >= 80 {
                 return Ok(w);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
     }
     fn execute_tool(&mut self, intent: WindowTool, g: u64) -> Answer<String> {
+        if let WindowTool::Batch { steps } = intent {
+            let total = steps.len();
+            if !(2..=5).contains(&total) || !steps.iter().all(crate::agent::is_batchable_substep) {
+                return Err(NO_MATCH);
+            }
+            let mut follow_up = self.follow_up.take();
+            let mut receipts = Vec::with_capacity(total);
+            for (idx, step) in steps.into_iter().enumerate() {
+                let is_last = idx + 1 == total;
+                if is_last {
+                    self.follow_up = follow_up.take();
+                }
+                match self.execute_single_tool(step.clone(), g, idx > 0) {
+                    Ok(receipt) => {
+                        if let Some(obs) = lock_session(&self.rt).target.last_observation.as_ref() {
+                            if obs.window.pid == self.target.window.pid
+                                && obs.window.app_name == self.target.window.app_name
+                            {
+                                self.target.window = obs.window.clone();
+                            }
+                        }
+                        if !is_last {
+                            if let Some(ref mut task) = follow_up {
+                                task.push_verified(step, receipt.clone());
+                            }
+                        }
+                        receipts.push(receipt);
+                    }
+                    Err(reason) => {
+                        if !is_last
+                            && matches!(reason, CONTROL_MISSING | NO_MATCH)
+                            && self.guard.valid(g)
+                        {
+                            if let Some(task) = follow_up.take() {
+                                let mut s = lock_session(&self.rt);
+                                if s.advance_recoverable(self.token, task, &step, reason) {
+                                    return Ok(if receipts.is_empty() {
+                                        "Control changed before action; re-checking updated window."
+                                            .into()
+                                    } else {
+                                        format!(
+                                            "{} · Control changed before next step; re-checking updated window.",
+                                            receipts.join(" · ")
+                                        )
+                                    });
+                                }
+                            }
+                        }
+                        return Err(reason);
+                    }
+                }
+            }
+            return Ok(receipts.join(" · "));
+        }
+        self.execute_single_tool(intent, g, false)
+    }
+    fn execute_single_tool(
+        &mut self,
+        intent: WindowTool,
+        g: u64,
+        skip_preview: bool,
+    ) -> Answer<String> {
         let previous = {
             let mut s = lock_session(&self.rt);
             if !s.current(self.token) || !self.guard.valid(g) {
@@ -421,16 +376,17 @@ impl Host {
         let prepared: Answer<(SemanticOp, Rect, String)> = match &intent {
             WindowTool::RequestSearchScope { .. }
             | WindowTool::ReadFolder { .. }
-            | WindowTool::ExportExcel { .. } => {
-                Err("This request requires a separate scoped review.")
+            | WindowTool::ExportExcel { .. }
+            | WindowTool::Batch { .. } => Err("This request requires a separate scoped review."),
+            WindowTool::Press { element_id } => {
+                native::press::read_target(&w, element_id, !self.background).map(|el| {
+                    let caption = format!("Click {}", el.label);
+                    let bounds = el.bounds;
+                    (SemanticOp::Press(el), bounds, caption)
+                })
             }
-            WindowTool::Press { element_id } => native::press::read(&w, element_id).map(|el| {
-                let caption = format!("Click {}", el.label);
-                let bounds = el.bounds;
-                (SemanticOp::Press(el), bounds, caption)
-            }),
             WindowTool::FocusField { element_id } => {
-                native::input::read_field(&w, element_id).map(|el| {
+                native::input::read_field_target(&w, element_id, !self.background).map(|el| {
                     let caption = format!("Focus {}", el.label);
                     let bounds = el.bounds;
                     (SemanticOp::FocusField(el), bounds, caption)
@@ -532,7 +488,8 @@ impl Host {
                     ControlKind::Select
                 };
                 let controls = native::visible_controls(&w)?;
-                let (el, state) = resolve_control(kind, element_id, &w, &controls)?;
+                let (el, state) =
+                    resolve_control_target(kind, element_id, &w, &controls, !self.background)?;
                 let (latest, latest_state) = native::control_target(&w, &el.id)?;
                 if latest != el || latest_state != state {
                     return Err(CHANGED);
@@ -683,29 +640,40 @@ impl Host {
             .map_err(|_| "Cannot show the target. Action cancelled.")?;
         trace("preview", self.token);
         let result = (|| {
-            let deadline = Instant::now() + PREVIEW;
-            while Instant::now() < deadline {
-                if !safe() {
-                    return Err(STOPPED);
+            if !skip_preview {
+                let deadline = Instant::now() + PREVIEW;
+                while Instant::now() < deadline {
+                    if !safe() {
+                        return Err(STOPPED);
+                    }
+                    std::thread::sleep(Duration::from_millis(12));
                 }
-                std::thread::sleep(Duration::from_millis(12));
+            } else if !safe() {
+                return Err(STOPPED);
             }
             if let Some((change, _)) = &self.activation {
                 change.recheck(&native::list_windows())?;
             }
-            let fresh = self.window()?;
-            if !safe() || !fresh.is_focused || fresh.bounds != w.bounds {
+            let mut fresh = self.window()?;
+            if !safe() || (!self.background && !fresh.is_focused) || fresh.bounds != w.bounds {
                 return Err(CHANGED);
+            }
+            if self.background {
+                fresh.is_focused = false;
             }
             match &op {
                 SemanticOp::Edit(edit) => edit.check(&fresh)?,
                 SemanticOp::Press(el) => {
-                    if native::press::read(&fresh, &el.id)? != *el {
+                    if !native::press::read_target(&fresh, &el.id, !self.background)?
+                        .same_target(el)
+                    {
                         return Err(CHANGED);
                     }
                 }
                 SemanticOp::FocusField(el) => {
-                    if native::input::read_field(&fresh, &el.id)? != *el {
+                    if !native::input::read_field_target(&fresh, &el.id, !self.background)?
+                        .same_target(el)
+                    {
                         return Err(CHANGED);
                     }
                 }
@@ -800,55 +768,6 @@ impl Host {
     }
 }
 
-fn check_platform(caps: &native::CapabilityReport, typed: Option<&WindowTool>) -> Answer<()> {
-    match caps.platform {
-        "macos" if !caps.accessibility || !caps.global_stop => {
-            Err("Check Accessibility and global Stop access before acting.")
-        }
-        "macos" => Ok(()),
-        "windows" if !caps.global_stop => {
-            Err("Return to an accessible desktop with global Stop available.")
-        }
-        "windows"
-            if matches!(
-                typed,
-                Some(
-                    WindowTool::Wider { app: None }
-                        | WindowTool::Narrower { app: None }
-                        | WindowTool::Undo
-                        | WindowTool::UndoResize
-                )
-            ) =>
-        {
-            Ok(())
-        }
-        "windows"
-            if caps.accessibility
-                && matches!(
-                    typed,
-                    Some(
-                        WindowTool::Press { .. }
-                            | WindowTool::FocusField { .. }
-                            | WindowTool::PressKey { .. }
-                            | WindowTool::TypeText { .. }
-                            | WindowTool::ClickPoint { .. }
-                            | WindowTool::RightClickPoint { .. }
-                            | WindowTool::DragPoint { .. }
-                            | WindowTool::SelectRow { .. }
-                            | WindowTool::EditText { .. }
-                            | WindowTool::SelectTab { .. }
-                            | WindowTool::ScrollUp { .. }
-                            | WindowTool::ScrollDown { .. }
-                    )
-                ) =>
-        {
-            Ok(())
-        }
-        "windows" => Err("Use a verified file row, tab, editable field or resize on Windows."),
-        _ => Err("Local Assist is unavailable on this platform."),
-    }
-}
-
 #[tauri::command]
 pub async fn start_assist(
     app: AppHandle,
@@ -889,7 +808,8 @@ pub async fn start_assist(
             | WindowTool::ScrollUp { .. }
             | WindowTool::Toggle { .. }
             | WindowTool::SelectTab { .. }
-            | WindowTool::SelectRow { .. } => s.execution.window_task.is_some(),
+            | WindowTool::SelectRow { .. }
+            | WindowTool::Batch { .. } => s.execution.window_task.is_some(),
             _ => false,
         };
         if !supported || s.target.suggestion.is_some() {
@@ -930,6 +850,11 @@ pub async fn start_assist(
         None
     };
     let session_owned = s.target.session_owned_window && handoff.is_none();
+    let background = cfg!(target_os = "macos")
+        && s.background_mode
+        && activation.is_none()
+        && handoff.is_none()
+        && s.scope().is_some();
     let target =
         dispatch::Target::bind(&s, target, handoff.as_ref().map(|(candidate, _)| candidate))?;
     let token = s.begin_assist_turn(expected_turn)?;
@@ -941,6 +866,7 @@ pub async fn start_assist(
         follow_up,
         target,
         session_owned,
+        background,
         activation,
         handoff,
         composer,

@@ -22,7 +22,120 @@ extern "C" {
         attr: *const c_void,
         value: *const c_void,
     ) -> i32;
+    fn AXUIElementCopyElementAtPosition(
+        application: *const c_void,
+        x: f32,
+        y: f32,
+        element: *mut *const c_void,
+    ) -> i32;
     fn skydive_activate_pid(pid: i32);
+}
+
+fn detect_layer(node: &CfOwned, role: &str) -> Option<&'static str> {
+    match role {
+        "AXMenu" => Some("menu"),
+        "AXPopover" => Some("popover"),
+        "AXSheet" => Some("sheet"),
+        "AXDialog" => Some("dialog"),
+        _ => {
+            let sub = unsafe { ax_string(node.as_ptr(), "AXSubrole") };
+            matches!(
+                sub.as_deref(),
+                Some(
+                    "AXDialog"
+                        | "AXSystemDialog"
+                        | "AXApplicationDialog"
+                        | "AXApplicationAlertDialog"
+                )
+            )
+            .then_some("dialog")
+        }
+    }
+}
+
+fn is_dialog_layer(layer: Option<&'static str>, role: &str, node: &CfOwned) -> bool {
+    matches!(layer, Some("sheet" | "dialog"))
+        || matches!(role, "AXSheet" | "AXDialog")
+        || matches!(
+            unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref(),
+            Some(
+                "AXDialog" | "AXSystemDialog" | "AXApplicationDialog" | "AXApplicationAlertDialog"
+            )
+        )
+}
+
+/// Bounded walk (`<= 48` nodes) of a dialog/sheet's title and `AXStaticText`
+/// content (skipping secure fields) so buttons like `"OK"` inside destructive
+/// or payment modals inherit consequential risk.
+pub(crate) fn collect_dialog_text(dialog: &CfOwned) -> String {
+    let mut parts = Vec::new();
+    if let Some(title) = unsafe {
+        ax_string(dialog.as_ptr(), "AXTitle")
+            .or_else(|| ax_string(dialog.as_ptr(), "AXDescription"))
+    } {
+        let t = title.trim();
+        if !t.is_empty() {
+            parts.push(t.to_owned());
+        }
+    }
+    if let Some(start) = unsafe { CfOwned::from_retain(dialog.as_ptr()) } {
+        let mut stack = vec![(start, 0usize)];
+        let mut seen = 0usize;
+        while let Some((cur, depth)) = stack.pop() {
+            if seen >= 48 || parts.iter().map(String::len).sum::<usize>() >= 240 {
+                break;
+            }
+            seen += 1;
+            if depth > 0 {
+                if !prepare_ax(cur.as_ptr()) {
+                    continue;
+                }
+                let role = unsafe { ax_string(cur.as_ptr(), "AXRole") }.unwrap_or_default();
+                if role == "AXSecureTextField"
+                    || unsafe { ax_string(cur.as_ptr(), "AXSubrole") }.as_deref()
+                        == Some("AXSecureTextField")
+                {
+                    continue;
+                }
+                if role == "AXStaticText" {
+                    if let Some(v) = unsafe {
+                        ax_string(cur.as_ptr(), "AXValue")
+                            .or_else(|| ax_string(cur.as_ptr(), "AXTitle"))
+                    } {
+                        let clean = v.split_whitespace().collect::<Vec<_>>().join(" ");
+                        if !clean.is_empty() && !parts.contains(&clean) {
+                            parts.push(clean);
+                        }
+                    }
+                }
+            }
+            if depth >= 6 {
+                continue;
+            }
+            let Ok(children) = (unsafe { ax_attr_result(cur.as_ptr(), "AXChildren") }) else {
+                continue;
+            };
+            if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+                continue;
+            }
+            let count = unsafe { CFArrayGetCount(children.as_ptr()) }.min(16);
+            for i in (0..count).rev() {
+                let ptr = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), i) };
+                if let Some(child) = unsafe { CfOwned::from_retain(ptr) } {
+                    stack.push((child, depth + 1));
+                }
+            }
+        }
+    }
+    parts.join(" ").chars().take(240).collect()
+}
+
+#[derive(Clone, Default)]
+struct WalkContext {
+    in_web: bool,
+    layer: Option<&'static str>,
+    dialog_risk: bool,
+    ancestor_name: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +285,9 @@ fn descendant_label(node: &CfOwned) -> Option<String> {
 }
 
 fn should_prioritize(node: &CfOwned, role: &str, inside_web: bool) -> bool {
+    if detect_layer(node, role).is_some() {
+        return true;
+    }
     if !inside_web {
         return matches!(
             role,
@@ -225,9 +341,9 @@ pub(super) fn walk_with_budget(
     let mut emitted = 0usize;
     let mut visited = 0usize;
     let mut queue = VecDeque::new();
-    queue.push_back((root, String::from("0"), 0usize, false));
+    queue.push_back((root, String::from("0"), 0usize, WalkContext::default()));
 
-    while let Some((node, path, depth, in_web)) = queue.pop_front() {
+    while let Some((node, path, depth, ctx)) = queue.pop_front() {
         if visited >= budget.max_nodes
             || emitted >= budget.max_elements
             || started.elapsed() >= budget.limit
@@ -246,7 +362,28 @@ pub(super) fn walk_with_budget(
         if role.is_empty() {
             complete = false;
         }
-        let inside_web = in_web || role == "AXWebArea";
+        let own_layer = if depth > 0 {
+            detect_layer(&node, &role)
+        } else {
+            None
+        };
+        let active_layer = own_layer.or(ctx.layer);
+        let dialog_risk = ctx.dialog_risk
+            || (depth > 0
+                && is_dialog_layer(own_layer, &role, &node)
+                && crate::semantic::dialog_text_is_consequential(&collect_dialog_text(&node)));
+        let inside_web = ctx.in_web || role == "AXWebArea";
+        let next_ancestor = if matches!(role.as_str(), "AXWindow" | "AXWebArea" | "AXScrollArea") {
+            ctx.ancestor_name.clone()
+        } else {
+            unsafe {
+                ax_string(node.as_ptr(), "AXTitle")
+                    .or_else(|| ax_string(node.as_ptr(), "AXDescription"))
+            }
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|s| !s.is_empty() && s.chars().count() <= 64)
+            .or_else(|| ctx.ancestor_name.clone())
+        };
         if role == "AXSecureTextField"
             || (role == "AXTextField"
                 && unsafe { ax_string(node.as_ptr(), "AXSubrole") }.as_deref()
@@ -265,7 +402,7 @@ pub(super) fn walk_with_budget(
             if let Some(bounds) = unsafe { ax_bounds(node.as_ptr()) } {
                 let sizable =
                     !budget.prioritize_web || (bounds.width >= 4.0 && bounds.height >= 4.0);
-                if sizable && bounds.intersects(window.bounds) {
+                if sizable && (active_layer.is_some() || bounds.intersects(window.bounds)) {
                     let title = unsafe { ax_string(node.as_ptr(), "AXTitle") };
                     if crate::control_kind(&role).is_some()
                         && title.as_ref().is_none_or(|s| s.chars().count() > 120)
@@ -306,6 +443,11 @@ pub(super) fn walk_with_budget(
                                     .flatten()
                                     .filter(|id| !id.trim().is_empty())
                             })
+                            .or_else(|| {
+                                (budget.prioritize_web && !is_field)
+                                    .then(|| ctx.ancestor_name.clone())
+                                    .flatten()
+                            })
                             .or_else(|| ax_string(node.as_ptr(), "AXRoleDescription"))
                     }
                     .unwrap_or_else(|| role.trim_start_matches("AX").to_owned());
@@ -315,9 +457,23 @@ pub(super) fn walk_with_budget(
                         && (label.is_empty() || label.eq_ignore_ascii_case("link"));
                     if !skip_empty_link {
                         let native = unsafe { CFHash(node.as_ptr()) };
-                        let id =
+                        let base_id =
                             element_id(window, &path, &role, &label, identifier.as_deref(), native);
-                        let enabled = element_enabled(&node, &role);
+                        let id = if let (Some(layer), Some(hex)) = (
+                            active_layer.filter(|_| budget.prioritize_web),
+                            base_id.strip_prefix("ax:"),
+                        ) {
+                            format!("ax:{layer}_{hex}")
+                        } else {
+                            base_id
+                        };
+                        let blocked_by_dialog = dialog_risk
+                            && matches!(
+                                role.as_str(),
+                                "AXButton" | "AXMenuItem" | "AXToolbarButton" | "AXLink"
+                            )
+                            && !crate::semantic::backs_out_label(&label);
+                        let enabled = !blocked_by_dialog && element_enabled(&node, &role);
                         let value = if budget.prioritize_web
                             && matches!(
                                 role.as_str(),
@@ -358,9 +514,11 @@ pub(super) fn walk_with_budget(
             }
         }
 
-        // Skip recursing into leaf interactive controls in rich web walks so links
-        // with nested static text or icons don't burn node budget redundantly.
-        if budget.prioritize_web && matches!(role.as_str(), "AXLink" | "AXButton" | "AXStaticText")
+        // Skip recursing into leaf web links/text in rich web walks so anchors
+        // with nested static text don't burn node budget redundantly; keep native
+        // AXButton recursion active because SwiftUI/AppKit attaches AXPopover
+        // children directly under the anchor AXButton.
+        if budget.prioritize_web && inside_web && matches!(role.as_str(), "AXLink" | "AXStaticText")
         {
             continue;
         }
@@ -395,17 +553,31 @@ pub(super) fn walk_with_budget(
                 continue;
             };
             let next_path = format!("{path}.{c}");
+            let child_ctx = WalkContext {
+                in_web: inside_web,
+                layer: active_layer,
+                dialog_risk,
+                ancestor_name: next_ancestor.clone(),
+            };
             if budget.prioritize_web {
                 let child_role = unsafe { ax_string(owned.as_ptr(), "AXRole") }.unwrap_or_default();
                 if should_skip_for_web(&owned, &child_role, inside_web) {
                     continue;
                 }
                 if should_prioritize(&owned, &child_role, inside_web) {
-                    queue.push_front((owned, next_path, depth + 1, inside_web));
+                    queue.push_front((owned, next_path, depth + 1, child_ctx));
                     continue;
                 }
+            } else if detect_layer(
+                &owned,
+                &unsafe { ax_string(owned.as_ptr(), "AXRole") }.unwrap_or_default(),
+            )
+            .is_some()
+            {
+                queue.push_front((owned, next_path, depth + 1, child_ctx));
+                continue;
             }
-            queue.push_back((owned, next_path, depth + 1, inside_web));
+            queue.push_back((owned, next_path, depth + 1, child_ctx));
         }
     }
     WalkReport {
@@ -493,4 +665,110 @@ pub(super) fn focused_element_hash(pid: u32) -> Option<usize> {
         return None;
     }
     Some(unsafe { CFHash(focused.as_ptr()) })
+}
+
+/// Fast (`< 2 ms`, bounded 48-node) structural fingerprint of `root` so
+/// post-action settle and `press_element` detect React/SPA DOM updates,
+/// newly opened sheets/menus, and inline expansions even when `AXTitle` and
+/// `AXURL` remain unchanged.
+pub(crate) fn quick_tree_fingerprint(root: &CfOwned) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    let Some(start) = (unsafe { CfOwned::from_retain(root.as_ptr()) }) else {
+        return 0;
+    };
+    let started = Instant::now();
+    let mut queue = VecDeque::from([(start, 0usize)]);
+    let mut visited = 0usize;
+    while let Some((node, depth)) = queue.pop_front() {
+        if visited >= 48 || started.elapsed() > Duration::from_millis(12) {
+            break;
+        }
+        visited += 1;
+        if !prepare_ax(node.as_ptr()) {
+            continue;
+        }
+        let role = unsafe { ax_string(node.as_ptr(), "AXRole") }.unwrap_or_default();
+        if role == "AXSecureTextField" {
+            continue;
+        }
+        let title = unsafe { ax_string(node.as_ptr(), "AXTitle") }.unwrap_or_default();
+        role.hash(&mut hasher);
+        title.hash(&mut hasher);
+        if role == "AXStaticText" {
+            let val = unsafe { ax_string(node.as_ptr(), "AXValue") }.unwrap_or_default();
+            val.hash(&mut hasher);
+        }
+        if depth >= 6 {
+            continue;
+        }
+        let Ok(children) = (unsafe { ax_attr_result(node.as_ptr(), "AXChildren") }) else {
+            continue;
+        };
+        if unsafe { CFGetTypeID(children.as_ptr()) != CFArrayGetTypeID() } {
+            continue;
+        }
+        let count = unsafe { CFArrayGetCount(children.as_ptr()) };
+        count.hash(&mut hasher);
+        for i in 0..count.min(12) {
+            let ptr = unsafe { CFArrayGetValueAtIndex(children.as_ptr(), i) };
+            if let Some(child) = unsafe { CfOwned::from_retain(ptr) } {
+                queue.push_back((child, depth + 1));
+            }
+        }
+    }
+    hasher.finish()
+}
+
+/// Inspect up to 3 Accessibility elements at `(x, y)` (screen coordinates)
+/// inside `pid` for read-only region zoom grounding (`button "Apply" < toolbar < group`).
+/// Never reads `AXValue` or secure fields.
+pub(crate) fn point_ax_chain(pid: u32, x: f64, y: f64) -> Option<String> {
+    let raw_pid = i32::try_from(pid).ok()?;
+    let app = unsafe { CfOwned::from_create(super::AXUIElementCreateApplication(raw_pid)) }?;
+    if !prepare_ax(app.as_ptr()) {
+        return None;
+    }
+    let mut raw: *const c_void = std::ptr::null();
+    if unsafe { AXUIElementCopyElementAtPosition(app.as_ptr(), x as f32, y as f32, &raw mut raw) }
+        != AX_ERROR_SUCCESS
+    {
+        return None;
+    }
+    let mut cur = unsafe { CfOwned::from_create(raw) }?;
+    let mut chain = Vec::new();
+    for _ in 0..3 {
+        if !prepare_ax(cur.as_ptr()) {
+            break;
+        }
+        let role = unsafe { ax_string(cur.as_ptr(), "AXRole") }.unwrap_or_default();
+        if role.is_empty() || role == "AXApplication" {
+            break;
+        }
+        if role == "AXSecureTextField"
+            || unsafe { ax_string(cur.as_ptr(), "AXSubrole") }.as_deref()
+                == Some("AXSecureTextField")
+        {
+            return None;
+        }
+        let name = unsafe {
+            ax_string(cur.as_ptr(), "AXTitle")
+                .or_else(|| ax_string(cur.as_ptr(), "AXDescription"))
+                .or_else(|| ax_string(cur.as_ptr(), "AXHelp"))
+        }
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty() && !crate::privacy::sensitive(s))
+        .map(|s| s.chars().take(48).collect::<String>());
+        let clean_role = role.trim_start_matches("AX");
+        chain.push(match name {
+            Some(n) => format!("{clean_role} {n:?}"),
+            None => clean_role.to_owned(),
+        });
+        let Some(parent) = (unsafe { ax_attr(cur.as_ptr(), "AXParent") }) else {
+            break;
+        };
+        cur = parent;
+    }
+    (!chain.is_empty()).then(|| chain.join(" < "))
 }

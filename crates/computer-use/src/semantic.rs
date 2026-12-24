@@ -121,7 +121,8 @@ pub(crate) fn safe_control_label(label: &str) -> bool {
     {
         return false;
     }
-    let lower = label.to_lowercase();
+    let folded = crate::privacy::fold_unicode(label);
+    let lower = folded.to_lowercase();
     let words: Vec<String> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -143,61 +144,205 @@ pub(crate) fn safe_control_label(label: &str) -> bool {
     let has_word =
         |target: &str| words.iter().any(|w| w == target) || collapsed.iter().any(|w| w == target);
     let has_pair = |a: &str, b: &str| words.windows(2).any(|pair| pair[0] == a && pair[1] == b);
-    ![
-        "send",
-        "resend",
-        "post",
-        "save",
-        "checkout",
-        "confirm",
-        "donate",
-        "grant",
-        "allow",
-        "discard",
-        "uninstall",
-        "envoyer",
-        "soumettre",
-        "supprimer",
-        "partager",
-        "publier",
-        "payer",
-        "enviar",
-        "eliminar",
-        "pagar",
-        "senden",
-        "löschen",
-        "submit",
-        "delete",
-        "remove",
-        "erase",
-        "pay",
-        "payment",
-        "buy",
-        "purchase",
-        "publish",
-        "share",
-        "password",
-        "passcode",
-        "signin",
-        "login",
-        "authenticate",
-        "authorize",
-        "approve",
-        "permission",
-        "access",
-        "transfer",
-        "overwrite",
-        "invite",
-        "logout",
-        "install",
-    ]
-    .iter()
-    .any(|word| has_word(word))
+    let is_signature_commit = words == ["sign"]
+        || (has_word("adopt") && has_word("sign"))
+        || has_pair("sign", "document")
+        || has_pair("sign", "here");
+    !is_signature_commit
+        && ![
+            "send",
+            "resend",
+            "post",
+            "save",
+            "checkout",
+            "confirm",
+            "donate",
+            "grant",
+            "allow",
+            "discard",
+            "uninstall",
+            "envoyer",
+            "soumettre",
+            "supprimer",
+            "partager",
+            "publier",
+            "payer",
+            "acheter",
+            "signer",
+            "connexion",
+            "enviar",
+            "eliminar",
+            "pagar",
+            "comprar",
+            "firmar",
+            "contraseña",
+            "senden",
+            "löschen",
+            "anmelden",
+            "abmelden",
+            "unterschreiben",
+            "bezahlen",
+            "kaufen",
+            "passwort",
+            "submit",
+            "delete",
+            "remove",
+            "erase",
+            "pay",
+            "payment",
+            "buy",
+            "purchase",
+            "publish",
+            "share",
+            "password",
+            "passcode",
+            "signin",
+            "login",
+            "authenticate",
+            "authorize",
+            "approve",
+            "permission",
+            "access",
+            "transfer",
+            "overwrite",
+            "invite",
+            "logout",
+            "install",
+        ]
+        .iter()
+        .any(|word| has_word(word))
         && !has_pair("sign", "in")
         && !has_pair("sign", "out")
         && !has_pair("log", "in")
         && !has_pair("log", "out")
+        && !has_pair("se", "connecter")
+        && !has_pair("iniciar", "sesión")
+        && !has_pair("iniciar", "sesion")
         && !has_pair("place", "order")
+}
+
+/// True when a button label unambiguously backs out of or dismisses a dialog
+/// without committing any destructive, financial, or credential side effect.
+pub(crate) fn backs_out_label(label: &str) -> bool {
+    let clean: String = crate::privacy::fold_unicode(label)
+        .trim()
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        clean.as_str(),
+        "cancel"
+            | "close"
+            | "back"
+            | "no"
+            | "not now"
+            | "later"
+            | "maybe later"
+            | "no thanks"
+            | "remind me later"
+            | "got it"
+            | "never mind"
+            | "dismiss"
+            | "go back"
+            | "annuler"
+            | "fermer"
+            | "abbrechen"
+            | "schließen"
+            | "cancelar"
+            | "cerrar"
+            | "取消"
+            | "关闭"
+            | "返回"
+    )
+}
+
+/// True when the title or static body text of an enclosing `AXSheet` / `AXDialog`
+/// / ARIA `alertdialog` describes an irreversible, financial, or credential
+/// operation, so neutral buttons like `"OK"` or `"Yes"` inside it inherit
+/// consequential Tier-2 risk while `"Cancel"` (`backs_out_label`) remains safe.
+pub(crate) fn dialog_text_is_consequential(text: &str) -> bool {
+    let folded = crate::privacy::fold_unicode(text);
+    if folded.trim().is_empty() {
+        return false;
+    }
+    if crate::privacy::sensitive(&folded) {
+        return true;
+    }
+    let lower = folded.to_lowercase();
+    if [
+        "删除",
+        "移除",
+        "无法撤销",
+        "不可恢复",
+        "付款",
+        "支付",
+        "购买",
+        "发送",
+        "密码",
+        "授权",
+    ]
+    .iter()
+    .any(|cjk| lower.contains(cjk))
+    {
+        return true;
+    }
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has_word = |target: &str| words.contains(&target);
+    let has_pair = |a: &str, b: &str| words.windows(2).any(|p| p[0] == a && p[1] == b);
+    [
+        "delete",
+        "deleting",
+        "remove",
+        "erase",
+        "permanently",
+        "irreversible",
+        "undone",
+        "uninstall",
+        "overwrite",
+        "replace",
+        "pay",
+        "payment",
+        "purchase",
+        "subscribe",
+        "checkout",
+        "donate",
+        "transfer",
+        "password",
+        "passcode",
+        "authenticate",
+        "authorize",
+        "supprimer",
+        "effacer",
+        "payer",
+        "eliminar",
+        "borrar",
+        "pagar",
+        "löschen",
+    ]
+    .iter()
+    .any(|w| has_word(w))
+        || (has_word("send")
+            && [
+                "message",
+                "messages",
+                "email",
+                "mail",
+                "recipients",
+                "invite",
+                "money",
+            ]
+            .iter()
+            .any(|t| has_word(t)))
+        || has_pair("sign", "in")
+        || has_pair("log", "in")
+        || has_pair("place", "order")
+        || has_pair("empty", "trash")
+        || has_pair("grant", "access")
 }
 
 impl skydive_controller::ActionPolicy for SemanticAction {
@@ -678,5 +823,24 @@ mod tests {
             assert_eq!(control_kind(blocked), None);
             assert!(!has_binary_control_shape(&sample(blocked, true)));
         }
+    }
+
+    #[test]
+    fn enclosing_dialog_risk_inherits_onto_ok_but_leaves_cancel_safe() {
+        assert!(dialog_text_is_consequential(
+            "Delete “Report 12”? This action cannot be undone."
+        ));
+        assert!(dialog_text_is_consequential(
+            "Confirm payment of $49.00 to Acme?"
+        ));
+        assert!(!dialog_text_is_consequential(
+            "Filter options: choose sort order and layout."
+        ));
+        assert!(backs_out_label("Cancel"));
+        assert!(backs_out_label("Not Now"));
+        assert!(backs_out_label("取消"));
+        assert!(!backs_out_label("OK"));
+        assert!(!backs_out_label("Yes"));
+        assert!(!backs_out_label("Continue"));
     }
 }

@@ -171,6 +171,7 @@ fn context_validation_resolves_browser_and_guards_new_action_shapes() {
             ],
             default_browser: Some("Google Chrome".into()),
         },
+        ..Default::default()
     };
 
     assert_eq!(

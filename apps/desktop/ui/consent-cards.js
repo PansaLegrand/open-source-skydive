@@ -155,6 +155,9 @@ export function bindConsentCards(
         $("heading").textContent = result.verified ? "Action verified" : "Task paused";
         $("body").textContent = result.text;
         if (!result.text) $("details").textContent = "Native result verified. Model reply unavailable.";
+        if (result.verified && result.text && $("spoken-reply").checked && !state.smokeMode) {
+          void speaker.speak(id, result.text, false, navigator.language);
+        }
         status("");
         if (spoken && (appName || search || blank)) state.yieldedByAssist = true;
         shouldSettle = true;
@@ -865,7 +868,7 @@ export function bindConsentCards(
           return applyLaunch(id, { appName: plan.app });
         if (plan.kind === "open_for_task" && reply.automatic === "handoff" &&
             !reply.launch_review && originalTask && originalTask === (state.voiceDraft || $("request").value.trim()) &&
-            ((!state.hiddenComposer && !document.hidden) || state.yieldedByAssist) && !state.session.private)
+            ((!state.hiddenComposer && (!document.hidden || !!state.voiceDraft)) || state.yieldedByAssist) && !state.session.private)
           return applyLaunch(id, { appName: plan.app, reviewedTask: originalTask });
         if (
           plan.kind === "open_for_task" &&

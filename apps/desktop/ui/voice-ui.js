@@ -1,6 +1,6 @@
-import { localSpeaker } from "./speech-output.js";
 import { windowTitle } from "./sources-panel.js";
 import { createContinuousVoice } from "./voice-continuous.js";
+export { bindSpeaker } from "./voice-speaker.js";
 
 export function currentSpeechCard(snapshot) {
   const card = snapshot?.speech_card;
@@ -96,30 +96,6 @@ function validSpeechReply(reply, target) {
     mark.label === plan.label &&
     mark.instruction === plan.instruction
   );
-}
-
-export function bindSpeaker({ $, invoke, resize }) {
-  const speaker = localSpeaker(
-    window.speechSynthesis,
-    window.SpeechSynthesisUtterance,
-    (turn, enable) => invoke("monitor_reply", { turn, enable }),
-    (text) => {
-      $("speaking").textContent = text;
-      $("speaking").hidden = !text;
-      resize();
-    },
-  );
-  $("spoken-reply").onchange = () => {
-    $("barge-in").disabled = !$("spoken-reply").checked;
-    if ($("barge-in").disabled) {
-      $("barge-in").checked = false;
-      speaker.cancel();
-    }
-  };
-  $("barge-in").onchange = () => speaker.cancel();
-  window.addEventListener("pagehide", () => speaker.cancel());
-
-  return speaker;
 }
 
 export function bindVoiceUI(
@@ -410,7 +386,7 @@ export function bindVoiceUI(
       return false;
     const { turn, text, route } = card;
     const backgroundOk = continuous.allowsBackground();
-    const liveFinal = newFinal && turn > lastPresented && ((!state.hiddenComposer && !document.hidden) || backgroundOk);
+    const liveFinal = newFinal && turn > lastPresented && (!state.hiddenComposer || backgroundOk);
     lastPresented = Math.max(lastPresented, turn);
     lastVoiceOnset = lastVoiceFinal = turn;
     cleanReview();
@@ -546,7 +522,7 @@ export function bindVoiceUI(
         revision !== state.speechRevision ||
         (!continuous.allowsBackground() && state.hiddenComposer) ||
         hasLocalDraft() ||
-        ((sharing || automatic) && !continuous.allowsBackground() && document.hidden) ||
+        ((sharing || automatic) && !continuous.allowsBackground() && state.hiddenComposer) ||
         (automatic && (reviewFirst() || !matchesPlanner(automatic, fresh))) ||
         (sharing?.kind === "continue" && !approvedVoiceWindow(fresh)) ||
         current?.turn !== turn ||
@@ -632,7 +608,7 @@ export function bindVoiceUI(
     const { phase, turn, text } = payload;
     if (phase === "resolved" && turn <= lastPresented) return;
     const visible =
-      (!state.hiddenComposer && !state.openingComposer && !document.hidden) ||
+      (!state.hiddenComposer && !state.openingComposer) ||
       continuous.allowsBackground();
     const incoming = ["onset", "partial", "transcribing", "final"].includes(phase);
     if (phase !== "partial" || turn !== state.session.turn_id) clearInterim();
@@ -730,8 +706,7 @@ export function bindVoiceUI(
       state.assisting ||
       hasLocalDraft() ||
       state.documentReview ||
-      state.hiddenComposer ||
-      document.hidden
+      state.hiddenComposer
     )
       return;
     state.switchingToVoice = true;
@@ -747,7 +722,6 @@ export function bindVoiceUI(
         revision !== state.speechRevision ||
         hasLocalDraft() ||
         state.hiddenComposer ||
-        document.hidden ||
         state.planning ||
         state.issuing ||
         state.busy ||
@@ -832,7 +806,6 @@ export function bindVoiceUI(
     if (
       !muting &&
       (state.hiddenComposer ||
-        document.hidden ||
         current.private ||
         current.turn_id !== displayed.turn_id ||
         (!reviewFirst() && !matchesPlanner(displayed, current) && current.planner_connected))
@@ -911,7 +884,7 @@ export function bindVoiceUI(
   }
 
   function requestVoice({ payload }) {
-    if (payload !== state.session.turn_id || state.hiddenComposer || document.hidden || hasVoice()) return;
+    if (payload !== state.session.turn_id || state.hiddenComposer || hasVoice()) return;
     if (!$("config").hidden && !$("base").value && !$("model").value && !$("key").value && !$("clear-key").checked) {
       $("config").hidden = true;
       $("credentials").reset();

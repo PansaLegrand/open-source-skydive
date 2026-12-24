@@ -80,6 +80,11 @@ export function toolRuntime(ask, registrations = capabilities.tools) {
     const results = messages.filter((m) => m.role === "toolResult");
     if (results.some((r) => r.isError || !r.details || r.toolCallId !== r.details.id))
       throw Error("Unsettled operation");
+    let consecutiveFailures = 0;
+    for (let i = results.length - 1; i >= 0 && results[i].details.failed === true; i--) {
+      consecutiveFailures++;
+    }
+    if (consecutiveFailures >= 3) throw Error("Task halted after 3 consecutive failed steps");
     const reply = await ask({ op: "model", results: results.map((r) => r.details) });
     const output = createAssistantMessageEventStream();
     let content, stopReason;

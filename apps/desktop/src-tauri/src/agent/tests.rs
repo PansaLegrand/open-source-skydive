@@ -434,6 +434,7 @@ fn live_sales_launch() {
             apps: vec!["Safari".into(), "Pages".into()],
             default_browser: Some("Safari".into()),
         },
+        ..Default::default()
     };
     let first = rt
         .block_on(plan(&cfg, request, &[], &ctx, None, None, |_| {}))
@@ -783,6 +784,7 @@ fn live_intent() {
             apps: vec!["Safari".into(), "Pages".into(), "Google Chrome".into()],
             default_browser: Some("Safari".into()),
         },
+        ..Default::default()
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

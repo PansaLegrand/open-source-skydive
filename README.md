@@ -30,23 +30,23 @@ The [five stages after the core](ROADMAP.md#five-stages-after-the-core) start wi
 | Component | Estimate | Maturity | What works or remains open |
 |---|---:|---|---|
 | LLM integration and intent | 80% | 🟢 Strong | Typed proposals, multilingual requests and corrections |
-| Safety and permissions | 80% | 🟢 Strong | Single-use permits, cancellation and result checks for supported actions |
-| Benchmark infrastructure | 80% | 🟢 Strong | Versioned reports, regression checks and opt-in model tests |
+| Safety and permissions | 85% | 🟢 Strong | Single-use permits, 130-case false-positive/multilingual/Unicode gate corpus, enclosing-dialog `AXStaticText` risk inheritance (`Cancel`-safe), shell-injection firewall in `TypeText`, and `ADOPT_NEVER` security/vault denylist |
+| Benchmark infrastructure | 85% | 🟢 Strong | Versioned reports, `O1`–`O12` agent suites, live signed-app `check:chrome-ax:mac` & `check:transient-ax:mac`, and `bench:freefall-audio` pause/noise WAV suite |
 | Document processing | 70% | 🟢 Functional | Create Word files and edit saved Word and PowerPoint copies |
 | Desktop interface | 65% | 🟡 Functional | Compact request field, review and Stop. First-use testing remains open |
-| Speech recognition | 70% | 🟢 Functional | Modular `AsrBackend` with SHA-256-pinned Whisper tiers (`Base`–`Large v3 Turbo`) and `English`/`Auto`/pinned locales; real room acoustics open |
-| Desktop observation | 60% | 🟡 Partial | Selected windows, verified child sheets/menus/panels and local excerpts |
-| Visual understanding | 60% | 🟡 Partial | Bounded 1280 px marked frames and 16×16 target-crop luma checks |
+| Speech recognition | 75% | 🟢 Functional | Metal-accelerated Whisper (`Base`–`Large v3 Turbo`) with `Auto` default language, multi-segment joining, Apple on-device speech fallback, and Hold-to-Talk 0 ms key-release flush; real room acoustics open |
+| Desktop observation | 65% | 🟡 Functional | Selected windows, Group-0 z-order priority + `(in open dialog\|sheet\|popover\|menu)` tagging, `AXHelp`/ancestor-name fallback, and local excerpts |
+| Visual understanding | 65% | 🟡 Functional | Bounded 1280 px marked frames, active 4× Retina `zoom_region` crops with 3-level point-AX hit chains, and 16×16 target-crop luma checks |
 | Interruption and takeover | 50% | 🟡 Partial | Stale work is rejected in replays. Hardware timing remains open |
-| Agent planning | 65% | 🟡 Functional | Unified `runDesktopTurn` Pi ReAct loop across workspace tools, attached-window primitives, cross-resource corrections and late `Stop` |
-| Recovery and replanning | 55% | 🟡 Partial | Pre-dispatch modal/missing-control recovery (`advance_recoverable`), recoverable tool diagnostics, 4-step walkthroughs and write-ahead file receipts |
+| Agent planning | 70% | 🟢 Functional | Unified `runDesktopTurn` Pi ReAct loop across workspace tools, attached-window primitives, active Retina `zoom_region`, cross-resource corrections and late `Stop` |
+| Recovery and replanning | 65% | 🟡 Functional | Value-invariant `±2 pt` target verification, structural AX-tree quiescence settle, mid-inference modal/layer `replan_watch`, 3-strike consecutive failure circuit breaker, single malformed-tool-call retry, and write-ahead file receipts |
 | Browser navigation | 40% | 🟠 Early | Normal-profile Mac Chrome search and cold-launch navigation (`open_app` → attached-window steps); physical qualification open |
 | Cross-platform parity | 60% | 🟡 Partial | Shared core + Windows UIA (`Hyperlink`/`InvokePattern` + windowless web/omnibox `Edit`/`ComboBox` discovery without Win32 `EDIT` buffer exposure), `SendInput` (`PressKey`/`TypeText`/`Click`/`RightClick`/`Drag`), Explorer, PrintWindow, Word & Notepad drivers built; Windows device testing open |
-| Desktop manipulation | 60% | 🟡 Partial | Resize, tabs, scroll, buttons/links/menus, focused field edits, shortcuts, Unicode typing, click/right-click/drag, 1–32-file moves, arbitrary-app document/note workflows (including same-PID spawned windows) and Mac Pages/TextEdit dev checks; physical qualification open |
+| Desktop manipulation | 65% | 🟡 Functional | Resize, tabs, scroll, buttons/links/menus, AX-first + `kCGSessionEventTap` Unicode typing (`Backspace`/`Delete`, dialog/sheet scopes, dirty-title tolerance), macOS Background Actuation Mode (`AX` + `CGEventPostToPid`), pipelined `batch` steps, 1–32-file moves, and arbitrary-app document/note workflows; physical qualification open |
 | Continuous voice and vision | 25% | 🔴 Experimental | Local SCStream/WGC change signals and Gemini Live guide; moving-target trials open |
 | Conversation and task memory | 30% | 🟠 Early | Session turns, verified draft continuation, numbered choices and OS vault receipts |
 | Distribution | 20% | 🔴 Early | Gated release scripts, OS credential store and offline worker; signing and clean-machine trials open |
-| Spoken dialogue | 25% | 🔴 Experimental | Opt-in local spoken replies and mic-onset cutoff in preview; `<150 ms` barge-in timing open |
+| Spoken dialogue | 35% | 🟠 Early | Native macOS `AVSpeechSynthesizer` TTS + WebSpeech fallback, hardware VAD barge-in cutoff, and Hold-to-Talk (`⌘⇧Space`); `<150 ms` barge-in timing open |
 | Official OSWorld evaluation | 0% | ⚪ Pending | No official run or score yet |
 
 ## Why Open Source Skydive?
