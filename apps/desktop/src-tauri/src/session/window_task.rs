@@ -37,6 +37,7 @@ pub(crate) struct Task {
     last_miss: Option<String>,
     terminal: bool,
     background: bool,
+    tracker: decide::ObservationTracker,
     pub(super) paused: Option<pi::Paused>,
 }
 
@@ -77,6 +78,7 @@ impl Task {
             last_miss: None,
             terminal: false,
             background: false,
+            tracker: Default::default(),
             paused: None,
         })
     }
@@ -244,7 +246,19 @@ impl Task {
             .as_deref()
             .map(|m| format!("\nPrior attempt notice: {m}"))
             .unwrap_or_default();
-        format!("VERIFIED_STEPS{window_note} {}{earlier}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Act directly on any unhandled target control visible in the current view before scrolling, and decide what is still needed. Only report outcomes supported by receipts.{miss}",json!(results),self.goal,self.total_verified)
+        let obs_note = self
+            .tracker
+            .note()
+            .map(|n| format!("\n{n}"))
+            .unwrap_or_default();
+        format!("VERIFIED_STEPS{window_note} {}{earlier}{prior}\nOriginal request: {}\nCompleted steps: {}. {constraint} Act directly on any unhandled target control visible in the current view before scrolling, and decide what is still needed. Only report outcomes supported by receipts.{miss}{obs_note}",json!(results),self.goal,self.total_verified)
+    }
+    pub(super) fn seed_observation(&mut self, obs: &WindowObservation) {
+        self.tracker.seed(obs);
+    }
+    pub(super) fn observe_window(&mut self, obs: &WindowObservation) {
+        let last = self.verified.last().map(|(t, _)| t).cloned();
+        self.tracker.observe(obs, last.as_ref());
     }
     pub(super) fn push_verified(&mut self, tool: WindowTool, message: String) {
         self.total_verified += 1;

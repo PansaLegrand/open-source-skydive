@@ -15,6 +15,7 @@ pub enum Choice {
     Restore,
     Offline,
     Forget,
+    SetAppNote { app: String, note: String },
 }
 
 fn profile(cfg: Settings) -> Answer<Settings> {
@@ -78,12 +79,52 @@ fn claim(rt: &Runtime, expected: u64) -> Answer<u64> {
 
 #[tauri::command]
 pub async fn planner_profile(
+    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, Runtime>,
     expected: u64,
     choice: Choice,
 ) -> Answer<SessionStatus> {
     check_main(&window)?;
+    if let Choice::SetAppNote {
+        app: target_app,
+        note,
+    } = choice
+    {
+        let (turn, snapshot) = {
+            let mut s = lock_session(&state);
+            if !s.current(expected)
+                || s.voice.handsfree.is_some()
+                || s.execution.in_flight.is_some()
+                || s.execution.issuing
+            {
+                return Err(EXPIRED);
+            }
+            let turn = s.begin_turn()?;
+            s.app_notes.set(&target_app, &note)?;
+            (turn, s.app_notes.clone())
+        };
+        if !smoke_requested() {
+            let path = super::app_notes::storage_path()
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| {
+                    app.path()
+                        .app_local_data_dir()
+                        .ok()
+                        .map(|d| d.join("app-notes.json"))
+                });
+            if let Some(p) = path {
+                tauri::async_runtime::spawn_blocking(move || snapshot.save_to_path(&p))
+                    .await
+                    .map_err(|_| EXPIRED)??;
+            }
+        }
+        let s = lock_session(&state);
+        if !s.current(turn) {
+            return Err(EXPIRED);
+        }
+        return Ok(s.status());
+    }
     let turn = claim(&state, expected)?;
     let rt = Arc::clone(&state);
     if matches!(choice, Choice::Offline) {
@@ -107,7 +148,7 @@ pub async fn planner_profile(
             return Err(EXPIRED);
         }
         let next = match choice {
-            Choice::Offline => return Err(EXPIRED),
+            Choice::Offline | Choice::SetAppNote { .. } => return Err(EXPIRED),
             Choice::TestSave { settings } => {
                 let bytes = serde_json::to_vec(&settings).map_err(|_| BAD)?;
                 Slot::Planner.save(&bytes)?;

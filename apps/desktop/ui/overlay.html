@@ -39,15 +39,19 @@
       }
       .pill {
         position: absolute;
-        max-width: min(240px, calc(100vw - 20px));
+        max-width: min(248px, calc(100vw - 20px));
         overflow-wrap: anywhere;
         box-sizing: border-box;
-        padding: 6px 10px;
-        border-radius: 10px;
-        background: rgba(17, 37, 36, 0.94);
+        padding: 7px 11px;
+        border-radius: 11px;
+        background: rgba(15, 31, 31, 0.92);
+        -webkit-backdrop-filter: blur(10px);
+        backdrop-filter: blur(10px);
         color: #f8f7f1;
         border: 1.5px solid var(--ink, #ffe05c);
-        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+        box-shadow:
+          0 8px 22px rgba(0, 0, 0, 0.34),
+          0 0 0 1px rgba(0, 0, 0, 0.22);
       }
       .pill small {
         display: block;

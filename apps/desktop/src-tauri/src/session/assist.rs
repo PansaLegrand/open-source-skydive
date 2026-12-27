@@ -289,6 +289,11 @@ impl Host {
             if !(2..=5).contains(&total) || !steps.iter().all(crate::agent::is_batchable_substep) {
                 return Err(NO_MATCH);
             }
+            let before_modals = Desktop
+                .snapshot(Scope::from(&self.target.window), 0)
+                .ok()
+                .map(|o| decide::modal_signature(&o.elements))
+                .unwrap_or_default();
             let mut follow_up = self.follow_up.take();
             let mut receipts = Vec::with_capacity(total);
             for (idx, step) in steps.into_iter().enumerate() {
@@ -304,6 +309,41 @@ impl Host {
                             {
                                 self.target.window = obs.window.clone();
                             }
+                        }
+                        if !is_last
+                            && self.guard.valid(g)
+                            && matches!(
+                                step,
+                                WindowTool::Press { .. }
+                                    | WindowTool::ClickPoint { .. }
+                                    | WindowTool::RightClickPoint { .. }
+                                    | WindowTool::PressKey { .. }
+                                    | WindowTool::TypeText { submit: true, .. }
+                            )
+                            && Desktop
+                                .snapshot(Scope::from(&self.target.window), 0)
+                                .ok()
+                                .is_some_and(|o| {
+                                    decide::unexpected_modal_opened(&before_modals, &o.elements)
+                                })
+                        {
+                            receipts.push(receipt.clone());
+                            if let Some(task) = follow_up.take() {
+                                let mut s = lock_session(&self.rt);
+                                s.advance_verified(
+                                    self.token,
+                                    task,
+                                    step,
+                                    Decision::Verified,
+                                    &format!(
+                                        "{receipt} (paused remaining batch steps because an open dialog appeared)"
+                                    ),
+                                );
+                            }
+                            return Ok(format!(
+                                "{} · Open dialog appeared; re-checking updated window before remaining steps.",
+                                receipts.join(" · ")
+                            ));
                         }
                         if !is_last {
                             if let Some(ref mut task) = follow_up {

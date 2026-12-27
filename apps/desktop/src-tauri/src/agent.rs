@@ -33,6 +33,7 @@ pub use reasoning::{Evidence, Fact, Inspection};
 mod prompt;
 mod responses;
 pub(crate) mod source;
+mod stream_guard;
 mod tool_stream;
 mod validate;
 pub(crate) use validate::unique_element;
@@ -191,6 +192,7 @@ pub struct DesktopContext {
     pub request_date: Option<time::Date>,
     pub catalog: AppCatalog,
     pub foreground_app: Option<String>,
+    pub app_note: Option<(String, String)>,
     pub browser: Option<crate::native::browser::Page>,
 }
 

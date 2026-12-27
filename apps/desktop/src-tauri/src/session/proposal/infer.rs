@@ -223,10 +223,11 @@ pub(super) async fn run(
     } else {
         None
     };
-    if let Some(run) = &progress {
+    if let Some(run) = progress.as_mut() {
         let current = obs.as_ref().ok_or("No current target.")?;
         run.check_window(&current.window, &native::capabilities())?;
         run.check_takeover(native::physical_input_age_ms())?;
+        run.observe_window(current);
     }
     // A local scope decision, never an interpretation of free-form
     // wording. No image capture, Pi exchange, or outbound request
@@ -340,6 +341,15 @@ pub(super) async fn run(
         .unwrap_or_default()
     };
     context.request_date = request_date;
+    {
+        let active_app = obs
+            .as_ref()
+            .map(|o| o.window.app_name.as_str())
+            .or(context.foreground_app.as_deref());
+        if let Some(app_name) = active_app {
+            context.app_note = lock_session(&result_rt).app_notes.get_for_app(app_name);
+        }
+    }
     if !lock_session(&result_rt).current(id) {
         return Err("Request superseded.");
     }
@@ -754,9 +764,13 @@ pub(super) async fn run(
                     let s = lock_session(&result_rt);
                     (s.execution.goal.history(), s.background_mode)
                 };
-                window_task::Task::new(&input, w, request_date)?
+                let mut fresh = window_task::Task::new(&input, w, request_date)?
                     .with_prior(prior)
-                    .with_background(bg)
+                    .with_background(bg);
+                if let Some(o) = obs.as_ref() {
+                    fresh.seed_observation(o);
+                }
+                fresh
             }
         };
         run.paused = Some(paused.take().ok_or("Missing Pi follow-up.")?);

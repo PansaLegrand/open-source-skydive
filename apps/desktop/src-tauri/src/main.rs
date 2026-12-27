@@ -323,6 +323,10 @@ fn main() {
             if !smoke_requested() {
                 if let Ok(dir) = app.path().app_local_data_dir() {
                     skydive_local_asr::set_install_folder(dir.join("voice"));
+                    let notes_path = dir.join("app-notes.json");
+                    session::app_notes::init_storage_path(notes_path.clone());
+                    let loaded = session::app_notes::AppNotes::load_from_path(&notes_path);
+                    session::lock_session(&loop_runtime).app_notes = loaded;
                 }
             }
             symbol::install(app.handle(), loop_runtime.clone());

@@ -1,7 +1,7 @@
 //! One bounded tool stream per request. Fragments can produce a read-only
 //! preview, never a proposed action or a receipt. The final envelope wins
 //! only when it matches every accumulated function field.
-use super::{chat, Answer, Protocol};
+use super::{chat, stream_guard::StreamGuard, Answer, Protocol};
 use serde_json::{json, Value};
 const BAD: &str = "Incomplete or conflicting planner tool stream. No action was issued.";
 const LIMIT: usize = 1_048_576;
@@ -9,12 +9,15 @@ const LIMIT: usize = 1_048_576;
 struct Call {
     name: String,
     id: String,
-    args: String,
+    guard: StreamGuard,
     index: Option<u64>,
     item: Option<String>,
     closed: bool,
 }
 impl Call {
+    fn args(&self) -> &str {
+        self.guard.emitted()
+    }
     fn slot(&mut self, msg: &Value) -> Answer<()> {
         if let Some(i) = msg.get("output_index") {
             let i = i.as_u64().ok_or(BAD)?;
@@ -46,18 +49,30 @@ impl Call {
         Ok(())
     }
     fn append(&mut self, part: &str) -> Answer<()> {
-        if self.closed || self.args.len() + part.len() > 65536 {
+        self.append_guarded(part, None, None)
+    }
+    fn append_guarded(
+        &mut self,
+        part: &str,
+        offset: Option<usize>,
+        attempt: Option<u32>,
+    ) -> Answer<()> {
+        if self.closed {
             return Err(BAD);
         }
-        self.args.push_str(part);
+        self.guard.push_delta(part, offset, attempt)?;
+        self.guard.check_incremental_batch(&self.name)?;
         Ok(())
     }
     fn seal(&mut self, raw: &Value) -> Answer<()> {
+        if self.guard.has_pending_gaps() {
+            return Err(BAD);
+        }
         let raw = raw.as_str().ok_or(BAD)?;
-        if !self.args.is_empty() && self.args != raw {
+        if !self.args().is_empty() && self.args() != raw {
             let same_obj = matches!(
                 (
-                    serde_json::from_str::<Value>(&self.args),
+                    serde_json::from_str::<Value>(self.args()),
                     serde_json::from_str::<Value>(raw),
                 ),
                 (Ok(Value::Object(a)), Ok(Value::Object(b))) if a == b
@@ -66,7 +81,7 @@ impl Call {
                 return Err(BAD);
             }
         }
-        if self.args.is_empty() {
+        if self.args().is_empty() {
             self.append(raw)?;
         }
         self.closed = true;
@@ -127,9 +142,9 @@ impl Stream {
                         self.call.name.as_str(),
                         "answer" | "guide_element" | "guide_region" | "clarify"
                     )
-                    && self.call.args.trim_end().ends_with('}')
+                    && self.call.args().trim_end().ends_with('}')
                 {
-                    preview(&self.call.name, &self.call.args);
+                    preview(&self.call.name, self.call.args());
                     self.previewed = true;
                 }
             }
@@ -139,18 +154,24 @@ impl Stream {
     }
     fn event(&mut self, data: &str) -> Answer<Option<Value>> {
         if data == "[DONE]" {
-            if self.protocol != Protocol::Chat || !self.finished {
+            if self.protocol != Protocol::Chat
+                || !self.finished
+                || self.call.guard.has_pending_gaps()
+            {
                 return Err(BAD);
             }
             return Ok(Some(
                 json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[
-                    {"id":self.call.id,"type":"function","function":{"name":self.call.name,"arguments":self.call.args}}
+                    {"id":self.call.id,"type":"function","function":{"name":self.call.name,"arguments":self.call.args()}}
                 ]}}]}),
             ));
         }
         let msg: Value = serde_json::from_str(data).map_err(|_| BAD)?;
         if !msg["error"].is_null() {
             return Err(BAD);
+        }
+        if !self.call.guard.accept_frame(&msg, data)? {
+            return Ok(None);
         }
         match self.protocol {
             Protocol::Responses => self.responses(&msg),
@@ -186,13 +207,23 @@ impl Stream {
             let f = &call["function"];
             self.call.identity(&f["name"], &call["id"])?;
             if !f["arguments"].is_null() {
-                self.call.append(f["arguments"].as_str().ok_or(BAD)?)?;
+                let off = call
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok());
+                let att = msg
+                    .get("attempt")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok());
+                self.call
+                    .append_guarded(f["arguments"].as_str().ok_or(BAD)?, off, att)?;
             }
         }
         if !choice["finish_reason"].is_null() {
             if choice["finish_reason"] != "tool_calls"
                 || self.call.name.is_empty()
                 || self.call.id.is_empty()
+                || self.call.guard.has_pending_gaps()
             {
                 return Err(BAD);
             }
@@ -226,7 +257,16 @@ impl Stream {
             "response.output_text.delta" | "response.output_text.done" => {}
             "response.function_call_arguments.delta" => {
                 self.call.slot(msg)?;
-                self.call.append(msg["delta"].as_str().ok_or(BAD)?)?;
+                let off = msg
+                    .get("offset")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok());
+                let att = msg
+                    .get("attempt")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok());
+                self.call
+                    .append_guarded(msg["delta"].as_str().ok_or(BAD)?, off, att)?;
             }
             "response.function_call_arguments.done" => {
                 self.call.slot(msg)?;
@@ -400,6 +440,49 @@ mod tests {
             event(json!({"type": "response.content_part.added", "part": {"type": "refusal"}}));
         assert!(Stream::new(Protocol::Responses)
             .feed(refusal.as_bytes(), &mut |_, _| {})
+            .is_err());
+    }
+
+    #[test]
+    fn stream_guard_deduplicates_replayed_sse_deltas_and_aborts_smuggled_batch_steps_early() {
+        let args = r#"{"steps":[{"action":"focus_field","element_id":"ax:1"},{"action":"type_text","text":"Jev","submit":true}]}"#;
+        let call = json!({
+            "type": "function_call",
+            "id": "fc_b",
+            "call_id": "call_b",
+            "name": "batch",
+            "arguments": args,
+            "status": "completed"
+        });
+        let delta1 = json!({"type":"response.function_call_arguments.delta","sequence_number":2,"output_index":0,"item_id":"fc_b","delta":&args[..54]});
+        let delta2 = json!({"type":"response.function_call_arguments.delta","sequence_number":3,"output_index":0,"item_id":"fc_b","delta":&args[54..]});
+        let replayed_sse = [
+            json!({"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"type":"function_call","id":"fc_b","call_id":"call_b","name":"batch","arguments":""}}),
+            delta1.clone(),
+            delta1, // Exact duplicate SSE frame replayed by proxy
+            delta2,
+            json!({"type":"response.completed","sequence_number":4,"response":{"status":"completed","output":[call]}}),
+        ]
+        .into_iter()
+        .map(event)
+        .collect::<String>();
+        let mut stream = Stream::new(Protocol::Responses);
+        let done = stream
+            .feed(replayed_sse.as_bytes(), &mut |_, _| {})
+            .unwrap()
+            .unwrap();
+        assert_eq!(done["output"][0]["arguments"], args);
+
+        // Smuggled non-batchable step inside `batch` aborts mid-stream on the offending delta.
+        let smuggled = [
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_x","call_id":"call_x","name":"batch","arguments":""}}),
+            json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_x","delta":r#"{"steps":[{"action":"export_excel","filename":"bad.xlsx"},"#}),
+        ]
+        .into_iter()
+        .map(event)
+        .collect::<String>();
+        assert!(Stream::new(Protocol::Responses)
+            .feed(smuggled.as_bytes(), &mut |_, _| {})
             .is_err());
     }
 }

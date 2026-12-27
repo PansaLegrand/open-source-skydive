@@ -34,6 +34,7 @@ const state = {
     active_mark_count: 0,
     controller_state: "idle",
     pending_reconciliation_id: null,
+    app_notes: {},
     capabilities: {
       platform: "unknown",
       window_listing: false,
@@ -354,13 +355,25 @@ function renderStatus() {
   renderCapabilities();
   $("context").textContent = win ? "Using " + windowTitle(win) : "";
   const speechPlan = state.planning && !!state.voiceDraft;
-  $("context").hidden =
+  const hideContext =
     speechPlan ||
     !!state.speechReview ||
     !!state.documentReview ||
     !win ||
     !$("assist-panel").hidden ||
     state.livePhase !== "idle";
+  $("context").hidden = hideContext;
+  if ($("context-badge")) {
+    const notes = state.session.app_notes || {};
+    const hasAppNote =
+      !!win &&
+      Object.keys(notes).some((k) => k.toLowerCase() === String(win.app_name || "").toLowerCase());
+    const tags = [];
+    if (state.session.background_mode) tags.push("Background");
+    if (hasAppNote) tags.push("App note");
+    $("context-badge").textContent = tags.join(" · ");
+    $("context-badge").hidden = hideContext || tags.length === 0;
+  }
   $("sharing").hidden = true;
   $("sharing").textContent = "";
 

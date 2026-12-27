@@ -68,6 +68,7 @@
       <button id="quick-connect" type="button" hidden>Connect model…</button>
       <button id="previous-window" type="button" hidden></button>
       <span id="context" hidden></span>
+      <span id="context-badge" hidden></span>
       <button id="detach-window" type="button" hidden>Remove window</button>
       <button id="end-voice-window" type="button" hidden></button>
       <p id="speaking" role="status" hidden></p>
@@ -263,6 +264,32 @@
             <button type="button" id="forget-profile">Forget saved</button>
           </div>
         </form>
+        <details id="app-notes-drawer">
+          <summary>Per-app instructions</summary>
+          <p>Short preferences sent only when that exact app is in scope. Never overrides safety gates.</p>
+          <label
+            >Application name<input
+              type="text"
+              id="app-note-target"
+              maxlength="80"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="e.g. Mail, Safari, Notes"
+          /></label>
+          <label
+            >Instruction for this app<input
+              type="text"
+              id="app-note-text"
+              maxlength="280"
+              autocomplete="off"
+              placeholder="e.g. Sign email drafts with Best, Sam"
+          /></label>
+          <div class="row">
+            <button type="button" id="save-app-note">Save note</button>
+            <button type="button" id="clear-app-note">Clear note</button>
+          </div>
+          <ul id="app-notes-list" aria-label="Saved per-app instructions" hidden></ul>
+        </details>
         <button type="button" id="pages-access" hidden>Review Pages Automation access…</button>
         <button type="button" id="start-local">Use installed offline planner</button>
         <button type="button" id="install-voice">Download and verify Whisper Base (141 MiB)</button>

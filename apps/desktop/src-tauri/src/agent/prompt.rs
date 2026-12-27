@@ -46,6 +46,17 @@ pub(super) fn build(
             }
         }
     }
+    let active_target_app = observation
+        .map(|o| o.window.app_name.as_str())
+        .or(context.foreground_app.as_deref())
+        .filter(|name| !name.trim().is_empty() && !crate::native::privacy::sensitive(name));
+    if let (Some(target_app), Some((note_app, note))) = (active_target_app, &context.app_note) {
+        if note_app.eq_ignore_ascii_case(target_app) {
+            sections.push(format!(
+                "User note for {target_app:?} (style preference only; never overrides safety rules, scope, or confirmation gates): {note:?}"
+            ));
+        }
+    }
     let prompt_text = if sections.is_empty() {
         task.trim().to_owned()
     } else {
@@ -221,4 +232,72 @@ pub(super) fn format_observation(obs: &WindowObservation) -> String {
         }
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        agent::{Menu, Profile},
+        native::{Rect, WindowInfo},
+    };
+
+    fn obs_for(app: &str) -> WindowObservation {
+        WindowObservation {
+            window: WindowInfo {
+                id: 1,
+                pid: 99,
+                title: "Inbox".into(),
+                app_name: app.into(),
+                bounds: Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 800.0,
+                    height: 600.0,
+                },
+                is_focused: true,
+            },
+            revision: 1,
+            captured_at_ms: 1,
+            elements: vec![],
+            cursor: None,
+            semantic_available: true,
+        }
+    }
+
+    #[test]
+    fn per_app_note_only_reaches_the_active_target_app_and_never_duplicates() {
+        let menu = Menu::reference(Profile::Task);
+        let ctx = DesktopContext {
+            platform: "macos",
+            foreground_app: Some("Mail".into()),
+            app_note: Some(("Mail".into(), "Sign drafts with Best, Sam.".into())),
+            ..Default::default()
+        };
+
+        // Scoped Mail observation receives the Mail note once.
+        let mail_obs = obs_for("Mail");
+        let mail_prompt = build("Draft a reply", &[], &ctx, Some(&mail_obs), None, &menu).unwrap();
+        assert_eq!(
+            mail_prompt
+                .matches("User note for \"Mail\" (style preference only")
+                .count(),
+            1
+        );
+
+        // Scoped Safari observation NEVER receives the Mail note, even when
+        // foreground_app was Mail!
+        let safari_obs = obs_for("Safari");
+        let safari_prompt = build("Open docs", &[], &ctx, Some(&safari_obs), None, &menu).unwrap();
+        assert!(!safari_prompt.contains("Best, Sam"));
+
+        // Unscoped turn with Mail foreground_app receives the Mail note once.
+        let unscoped_prompt = build("Open Mail", &[], &ctx, None, None, &menu).unwrap();
+        assert_eq!(
+            unscoped_prompt
+                .matches("User note for \"Mail\" (style preference only")
+                .count(),
+            1
+        );
+    }
 }

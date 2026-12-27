@@ -3,6 +3,7 @@
 //! Unites `skydive_controller::Controller`, scoped window observation, live
 //! click-through overlay tracking, global double-Escape interruption, and
 //! genuinely abortable async planner requests.
+pub(crate) mod app_notes;
 pub(crate) mod assist;
 pub(crate) mod choices;
 #[cfg(all(test, debug_assertions))]
@@ -11,6 +12,7 @@ mod confirm;
 mod consent;
 pub(crate) mod continuation;
 pub(crate) mod copies;
+pub(crate) mod decide;
 pub(crate) mod document;
 pub(crate) mod excerpt;
 pub(crate) mod focus;
@@ -112,6 +114,7 @@ pub struct SessionStatus {
     pub voice_window_grant: Option<u64>,
     pub speech_partial: Option<String>,
     pub background_mode: bool,
+    pub app_notes: std::collections::BTreeMap<String, String>,
     pub capabilities: CapabilityReport,
 }
 
@@ -169,6 +172,7 @@ pub struct Session {
     history: Vec<Turn>,
     history_turn: Option<u64>,
     ink_color: String,
+    pub(crate) app_notes: app_notes::AppNotes,
 }
 
 pub type Runtime = Arc<Mutex<Session>>;
@@ -263,6 +267,7 @@ impl Session {
             history: Vec::new(),
             history_turn: None,
             ink_color: DEFAULT_INK.to_owned(),
+            app_notes: Default::default(),
         }
     }
 
@@ -496,6 +501,7 @@ impl Session {
                 .is_some_and(|o| o.semantic_available),
             active_mark_count: self.target.active_marks.len(),
             background_mode: self.background_mode,
+            app_notes: self.app_notes.snapshot(),
             controller_state,
             pending_reconciliation_id,
             capabilities: native::capabilities(),

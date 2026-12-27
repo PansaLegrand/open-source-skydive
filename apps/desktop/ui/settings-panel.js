@@ -11,6 +11,7 @@ export function bindSettingsPanel(
     $("credentials").reset();
     $("protocol").value = state.session.protocol || "chat";
     if ($("background-mode")) $("background-mode").checked = !!state.session.background_mode;
+    renderAppNotes(show);
     $("config").hidden = !show;
     renderStatus();
     controls();
@@ -160,6 +161,75 @@ export function bindSettingsPanel(
       status(error, true);
     }
   };
+  function renderAppNotes(prefill = false) {
+    if (!$("app-notes-list")) return;
+    const map = state.session.app_notes || {};
+    const entries = Object.entries(map);
+    if (prefill && $("app-note-target")) {
+      const candidateApp =
+        state.session.selected_window?.app_name || state.session.previous_window?.app_name || "";
+      $("app-note-target").value = candidateApp;
+      const match = entries.find(([k]) => k.toLowerCase() === candidateApp.toLowerCase());
+      if ($("app-note-text")) $("app-note-text").value = match ? match[1] : "";
+    }
+    const list = $("app-notes-list");
+    list.replaceChildren();
+    list.hidden = entries.length === 0;
+    for (const [app, note] of entries) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = `${app}: ${note}`;
+      btn.onclick = () => {
+        if ($("app-note-target")) $("app-note-target").value = app;
+        if ($("app-note-text")) {
+          $("app-note-text").value = note;
+          $("app-note-text").focus();
+        }
+      };
+      li.append(btn);
+      list.append(li);
+    }
+  }
+
+  async function saveAppNote(clear = false) {
+    if (state.busy || state.planning || state.issuing || hasVoice()) return;
+    const app = ($("app-note-target")?.value || "").trim();
+    if (!app) {
+      status("Enter an application name for this instruction.", true);
+      return;
+    }
+    const note = clear ? "" : ($("app-note-text")?.value || "").trim();
+    const generation = ++state.epoch;
+    state.busy = true;
+    controls();
+    try {
+      const next = await invoke("planner_profile", {
+        expected: state.session.turn_id,
+        choice: { action: "set_app_note", app, note },
+      });
+      if (state.epoch !== generation) return;
+      state.session = next;
+      if (clear && $("app-note-text")) $("app-note-text").value = "";
+      renderAppNotes(false);
+      status(note ? `Saved per-app instruction for ${app}.` : `Cleared instruction for ${app}.`);
+    } catch (error) {
+      const next = await invoke("session_status").catch(() => state.session);
+      if (generation === state.epoch) {
+        state.session = next;
+        status(typeof error === "string" ? error : "Could not update per-app note.", true);
+      }
+    } finally {
+      state.busy = false;
+      renderStatus();
+      controls();
+      resize();
+    }
+  }
+  if ($("save-app-note")) $("save-app-note").onclick = () => saveAppNote(false);
+  if ($("clear-app-note")) $("clear-app-note").onclick = () => saveAppNote(true);
+  if ($("app-notes-drawer")) $("app-notes-drawer").ontoggle = () => resize();
+
   $("start-local").onclick = () => setup("offline");
   $("install-voice").onclick = () => setup("voice");
   $("save-profile").onclick = () => setup("test_save");

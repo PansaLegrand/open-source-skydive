@@ -17,7 +17,7 @@ pub(crate) fn marker(w: &WindowInfo) -> UiElement {
 /// Strip invisible format obfuscators (soft hyphen, CGJ, MVS) and fold
 /// fullwidth ASCII (`！`..`～`) to standard ASCII so homoglyph or soft-hyphen
 /// splitting (`D\u{00ad}elete`, `Ｄｅｌｅｔｅ`, `ｃｕｒｌ`) cannot bypass safety checks.
-pub(crate) fn fold_unicode(s: &str) -> String {
+pub fn fold_unicode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '\u{00ad}' | '\u{034f}' | '\u{180e}') {
